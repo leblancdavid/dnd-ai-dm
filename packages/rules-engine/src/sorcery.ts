@@ -1,7 +1,60 @@
-import { characterSupplies, type Character, type FlexibleCastingInput } from "@dnd/shared";
-import { spendSpellSlot } from "./spells";
+import { characterSupplies, type Character, type CombatTurn, type FlexibleCastingInput, type Metamagic, type SpellKey } from "@dnd/shared";
+import { spellRangeFeet, spendSpellSlot, supportsCombatSpell, type Spell } from "./spells";
 
 export const FLEXIBLE_CASTING_COSTS = [2, 3, 5, 6, 7] as const;
+
+export const METAMAGIC = {
+  quickened: { name: "Quickened Spell", cost: 2, description: "Cast an action spell as a bonus action." },
+  distant: { name: "Distant Spell", cost: 1, description: "Double a spell’s range of 5 feet or more, or extend touch range to 30 feet." },
+  subtle: { name: "Subtle Spell", cost: 1, description: "Cast without verbal or somatic components. Material components still apply." },
+} satisfies Record<Metamagic, { name: string; cost: number; description: string }>;
+
+export function metamagicLimit({ className, level }: Pick<Character, "className" | "level">) {
+  return className !== "sorcerer" || level < 3 ? 0 : level < 10 ? 2 : level < 17 ? 3 : 4;
+}
+
+export function validMetamagic(hero: Pick<Character, "className" | "level" | "supplies">) {
+  const options = hero.supplies?.metamagic ?? [];
+  return options.length <= metamagicLimit(hero) && new Set(options).size === options.length;
+}
+
+const distantSpells = new Set<SpellKey>([
+  "acid_splash", "chill_touch", "fire_bolt", "poison_spray", "ray_of_frost", "shocking_grasp",
+  "blindness_deafness", "darkness", "darkvision", "enlarge_reduce", "fog_cloud", "hold_person", "invisibility",
+  "mage_armor", "magic_missile", "scorching_ray", "shatter", "sleep", "web",
+]);
+// Each supported Subtle spell records whether a material component still makes casting perceptible.
+const subtleMaterials: Partial<Record<SpellKey, boolean>> = {
+  acid_splash: false, chill_touch: false, fire_bolt: false, poison_spray: false, ray_of_frost: false, shocking_grasp: false,
+  blindness_deafness: false, blur: false, burning_hands: false, color_spray: true, darkness: true, darkvision: true,
+  enlarge_reduce: true, expeditious_retreat: false, false_life: true, fog_cloud: false, hold_person: true, invisibility: true,
+  mage_armor: true, magic_missile: false, mirror_image: false, misty_step: false, scorching_ray: false,
+  see_invisibility: true, shatter: true, sleep: true, thunderwave: false, web: true,
+};
+
+export function isSubtleCastingUnnoticeable(spell: Spell, option?: Metamagic) {
+  return option === "subtle" && subtleMaterials[spell.key] === false;
+}
+
+export function metamagicSpell(spell: Spell, option: Metamagic): Spell | undefined {
+  if (spell.level > 2 || !supportsCombatSpell(spell)) return;
+  if (option === "quickened") return spell.castingTime === "action" ? { ...spell, castingTime: "bonus action" } : undefined;
+  if (option === "subtle") return subtleMaterials[spell.key] === undefined ? undefined : spell;
+  const range = spellRangeFeet(spell);
+  if (!distantSpells.has(spell.key) || range === null || range < 5) return;
+  return { ...spell, range: `${spell.range === "touch" ? 30 : range * 2} feet` };
+}
+
+export function canUseMetamagic(hero: Character, spell: Spell, option: Metamagic, paid = false) {
+  const cost = METAMAGIC[option].cost;
+  return metamagicLimit(hero) > 0 && Boolean(hero.supplies?.metamagic?.includes(option)) &&
+    (paid ? (hero.supplies?.sorceryPointsSpent ?? 0) >= cost : sorceryPointsRemaining(hero) >= cost)
+    ? metamagicSpell(spell, option) : undefined;
+}
+
+export function castMetamagic(turn: CombatTurn | undefined, spell: SpellKey, readied?: boolean) {
+  return !readied && turn?.metamagic?.spell === spell ? turn.metamagic.option : undefined;
+}
 
 export function sorceryPointLimit(character: Pick<Character, "className" | "level">): number {
   return character.className === "sorcerer" && character.level >= 2 ? character.level : 0;

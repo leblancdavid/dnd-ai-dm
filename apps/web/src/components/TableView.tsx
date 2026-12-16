@@ -835,6 +835,7 @@ export default function TableView({ session, onLeave }: Props) {
      : choosingInspiration ? "Spend Bardic Inspiration?"
      : pendingReaction?.kind === "cleansing-touch" ? "Cleansing Touch"
      : pendingReaction?.kind === "cutting-words" ? "Cutting Words"
+     : pendingReaction?.kind === "protection" ? "Protection"
      : pendingReaction?.kind === "counterspell" ? "Counterspell"
      : pendingReaction?.kind === "ready-attack" && pendingReaction.hit ? "Readied attack hits"
     : pendingReaction?.kind === "opportunity" ? (pendingReaction.hit ? "Opportunity attack hits" : "Opportunity attack") : "Your reaction";

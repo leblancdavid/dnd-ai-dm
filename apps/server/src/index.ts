@@ -232,6 +232,7 @@ import {
   spendRollCantrip,
   resolveAttackReaction,
   respondCuttingWords,
+  respondProtection,
   counterspellSlots,
   rollDeathSave,
   rollEncounterLoot,
@@ -239,6 +240,7 @@ import {
   savingThrowModifier,
   applySearchRoll, rollSearchCheck,
   skillCheckModifier,
+  favoredEnemyAdvantage,
   SKILL_ABILITY,
   reliableTalentMinimum,
   samePartyScene,
@@ -802,9 +804,10 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"], ro
         scene: canSeeQuestion ? decision.scene : undefined,
         skillCheck: pendingCheck && checkingHero ? {
           skill: pendingCheck.check.skill,
-          modifier: skillCheckModifier(checkingHero, pendingCheck.check.skill, undefined, pendingCheck.check.historySubject, pendingCheck.check.withDragon) +
+           modifier: skillCheckModifier(checkingHero, pendingCheck.check.skill, undefined, pendingCheck.check.historySubject,
+             pendingCheck.check.withDragon, pendingCheck.check.relatedTerrain) +
             (pendingCheck.check.skill === "stealth" ? passWithoutTraceBonus(play, checkingHero, getCharacters(checkingHero.campaignId)) : 0),
-          advantage: pendingCheck.check.advantage,
+           advantage: pendingCheck.check.advantage || favoredEnemyAdvantage(checkingHero, pendingCheck.check),
           disadvantage: pendingCheck.check.disadvantage || (pendingCheck.check.skill === "stealth" &&
             Boolean(checkingHero.supplies?.equipment?.armor) && armorImposesStealthDisadvantage(checkingHero)),
         } : undefined,
@@ -1363,7 +1366,7 @@ function persistMonsterTurn(
   campaignId: string,
   combat: CombatState,
   result: MonsterTurnResult,
-  reaction?: { input: CombatReactionInput; kind: PendingAttackReaction["kind"] | "ray-inspiration" | "return-missile" | "counterspell" | "hellish-rebuke" | "feather-fall" | "slow-fall" | "retaliation" | "cutting-words";
+   reaction?: { input: CombatReactionInput; kind: PendingAttackReaction["kind"] | "ray-inspiration" | "return-missile" | "counterspell" | "hellish-rebuke" | "feather-fall" | "slow-fall" | "retaliation" | "cutting-words" | "protection";
     attack?: ChatMessage["toolEvents"][number];
     updatedCaster?: Character; reactionSpellCaster?: Character },
   effectSave?: { message: ChatMessage; spent?: Character | null },
@@ -1576,11 +1579,11 @@ function finishDefensiveReaction(auth: Auth, before: CombatState, combat: Combat
       const spell = attack?.heroSpell;
       const result = missiles ? tools.cast_spell.resolve({
         spell: missiles.wish ? "wish" : "magic_missile", wishDuplicate: missiles.wish ? "magic_missile" : undefined,
-        slotLevel: missiles.wish || pending.kind !== "magic-missile-shield" ? undefined : pending.slotLevel,
-        targetIds: missiles.targetIds,
+         slotLevel: missiles.wish || pending.kind !== "magic-missile-shield" ? undefined : pending.slotLevel,
+         targetIds: missiles.targetIds, metamagic: missiles.metamagic,
       }) : spell ? tools.cast_spell.resolve({
         spell: spell.wish ? "wish" : spell.key, wishDuplicate: spell.wish ? spell.key : undefined,
-        slotLevel: spell.wish || spell.slotLevel === 0 ? undefined : spell.slotLevel, targetId: applied.target.id,
+         slotLevel: spell.wish || spell.slotLevel === 0 ? undefined : spell.slotLevel, targetId: applied.target.id, metamagic: spell.metamagic,
       }) : tools.attack.resolve({ attackerId: applied.attacker.id, targetId: applied.target.id });
       if (!result.ok) return result;
       let state = offerQueuedReady(context.combat!);
@@ -2388,8 +2391,11 @@ async function runTurnChain(
               return "This hero already rolled this skill for the submitted action. Use the recorded result.";
             }
             const historySubject = !changedCircumstances && action.plannedCheck?.historySubject;
-            const withDragon = !changedCircumstances && action.plannedCheck?.withDragon;
-            stagedSkillCheck = { characterId, check: { ...check, ...(historySubject && { historySubject }), ...(withDragon && { withDragon }) }, round: skillRound };
+             const withDragon = !changedCircumstances && action.plannedCheck?.withDragon;
+             const relatedTerrain = !changedCircumstances && action.plannedCheck?.relatedTerrain;
+             const enemySubject = !changedCircumstances && action.plannedCheck?.enemySubject;
+             stagedSkillCheck = { characterId, check: { ...check, ...(historySubject && { historySubject }), ...(withDragon && { withDragon }),
+               ...(relatedTerrain && { relatedTerrain }), ...(enemySubject && { enemySubject }) }, round: skillRound };
             return null;
           },
         }),
@@ -5714,6 +5720,17 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     broadcastTurn(campaignId);
     return { ok: true, turn: computeTurn(campaignId) };
   }
+  if (pending.kind === "protection") {
+    const result = (input.response === "protection" || input.response === "pass") &&
+      respondProtection(combat, character, input.response === "protection", undefined, getCampaignPlay(campaignId).session.difficulty,
+        heroCombatSave, offerHeroAttackReaction, offerHeroDamageReaction);
+    if (!result) return reply.code(409).send({ error: "Choose whether to protect the target of this attack." });
+    persistMonsterTurn(campaignId, combat, result, { input, kind: pending.kind });
+    void runAutomaticTurns(campaignId, combatTurn(combat).id);
+    broadcastState(campaignId);
+    broadcastTurn(campaignId);
+    return { ok: true, turn: computeTurn(campaignId) };
+  }
   if (pending.kind === "death-save-inspiration") {
     if ((input.response !== "inspire-save" && input.response !== "pass") ||
       !persistTableDeathSave(campaignId, combat, input.response === "inspire-save")) {
@@ -6039,7 +6056,7 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
             enemyAttacksWithinFeet: cast.readyEnemyAttacksWithinFeet } : undefined,
         });
         const castInput = {
-          spell: root.spell, wishDuplicate: cast.duplicate, advantage: cast.advantage,
+           spell: root.spell, wishDuplicate: cast.duplicate, advantage: cast.advantage, metamagic: cast.metamagic,
           slotLevel: cast.duplicate || root.slotLevel === 0 ? undefined : root.slotLevel,
           ...(!cast.readyTrigger && (cast.grouped ? { targetIds: cast.targetIds } : { targetId: cast.targetIds[0] })),
         };
@@ -7186,10 +7203,12 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       const name = rollingDamage ? "attack_damage" : weaponAttack ? "attack" : "cast_spell";
       const result = weaponAttack
         ? tools.attack.resolve({ attackerId: actor.id, targetId: targetId! })
-        : rollingDamage || deciding ? tools.cast_spell.resolve({ spell: pendingSpell!.key, slotLevel: pendingSpell!.slotLevel, targetId })
+         : rollingDamage || deciding ? tools.cast_spell.resolve({ spell: pendingSpell!.key, slotLevel: pendingSpell!.slotLevel,
+           metamagic: pendingSpell!.metamagic, targetId })
           : tools.cast_spell.resolve({
-          spell: input.spell,
-          slotLevel: input.slotLevel,
+           spell: input.spell,
+           slotLevel: input.slotLevel,
+           metamagic: input.metamagic,
           ...(input.kind === "area-spell" ? { zoneId: input.zoneId, upcastDamageType: input.upcastDamageType,
             companionId: input.companionId, additionalLightZones: input.additionalLightZones, minorIllusion: input.minorIllusion,
                exemptIds: input.exemptIds, guardianDamageType: input.guardianDamageType, areaPlacement: input.areaPlacement, sculptedIds: input.sculptedIds,

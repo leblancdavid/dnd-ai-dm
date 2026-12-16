@@ -6,11 +6,12 @@ export const FIGHTING_STYLES: Record<FightingStyle, { name: string; description:
   dueling: { name: "Dueling", description: "+2 damage with a one-handed melee weapon when you wield no other weapon." },
   great_weapon_fighting: { name: "Great Weapon Fighting", description: "Reroll each 1 or 2 on the base damage dice of a two-handed melee weapon once." },
   two_weapon_fighting: { name: "Two-Weapon Fighting", description: "Add your ability modifier to the damage of your bonus-action offhand attack." },
+  protection: { name: "Protection", description: "While wielding a shield, use your reaction to impose disadvantage when an attacker you can see attacks someone else within 5 feet of you." },
 };
 
 const stylesByClass: Partial<Record<ClassName, readonly FightingStyle[]>> = {
-  fighter: ["archery", "defense", "dueling", "great_weapon_fighting", "two_weapon_fighting"],
-  paladin: ["defense", "dueling", "great_weapon_fighting"],
+  fighter: ["archery", "defense", "dueling", "great_weapon_fighting", "two_weapon_fighting", "protection"],
+  paladin: ["defense", "dueling", "great_weapon_fighting", "protection"],
   ranger: ["archery", "defense", "dueling", "two_weapon_fighting"],
 };
 type MartialCharacter = Pick<Character, "className" | "level" | "martialTraining">;

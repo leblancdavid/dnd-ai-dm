@@ -2,13 +2,16 @@ import { useCallback, useEffect, useId, useMemo, useState, type FormEvent, type 
 import ControlSpellFields from "./ControlSpellFields";
 import SummonCombatPanel from "./SummonCombatPanel";
 import type { ControlCast } from "@dnd/shared";
-import { ABILITY_LABELS, EnergyDamageTypeSchema, characterSupplies, combatantReadiness, type Character, type CombatActionInput, type Combatant, type CombatState, type DamageType, type EnergyDamageType, type RestorableCondition } from "@dnd/shared";
+import { ABILITY_LABELS, EnergyDamageTypeSchema, MetamagicSchema, characterSupplies, combatantReadiness, type Character, type CombatActionInput, type Combatant, type CombatState, type DamageType, type EnergyDamageType, type Metamagic, type RestorableCondition } from "@dnd/shared";
 import {
   actionSurgeRemaining,
   activeSpiritualWeapon,
   bonusHideFeature,
   areaUpcastDamageTypes,
   canUseMartialArts,
+  canUseMetamagic,
+  metamagicSpell,
+  METAMAGIC,
   canSeeCombatant,
   canRageThroughSurprise,
   relentlessRageDC,
@@ -278,6 +281,7 @@ export default function CombatActionsPanel({
   const [groupSelections, setGroupSelections] = useState<string[]>([]);
   const [splitTargets, setSplitTargets] = useState(false);
   const [chosenSlot, setChosenSlot] = useState(0);
+  const [chosenMetamagic, setMetamagic] = useState<{ turnId: string; spell: string; option: Metamagic }>();
   const [chosenDamageType, setChosenDamageType] = useState<DamageType>();
   const [condition, setCondition] = useState<"blinded" | "deafened">("blinded");
   const [chosenRestoration, setChosenRestoration] = useState<RestorableCondition>();
@@ -336,8 +340,9 @@ export default function CombatActionsPanel({
   const canCastRevivify = canCastSpecial && characterSpellList.some(({ key }) => key === "revivify");
   const spiritualWeapon = activeSpiritualWeapon(combat, actor);
    const knownSpells = actor?.antimagicSuppressed || conditions.includes("feebleminded") ? [] : characterSpellList.filter(supportsCombatSpell);
-  const availableSpells = knownSpells.filter((candidate) => !silenced || !hasVerbalComponent(candidate, character));
-  const blockedSpells = silenced ? knownSpells.filter((spell) => hasVerbalComponent(spell, character)) : [];
+   const availableSpells = knownSpells.filter((candidate) => !silenced || !hasVerbalComponent(candidate, character) ||
+     (!planning && canUseMetamagic(character, candidate, "subtle")));
+   const blockedSpells = silenced ? knownSpells.filter(spell => !availableSpells.includes(spell)) : [];
    const massHeal = availableSpells.find(({ key }) => key === "mass_heal");
    const spells = availableSpells.filter(({ key }) => key !== "mass_heal");
   const bonusCategory = category === "Bonus actions";
@@ -362,11 +367,19 @@ export default function CombatActionsPanel({
   const canDrink = recipients.some(({ id }) => id === actor?.id);
   const canUsePotions = !actor?.wildShape && !actor?.antimagicSuppressed && !conditions.includes("feebleminded");
   const potions = ownedHealingPotions(supplies.inventory);
-  const spell = spells.find(({ key }) => key === choice);
+   const baseSpell = spells.find(({ key }) => key === choice);
+   const metamagic = !planning && baseSpell && chosenMetamagic?.turnId === turn.id && chosenMetamagic.spell === baseSpell.key
+     ? chosenMetamagic.option : undefined;
+   const modifiedSpell = baseSpell && metamagic ? canUseMetamagic(character, baseSpell, metamagic) : undefined;
+   const spell = modifiedSpell ?? baseSpell;
+   const metamagicOptions = baseSpell && !planning
+     ? (supplies.metamagic ?? []).filter(option => metamagicSpell(baseSpell, option)) : [];
   const spellSetupProblem = (candidate: Spell) =>
     !combat.layout && (spellUsesZones(candidate) || candidate.key === "light") ? "requires positioned combat"
       : candidate.key === "shillelagh" && !shillelaghWeapon(character) ? "equip a club or quarterstaff" : null;
-  const spellBlocker = spell && spellSetupProblem(spell);
+   const spellBlocker = spell && (metamagic && !modifiedSpell ? "not enough sorcery points"
+     : silenced && hasVerbalComponent(spell, character) && metamagic !== "subtle" ? "choose Subtle Spell to cast inside Silence"
+     : spellSetupProblem(spell));
   const slots = spell ? combatSpellSlotLevels(character, spell) : [];
    const lostSlot = Boolean(hasPlan && spell && chosenSlot && !slots.includes(chosenSlot));
    const slotLevel = slots.includes(chosenSlot) ? chosenSlot : lostSlot ? undefined : slots[0];
@@ -713,7 +726,7 @@ export default function CombatActionsPanel({
       missingConfirmation || (spell && actor?.rage) || (spell && needsControlChoice(spell.key) && controlCast?.kind !== spell.key)) return;
     if (groupSpell) {
       if (groupReady) onAction({
-         kind: "multi-spell", turnId: turn.id, spell: groupSpell.key, targetIds: groupTargets, slotLevel, zoneId: origin?.id,
+           kind: "multi-spell", turnId: turn.id, spell: groupSpell.key, targetIds: groupTargets, slotLevel, zoneId: origin?.id, metamagic,
           ...(defensiveConfirmation && restorationComponents && { componentsConfirmed: true }),
          ...(groupSpell.key === "blindness_deafness" && { condition }),
          control: groupSpell.key === "divine_word" && outsidersAway ? { kind: "divine_word", awayFromHome: groupTargets } :
@@ -724,7 +737,7 @@ export default function CombatActionsPanel({
     if (areaSpell && origin) {
       if (lightsError || placementIncomplete || (placingIllusion && !illusionDescription.trim())) return;
       onAction({
-         kind: "area-spell", turnId: turn.id, spell: areaSpell.key, zoneId: origin.id, slotLevel, upcastDamageType, companionId: companion?.id,
+           kind: "area-spell", turnId: turn.id, spell: areaSpell.key, zoneId: origin.id, slotLevel, metamagic, upcastDamageType, companionId: companion?.id,
          ...(defensiveConfirmation && restorationComponents && { componentsConfirmed: true }),
         ...(placingLights && { additionalLightZones }),
          ...(placement && { areaPlacement: placement }),
@@ -746,7 +759,7 @@ export default function CombatActionsPanel({
     onAction(stabilize
       ? { kind: "stabilize", turnId: turn.id, targetId: target.id, useGuidance }
       : spell
-       ? { kind: "spell", turnId: turn.id, spell: spell.key, targetId: target.id, slotLevel, restoreCondition, energyType,
+        ? { kind: "spell", turnId: turn.id, spell: spell.key, targetId: target.id, slotLevel, metamagic, restoreCondition, energyType,
           greaterRestoration, ...((greaterRestoration || spell.key === "true_seeing" || defensiveConfirmation) &&
             restorationComponents && { componentsConfirmed: true }),
           ...(spell.key === "enlarge_reduce" && { sizeChange }), control: controlCast?.kind === spell.key ? controlCast : undefined }
@@ -1618,9 +1631,21 @@ export default function CombatActionsPanel({
               {(category === "Spells" || bonusCategory) && blockedSpells
                 .filter((candidate) => !bonusCategory || candidate.castingTime === "bonus action")
                 .map((candidate) => <option key={candidate.key} value={candidate.key} disabled>{candidate.name} · blocked by Silence</option>)}
-           </select>
-         </label>
-         {usesTargetForm && <>
+             </select>
+          </label>
+          {baseSpell && metamagicOptions.length > 0 && <label className="field">
+            <span>Metamagic</span>
+            <select value={metamagic ?? ""} disabled={setupDisabled} onChange={event => {
+              const option = MetamagicSchema.safeParse(event.target.value).data;
+              setMetamagic(option ? { turnId: turn.id, spell: baseSpell.key, option } : undefined);
+            }}>
+              <option value="">None</option>
+              {metamagicOptions.map(option => <option key={option} value={option} disabled={!canUseMetamagic(character, baseSpell, option)}>
+                {METAMAGIC[option].name} ({METAMAGIC[option].cost} {METAMAGIC[option].cost === 1 ? "point" : "points"})
+              </option>)}
+            </select>
+          </label>}
+          {usesTargetForm && <>
          {projectile && projectile.remaining > 0 && <label className="small">
            {!projectile.automatic && <input type="checkbox" checked={Boolean(thrown)}
              onChange={(event) => setThrowHand(event.target.checked ? hand : undefined)} />}

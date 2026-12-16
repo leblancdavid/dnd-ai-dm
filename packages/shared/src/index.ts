@@ -24,7 +24,7 @@ import { STARTING_LOADOUTS } from "./starting-loadouts";
 export { STARTING_LOADOUTS };
 import { HealingPotionTierSchema, ItemInventorySchema } from "./item-inventory";
 import type { NarrationClip } from "./narration";
-import { SkillSchema, type Skill } from "./skills";
+import { FavoredCreatureSchema, RangerTerrainSchema, SkillSchema, type Skill } from "./skills";
 
 export * from "./campaign-play";
 export * from "./character-names";
@@ -237,7 +237,7 @@ export const CLASS_NAMES = [
 export type ClassName = (typeof CLASS_NAMES)[number];
 export const ClassNameSchema = z.enum([...CLASS_NAMES] as [ClassName, ...ClassName[]]);
 
-export const FightingStyleSchema = z.enum(["archery", "defense", "dueling", "great_weapon_fighting", "two_weapon_fighting"]);
+export const FightingStyleSchema = z.enum(["archery", "defense", "dueling", "great_weapon_fighting", "two_weapon_fighting", "protection"]);
 export type FightingStyle = z.infer<typeof FightingStyleSchema>;
 const MartialArchetypeSchema = z.enum(["champion", "open_hand", "devotion", "berserker", "thief", "hunter"]);
 const HunterMultiattackSchema = z.enum(["volley", "whirlwind"]);
@@ -325,14 +325,28 @@ export const BackgroundSchema = z.object({
 export type Background = z.infer<typeof BackgroundSchema>;
 
 const InspirationSides = z.union([z.literal(6), z.literal(8), z.literal(10), z.literal(12)]);
-export const InvocationSchema = z.enum(["agonizing_blast", "eldritch_spear", "beguiling_influence"]);
+export const InvocationSchema = z.enum(["agonizing_blast", "eldritch_spear", "beguiling_influence", "devils_sight"]);
 export type Invocation = z.infer<typeof InvocationSchema>;
+export const MetamagicSchema = z.enum(["quickened", "distant", "subtle"]);
+export type Metamagic = z.infer<typeof MetamagicSchema>;
 export const LandTerrainSchema = z.enum(["arctic", "coast", "desert", "forest", "grassland", "mountain", "swamp", "underdark"]);
 export type LandTerrain = z.infer<typeof LandTerrainSchema>;
+const FavoredEnemySchema = z.object({
+  enemy: z.union([
+    z.object({ type: FavoredCreatureSchema }),
+    z.object({ type: z.literal("humanoid"), peoples: z.tuple([
+      z.string().trim().min(1).max(60), z.string().trim().min(1).max(60),
+    ]) }),
+  ]),
+  language: LanguageSchema.optional(),
+});
 export const CharacterSuppliesSchema = z.object({
+  favoredEnemies: z.array(FavoredEnemySchema).min(1).max(3).optional(),
+  favoredTerrains: z.array(RangerTerrainSchema).min(1).max(3).optional(),
   loreCollege: z.tuple([SkillSchema, SkillSchema, SkillSchema]).optional(),
   evocationSchool: z.literal(true).optional(),
   pactTome: z.tuple([SpellKeySchema, SpellKeySchema, SpellKeySchema]).optional(),
+  pactChain: z.literal(true).optional(),
   draconicBloodline: DragonAncestrySchema.optional(),
   landCircle: z.object({ terrain: LandTerrainSchema, cantrip: SpellKeySchema }).optional(),
   naturalRecoverySpent: z.literal(true).optional(),
@@ -383,6 +397,7 @@ export const CharacterSuppliesSchema = z.object({
   wildShapeSpent: z.number().int().min(0).max(2).optional(),
   permanentForm: z.object({ form: z.string().min(1).max(100), hp: z.number().int().positive().max(1000) }).optional(),
   sorceryPointsSpent: z.number().int().min(0).max(20).optional(),
+  metamagic: z.array(MetamagicSchema).min(1).max(3).optional(),
   createdSpellSlots: z.array(z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 4)).max(5).optional(),
   arcaneRecoverySpent: z.boolean().optional(),
   eldritchMasterSpent: z.boolean().optional(),
@@ -423,10 +438,13 @@ export const UseSuppliesSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("choose-arcanum"), revision: CharacterSuppliesSchema.shape.revision, spell: SpellKeySchema }),
   z.object({ kind: z.literal("fiend-patron"), revision: CharacterSuppliesSchema.shape.revision }),
   z.object({ kind: z.literal("evocation-school"), revision: CharacterSuppliesSchema.shape.revision }),
+  z.object({ kind: z.literal("favored-enemy"), revision: CharacterSuppliesSchema.shape.revision, choice: FavoredEnemySchema }),
+  z.object({ kind: z.literal("favored-terrain"), revision: CharacterSuppliesSchema.shape.revision, terrain: RangerTerrainSchema }),
   z.object({ kind: z.literal("lore-college"), revision: CharacterSuppliesSchema.shape.revision,
     skills: CharacterSuppliesSchema.shape.loreCollege.unwrap() }),
   z.object({ kind: z.literal("pact-tome"), revision: CharacterSuppliesSchema.shape.revision,
     cantrips: CharacterSuppliesSchema.shape.pactTome.unwrap() }),
+  z.object({ kind: z.literal("pact-chain"), revision: CharacterSuppliesSchema.shape.revision }),
   z.object({ kind: z.literal("land-circle"), revision: CharacterSuppliesSchema.shape.revision,
     terrain: LandTerrainSchema, cantrip: SpellKeySchema }),
   z.object({ kind: z.literal("draconic-bloodline"), revision: CharacterSuppliesSchema.shape.revision,
@@ -443,6 +461,7 @@ export const UseSuppliesSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("wholeness-of-body"), revision: CharacterSuppliesSchema.shape.revision }),
   z.object({ kind: z.literal("eldritch-master"), revision: CharacterSuppliesSchema.shape.revision }),
   z.object({ kind: z.literal("flexible-casting"), revision: CharacterSuppliesSchema.shape.revision, conversion: FlexibleCastingSchema }),
+  z.object({ kind: z.literal("metamagic"), revision: CharacterSuppliesSchema.shape.revision, option: MetamagicSchema }),
   z.object({
     kind: z.literal("lay-on-hands"),
     revision: CharacterSuppliesSchema.shape.revision,
@@ -739,6 +758,7 @@ export const PendingShieldReactionSchema = z.object({
    heroSpell: z.object({
      key: SpellKeySchema, slotLevel: z.number().int().min(0).max(9), wish: z.literal(true).optional(), interactive: z.boolean(),
      readied: z.literal(true).optional(),
+     metamagic: MetamagicSchema.optional(),
   }).optional(),
 });
 export type PendingShieldReaction = z.infer<typeof PendingShieldReactionSchema>;
@@ -767,6 +787,7 @@ const HeroCounterspellCastSchema = z.object({
   duplicate: SpellKeySchema.optional(),
   advantage: z.literal(true).optional(),
   interactive: z.literal(true).optional(),
+  metamagic: MetamagicSchema.optional(),
   readyTrigger: ReadyTriggerSchema.optional(),
   readyEnemyTurnWithinFeet: ReadyEnemyDistanceSchema.optional(),
   readyEnemyEntersWithinFeet: ReadyEnemyDistanceSchema.optional(),
@@ -792,6 +813,7 @@ const HeroMissilesCastSchema = z.object({
   declined: z.array(PendingShieldReactionSchema.shape.targetId).max(20),
   wish: z.literal(true).optional(),
   readied: z.literal(true).optional(),
+  metamagic: MetamagicSchema.optional(),
 });
 export type HeroMissilesCast = z.infer<typeof HeroMissilesCastSchema>;
 const HellishRebukePromptSchema = PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true }).extend({
@@ -916,6 +938,10 @@ export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
   }),
   PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true, attack: true, ranged: true, meleeOption: true }).extend({
     kind: z.literal("cutting-words"), victimId: PendingShieldReactionSchema.shape.targetId,
+    passed: z.array(PendingShieldReactionSchema.shape.targetId).max(200).optional(),
+  }),
+  PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true, ranged: true, meleeOption: true, departure: true, legendaryAttack: true }).extend({
+    kind: z.literal("protection"), victimId: PendingShieldReactionSchema.shape.targetId,
     passed: z.array(PendingShieldReactionSchema.shape.targetId).max(200).optional(),
   }),
   PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true }).extend({
@@ -1057,6 +1083,7 @@ export const CombatReactionInputSchema = ShieldReactionInputSchema.or(
    .or(z.object({ response: z.literal("opportunity-attack"), id: reactionId }))
    .or(z.object({ response: z.literal("retaliate"), id: reactionId }))
    .or(z.object({ response: z.literal("cutting-words"), id: reactionId }))
+   .or(z.object({ response: z.literal("protection"), id: reactionId }))
    .or(z.object({ response: z.literal("slow-fall"), id: reactionId }))
    .or(z.object({ response: z.literal("ready-attack"), id: reactionId, targetId: PendingShieldReactionSchema.shape.targetId }))
    .or(z.object({ response: z.literal("ready-spell"), id: reactionId }).and(z.union([
@@ -1463,6 +1490,7 @@ export interface Combatant {
   escapeTheHorde?: boolean;
   steelWill?: boolean;
   feralSenses?: boolean;
+  devilsSight?: true;
   protectionAura?: { bonus: number; radius: 10 | 30 } | null;
   survivorHealing?: number;
   strengthCheckFloor?: number;
@@ -1647,6 +1675,7 @@ export type CombatRulingInput = z.infer<typeof CombatRulingInputSchema>;
 export type MonkStrike = z.infer<typeof MonkStrikeSchema>;
 
 export const CombatTurnSchema = z.object({
+  metamagic: z.object({ spell: SpellKeySchema, option: MetamagicSchema }).optional(),
   supremeSneak: z.literal(true).optional(),
   objectInteractionUsed: z.literal(true).optional(),
   netAttack: z.literal(true).optional(),
@@ -1732,9 +1761,10 @@ export const CombatTurnSchema = z.object({
       sneakDice: z.number().int().nonnegative().optional(),
       uncannyDodge: z.literal(true).optional(),
     }).optional(),
-    spell: z.object({
-      key: SpellKeySchema,
-      slotLevel: z.number().int().min(1).max(9).optional(),
+     spell: z.object({
+       key: SpellKeySchema,
+       slotLevel: z.number().int().min(1).max(9).optional(),
+       metamagic: MetamagicSchema.optional(),
     }).optional(),
   }).optional(),
 });
@@ -1770,6 +1800,7 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     sizeChange: SizeChangeSchema.optional(),
     energyType: EnergyDamageTypeSchema.optional(),
     slotLevel: z.number().int().min(1).max(9).optional(),
+    metamagic: MetamagicSchema.optional(),
   }),
   z.object({
      kind: z.literal("area-spell"),
@@ -1783,9 +1814,10 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     exemptIds: SpellAreaSchema.shape.exemptIds,
      guardianDamageType: SpellAreaSchema.shape.guardianDamageType,
      sculptedIds: z.array(combatTargetId).min(1).max(10).optional(),
-    areaPlacement: AreaPlacementSchema.optional(),
-    componentsConfirmed: z.literal(true).optional(),
-    slotLevel: z.number().int().min(1).max(9).optional(),
+     areaPlacement: AreaPlacementSchema.optional(),
+     componentsConfirmed: z.literal(true).optional(),
+     slotLevel: z.number().int().min(1).max(9).optional(),
+     metamagic: MetamagicSchema.optional(),
   }),
   z.object({
     kind: z.literal("multi-spell"),
@@ -1797,6 +1829,7 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     control: ControlCastSchema.optional(),
     componentsConfirmed: z.literal(true).optional(),
     slotLevel: z.number().int().min(1).max(9).optional(),
+    metamagic: MetamagicSchema.optional(),
   }),
   z.object({ kind: z.literal("defensive-magic"), turnId: z.string().min(1), use: DefensiveMagicUseSchema }),
   z.object({ kind: z.literal("battlefield-magic"), turnId: z.string().min(1), use: BattlefieldMagicSchema }),

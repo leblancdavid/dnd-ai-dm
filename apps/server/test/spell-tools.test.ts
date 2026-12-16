@@ -19,7 +19,7 @@ import { advanceTurn, BESTIARY, canReact, combatAttackMode, combatConditions, co
   encounterLayout, escapeMaze, partySide, remainingMovement, resolveCombatDamage, resolveMonsterTurn, rollEncounterLoot, spellAreaZoneIds, SPELLS } from "@dnd/rules-engine";
 import { canTargetCombatant, combatArmorClass, combatSavingThrow, encounterDestinations, globeBlocks, placeCombatant,
   reconcileSpellConditions, resolveSpellTeleport, activeArcaneHand, applyMovementHazards, combatTurn, isDifficultArea, settleStoppedTime } from "@dnd/rules-engine";
-import { antimagicAt, offerHellishRebuke, resolveMagicReaction, startCombat, syncHeroVitality, wildShapeStats } from "@dnd/rules-engine";
+import { antimagicAt, characterTraining, offerHellishRebuke, resolveMagicReaction, startCombat, syncHeroVitality, useSupplies, wildShapeStats } from "@dnd/rules-engine";
 
 // Tools open the same SQLite module as the server, so point it at a throwaway
 // database before importing them. No listener or real narration is involved.
@@ -220,6 +220,42 @@ function harness(
     combat: () => currentCombat,
   };
 }
+
+it("applies ranger training to qualifying checks and limits it to distinct picks", async () => {
+  const ranger = makeCharacter("ranger", "guide", { level: 3, skills: ["nature", "survival"] });
+  const enemy = useSupplies(ranger, { kind: "favored-enemy", revision: 0, choice: { enemy: { type: "dragon" }, language: "Draconic" } });
+  assert.ok(enemy.ok);
+  assert.ok(characterTraining(enemy.target).languages.includes("Draconic"));
+  const terrain = useSupplies(enemy.target, { kind: "favored-terrain", revision: 1, terrain: "forest" });
+  assert.ok(terrain.ok);
+  assert.equal(useSupplies(terrain.target, { kind: "favored-terrain", revision: 2, terrain: "swamp" }).ok, false);
+  const { resolveSkillCheck } = await import("../src/tools");
+  const check = { skill: "survival", dc: 15, reason: "Track the dragon through the forest" } as const;
+  const baseline = resolveSkillCheck(terrain.target, check);
+  const favored = resolveSkillCheck(terrain.target, {
+    ...check, relatedTerrain: "forest", enemySubject: { purpose: "track", creature: { type: "dragon" } },
+  });
+  assert.equal(favored.modifier, baseline.modifier + ranger.proficiencyBonus);
+  assert.equal(favored.check.mode, "advantage");
+  const { tools } = harness([terrain.target], { actingId: ranger.id });
+  assert.match((await run(tools, "natural_explorer", { terrain: "forest", minutes: 60, alone: true })).summary!, /stealthily/);
+  assert.match((await run(tools, "natural_explorer", { terrain: "forest", minutes: 59, alone: true })).summary!, /do not apply/);
+});
+
+it("spends a Primeval Awareness slot once, with a larger radius in favored terrain", async () => {
+  const ranger = makeCharacter("ranger", "guide", {
+    level: 3, supplies: { revision: 1, healingPotions: 0, hitDiceSpent: 0, favoredTerrains: ["forest"] },
+  });
+  const { tools, party } = harness([ranger], { actingId: ranger.id });
+  const input = { slotLevel: 1, terrain: "forest", presentTypes: ["undead", "undead"] };
+  assert.equal((await run(tools, "primeval_awareness", { ...input, slotLevel: 2 })).ok, false);
+  const sensed = await run(tools, "primeval_awareness", input);
+  assert.equal(sensed.ok, true);
+  assert.match(sensed.summary!, /1 minute within 6 miles.*undead\.$/);
+  assert.equal(party()[0].slotsUsed[0], 1);
+  assert.equal((await run(tools, "primeval_awareness", input)).ok, false);
+  assert.equal(party()[0].slotsUsed[0], 1);
+});
 
 it("keeps an established foe alone instead of scaling the encounter to two", async () => {
   const party = [makeCharacter("fighter", "pc-1"), makeCharacter("rogue", "pc-2")];

@@ -3664,6 +3664,29 @@ describe("supplies and tactical effects", () => {
     expect(canSeeCombatant(combat, hero, lemure)).toBe(false);
   });
 
+  it("applies Devil’s Sight independently of darkvision, with a 120-foot limit", () => {
+    const warlock: Character = { ...character, className: "warlock", level: 2 };
+    const trained = useSupplies(warlock, { kind: "invocation", invocation: "devils_sight", revision: warlock.supplies?.revision ?? 0 });
+    expect(trained.ok).toBe(true);
+    if (!trained.ok) throw new Error(trained.error);
+    const layout = encounterLayout("close-quarters");
+    const encounter = (feet: number, darkness: "natural" | "magical") => startCombat({
+      characters: [trained.target], monsters: [{ kind: "goblin", count: 1 }],
+      layout: { ...layout, paths: [{ from: layout.partyStart, to: layout.enemyStart, feet }],
+        zones: layout.zones.map(zone => ({ ...zone, darkness })) },
+      rng: seq(0, 0.99),
+    });
+    for (const darkness of ["natural", "magical"] as const) {
+      const combat = encounter(120, darkness);
+      const [foe, hero] = combat.combatants;
+      expect(hero.devilsSight).toBe(true);
+      expect(canSeeCombatant(combat, hero, foe)).toBe(true);
+      expect(canSeeCombatant(combat, hero, { ...foe, conditions: ["invisible"] })).toBe(false);
+      const beyond = encounter(125, darkness);
+      expect(canSeeCombatant(beyond, beyond.combatants[1], beyond.combatants[0])).toBe(false);
+    }
+  });
+
   it("keeps a shrieker stationary and sounding for its rolled tail after the disturbance leaves", () => {
     const combat = startCombat({
       characters: [character], monsters: [{ kind: "shrieker", count: 1 }],

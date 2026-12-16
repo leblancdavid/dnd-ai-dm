@@ -3,11 +3,12 @@ import { canDualWield, canEquipArmor, canEquipShield, characterArmorClass, choos
 import { abilityModifier, defaultRng, rollDice, type Rng } from "./dice";
 import { alwaysPreparedSpells, arcanumOptions, canChooseEvocationSchool, cantripOptions, characterSpells, landCircleFor, mysticArcanumSpells,
   normalizePreparedSpells, restoreSpellSlots, SPELLS, spellCopyCost, spellSlotsFor, tomeCantripOptions, validSpellbook } from "./spells";
-import { sorcerousRestorationPoints, useFlexibleCasting } from "./sorcery";
+import { METAMAGIC, sorcerousRestorationPoints, useFlexibleCasting, validMetamagic } from "./sorcery";
 import { healHero } from "./vitality";
 import { relieveHeroExhaustion } from "./exhaustion";
 import { isDevotion, isOpenHand } from "./martial";
 import { chooseInvocation } from "./invocations";
+import { validRangerTraining } from "./ranger";
 import { recoverableAmmunition, trade } from "./market";
 import { ancestryTrainingOptions, characterTraining, classToolOptions } from "./skills";
 import { BackgroundSchema, ItemInventorySchema } from "@dnd/shared";
@@ -113,6 +114,28 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   }
   if (input.kind === "recover-ammunition") return recoverAmmunition(character, supplies);
   const next = { ...supplies, revision: supplies.revision + 1 };
+  if (input.kind === "metamagic") {
+    next.metamagic = [...(supplies.metamagic ?? []), input.option];
+    const target = { ...character, supplies: next };
+    if (!validMetamagic(target)) return { ok: false as const, error: "Choose a new Metamagic option within your sorcerer’s available picks." };
+    return { ok: true as const, target, roll: null, action: `learns ${METAMAGIC[input.option].name}` };
+  }
+  if (input.kind === "favored-enemy" || input.kind === "favored-terrain") {
+    if (input.kind === "favored-enemy") {
+      if (input.choice.language && characterTraining(character).languages.includes(input.choice.language)) {
+        return { ok: false as const, error: "Choose a new language spoken by your favored enemies." };
+      }
+      next.favoredEnemies = [...(supplies.favoredEnemies ?? []), input.choice];
+    } else {
+      next.favoredTerrains = [...(supplies.favoredTerrains ?? []), input.terrain];
+    }
+    const target = { ...character, supplies: next };
+    if (!validRangerTraining(target)) {
+      return { ok: false as const, error: "Choose distinct favored enemies or terrain within your ranger’s available training picks." };
+    }
+    const action = input.kind === "favored-terrain" ? `chooses ${input.terrain} as favored terrain` : "chooses a favored enemy";
+    return { ok: true as const, target, roll: null, action };
+  }
   if (input.kind === "lore-college") {
     if (character.className !== "bard" || character.level < 3 || supplies.loreCollege) {
       return { ok: false as const, error: "A bard can choose the College of Lore once, from level 3." };
@@ -131,9 +154,14 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
     next.evocationSchool = true;
     return { ok: true as const, target: { ...character, supplies: next }, roll: null, action: "joins the School of Evocation" };
   }
-  if (input.kind === "pact-tome") {
-    if (character.className !== "warlock" || character.level < 3 || supplies.pactTome) {
-      return { ok: false as const, error: "A warlock can choose Pact of the Tome once, from level 3." };
+  if (input.kind === "pact-tome" || input.kind === "pact-chain") {
+    if (character.className !== "warlock" || character.level < 3 || supplies.pactTome || supplies.pactChain) {
+      return { ok: false as const, error: "A warlock can choose one Pact Boon, from level 3." };
+    }
+    if (input.kind === "pact-chain") {
+      next.pactChain = true;
+      return { ok: true as const, target: { ...character, supplies: next }, roll: null,
+        action: "chooses Pact of the Chain and learns Find Familiar" };
     }
     const options = new Set(tomeCantripOptions(character).map(spell => spell.key));
     if (new Set(input.cantrips).size !== 3 || input.cantrips.some(key => !options.has(key))) {

@@ -3,6 +3,7 @@ import { wildShapeAbilityModifier } from "./bestiary";
 import { abilityModifier, applyCheckFloor, type D20Result } from "./dice";
 import { remarkableAthleteBonus } from "./martial";
 import { characterSupplies, LanguageSchema, ToolProficiencySchema } from "@dnd/shared";
+import { favorsEnemy, favorsTerrain } from "./ranger";
 
 export function indomitableMight(hero: Pick<Character, "className" | "level" | "abilities">, ability: Ability,
   actor?: Combatant | null) {
@@ -24,6 +25,11 @@ export function characterTraining(character: Pick<Character, "className" | "line
   const languages = new Set<string>(["Common"]);
   if (native) languages.add(native);
   if (character.className === "sorcerer" && character.supplies?.draconicBloodline) languages.add("Draconic");
+  if (character.className === "ranger") {
+    for (const { language } of character.supplies?.favoredEnemies ?? []) {
+      if (language) languages.add(language);
+    }
+  }
   const tools = new Set<string>();
   if (character.className === "rogue") {
     languages.add("Thieves’ Cant");
@@ -110,17 +116,24 @@ export function ancestryHistory(character: Pick<Character, "lineage">, skill: Sk
   return subject === "stonework" ? character.lineage?.key === "hill_dwarf" : character.lineage?.key === "rock_gnome";
 }
 
+export function favoredEnemyAdvantage(hero: SkilledCharacter, { skill, enemySubject }: SkillCheck) {
+  return Boolean(enemySubject && (enemySubject.purpose === "track" ? skill === "survival" : SKILL_ABILITY[skill] === "int") &&
+    favorsEnemy(hero, enemySubject));
+}
+
 export function skillCheckModifier(
   character: SkilledCharacter,
   skill: Skill,
   actor?: Pick<Combatant, "wildShape" | "spellConditions">,
   subject?: SkillCheck["historySubject"],
   withDragon = false,
+  relatedTerrain?: SkillCheck["relatedTerrain"],
 ): number {
   const ability = SKILL_ABILITY[skill];
   const dragonAffinity = withDragon && ability === "cha" && character.className === "sorcerer" && character.supplies?.draconicBloodline;
+  const naturalExplorer = (ability === "int" || ability === "wis") && favorsTerrain(character, relatedTerrain);
   const proficiency = ancestryHistory(character, skill, subject) ? 2 * character.proficiencyBonus : character.skills.includes(skill)
-    ? character.proficiencyBonus * (dragonAffinity || character.expertise?.includes(skill) ? 2 : 1)
+    ? character.proficiencyBonus * (dragonAffinity || naturalExplorer || character.expertise?.includes(skill) ? 2 : 1)
     : untrainedCheckBonus(character, ability);
   const feebleminded = (ability === "int" || ability === "cha") && actor?.spellConditions?.some(({ spell }) => spell === "feeblemind");
   return (feebleminded ? -5 : wildShapeAbilityModifier(actor, ability) ?? abilityModifier(character.abilities[ability])) + proficiency -

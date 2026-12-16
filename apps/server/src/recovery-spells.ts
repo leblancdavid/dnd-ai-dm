@@ -1,6 +1,6 @@
-import { characterSupplies, isExplorationSpellActive, RecoverySpellSchema, type CampaignProgress, type Character,
+import { ChainFamiliarFormSchema, characterSupplies, isExplorationSpellActive, RecoverySpellSchema, type CampaignProgress, type Character,
   type ExplorationSpellCast, type ExplorationSpellEffect, type PartyScenes, type RecoveryAction, type RecoverySpell, type SpellCompanion } from "@dnd/shared";
-import { healHero, inspirationAtMinute, lifeAtZero, rollAttack, rollDice, samePartyScene, type Rng } from "@dnd/rules-engine";
+import { hasPactChain, healHero, inspirationAtMinute, lifeAtZero, rollAttack, rollDice, samePartyScene, type Rng } from "@dnd/rules-engine";
 
 const recoveryKeys = new Set<string>(RecoverySpellSchema.options.map(({ shape }) => shape.spell.value));
 const sameName = (left: string, right: string) => left.toLowerCase() === right.toLowerCase();
@@ -97,6 +97,9 @@ export function prepareRecovery(progress: CampaignProgress, caster: Character, s
     case "find_familiar":
     case "find_steed":
     case "awaken": {
+      if (recovery.spell === "find_familiar" && ChainFamiliarFormSchema.safeParse(recovery.form).success && !hasPactChain(caster)) {
+        return fail("That familiar form requires Pact of the Chain.");
+      }
       const companions = progress.spellCompanions ?? [];
       const kind = recovery.spell === "find_familiar" ? "familiar" : recovery.spell === "find_steed" ? "steed" : "awakened";
       const existing = companions.find((entry) => kind === "awakened" ? entry.kind === kind && sameName(entry.name, target)

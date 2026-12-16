@@ -545,9 +545,11 @@ export function canSeeCombatant(state: CombatState, observer: Combatant, target:
   const range = Math.max(granted, (form ? form.darkvision : observer.darkvision ?? stats?.darkvision) ?? 0);
   const seesInvisible = observer.timedEffects?.some(({ spell }) => spell === "see_invisibility");
   const truesight = canUseTruesight(state, observer, target);
-  const hasDarkvision = Boolean(darkness && range > 0 && (encounterSightDistance(state, observer, target) ?? Infinity) <= range);
+  const sightDistance = encounterSightDistance(state, observer, target);
+  const hasDarkvision = range > 0 && (sightDistance ?? Infinity) <= range;
+  const devilsSight = observer.devilsSight && (sightDistance ?? Infinity) <= 120;
   const hasLight = !darkness || (darkness === "natural" && Boolean(zone && encounterIllumination(state, zone.id))) ||
-    (hasDarkvision && (darkness === "natural" || Boolean(stats?.devilsSight)));
+    devilsSight || (hasDarkvision && (darkness === "natural" || Boolean(stats?.devilsSight)));
   const conditions = combatConditions(target);
   return !combatConditions(observer).some((condition) => condition === "blinded" || condition === "unconscious") &&
     (truesight || seesInvisible || conditions.includes("outlined") || !conditions.includes("invisible")) &&
@@ -557,7 +559,7 @@ export function canSeeCombatant(state: CombatState, observer: Combatant, target:
     !(observer.zoneId && target.zoneId && (wallBetween(state, observer.zoneId, target.zoneId, "wall_of_fire") ||
       wallBetween(state, observer.zoneId, target.zoneId, "wall_of_thorns"))) &&
     !(zone && zoneObscured(state, zone.id)) && (truesight || hasLight) &&
-     Number.isFinite(encounterSightDistance(state, observer, target) ?? 0) && !isHiddenFrom(target, observer);
+     Number.isFinite(sightDistance ?? 0) && !isHiddenFrom(target, observer);
 }
 
 export function encounterSpeed(actor: Combatant): number {

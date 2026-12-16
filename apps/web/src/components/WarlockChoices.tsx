@@ -29,7 +29,7 @@ export default function WarlockChoices({ character, disabled, onUse }: {
       </label>}
       {InvocationSchema.options.map(key => {
         const info = INVOCATIONS[key];
-        const needsBlast = key !== "beguiling_influence" && !blast;
+        const needsBlast = (key === "agonizing_blast" || key === "eldritch_spear") && !blast;
         return <div key={key}>
           <p className="small"><strong>{info.name}{known.includes(key) && " · learned"}</strong> — {info.description}</p>
           {needsBlast && <p className="small">Learn Eldritch Blast first.</p>}
@@ -40,7 +40,13 @@ export default function WarlockChoices({ character, disabled, onUse }: {
         </div>;
       })}
     </fieldset>}
-    {character.level >= 3 && <PactTomeChoices character={character} disabled={disabled} onUse={onUse} />}
+    {character.level >= 3 && !supplies.pactChain && <PactTomeChoices character={character} disabled={disabled} onUse={onUse} />}
+    {character.level >= 3 && !supplies.pactTome && <fieldset className="combat-action-fields" disabled={disabled || !character.hp}>
+      <legend>Pact of the Chain</legend>
+      <p className="small">Learn Find Familiar without using a known-spell choice. You can cast it as a ritual, and your familiar can take the form of an imp, pseudodragon, quasit, or sprite.</p>
+      {!supplies.pactChain && <button type="button" className="ghost-button"
+        onClick={() => onUse({ kind: "pact-chain", revision })}>Choose Pact of the Chain permanently</button>}
+    </fieldset>}
     <fieldset disabled={disabled || !character.hp} className="combat-action-fields">
       <legend>{fiendPatron ? "The Fiend" : "Otherworldly patron"}</legend>
       <p className="small">The Fiend adds ten spells to your class list as you level. Dark One’s Blessing grants temporary HP

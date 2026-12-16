@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { characterSupplies, GearKeySchema, TRACKED_ITEMS, versatileDamage, type Character, type UseSuppliesInput } from "@dnd/shared";
+import { characterSupplies, GearKeySchema, MetamagicSchema, TRACKED_ITEMS, versatileDamage, type Character, type UseSuppliesInput } from "@dnd/shared";
 import { canDualWield, canEquipArmor, canEquipShield, channelDivinityRemaining, channelDivinityUses, CLASS_PRESETS, gearName, isGearWeapon, isLightMeleeWeapon, kiRemaining, layOnHandsRemaining, lifeAtZero, slotRecoveryOptions, sorcerousRestorationPoints, weaponForEquipment, wildShapeRemaining } from "@dnd/rules-engine";
 import FlexibleCastingControls from "./FlexibleCastingControls";
 import LayOnHandsControls from "./LayOnHandsControls";
@@ -11,9 +11,10 @@ import WarlockChoices from "./WarlockChoices";
 import LandCircleChoices from "./LandCircleChoices";
 import DraconicBloodlineChoices from "./DraconicBloodlineChoices";
 import LoreCollegeChoices from "./LoreCollegeChoices";
+import RangerTrainingChoices from "./RangerTrainingChoices";
 import BackgroundChoices from "./BackgroundChoices";
 import { CopyWrittenSpell } from "./FoundSpells";
-import { canChooseEvocationSchool, isOpenHand, recoverableAmmunition, relentlessRageDC, songOfRestDie } from "@dnd/rules-engine";
+import { canChooseEvocationSchool, isOpenHand, METAMAGIC, metamagicLimit, recoverableAmmunition, relentlessRageDC, songOfRestDie } from "@dnd/rules-engine";
 import type { ShortRestWindow } from "@dnd/shared";
 
 interface Props {
@@ -40,6 +41,8 @@ export default function SuppliesPanel({ character, party, marketOpen, rest, prog
     item, quantity, name: TRACKED_ITEMS.get(item)?.name ?? item,
   })).sort((first, second) => first.name.localeCompare(second.name));
   const offhandChoices = equipment?.items.filter(isLightMeleeWeapon) ?? [];
+  const metamagic = character.supplies?.metamagic ?? [];
+  const metamagicPicks = metamagicLimit(character);
   const [recovery, setRecovery] = useState<{ revision: number; slots: number[] }>();
   const slotRecovery = slotRecoveryOptions(character);
   const recoveryName = slotRecovery.kind === "natural" ? "Natural Recovery" : "Arcane Recovery";
@@ -64,7 +67,16 @@ export default function SuppliesPanel({ character, party, marketOpen, rest, prog
       {character.className === "warlock" && <WarlockChoices character={character} disabled={disabled} onUse={onUse} />}
       {character.className === "druid" && character.level >= 2 && <LandCircleChoices character={character} disabled={disabled} onUse={onUse} />}
       {character.className === "sorcerer" && <DraconicBloodlineChoices character={character} disabled={disabled} onUse={onUse} />}
+      {metamagicPicks > 0 && <fieldset className="combat-action-fields" disabled={disabled || !character.hp}>
+        <legend>Metamagic · {metamagic.length}/{metamagicPicks}</legend>
+        {MetamagicSchema.options.map(option => <div key={option}>
+          <p className="small"><strong>{METAMAGIC[option].name}{metamagic.includes(option) && " · learned"}</strong> — {METAMAGIC[option].description}</p>
+          {!metamagic.includes(option) && metamagic.length < metamagicPicks && <button type="button" className="ghost-button"
+            onClick={() => onUse({ kind: "metamagic", revision, option })}>Learn {METAMAGIC[option].name}</button>}
+        </div>)}
+      </fieldset>}
       {character.className === "bard" && character.level >= 3 && <LoreCollegeChoices character={character} disabled={disabled} onUse={onUse} />}
+      {character.className === "ranger" && <RangerTrainingChoices key={character.id} character={character} disabled={disabled} onUse={onUse} />}
       {canChooseEvocationSchool(character) && <fieldset className="combat-action-fields" disabled={disabled || !character.hp}>
         <legend>School of Evocation</legend>
         <p className="small">Sculpt Spells lets you protect creatures caught in your instantaneous area evocations.</p>

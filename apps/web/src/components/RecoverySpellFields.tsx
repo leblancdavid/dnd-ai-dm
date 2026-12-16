@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { FamiliarFormSchema, SpiritTypeSchema } from "@dnd/shared";
+import { FamiliarFormSchema, OrdinaryFamiliarFormSchema, SpiritTypeSchema } from "@dnd/shared";
 import type { SpellKey } from "@dnd/rules-engine";
 
 const enhancements = ["Bull’s Strength", "Cat’s Grace", "Bear’s Endurance", "Fox’s Cunning", "Owl’s Wisdom", "Eagle’s Splendor"];
@@ -19,7 +19,7 @@ export function recoveryDraft(spell: SpellKey, form: FormData) {
   }
 }
 
-export default function RecoverySpellFields({ spell, disabled }: { spell: SpellKey; disabled: boolean }) {
+export default function RecoverySpellFields({ spell, disabled, pactChain }: { spell: SpellKey; disabled: boolean; pactChain: boolean }) {
   const [form, setForm] = useState("aquatic");
   const field = (label: string, name: string, required = true, maxLength = 160) =>
     <label className="field"><span>{label}</span><input name={name} required={required} maxLength={maxLength} disabled={disabled} /></label>;
@@ -48,7 +48,7 @@ export default function RecoverySpellFields({ spell, disabled }: { spell: SpellK
     </>;
     case "find_familiar":
     case "find_steed": return <>
-      {spell === "find_familiar" ? picker("Familiar form", "companion-form", FamiliarFormSchema.options)
+      {spell === "find_familiar" ? picker("Familiar form", "companion-form", (pactChain ? FamiliarFormSchema : OrdinaryFamiliarFormSchema).options)
         : field("Steed form (for example, warhorse or elk)", "companion-form")}
       {picker("Spirit type", "spirit-type", SpiritTypeSchema.options)}
       {spell === "find_steed" && field("Language understood by a new steed", "companion-language")}

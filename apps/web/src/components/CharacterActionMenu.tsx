@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { SKILL_LABELS, type Character } from "@dnd/shared";
-import { bookRituals, canCastAsRitual, characterSpells, characterWeapon, combatSpellSlotLevels, EXPLORATION_CANTRIP_EFFECTS, mysticArcanumStatus, SCENE_MAGIC_SPELLS,
-   LINEAGES, type ExplorationCantripEffect } from "@dnd/rules-engine";
+import { bookRituals, canCastAsRitual, characterSpells, characterWeapon, combatSpellSlotLevels, EXPLORATION_CANTRIP_EFFECTS, hasPactChain, mysticArcanumStatus, SCENE_MAGIC_SPELLS,
+   LINEAGES, remainingSlots, spellSlotCapacity, type ExplorationCantripEffect } from "@dnd/rules-engine";
 import { SpellHelp } from "./RuleHelp";
 import ConstructionSpellFields, { constructionDraft } from "./ConstructionSpellFields";
 import TravelSpellFields, { travelDraft } from "./TravelSpellFields";
@@ -131,7 +131,13 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
              setRitual(false);
              setWaterMode("create");
           }}>
-            <option value="">Choose a spell, skill, or weapon…</option>
+             <option value="">Choose a spell, skill, or weapon…</option>
+             {character.className === "ranger" && character.level >= 3 && <optgroup label="Primeval Awareness">
+               {spellSlotCapacity(character).map((_, index) => remainingSlots(character, index + 1) > 0 &&
+                 <option key={index} value={`I use Primeval Awareness with a level ${index + 1} spell slot.`}>
+                   Primeval Awareness · level {index + 1} slot
+                 </option>)}
+             </optgroup>}
             {spellOptions.length > 0 && (
               <optgroup label="Cast a spell">
                 {spellOptions.map(({ spell, value, slotText, unavailable }) => (
@@ -226,7 +232,7 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
                <SceneMagicFields key={selected.spell.key} spell={selected.spell.key} disabled={disabled} />
                <SummonSpellFields spell={selected.spell.key} disabled={disabled} />
               <PlanarSpellFields spell={selected.spell.key} disabled={disabled} />
-              <RecoverySpellFields spell={selected.spell.key} disabled={disabled} />
+               <RecoverySpellFields spell={selected.spell.key} disabled={disabled} pactChain={hasPactChain(character)} />
             {explorationDetails.spell === "alarm" && <>
               <label className="field">
                 <span>Alarm type</span>

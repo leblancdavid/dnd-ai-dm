@@ -119,6 +119,7 @@ export function combatClassFeatures(character: Pick<Character, "className" | "le
     escapeTheHorde: hunterTactics(character) === "escape_the_horde",
     steelWill: hunterTactics(character) === "steel_will",
     feralSenses: className === "ranger" && level >= 18,
+    devilsSight: className === "warlock" && level >= 2 && character.supplies?.invocations?.known.includes("devils_sight") ? true as const : undefined,
     strengthCheckFloor: indomitableMight(character, "str") ?? 0,
     dangerSense: className === "barbarian" && level >= 2,
     mindlessRage: isBerserker(character, 6),

@@ -53,6 +53,16 @@ export default function AttackReactionPanel({
         onClick={() => onRespond({ id: reaction.id, response: "pass" })}>{isOwner ? "Pass" : `Pass for ${target.name}`}</button>
     </section>;
   }
+  if (reaction.kind === "protection") {
+    const victim = combat?.combatants.find(actor => actor.id === reaction.victimId);
+    return <section className="combat-action-fields" aria-label="Protection">
+      <p>{attackerName} is about to attack {victim?.name ?? "an ally"}. Use your reaction to impose disadvantage?</p>
+      {isOwner && <button type="button" className="primary-button" disabled={disabled}
+        onClick={() => onRespond({ id: reaction.id, response: "protection" })}>Use Protection</button>}
+      <button type="button" className="ghost-button" disabled={disabled}
+        onClick={() => onRespond({ id: reaction.id, response: "pass" })}>{isOwner ? "Pass" : `Pass for ${target.name}`}</button>
+    </section>;
+  }
   if (reaction.kind === "ray-inspiration" || reaction.kind === "check-inspiration" || reaction.kind === "death-save-inspiration" ||
     reaction.kind === "maneuver-inspiration" || reaction.kind === "spell-check-inspiration") {
     const response = reaction.kind === "death-save-inspiration" ? "inspire-save"

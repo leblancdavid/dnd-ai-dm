@@ -50,6 +50,8 @@ import {
   PartyScenesSchema,
   RequestDecisionSchema,
   SKILL_LABELS,
+  MetamagicSchema,
+  RangerTerrainSchema,
   SkillCheckSchema,
   ToolProficiencySchema,
   type Ability,
@@ -204,6 +206,12 @@ import {
   savingThrowModifier,
   skillCheckModifier,
   ancestryHistory,
+  canUseMetamagic,
+  isSubtleCastingUnnoticeable,
+  METAMAGIC,
+  favoredEnemyAdvantage,
+  favorsTerrain,
+  naturalExplorerTravel,
   reliableTalentMinimum,
   indomitableMight,
   dangerSenseAdvantage,
@@ -413,9 +421,10 @@ export function resolveSkillCheck(
 ) {
   const { skill, dc: baseDc, reason, advantage, disadvantage } = input;
   const lore = ancestryHistory(character, skill, input.historySubject);
-  const modifier = skillCheckModifier(character, skill, combatant ?? undefined, input.historySubject, input.withDragon) + (skill === "stealth" ? stealthWard : 0);
+  const modifier = skillCheckModifier(character, skill, combatant ?? undefined, input.historySubject, input.withDragon, input.relatedTerrain) +
+    (skill === "stealth" ? stealthWard : 0);
   const dc = heroDifficultyClass(baseDc, difficulty);
-   const mode = combatCheckMode(combatant ?? null, SKILL_ABILITY[skill], advantage || foresight || enhanced,
+   const mode = combatCheckMode(combatant ?? null, SKILL_ABILITY[skill], advantage || foresight || enhanced || favoredEnemyAdvantage(character, input),
     disadvantage || (!combatant && (Boolean(character.supplies?.exhaustion) || loadDisadvantage(encumbrancePenalty(character) === 20, SKILL_ABILITY[skill]))) ||
     (skill === "stealth" && Boolean(character.supplies?.equipment?.armor) && armorImposesStealthDisadvantage(character, combatant)), combat);
   const glibCheck = glibness && SKILL_ABILITY[skill] === "cha";
@@ -474,6 +483,7 @@ export function buildTools(
   const preparedRosters = new Set(options?.preparedRosters?.map((keys) => [...keys].sort().join(",")));
   const climaxRosters = new Set(options?.climaxRosters?.map((keys) => [...keys].sort().join(",")));
   let revisingFinale = false;
+  const primevalUsers = new Set<string>();
   const findCombatant = (id: string) =>
     ctx.combat?.combatants.find((combatant) => combatant.id === id && !combatant.withdrawn) ?? null;
 
@@ -726,14 +736,16 @@ export function buildTools(
         characterId: z.string().optional(), tool: ToolProficiencySchema, ability: AbilityEnum,
         dc: z.number().int().min(1).max(30), reason: z.string().trim().min(1).max(200),
         available: z.literal(true), advantage: z.boolean().optional(), disadvantage: z.boolean().optional(),
+        relatedTerrain: RangerTerrainSchema.optional().describe("Only for Intelligence or Wisdom checks related to the terrain."),
       }),
-      execute: async ({ characterId, tool, ability, dc: baseDc, reason, advantage, disadvantage }) => {
+      execute: async ({ characterId, tool, ability, dc: baseDc, reason, advantage, disadvantage, relatedTerrain }) => {
         const hero = checkCharacter(characterId);
         if (ctx.combat?.active || !hero?.hp || hero.supplies?.contactMadness) return fail("Choose a conscious hero outside combat.");
         const proficient = characterTraining(hero).tools.includes(tool);
         const expert = tool === "Thieves’ tools" && hero.className === "rogue" && hero.supplies?.thievesExpertise;
+        const naturalExplorer = (ability === "int" || ability === "wis") && favorsTerrain(hero, relatedTerrain);
         const modifier = abilityModifier(hero.abilities[ability]) - (hero.supplies?.resurrectionPenalty ?? 0) +
-          (proficient ? hero.proficiencyBonus * (expert ? 2 : 1) : untrainedCheckBonus(hero, ability));
+          (proficient ? hero.proficiencyBonus * (expert || naturalExplorer ? 2 : 1) : untrainedCheckBonus(hero, ability));
         const favored = advantage || ctx.enhancement?.(hero, ability) ||
           ctx.heroWards?.().some(({ heroId, spell }) => heroId === hero.id && spell === "foresight");
         const mode = combatCheckMode(null, ability, favored, disadvantage || Boolean(hero.supplies?.exhaustion) || loadDisadvantage(encumbrancePenalty(hero) === 20, ability));
@@ -744,6 +756,64 @@ export function buildTools(
           lucky: hasHalflingLuck(hero.lineage), rng: ctx.rng });
         return ok(`${hero.name} — ${ABILITY_LABELS[ability]} (${tool}) for ${reason}: ${check.total} vs DC ${dc} — ${check.success ? "SUCCESS" : "FAILURE"}`,
           { check, modifier, proficient });
+      },
+    }),
+
+    natural_explorer: tool({
+      description: "Check Natural Explorer before adjudicating at least an hour of travel in one terrain. Applies to the acting ranger and their traveling group. Use the actual scene terrain.",
+      inputSchema: z.object({
+        characterId: z.string().optional(), terrain: RangerTerrainSchema,
+        minutes: z.number().int().min(1).max(43200),
+        alone: z.boolean().describe("True if the ranger is traveling alone, including no NPC companions."),
+      }),
+      execute: async ({ characterId, terrain, minutes, alone }) => {
+        const hero = checkCharacter(characterId);
+        if (!hero || ctx.combat?.active || !sceneHeroes().some(({ id }) => id === hero.id)) return fail("Choose a ranger traveling in this scene.");
+        const benefits = naturalExplorerTravel(hero, terrain, minutes, alone);
+        if (!benefits) return ok("Natural Explorer travel benefits do not apply to this leg.");
+        return ok("Difficult terrain doesn’t slow the group, and they can’t get lost except by magic. The ranger stays alert while occupied, finds twice as much food when foraging, and learns the count, sizes and age of tracks while tracking." +
+          (benefits.mayMoveStealthilyAtNormalPace ? " The ranger can travel stealthily at a normal pace while alone." : ""), { benefits });
+      },
+    }),
+
+    primeval_awareness: tool({
+      description: "Resolve a ranger’s specifically requested Primeval Awareness. Determine which listed creature types are present within 1 mile (6 miles in the ranger's favored terrain), using established scene facts. Report only creature types, without numbers, identities, directions, or locations.",
+      inputSchema: z.object({
+        characterId: z.string().optional(),
+        slotLevel: z.number().int().min(1).max(5),
+        terrain: RangerTerrainSchema.optional(),
+        presentTypes: z.array(z.enum(["aberration", "celestial", "dragon", "elemental", "fey", "fiend", "undead"])).max(7),
+      }),
+      execute: async ({ characterId, slotLevel, terrain, presentTypes }) => {
+        const combat = ctx.combat?.active ? ctx.combat : null;
+        const ranger = characterId === ctx.actingCharacter?.id ? ctx.actingCharacter : checkCharacter(characterId);
+        if (!ranger?.hp || ranger.className !== "ranger" || ranger.level < 3 || ranger.supplies?.contactMadness) {
+          return fail("A conscious ranger of level 3 or higher must invoke Primeval Awareness.");
+        }
+        if (!combat && (primevalUsers.has(ranger.id) || (options?.freePlayCasterIds && !options.freePlayCasterIds.includes(ranger.id)))) {
+          return fail("Resolve Primeval Awareness once for the ranger who declared it in this round.");
+        }
+        let nextCombat;
+        if (combat) {
+          const actor = currentCombatant(combat);
+          if (actor?.id !== ranger.id || !canTakeCombatAction(actor) || !controlAllows(combat, "action") || pendingCombatReaction(combat)) {
+            return fail("The ranger cannot take an action right now.");
+          }
+          const spent = spendCombatAction(combatTurn(combat));
+          if (!spent.ok) return fail(spent.error);
+          nextCombat = { ...combat, turn: { ...spent.turn, flurryReady: undefined } };
+        }
+        const spent = spendSpellSlot(ranger, slotLevel);
+        if (!spent.ok) return fail(spent.error);
+        ctx.saveCharacter(spent.character);
+        if (nextCombat) ctx.saveCombat(nextCombat);
+        primevalUsers.add(ranger.id);
+        const rangeMiles = favorsTerrain(ranger, terrain) ? 6 : 1;
+        const sensed = [...new Set(presentTypes)];
+        const duration = `${slotLevel} ${slotLevel === 1 ? "minute" : "minutes"}`;
+        return ok(`${ranger.name} uses Primeval Awareness for ${duration} within ${rangeMiles} ${rangeMiles === 1 ? "mile" : "miles"}. ` +
+          (sensed.length ? `Sensed creature types: ${sensed.join(", ")}.` : "No detectable creature types are present."),
+          { durationMinutes: slotLevel, rangeMiles, sensed });
       },
     }),
 
@@ -1772,6 +1842,7 @@ export function buildTools(
         "Resolve a known spell, spending its slot and applying its effects. Area spells use zoneId. Group spells use targetIds; Mass Cure Wounds uses both zoneId and targetIds. Magic Missile can also use targetId to focus all darts on one creature.",
       inputSchema: z.object({
          spell: SpellKeySchema.describe("Spell key from the caster's known spell list."),
+         metamagic: MetamagicSchema.optional().describe("One learned option for a declared level 0–2 combat spell."),
          wishDuplicate: SpellKeySchema.optional().describe("For Wish only: a supported combat spell of level 1–8 to duplicate."),
         casterId: z.string().optional().describe("Character id of the hero who declared the spell. Required for shared free-play decisions; omit otherwise."),
         targetId: z
@@ -1825,7 +1896,7 @@ export function buildTools(
           .optional()
           .describe("True to roll a spell attack with advantage."),
       }),
-          resolve: ({ spell: castKey, wishDuplicate, casterId, targetId, targetIds, healingAllocations, zoneId, additionalLightZones, minorIllusion, exemptIds,
+           resolve: ({ spell: castKey, metamagic, wishDuplicate, casterId, targetId, targetIds, healingAllocations, zoneId, additionalLightZones, minorIllusion, exemptIds,
            guardianDamageType, areaPlacement, sculptedIds, explorationCantrip, explorationSpell,
            companionId, slotLevel, upcastDamageType, condition, control, restoreCondition, energyType, revival, greaterRestoration,
           componentsConfirmed, sizeChange, moveSpiritualWeapon, dispelArea: dispelAreaInput, advantage }) => {
@@ -1847,9 +1918,15 @@ export function buildTools(
              slotLevel !== undefined || explorationSpell || explorationCantrip) : wishDuplicate !== undefined) {
              return fail("Wish duplicates a supported combat spell of 8th level or lower using a ninth-level slot.");
            }
-           const spellKey = wishDuplicate ?? castKey;
-           const spell = spellForCaster(character, SPELLS[spellKey]);
-            const castSpell = SPELLS[castKey];
+            const spellKey = wishDuplicate ?? castKey;
+            const baseSpell = spellForCaster(character, SPELLS[spellKey]);
+            const spell = metamagic ? canUseMetamagic(character, baseSpell, metamagic) : baseSpell;
+            if (!spell || (metamagic && (!ctx.combat?.active || wishDuplicate || options?.readySpell || options?.releasedSpell ||
+                explorationSpell || explorationCantrip || dispelAreaInput || moveSpiritualWeapon))) {
+              return fail("Choose a learned Metamagic option you can afford for a supported on-turn combat spell.");
+            }
+             const castSpell = metamagic ? spell : SPELLS[castKey];
+             const hasVoice = metamagic !== "subtle" && hasVerbalComponent(castSpell, character);
             const readyTrigger = options?.readySpell?.trigger;
             const readyDistance = options?.readySpell?.enemyTurnWithinFeet;
             const readyEntryDistance = options?.readySpell?.enemyEntersWithinFeet;
@@ -2059,7 +2136,7 @@ export function buildTools(
             }
              if (!released && combatConditions(current).includes("feebleminded")) return fail("Feeblemind prevents spellcasting.");
              if (!released && antimagicAt(combat, current.zoneId)) return fail("Antimagic Field prevents spellcasting here.");
-             if (!released && isSilenced(combat, current) && hasVerbalComponent(castSpell, character)) {
+              if (!released && isSilenced(combat, current) && hasVoice) {
              return fail(`${spell.name} has a verbal component and cannot be cast inside Silence.`);
            }
           if (current.rage) return fail("A raging character cannot cast spells.");
@@ -2068,13 +2145,13 @@ export function buildTools(
           const pending = turn.pendingAttack;
           const damageId = options?.spellAttack?.damageId;
           if (damageId && (!pending?.damage || pending.id !== damageId || pending.targetId !== targetId ||
-            pending.spell?.key !== spellKey || pending.spell.slotLevel !== slotLevel)) {
+             pending.spell?.key !== spellKey || pending.spell.slotLevel !== slotLevel || pending.spell.metamagic !== metamagic)) {
             return fail("That spell is no longer waiting for damage.");
           }
            if (!released) {
              const spent = spendCombatAction(damageId ? { ...turn, pendingAttack: undefined } : turn, castSpell);
              if (!spent.ok) return fail(spent.error);
-             spentTurn = spent.turn;
+              spentTurn = { ...spent.turn, metamagic: metamagic ? { spell: spellKey, option: metamagic } : undefined };
            }
         }
 
@@ -2212,7 +2289,8 @@ export function buildTools(
                       (hostile && !["heal", "restore", "revive", "stabilize"].includes(spell.resolution)) ||
                      (zoneSpell && Boolean(spell.damage || spell.condition || spell.areaEffect?.spell === "wall_of_fire")));
                    const visibleActor = breakInvisibility(harmful ? breakSanctuary(actor) : actor, newInvisibility);
-                  const revealed = hasVerbalComponent(spell, character) || spell.resolution === "attack" ? revealCombatant(visibleActor) : visibleActor;
+                   const revealed = (metamagic === "subtle" ? false : hasVerbalComponent(spell, character)) ||
+                     spell.resolution === "attack" ? revealCombatant(visibleActor) : visibleActor;
                  const defender = target && combat ? combat.combatants.find(({ id }) => id === target) : undefined;
                  if (spell.resolution !== "attack" || holdingFlame || options?.counteredCast === "interrupted") return revealed;
                 const attacked = combat && defender ? consumeTrueStrike(combat, revealed, defender) : revealed;
@@ -2238,12 +2316,18 @@ export function buildTools(
              const resolved = shouldAdvance && !pendingCombatReaction(offered) ? advanceTurn(offered, ctx.rng).state : offered;
              ctx.saveCombat(settleStoppedTime(combat, resolved));
           }
-           if (spentCaster) {
-             const current = findCharacter(character.id) ?? character;
-             const supplies = characterSupplies(current);
-             ctx.saveCharacter({ ...current, slotsUsed: spentCaster.slotsUsed,
-               ...(arcanum && { supplies: { ...supplies, revision: supplies.revision + 1, arcanumSpent: spentCaster.supplies?.arcanumSpent } }) });
-           }
+            if (spentCaster || metamagic) {
+              const current = findCharacter(character.id) ?? character;
+              const supplies = characterSupplies(current);
+              ctx.saveCharacter({ ...current, slotsUsed: spentCaster?.slotsUsed ?? current.slotsUsed,
+                ...((arcanum || metamagic) && { supplies: { ...supplies, revision: supplies.revision + 1,
+                  ...(arcanum && { arcanumSpent: spentCaster?.supplies?.arcanumSpent }),
+                  ...(metamagic && { sorceryPointsSpent: (supplies.sorceryPointsSpent ?? 0) + METAMAGIC[metamagic].cost }) } }) });
+            }
+            if (metamagic) {
+              const { name, cost } = METAMAGIC[metamagic];
+              return ok(`${summary} ${name} costs ${cost} sorcery ${cost === 1 ? "point" : "points"}.`, { ...extra, metamagic, sorceryPointsSpent: cost });
+            }
            return wishDuplicate ? ok(`${character.name} uses Wish to duplicate ${spell.name}. ${summary}`, { ...extra, wishDuplicate }) : ok(summary, extra);
         };
          const caster = character;
@@ -2276,11 +2360,12 @@ export function buildTools(
                return finish(`${caster.name}'s ${castSpell.name} is interrupted.${slotNote}`,
                  { spell: castSpell.key, slotLevel: slotUsed, interrupted: true });
              }
-             if (!options?.counteredCast) {
+              if (!options?.counteredCast && !isSubtleCastingUnnoticeable(spell, metamagic)) {
                const offered = offerCounterspellPrompt(combat, source, {
                  spell: castSpell.key, slotLevel: slotUsed, spellTargetId: targets[0],
-                 heroCast: { targetIds: targets, ...(grouped && { grouped: true }),
-                   ...(wishDuplicate && { duplicate: wishDuplicate }), ...(advantage && { advantage: true }),
+                  heroCast: { targetIds: targets, ...(grouped && { grouped: true }),
+                    ...(wishDuplicate && { duplicate: wishDuplicate }), ...(advantage && { advantage: true }),
+                    metamagic,
                    ...(options?.spellAttack?.interactive && { interactive: true }) },
                }, (observer) => {
                  const character = findCharacter(observer.id);
@@ -2498,7 +2583,7 @@ export function buildTools(
               const source = spellcaster!;
              missileProtection ??= magicMissileProtection(combat, source, group, saveModifierFor, ctx.rng ?? defaultRng);
              const declined = options?.missileCast?.declined ?? [];
-              const heroCast = { targetIds: group, protection: missileProtection, declined, ...(wishDuplicate && { wish: true as const }),
+               const heroCast = { targetIds: group, protection: missileProtection, declined, metamagic, ...(wishDuplicate && { wish: true as const }),
                 readied: released };
              for (const recipient of combat.combatants) {
                if (!group.includes(recipient.id) || declined.includes(recipient.id) ||
@@ -2869,7 +2954,7 @@ export function buildTools(
            if (combat && active?.inspiration && active.inspiration.expiresRound > combat.round && options?.spellAttack?.interactive &&
              !inspiredRoll && !defended && !finishing && !released && !wishDuplicate && !spell.group) {
              ctx.saveCombat({ ...combat, turn: { ...combatTurn(combat), pendingAttack: {
-               id: randomId(), targetId: target, attack: rolled, spell: { key: spell.key, slotLevel: slotUsed || undefined },
+                id: randomId(), targetId: target, attack: rolled, spell: { key: spell.key, slotLevel: slotUsed || undefined, metamagic },
              } } });
              return ok(`${caster.name} rolls ${rolled.total} for ${spell.name}. Choose whether to spend Bardic Inspiration.`,
                { spell: spell.key, pendingInspiration: true, attack: rolled });
@@ -2879,7 +2964,7 @@ export function buildTools(
             const ac = targetArmor + parry;
             if (combat && active && defender && !finishing && !defended && attackHits(rolled, ac)) {
               const defense = offerAttackReaction(combat, active, defender, rolled, offerDefense, {
-                 heroSpell: { key: spell.key, slotLevel: slotUsed, ...(wishDuplicate && { wish: true }),
+                  heroSpell: { key: spell.key, slotLevel: slotUsed, metamagic, ...(wishDuplicate && { wish: true }),
                    ...(released && { readied: true as const }),
                   interactive: Boolean(options?.spellAttack?.interactive) },
               });
@@ -2907,7 +2992,7 @@ export function buildTools(
            const criticalOnHit = conditionCriticalOnHit(defender, distance ?? spellRangeFeet(spell) ?? Infinity);
              if (combat && defender && options?.spellAttack?.interactive && !wishDuplicate && !finishing && attackHits(rolled, ac)) {
              ctx.saveCombat({ ...combat, turn: { ...combatTurn(combat), pendingAttack: {
-               id: randomId(), targetId: target, attack: rolled, spell: { key: spell.key, slotLevel: slotUsed || undefined },
+                id: randomId(), targetId: target, attack: rolled, spell: { key: spell.key, slotLevel: slotUsed || undefined, metamagic },
                 damage: { expression: damageExpression, critical: rolled.natural === 20 || criticalOnHit,
                   ...(defended?.uncannyDodge && { uncannyDodge: true }) },
              } } });

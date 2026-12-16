@@ -5,6 +5,7 @@ import {
   hasMultipleAutomaticReadyTriggers,
   AbilityScoresSchema,
   CampaignPlaySchema,
+  ChainFamiliarFormSchema,
   CharacterGenderSchema,
   CharacterProfileSchema,
   CharacterSuppliesSchema,
@@ -121,10 +122,10 @@ import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells,
   cleansingTouchUses, prepareCleansingTouch,
   divineSenseUses,
   isBerserker, isDevotion, isThief, isHunter, spendVolleyShot, alwaysPreparedSpells, cantripOptions, landCircleFor, canRetaliate, spendFrenzyAttack,
-  hasUncannyDodge, hunterMultiattack, hunterTactics, pactTomeCantrips, spendWhirlwindStrike, validCuttingWords, validInvocations, validPactTome,
+   hasUncannyDodge, hunterMultiattack, hunterTactics, hasPactChain, pactTomeCantrips, spendWhirlwindStrike, validCuttingWords, validProtection, validInvocations, validPactTome, validRangerTraining,
   canCatchMissile, missileWeapon, missileTargets, bonusHideFeature, hidingObservers, isDying, stabilizationTargets, validManeuverInspiration, validSpellCheckInspiration,
   canTargetCombatant, conditionCriticalOnHit, encounterEffectDistance, isCombatTarget, meetsFeatPrerequisite, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
-  spendCombatAction, validateSpellGroupTargets, wishCanDuplicate } from "@dnd/rules-engine";
+   canUseMetamagic, castMetamagic, isSubtleCastingUnnoticeable, spendCombatAction, validMetamagic, validateSpellGroupTargets, wishCanDuplicate } from "@dnd/rules-engine";
 import { SceneImageSchema } from "./scene-image";
 
 export const CAMPAIGN_ARCHIVE_LIMIT = 20 * 1024 * 1024;
@@ -284,7 +285,8 @@ const ArchiveSchema = z.object({
        thiefLevel: z.number().int().min(0).max(20).optional(),
        escapeTheHorde: z.boolean().optional(),
        steelWill: z.boolean().optional(),
-       feralSenses: z.boolean().optional(),
+        feralSenses: z.boolean().optional(),
+        devilsSight: z.literal(true).optional(),
        protectionAura: z.object({ bonus: z.number().int().min(1).max(10), radius: z.union([z.literal(10), z.literal(30)]) }).nullable().optional(),
        survivorHealing: z.number().int().min(0).max(10).optional(),
        emptyBodyExpiresRound: nonnegative.optional(),
@@ -358,7 +360,8 @@ function validPendingRays(combat: NonNullable<Archive["combat"]>, cast: SpellRay
   if (!caster) return false;
   if (cast.readied) {
     if (cast.wish || !combat.combatants.some((actor) => actor.id === casterId && actor.kind === "pc" && actor.reactionSpent)) return false;
-  } else if (combat.combatants[combat.turnIndex]?.id !== casterId || (combat.turn?.surgeAction ?? combat.turn?.action) !== action ||
+  } else if (combat.combatants[combat.turnIndex]?.id !== casterId ||
+    (castMetamagic(combat.turn, cast.spell) === "quickened" ? !combat.turn?.bonusSpell : (combat.turn?.surgeAction ?? combat.turn?.action) !== action) ||
     !characterSpells(caster).some(({ key }) => key === (cast.wish ? "wish" : cast.spell))) return false;
   if (cast.wish) {
     if (!wishCanDuplicate(spell) || cast.slotLevel !== spell.level || !caster.slotsUsed[8]) return false;
@@ -550,7 +553,9 @@ function hasValidLinks(archive: Archive): boolean {
      if (!uniqueIds(companions) || new Set(companions.map((entry) => entry.kind === "awakened"
        ? JSON.stringify([entry.kind, entry.name.toLowerCase()]) : JSON.stringify([entry.kind, entry.casterId]))).size !== companions.length ||
        companions.some((entry) => (entry.casterId !== null && !charactersById.has(entry.casterId)) ||
-         (entry.kind === "awakened" ? (entry.charmedUntilMinute ?? 0) - now > 30 * 1440 : entry.casterId === null))) return false;
+          (entry.kind === "awakened" ? (entry.charmedUntilMinute ?? 0) - now > 30 * 1440 : entry.casterId === null) ||
+          (entry.kind === "familiar" && ChainFamiliarFormSchema.safeParse(entry.form).success &&
+            !(entry.casterId && charactersById.get(entry.casterId)?.supplies?.pactChain)))) return false;
      if (characters.some((hero) => {
        const feast = hero.supplies?.heroesFeast;
        return feast && (hero.maxHp <= feast.extraHp || feast.untilMinute <= now || feast.untilMinute - now > 1440);
@@ -628,7 +633,9 @@ function hasValidLinks(archive: Archive): boolean {
       foundSpells.some((key) => !SPELLS[key].level || !SPELLS[key].classes.includes("wizard") || spellbook?.includes(key)))) return true;
     if (learnedAtLevel && (!learnsSpells(character.className) || learnedAtLevel > character.level)) return true;
     if (spellbook && (!validSpellbook(character, spellbook) || character.preparedSpells.some((key) => !spellbook.includes(key)))) return true;
-    if (!validInvocations(character) || !validPactTome(character)) return true;
+    if (!validInvocations(character) || !validPactTome(character) || !validRangerTraining(character)) return true;
+    if (!validMetamagic(character)) return true;
+    if (character.supplies?.pactChain && (!hasPactChain(character) || character.supplies.pactTome)) return true;
     if (character.supplies?.draconicBloodline && character.className !== "sorcerer") return true;
     if (character.supplies?.evocationSchool && (character.className !== "wizard" || character.level < 2)) return true;
     const lore = character.supplies?.loreCollege;
@@ -1094,7 +1101,8 @@ function hasValidLinks(archive: Archive): boolean {
       const known = characterSpells(caster);
       if (reaction.playerBurst.kind === "focus" && reaction.playerBurst.rays &&
         !validPendingRays(combat, reaction.playerBurst.rays, sourceId, caster)) return false;
-      const paid = (slotLevel === 0 ? reaction.playerBurst.readied || (combat.turn?.surgeAction ?? combat.turn?.action) === "cantrip"
+       const paid = (slotLevel === 0 ? reaction.playerBurst.readied || (combat.turn?.surgeAction ?? combat.turn?.action) === "cantrip" ||
+         castMetamagic(combat.turn, spell, reaction.playerBurst.readied) === "quickened"
         : caster.slotsUsed[slotLevel - 1]) && known.some(s => s.key === spell);
       const wished = !reaction.playerBurst.readied && slotLevel === SPELLS[spell].level && caster.slotsUsed[8] &&
         known.some(s => s.key === "wish") && wishCanDuplicate(SPELLS[spell]);
@@ -1135,11 +1143,13 @@ function hasValidLinks(archive: Archive): boolean {
      if (!caster || caster.id !== reaction.attackerId) return false;
      if (reaction.heroCast) {
        const owner = charactersById.get(caster.id);
-         const { targetIds, grouped, duplicate, readyTrigger, readyEnemyTurnWithinFeet, readyEnemyEntersWithinFeet, advantage, interactive } = reaction.heroCast;
+          const { targetIds, grouped, duplicate, readyTrigger, readyEnemyTurnWithinFeet, readyEnemyEntersWithinFeet, advantage, interactive, metamagic } = reaction.heroCast;
         const prepared = { trigger: readyTrigger ?? "", enemyTurnWithinFeet: readyEnemyTurnWithinFeet,
           enemyEntersWithinFeet: readyEnemyEntersWithinFeet, enemyCastsWithinFeet: reaction.heroCast.readyEnemyCastsWithinFeet,
           enemyAttacksWithinFeet: reaction.heroCast.readyEnemyAttacksWithinFeet };
-       const casting = SPELLS[reaction.spell];
+        const baseSpell = SPELLS[reaction.spell];
+        const casting = metamagic && owner ? canUseMetamagic(owner, baseSpell, metamagic) : baseSpell;
+        if (!casting || (metamagic && (readyTrigger || duplicate || isSubtleCastingUnnoticeable(casting, metamagic)))) return false;
        const spell = duplicate ? SPELLS[duplicate] : casting;
        const target = combat.combatants.find(({ id }) => id === targetIds[0]);
         if (caster.kind !== "pc" || !canTakeCombatAction(caster) || !owner || !target || target.id !== reaction.spellTargetId || reaction.originId ||
@@ -1184,15 +1194,17 @@ function hasValidLinks(archive: Archive): boolean {
       if (!combat.active || attacker?.id !== reaction.attackerId || target?.kind !== "pc" ||
         !canReact(target) || target.shielded || !hero?.playerId || !shieldSpellSlots(hero).length) return false;
       if (reaction.heroCast) {
-         const { targetIds, protection, declined, wish, readied } = reaction.heroCast;
-        const character = charactersById.get(attacker.id);
-        const casting = wish ? SPELLS.wish : SPELLS.magic_missile;
+          const { targetIds, protection, declined, wish, readied, metamagic } = reaction.heroCast;
+         const character = charactersById.get(attacker.id);
+         const spell = metamagic && character ? canUseMetamagic(character, SPELLS.magic_missile, metamagic) : SPELLS.magic_missile;
+         if (!spell || (metamagic && (readied || wish))) return false;
+         const casting = wish ? SPELLS.wish : spell;
         const skipped = [...declined, ...protection.map(({ targetId }) => targetId)];
          if (attacker.kind !== "pc" || !character ||
            (readied ? (wish || !attacker.reactionSpent || !character.slotsUsed[reaction.slotLevel - 1])
              : ((wish && reaction.slotLevel !== 9) || !characterSpells(character).some(({ key }) => key === casting.key) ||
                !combatSpellSlotLevels(character, casting).includes(reaction.slotLevel) || !spendCombatAction(combatTurn(combat), casting).ok)) ||
-           validateSpellGroupTargets(combat, character, SPELLS.magic_missile, wish ? 1 : reaction.slotLevel, targetIds, undefined, readied) ||
+            validateSpellGroupTargets(combat, character, spell, wish ? 1 : reaction.slotLevel, targetIds, undefined, readied) ||
           !targetIds.includes(target.id) || skipped.includes(target.id) || new Set(skipped).size !== skipped.length ||
           skipped.some((id) => !targetIds.includes(id))) return false;
       } else if (!caster?.prepared.includes("magic_missile") ||
@@ -1225,8 +1237,10 @@ function hasValidLinks(archive: Archive): boolean {
          (turn.surgeAction ?? turn.action) !== "other") ||
        (roll.effectiveFace ?? roll.natural) !== Math.max(roll.natural, reliableTalentMinimum(hero, skill) ?? 1) ||
        roll.total !== (roll.effectiveFace ?? roll.natural) + roll.modifier) return false;
-    } else if (combat && reaction?.kind === "cutting-words") {
-      if (!validCuttingWords(combat, reaction, id => charactersById.get(id))) return false;
+     } else if (combat && reaction?.kind === "cutting-words") {
+       if (!validCuttingWords(combat, reaction, id => charactersById.get(id))) return false;
+     } else if (combat && reaction?.kind === "protection") {
+       if (!validProtection(combat, reaction, id => charactersById.get(id))) return false;
     } else if (combat && reaction?.kind === "ray-inspiration") {
      const { attack, cast, targetId, attackerId } = reaction;
      const caster = charactersById.get(targetId);
@@ -1281,7 +1295,9 @@ function hasValidLinks(archive: Archive): boolean {
           : heroWeapon && !spendWeaponAttack(combatTurn(combat), character, heroWeapon.monkStrike, heroWeapon.offhand).ok) return false;
        if (heroSpell) {
          const spell = SPELLS[heroSpell.key];
-         const casting = heroSpell.wish ? SPELLS.wish : spell;
+          const casting = heroSpell.wish ? SPELLS.wish :
+            heroSpell.metamagic ? canUseMetamagic(character, spell, heroSpell.metamagic) : spell;
+          if (!casting || (heroSpell.metamagic && (heroSpell.readied || heroSpell.wish))) return false;
           if (heroSpell.readied) {
             if (!attacker.reactionSpent || !ReadiedSpellKeySchema.safeParse(spell.key).success || heroSpell.wish ||
               heroSpell.interactive || (spell.level ? heroSpell.slotLevel < spell.level ||
@@ -1400,11 +1416,19 @@ function hasValidLinks(archive: Archive): boolean {
     const hero = actor && charactersById.get(actor.id);
     if (!hero || !isBerserker(hero) || !turn.bonusActionUsed) return false;
   }
-  if (combat?.turn?.pendingAttack) {
+   if (combat?.turn?.metamagic) {
+     const { spell, option } = combat.turn.metamagic;
+     const caster = charactersById.get(combat.combatants[combat.turnIndex]?.id ?? "");
+     if (!caster || !canUseMetamagic(caster, SPELLS[spell], option, true) ||
+       !characterSpells(caster).some(candidate => candidate.key === spell) ||
+       (option === "quickened" && !combat.turn.bonusSpell)) return false;
+   }
+   if (combat?.turn?.pendingAttack) {
     const { targetId, attack, spell, damage, monkStrike, offhand, frenzy, volleyZoneId, whirlwind } = combat.turn.pendingAttack;
     const attacker = combat.combatants[combat.turnIndex];
     const target = combat.combatants.find(({ id }) => id === targetId);
-    const character = attacker && charactersById.get(attacker.id);
+     const character = attacker && charactersById.get(attacker.id);
+     const casting = spell && (spell.metamagic && character ? canUseMetamagic(character, SPELLS[spell.key], spell.metamagic) : SPELLS[spell.key]);
     if (!combat.active || reaction || attacker?.kind !== "pc" || !character ||
       (combat.turn.pendingAttack.thrown && (spell || monkStrike || attacker.wildShape ||
         !(offhand ? attacker.thrownOffhand : attacker.thrownMain))) ||
@@ -1417,7 +1441,7 @@ function hasValidLinks(archive: Archive): boolean {
         : !spell && !spendWeaponAttack({ ...combat.turn, pendingAttack: undefined }, character, monkStrike, offhand).ok) ||
       (spell && (monkStrike || offhand || SPELLS[spell.key].resolution !== "attack" || Boolean(SPELLS[spell.key].group) ||
         !characterSpells(character).some(entry => entry.key === spell.key) ||
-        !spendCombatAction({ ...combat.turn, pendingAttack: undefined }, SPELLS[spell.key]).ok ||
+         !casting || !spendCombatAction({ ...combat.turn, pendingAttack: undefined }, casting).ok ||
         (SPELLS[spell.key].level === 0 ? spell.slotLevel !== undefined :
           !combatSpellSlotLevels(character, SPELLS[spell.key]).includes(spell.slotLevel ?? (character.className === "warlock"
             ? maxSpellLevelFor("warlock", character.level) : SPELLS[spell.key].level))))) ||
@@ -1502,10 +1526,10 @@ function hasValidLinks(archive: Archive): boolean {
           return monk?.className === "monk" && monk.level >= 5 && expiresRound >= combat.round && expiresRound <= combat.round + 1 &&
             combat.combatants.some((actor) => actor.id === sourceId && actor.kind === "pc");
         }))) &&
-     (!combat.active || combat.combatants.every(({ id, kind, evasion, blindsense, elusive, purityOfBody, divineHealth, auraOfCourage, devotionLevel, diamondSoulBonus, emptyBodyExpiresRound, landsStride, feralSenses, protectionAura, survivorHealing }) => {
+      (!combat.active || combat.combatants.every(({ id, kind, evasion, blindsense, elusive, purityOfBody, divineHealth, auraOfCourage, devotionLevel, diamondSoulBonus, emptyBodyExpiresRound, landsStride, feralSenses, devilsSight, protectionAura, survivorHealing }) => {
        if (evasion === undefined && blindsense === undefined && elusive === undefined && devotionLevel === undefined &&
          purityOfBody === undefined && divineHealth === undefined && auraOfCourage === undefined && diamondSoulBonus === undefined && emptyBodyExpiresRound === undefined &&
-          landsStride === undefined && feralSenses === undefined && protectionAura === undefined && survivorHealing === undefined) return true;
+           landsStride === undefined && feralSenses === undefined && devilsSight === undefined && protectionAura === undefined && survivorHealing === undefined) return true;
        const character = charactersById.get(id);
        if (kind !== "pc" || !character) return false;
        const features = combatClassFeatures(character);
@@ -1519,7 +1543,8 @@ function hasValidLinks(archive: Archive): boolean {
          (devotionLevel === undefined || devotionLevel === features.devotionLevel) &&
          (diamondSoulBonus === undefined || diamondSoulBonus === features.diamondSoulBonus) &&
          (landsStride === undefined || landsStride === features.landsStride) &&
-         (feralSenses === undefined || feralSenses === features.feralSenses) &&
+          (feralSenses === undefined || feralSenses === features.feralSenses) &&
+          devilsSight === features.devilsSight &&
          (protectionAura === undefined || (protectionAura?.bonus === features.protectionAura?.bonus &&
            protectionAura?.radius === features.protectionAura?.radius)) &&
          (emptyBodyExpiresRound === undefined || (character.className === "monk" && character.level >= 18 &&
@@ -1864,7 +1889,7 @@ export function importCampaign(input: unknown) {
            targetId: combatantIds.get(archive.combat.pendingReaction.targetId)!,
            ...("heroRays" in archive.combat.pendingReaction && { heroRays: remapRays(archive.combat.pendingReaction.heroRays) }),
             ...(archive.combat.pendingReaction.kind === "ray-inspiration" && { cast: remapRays(archive.combat.pendingReaction.cast)! }),
-            ...(archive.combat.pendingReaction.kind === "cutting-words" && {
+             ...((archive.combat.pendingReaction.kind === "cutting-words" || archive.combat.pendingReaction.kind === "protection") && {
               victimId: combatantIds.get(archive.combat.pendingReaction.victimId)!,
               passed: remapCombatantIds(archive.combat.pendingReaction.passed),
             }),

@@ -168,8 +168,12 @@ export function hasVerbalComponent(spell: Spell, caster?: SpellUser): boolean {
 const ritualCastingClasses = new Set<ClassName>(["bard", "cleric", "druid", "wizard"]);
 export const SCENE_MAGIC_SPELLS = new Set<SpellKey>(["speak_with_dead", "remove_curse", "greater_restoration", "dispel_magic"]);
 
-export function canCastAsRitual(character: Pick<Character, "className">, spell: Spell): boolean {
-  return Boolean(spell.ritual && ritualCastingClasses.has(character.className));
+export function hasPactChain(character: Pick<Character, "className"> & Partial<Pick<Character, "level" | "supplies">>): boolean {
+  return character.className === "warlock" && (character.level ?? 0) >= 3 && Boolean(character.supplies?.pactChain);
+}
+
+export function canCastAsRitual(character: Parameters<typeof hasPactChain>[0], spell: Spell): boolean {
+  return Boolean(spell.ritual && (ritualCastingClasses.has(character.className) || (spell.key === "find_familiar" && hasPactChain(character))));
 }
 
 export function spellRangeFeet(spell: Spell): number | null {
@@ -2658,7 +2662,8 @@ export function characterSpells(character: SpellPreparer): Spell[] {
   const bonus = landCircleFor(character)?.cantrip;
   const granted = bonus ? [bonus] : pactTomeCantrips(character);
   return [...racial, ...[...cantrips, ...granted.map(key => SPELLS[key])].map(spell => spellForCaster(character, spell)),
-    ...leveled, ...alwaysPreparedSpells(character), ...mysticArcanumSpells(character)];
+     ...leveled, ...alwaysPreparedSpells(character), ...(hasPactChain(character) ? [SPELLS.find_familiar] : []),
+     ...mysticArcanumSpells(character)];
 }
 
 const MYSTIC_ARCANUM_SPELLS = ["circle_of_death", "finger_of_death", "power_word_stun", "power_word_kill"] as const;

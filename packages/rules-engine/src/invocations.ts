@@ -5,6 +5,7 @@ export const INVOCATIONS = {
   agonizing_blast: { name: "Agonizing Blast", description: "Add your Charisma modifier to the damage of each Eldritch Blast beam that hits." },
   eldritch_spear: { name: "Eldritch Spear", description: "Extend Eldritch Blast’s range from 120 to 300 feet." },
   beguiling_influence: { name: "Beguiling Influence", description: "Gain proficiency in Deception and Persuasion. Existing proficiencies don’t stack." },
+  devils_sight: { name: "Devil’s Sight", description: "See normally in natural and magical darkness out to 120 feet." },
 } satisfies Record<Invocation, { name: string; description: string }>;
 
 const socialSkills = ["deception", "persuasion"] as const;

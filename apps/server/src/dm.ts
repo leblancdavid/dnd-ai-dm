@@ -137,7 +137,7 @@ export async function runDmTurn(args: SkillActions & {
     !args.memory?.scenes.some(s => s.location === local.name && s.danger) && !instruction?.includes("Follower choices") &&
     !instruction?.includes("A cut to") && args.skillActions.every(({text,plannedCheck}) =>
       !plannedCheck && followThrough(text) && (solo || /^(ask|inspect|look|read|examine|study)$/.test(interpret(text).verb)) &&
-      !/\b(?:spell|cast|attack|kill|fight|steal|travel|depart|leave|split|secret|magic|end|abandon|surrender)\b/i.test(text) &&
+       !/\b(?:spell|cast|attack|kill|fight|steal|travel|depart|leave|split|secret|magic|end|abandon|surrender|primeval awareness)\b/i.test(text) &&
       !args.plan?.preparation?.branches?.some(b => matchesAction(text,b.commands) || matchesAction(text,b.dispatch?.commands ?? [])) &&
       !args.plan?.mainStory.climax?.routes?.some(r => r.objective && objectiveCommand(text,r.objective))));
   // A settled roll or mechanism and a post-battle choice need their local
@@ -146,7 +146,7 @@ export async function runDmTurn(args: SkillActions & {
     !args.progress?.explorationSpells?.length && !args.plan?.areas.some(a => a !== local && solo.text.toLowerCase().includes(a.name.toLowerCase())) &&
     (args.preparedTest || args.recordedChecks?.length || (puzzleScene && followThrough(solo.text)) || (args.battleWon &&
       (followThrough(solo.text) || args.plan?.mainStory.climax?.routes?.some(r => r.objective && objectiveCommand(solo.text,r.objective))))) &&
-    !/\b(?:spell|cast|fight|attack|travel|split|magic|summon|rest)\b/i.test(solo.text));
+     !/\b(?:spell|cast|fight|attack|travel|split|magic|summon|rest|primeval awareness)\b/i.test(solo.text));
   const mode = args.aftermath ? "aftermath" : routine && conversation ? "conversation" : puzzleScene && (args.preparedTest ||
     args.memory?.puzzles.some(p => args.plan?.preparation?.puzzles[p.index]?.areaId === local?.id && !settled.has(p.index))) ? "puzzle" :
     verb && /^(travel|leave|depart|follow|go|return)$/.test(verb) ? "travel" :

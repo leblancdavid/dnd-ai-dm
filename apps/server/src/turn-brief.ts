@@ -385,6 +385,8 @@ function castingSchema(schema: z.ZodObject, known: Set<string>) {
 export function turnTools(tools: Record<string, unknown>, inCombat: boolean, party: Character[], progress?: Progress) {
   if (inCombat) return tools;
   const available = Object.fromEntries(Object.entries(tools).filter(([name]) => !combatOnly.has(name)));
+  if (!party.some(hero => hero.className === "ranger" && hero.supplies?.favoredTerrains?.length)) delete available.natural_explorer;
+  if (!party.some(hero => hero.className === "ranger" && hero.level >= 3)) delete available.primeval_awareness;
   const cast = available.cast_spell;
   if (!cast || typeof cast !== "object" || !("inputSchema" in cast) || !(cast.inputSchema instanceof z.ZodObject)) {
     return available;

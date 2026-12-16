@@ -19,6 +19,7 @@ export * from "./vitality";
 export * from "./exhaustion";
 export * from "./supplies";
 export { INVOCATIONS, invocationLimit, validInvocations } from "./invocations";
+export { favorsTerrain, naturalExplorerTravel, rangerTrainingLimit, validRangerTraining } from "./ranger";
 export * from "./weapon-changes";
 export * from "./market";
 export * from "./load";

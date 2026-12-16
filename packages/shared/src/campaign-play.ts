@@ -67,12 +67,13 @@ export const CAMPAIGN_SCOPE = {
 } as const;
 
 const monsterRoster = z.array(key).max(6);
+const PlannedSkillCheckSchema = SkillCheckSchema.omit({ advantage: true, disadvantage: true });
 const skillChallenges = z.array(z.object({
   commands: z.array(detail).min(1).max(5).optional().describe("Explicit player actions that attempt this particular check, without conditions."),
   coverAt: key.optional().describe("Area ID where success grants a sheltered approach for one encounter. Omit unless explicitly earned."),
   areaId: key.optional().describe("Where the check occurs, which may differ from the milestone area."),
   trigger: detail.describe("The situation and hero's approach that make this check relevant."),
-  check: SkillCheckSchema.pick({ skill: true, dc: true, reason: true, historySubject: true, withDragon: true }),
+  check: PlannedSkillCheckSchema,
   success: detail.describe("What the heroes gain or can do differently on success."),
   setback: detail.describe("A concrete cost or complication on failure and a way play can continue."),
 })).min(2).max(4).describe("Distinct opportunities for consequential skill checks on the act's main route.");
@@ -434,7 +435,6 @@ export const DEFAULT_DECISION_LEADER_LIMIT = 3;
 export const DecisionLeaderLimitSchema = z.union([z.number().int().positive().safe(), z.literal("all")]);
 export type DecisionLeaderLimit = z.infer<typeof DecisionLeaderLimitSchema>;
 
-const PlannedSkillCheckSchema = SkillCheckSchema.pick({ skill: true, dc: true, reason: true, historySubject: true, withDragon: true });
 
 export const RequestDecisionSchema = z.object({
   playerId: key.nullable().describe("A player seat ID for an individual decision, or null for a shared decision."),
@@ -1015,8 +1015,10 @@ export const PlanarActionSchema = z.discriminatedUnion("kind", [
 export type PlanarAction = z.infer<typeof PlanarActionSchema>;
 
 export const EnhancementAbilitySchema = z.enum(["str", "dex", "con", "int", "wis", "cha"]);
-export const FamiliarFormSchema = z.enum(["bat", "cat", "crab", "frog", "hawk", "lizard", "octopus", "owl",
+export const ChainFamiliarFormSchema = z.enum(["imp", "pseudodragon", "quasit", "sprite"]);
+export const OrdinaryFamiliarFormSchema = z.enum(["bat", "cat", "crab", "frog", "hawk", "lizard", "octopus", "owl",
   "poisonous snake", "quipper", "rat", "raven", "sea horse", "spider", "weasel"]);
+export const FamiliarFormSchema = z.enum([...OrdinaryFamiliarFormSchema.options, ...ChainFamiliarFormSchema.options]);
 export const SpiritTypeSchema = z.enum(["celestial", "fey", "fiend"]);
 export const AlterSelfFormSchema = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("aquatic") }),
