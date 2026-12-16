@@ -447,7 +447,7 @@ model. If that service is unavailable, Lorekeeper renders from the public prose.
 
 Run `npm run simulate:story -w apps/server -- --table` for the offline replay and scripted HTTP/provider tests, including all four ending outcomes. The server test suite also includes a 300-turn SQLite endurance test.
 
-`--live --grade` uses the configured provider for narration and independent review. `--autonomous` uses a separate player request to choose actions from public information, including travel and combat. Both make real requests. See [campaign generation and replay](docs/campaign-generation.md#replay-a-story) for model settings and timing definitions.
+`--live --grade` uses the configured provider for narration and independent review. `--autonomous` uses a separate player request to choose actions from public information, including travel and combat. Add `--generated` to play a fresh campaign. These modes make real requests. See [campaign generation and replay](docs/campaign-generation.md#replay-a-story) for player profiles, ending tests, puzzle audits and live browser timing.
 
 | Command | Does |
 | --- | --- |

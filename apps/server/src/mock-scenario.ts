@@ -56,6 +56,12 @@ const openingAreas = [
       kind: "read" as const, commands: ["Read the landing sign"], subjects: ["landing sign"],
       finding: "The landing sign reads: “Upper steps for passengers. Lower steps for cargo.”",
       question: "Which landing do you want to watch?", suggestions: ["Look at the upper steps", "Look at the lower steps"],
+    }, {
+      kind: "ask" as const, subjects: ["Mara"], commands: ["Ask Mara who changes the panes","Ask Mara about the painted lamp"],
+      requires: "Two grooves in the lamp frame hold painted panes, one above the other. The top groove is worn smooth from years of swapping the glass.",
+      finding: "Mara taps the lamp. “I change the panes when the water rises. The ferrymen read them from the far bank.”",
+      question: "Whose account of the crossing do you want to hear?",
+      suggestions: ["Ask Mara about the crossing", "Speak to the ferrymen"],
     }],
     atmosphere: "Peat smoke clings to damp wool. A netting needle taps against a clay mug.",
     discovery: "Ask Mara about the painted window lamp to learn how locals mark safe landings. Talk to the ferrymen at the net to hear where the old road crosses the water.",
@@ -112,7 +118,7 @@ const reliefWheelPuzzle = {
   areaId: "bell", title: "Three water marks",
   mechanics: { steps: ["Slide the peg to the reed"], rule: "Match the actual peak, not the highest symbol.", misconception: "Choose the boat.",
     distinguishingTest: "Compare debris height with the symbols.", partialFeedback: "Only a full pipe without overflow clicks.",
-      alternative: "Transfer the debris height with a length of cord.", bypassCost: "The wheel stays unprimed. Using the slow emergency lever later will flood the mill yard." },
+      alternative: "Transfer the debris height with a length of cord.", bypassCost: "Using the slow emergency lever later will flood the mill yard." },
   setup: "Outside the chamber a brass pipe leads to the relief wheel. To prime it, slide a peg to one of three marks: a fish, a reed or a boat. A little window shows how much water enters the pipe.",
   clues: "A scratched instruction reads, ‘Match the river at its highest.’ Beside the peg, a fish is carved low on the wall, a reed halfway up, a boat near the top. A fresh line of twigs runs halfway up the opposite wall.",
   hints: {
@@ -446,11 +452,11 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
           encounterIndex: 0,
           routes: [
             { approach: "Free the bell", consequence: "The seal holds.", objective: {
-              condition: "bell-released", commands: ["Free the bell","Release the bell","Free the clapper"], result: "The bell rings.",
+              condition: "bell-released", commands: ["Free the bell","Release the bell","Free the clapper","Free the jammed bell clapper"], result: "The bell rings.",
               explanation: "A carving on the bell shows its sound tightening the flood seal. Freeing the jammed clapper protects both streets and yard, but means reaching over the flooded stair.",
               aftermath: "The ferrymen can use the lower steps again. Show one returning to work." } },
             { approach: "Divert the surge", consequence: "The mill yard floods instead.", objective: {
-              condition: "channel-open", commands: ["Divert the surge","Pull the emergency lever","Open the relief channel"], result: "The surge floods the mill yard instead.",
+              condition: "channel-open", commands: ["Divert the surge","Pull the emergency lever","Open the relief channel","Turn the primed wheel to divert the water"], result: "The surge floods the mill yard instead.",
               explanation: "The lever is within reach on the landing. The relief channel carries water away from the streets through the mill yard.",
               aftermath: "At the mill a flour porter on the upper step tries to dry a wet pay ledger. The week's wages depend on reading those names." } },
           ],
@@ -522,6 +528,8 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
         ],
         branches: [{ areaId: "marsh", subject: "Mill warning", affects: "bell", minutes: 60, npc: 0,
           commands: ["Rescue Mara's brother","Pull him ashore","Ask the ferryman to warn the mill"],
+          requestAreas: ["inn"], dispatch: { commands: ["Let the ferryman leave promptly with the warning","Send the ferryman to the mill"],
+            result: "The ferryman leaves with the warning." },
           success: "Mara's brother warns the workers; the yard is clear.", failure: "The punt drifts away before a warning can be sent.",
           delay: "The flood cuts off the path to the mill.", negotiation: "The ferryman carries the warning to the mill.",
           detour: "The workers have no warning from the causeway.",

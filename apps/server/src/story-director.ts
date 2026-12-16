@@ -1,12 +1,11 @@
 import type { CampaignPlan, CampaignProgress, Character, CombatState, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
-import { command, completed, confirmsVerb, interpret, thwarted, witnessedResult, words } from "./story-intent";
+import { causalResult, command, completed, confirmsVerb, interpret, matchesAction as matches, thwarted, witnessedResult, words } from "./story-intent";
 import { currentFact, decisionKey, openAction, superseded, unverifiedEnding } from "./story-state";
 
 type View = { areaId?: string | null; location: string; witnesses: string[] };
 type Entry = NonNullable<NarrativeMemory["ledger"]>[number];
 const same = (a: string[], b: string[]) => a.length === b.length && a.every(id => b.includes(id));
-const matches = (text: string, options: string[]) => !interpret(text).clarify && options.some(o => command(o) === command(text));
 
 /** Prepared first observations and witnessed recalls. Changes and danger need adjudication. */
 export function preparedObservation(plan: CampaignPlan, areaId: string | null, memory: NarrativeMemory | undefined,
@@ -23,7 +22,7 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
   const recall = ["recall","remember","revisit"].includes(verb);
   const choices = area.observations?.filter(o => {
     const kind = o.kind ?? "inspect";
-    if (recall) return kind === "inspect" && known.some(e => e.quote === o.finding) &&
+    if (recall) return ["inspect","read","ask"].includes(kind) && known.some(e => e.quote === o.finding) &&
       o.subjects.some(alias => command(alias) === subject);
     if (kind === "inspect") return /^(inspect|examine|study|look|check)$/.test(verb) && o.subjects.some(alias => command(alias) === subject);
     return (verb === kind || kind === "collect" && verb === "take") && o.commands?.some(c => command(c) === command(intent));
@@ -37,8 +36,8 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
         !/\b(?:available|offered|free to take)\b/i.test(prerequisite.quote) || thwarted(prerequisite.quote))) ||
       (kind === "ask" && (!requires || memory?.relationships?.some(e => ["location","availability","broken"].includes(e.facet)))) ||
       plan.preparation?.puzzles.some(p => p.areaId === areaId && p.mechanics?.moves?.some(m => command(m.action) === command(intent))) ||
-      plan.preparation?.branches?.some(b => b.commands.some(c => command(c) === command(intent))) ||
-      plan.mainStory.climax?.routes?.some(r => r.objective?.commands.some(c => command(c) === command(intent)))) return;
+      plan.preparation?.branches?.some(b => matches(intent,b.commands) || matches(intent,b.dispatch?.commands ?? [])) ||
+      plan.mainStory.climax?.routes?.some(r => r.objective && matches(intent,r.objective.commands))) return;
   if (!decisionKey(question) || unverifiedEnding([finding,question,...suggestions].join(" ")) || superseded(memory, finding) ||
       memory?.ledger?.some(e => e.areaId === areaId && ((!recall && e.quote === finding) || e.kind === "branch" || e.kind === "combat")) ||
       memory?.world?.some(f => f !== prerequisite && subjects.some(alias => command(`${f.subject} ${f.quote}`).includes(command(alias))))) return;
@@ -59,14 +58,21 @@ export function record(memory: NarrativeMemory, view: View, kind: Entry["kind"],
   memory.ledger = [item, ...memory.ledger ?? []];
 }
 
+/** The final act's investigation and its required battle may be in different areas. */
+export function climaxArea(plan: CampaignPlan) {
+  const climax = plan.mainStory.climax;
+  return (climax?.requiredBattle && plan.encounters[climax.encounterIndex]?.areaId)
+    ?? plan.mainStory.milestones.at(-1)?.areaId;
+}
+
 /** Only exact player commands with confirmed outcomes or explicit host directions can set a terminal condition. */
 export function achieved(plan: CampaignPlan | null, view: View, round: SkillCheckRound | undefined,
   outcomes: StoryUpdate["outcomes"], host: string | undefined, battleReady: boolean) {
-  if (!plan || !battleReady || view.areaId !== plan.mainStory.milestones.at(-1)?.areaId) return;
+  if (!plan || !battleReady || view.areaId !== climaxArea(plan)) return;
   const choices = plan.mainStory.climax?.routes?.flatMap(({ objective }, route) =>
     objective && ((host && matches(host, objective.commands)) || (round && outcomes?.some(o =>
       completed(round, o.action, o.status) && matches(round.actions[o.action].text, objective.commands) &&
-        witnessedResult(o.quote, objective.result))))
+        causalResult(round.actions[o.action].text, o.quote, objective))))
       ? [{ route, condition: objective.condition }] : []);
   if (choices?.length === 1) return choices[0];
 }
@@ -74,17 +80,37 @@ export function achieved(plan: CampaignPlan | null, view: View, round: SkillChec
 export function branchEffects(plan: CampaignPlan, memory: NarrativeMemory, view: View,
   round?: SkillCheckRound, outcomes?: StoryUpdate["outcomes"], clock?: { minute: number; departed: boolean }) {
   for (const branch of plan.preparation?.branches ?? []) {
-    if (view.areaId !== branch.areaId || memory.ledger?.some(e => e.kind === "branch" && e.subject === branch.subject)) continue;
-    const outcome = round && outcomes?.find(o => round.actions[o.action] && matches(round.actions[o.action].text, branch.commands));
+    if (memory.ledger?.some(e => e.kind === "branch" && e.subject === branch.subject)) continue;
+    const prior = memory.commitments?.find(c => c.subject === branch.subject);
+    const local = view.areaId === branch.areaId;
+    const arrival = clock && prior?.phase === "dispatched" && view.areaId === branch.affects;
+    if (!local && !arrival && !branch.requestAreas?.includes(view.areaId ?? "")) continue;
+    const outcome = round && outcomes?.find(o => {
+      const text = round.actions[o.action]?.text;
+      return !!text && ((local || /^(ask|persuade|negotiate|bargain|offer)/.test(command(text))) && matches(text, branch.commands) ||
+        (prior?.phase === "accepted" && view.witnesses.every(id => prior.witnesses.includes(id)) && matches(text, branch.dispatch?.commands ?? [])));
+    });
     const intent = outcome && round?.actions[outcome.action]?.text;
     const negotiation = intent && /^(ask|persuade|negotiate|bargain|offer)/.test(command(intent));
-    const result = clock ? clock.minute >= branch.minutes ? "delay" : clock.departed ? "detour" : undefined
+    if (outcome && round && intent && branch.dispatch && completed(round,outcome.action,outcome.status) && !thwarted(outcome.quote)) {
+      const phase = negotiation && !prior && /\b(?:agrees?|accepts?|promises?|i['’]ll|i will)\b/i.test(outcome.quote)
+        && !witnessedResult(outcome.quote, branch.negotiation) ? "accepted"
+        : prior?.phase === "accepted" && matches(intent, branch.dispatch.commands) && witnessedResult(outcome.quote, branch.dispatch.result) ? "dispatched" : undefined;
+      if (phase) {
+        memory.commitments = [{ subject: branch.subject, phase, quote: outcome.quote, witnesses: view.witnesses,
+          playerId: prior?.playerId ?? round.actions[outcome.action].playerId }, ...memory.commitments?.filter(c => c !== prior) ?? []];
+        continue;
+      }
+    }
+    const result = arrival ? "negotiation" : clock ? !local || prior?.phase === "dispatched" ? undefined
+      : clock.minute >= branch.minutes ? "delay" : clock.departed ? "detour" : undefined
       : outcome && round && intent ? outcome.status === "failure" || (outcome.status === "denied" && thwarted(outcome.quote)) ? "failure"
         : !completed(round, outcome.action, outcome.status) || thwarted(outcome.quote) ? undefined
         : negotiation ? witnessedResult(outcome.quote, branch.negotiation) ? "negotiation" : undefined
-        : confirmsVerb(intent, outcome.quote) || witnessedResult(outcome.quote, branch.success) ? "success" : undefined : undefined;
+        : confirmsVerb(intent, outcome.quote) ? "success" : undefined : undefined;
     if (!result) continue;
     const effect = branch[result];
+    if (prior) prior.phase = result === "success" || result === "negotiation" ? "fulfilled" : "failed";
     (memory.branchResults ??= []).push({ subject: branch.subject, outcome: result });
     record(memory, { ...view, areaId: branch.affects, witnesses: [] }, "branch", branch.subject, effect);
     currentFact(memory, branch.subject, effect.slice(0, 400).trim(), []);
@@ -169,6 +195,8 @@ export function directorBrief(plan: CampaignPlan, memory: NarrativeMemory | unde
     pace: pace && { previous: pace.beat, streak: pace.streak, next },
     invitation: profiles[0]?.invitation,
     currentFacts: ranked,
+    leadsToRevisit: excerpts("discovery", 4).filter(line =>
+      !memory?.scenes.some(s => s.location === view.location && s.recent.some(t => t.includes(line)))).slice(0,2),
     deductionsNotTruth: excerpts("deduction", 3),
     consequences: memory?.ledger?.filter(e => e.areaId === view.areaId && ["branch","combat"].includes(e.kind) && !superseded(memory, e.quote) &&
       (shared(e) || !e.witnesses.length)).slice(0, 5).map(e => e.quote),
@@ -178,10 +206,13 @@ export function directorBrief(plan: CampaignPlan, memory: NarrativeMemory | unde
       const local = leads.filter(l => l.areaId === view.areaId);
       return local.length ? [{ ...caseFile, leads: local }] : [];
     }),
-    decisions: plan.preparation?.branches?.filter(b => b.areaId === view.areaId &&
+    commitments: memory?.commitments?.filter(shared).slice(0, 6),
+    decisions: plan.preparation?.branches?.filter(b => (b.areaId === view.areaId || b.requestAreas?.includes(view.areaId ?? "")) &&
       !memory?.ledger?.some(e => e.kind === "branch" && e.subject === b.subject))
-      .map(b => ({ subject: b.subject, commands: b.commands,
-        negotiatedResult: b.commands.some(c => command(c) === command(submissions)) ? b.negotiation : undefined })),
+      .map(b => ({ subject: b.subject, commands: b.areaId === view.areaId ? b.commands : b.commands.filter(c => /^ask/i.test(c)),
+        dispatch: memory?.commitments?.some(c => c.subject === b.subject && c.phase === "accepted" && shared(c)) ? b.dispatch : undefined,
+        negotiatedResult: !b.dispatch && matches(submissions,b.commands) ? b.negotiation : undefined,
+        agreement: b.dispatch && matches(submissions,b.commands) ? "Show agreement or refusal. Agreement is a promise, not delivery. Offer dispatch as a separate choice." : undefined })),
   };
 }
 

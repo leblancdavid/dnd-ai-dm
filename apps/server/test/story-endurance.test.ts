@@ -3,11 +3,65 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CampaignPlanSchema, CampaignPlaySchema, RULESET, type CampaignPlay } from "@dnd/shared";
+import { CampaignPlanSchema, CampaignPlaySchema, RULESET, type CampaignPlay, type Character } from "@dnd/shared";
 import { mockScenario } from "../src/mock-scenario";
-import { emptyMemory, trackActions } from "../src/story-state";
-import { rememberScene } from "../src/story-memory";
+import { advanceDevelopments, emptyMemory, endingError, settledPuzzles, trackActions } from "../src/story-state";
+import { checkStoryUpdate, rememberScene, type StoryUpdate } from "../src/story-memory";
+import { achieved, branchEffects } from "../src/story-director";
+import { preparedMove } from "../src/story-puzzles";
 import { turnBrief } from "../src/turn-brief";
+
+test("a hundred narrated actions carry an evacuation, a courier and a changing flood through the final choice", () => {
+  const brief = { length: "one-off", oneOffHours: 1, partyRange: { min: 2, max: 2 } } as const;
+  const plan = CampaignPlanSchema.parse({ ...mockScenario(brief).blueprint, ruleset: RULESET, ...brief });
+  const party = [{name:"Ada",playerId:"a"},{name:"Ben",playerId:"b"}] as Character[];
+  let play: CampaignPlay = { plan, session: { number:1,status:"active",decision:null },
+    progress: { currentAreaId:"inn", visitedAreaIds:["inn"], travelledPaths:[], quests:[],
+      revision:0, elapsedMinutes:0, exploration:[] }, narrative:emptyMemory() };
+  let turn = 0;
+  const act = (areaId:string, intent:string, result:string, notes: StoryUpdate = {}, won = false) => {
+    const hero = party[turn % 2];
+    const quote = `${hero.name} ${result}`;
+    const before = play.progress!;
+    play.progress = {...before, currentAreaId:areaId, elapsedMinutes:turn, revision:turn,
+      visitedAreaIds:[...new Set([...before.visitedAreaIds, areaId])]};
+    advanceDevelopments(play,before);
+    const view = {areaId, location:plan.areas.find(a => a.id === areaId)!.name, witnesses:["a","b"]};
+    const round = {party:true, actions:[{actionId:`turn-${turn}`,playerId:hero.playerId!,text:intent}],results:[]};
+    const update = {...notes, outcomes:[{action:0,status:"resolved" as const,quote}]};
+    assert.equal(checkStoryUpdate(update,quote,plan,play.narrative,view,[...settledPuzzles(play.narrative,play.progress)],
+      party,[intent],[hero.playerId!]),null,quote);
+    const memory = play.narrative = rememberScene(play.narrative,view,quote,update,[],plan);
+    trackActions(memory,view.location,round,update.outcomes);
+    branchEffects(plan,memory,view,round,update.outcomes);
+    memory.finale ??= achieved(plan,view,round,update.outcomes,undefined,won);
+    play = CampaignPlaySchema.parse(JSON.parse(JSON.stringify(play)));
+    assert.equal(play.narrative?.actions?.find(a => a.actionId === `turn-${turn}`)?.evidence,quote);
+    turn++;
+  };
+  act("inn","Ask the ferryman to warn the mill","hears the ferryman agree: “I’ll warn the mill.”");
+  act("inn","Send the ferryman to the mill","waves from the dock. The ferryman leaves with the warning.");
+  for (let i=1;i<=32;i++) {
+    const name = `House ${i}`;
+    const depth = `The water is ${i} inches deep at the dock.`;
+    act("marsh","Check the dock",`reads the gauge. ${depth}`,{world:[{subject:"Dock depth",quote:depth}]});
+    const signal = `${name} signals for a ferry.`;
+    act("marsh",`Inspect ${name}`,`sees a lantern flash. ${signal}`,{world:[{subject:name,quote:signal}]});
+    const safe = `${name} is empty; the family is upstairs at the inn.`;
+    act("inn",`Help the family from ${name}`,`guides the family up the stairs. ${safe}`,{world:[{subject:name,quote:safe}]});
+    assert.deepEqual(play.narrative?.world?.find(f => f.subject === name)?.history,[signal]);
+  }
+  assert.equal(play.narrative?.commitments?.[0].phase,"dispatched");
+  const intent = "Slide the peg to the reed";
+  const puzzle = preparedMove(plan,"bell",intent,new Set())!;
+  act("bell",intent,`slides the peg to the reed. ${puzzle.quote}`,{puzzle});
+  assert.equal(play.narrative?.commitments?.[0].phase,"fulfilled");
+  assert.equal(play.narrative?.world?.find(f => f.subject === "Dock depth")?.version,32);
+  assert.equal(play.narrative?.finale,undefined);
+  act("bell","Free the clapper","frees the clapper. The bell rings.",{},true);
+  assert.equal(turn,100);
+  assert.equal(endingError(play,play.progress!,["climax"],"completed",0,"The bell rings.",true),null);
+});
 
 test("300 turns: persisted changes, split discoveries and an interrupted promise survive repeated visits", async t => {
   process.env.DB_PATH = join(tmpdir(), `story-endurance-${randomUUID()}.db`);

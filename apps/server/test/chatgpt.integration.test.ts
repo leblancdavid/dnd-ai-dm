@@ -176,6 +176,8 @@ test("the first spoken sentence is stable before a newline; pronunciations only 
   const first = "As the old ferry swings into the current, a lamp on the far bank goes out and the reeds fall silent.";
   const draft = draftNarration(`${first} Mara`);
   assert.deepEqual(draft, [first]);
+  const opening = "A narrow channel opens between two rows of flooded houses.";
+  assert.deepEqual(draftNarration(`${opening} Mara`), [opening]);
   assert.equal(storyNarration(`${first} Mara Vell calls out.`)[0], draft[0]);
   const plan = CampaignPlanSchema.parse({ ...mockScenario(brief).blueprint, ruleset: RULESET, length: brief.length,
     partyRange: brief.partyRange, oneOffHours: brief.oneOffHours });
@@ -215,6 +217,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   let challenge = "";
   let refreshes = 0;
   let draftRequests = 0;
+  let repairs = 0, attemptsAfterRepair = 0;
   let expectedBrief: { name: string; setting: string; tone: string; premise: string } | { scenarioPrompt: string };
   let narrationRequests = 0;
   let alternateEnding: { status: "failed" | "partial" | "abandoned"; text: string; epilogue: string } | undefined;
@@ -326,18 +329,47 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             delta: JSON.stringify({ beats: dodge < 0 ? [] : [{ action: dodge, prose: "Lookout shifts her weight, ready to duck aside." }] }),
           }, { type: "response.completed", response: { output: [] } });
         }
+        if (body.text?.format.name === "detour_guidance") {
+          assert.ok(body.input[0].content.length > 1000);
+          return events({type:"response.output_text.delta",delta:JSON.stringify({detourGuidance:mockScenario(brief).blueprint.detourGuidance})},
+            {type:"response.completed",response:{output:[]}});
+        }
+        if (body.text?.format.name === "puzzle_redesign") {
+          const {feedback,puzzles} = JSON.parse(body.input[0].content);
+          assert.match(feedback,/obvious, fair: The label gives away the answer/);
+          assert.equal(++repairs,2);
+          puzzles[0].mechanics.orientation += " The stones are weathered.".repeat(14);
+          delete puzzles[0].mechanics.proof.evidence;
+          return events({type:"response.output_text.delta",delta:JSON.stringify({revisions:puzzles})},
+            {type:"response.completed",response:{output:[]}});
+        }
+        if (body.text?.format.name === "puzzle_repair") {
+          const { feedback, puzzles } = JSON.parse(body.input[0].content);
+          assert.match(feedback,/spoken control/);
+          assert.equal(++repairs,1);
+          const revisions = puzzles.map((p: ReturnType<typeof mockScenario>["blueprint"]["preparation"]["puzzles"][number]) => ({
+            setup:p.setup, clues:p.clues, orientation:p.mechanics.orientation,
+            evidence:p.mechanics.proof!.evidence, ...p.hints,
+          }));
+          return events({type:"response.output_text.delta",delta:JSON.stringify({revisions})},
+            {type:"response.completed",response:{output:[]}});
+        }
         if (body.text?.format.name === "hint_audit") {
           assert.ok(JSON.parse(body.input[0].content).every((p: { hints: unknown; solution: string[] }) => p.hints && p.solution.length));
-          return events({ type: "response.output_text.delta", delta: '{"defects":[]}' },
+          const correct = JSON.parse(body.input[0].content).map((p: { answers: unknown[] }) => p.answers.map(Boolean));
+          const defects = repairs ? [] : ["Clarify the spoken control."];
+          return events({ type: "response.output_text.delta", delta: JSON.stringify({ defects, correct }) },
             { type: "response.completed", response: { output: [] } });
         }
         if (body.text?.format.name === "puzzle_audit") {
-          assert.doesNotMatch(body.input[0].content, /"(?:solution|hints|effect|steps)":/);
-          const puzzles = JSON.parse(body.input[0].content) as { choices: string[] }[];
-          return events({ type: "response.output_text.delta", delta: JSON.stringify({ answers: puzzles.map(({ choices }) => ({
-            steps: choices.includes("reed") ? ["reed"] : choices.includes("Open the lower spillway")
+          if (repairs && draftRequests === 2) attemptsAfterRepair++;
+          assert.doesNotMatch(body.input[0].content, /"(?:solution|choices|moves|hints|effect|steps)":/);
+          const puzzles = JSON.parse(body.input[0].content) as { orientation: string }[];
+          return events({ type: "response.output_text.delta", delta: JSON.stringify({ answers: puzzles.map(({ orientation }) => ({
+            steps: orientation.includes("peg") ? ["Slide the peg to the reed"] : orientation.includes("spillway")
               ? ["Open the lower spillway", "Release the upper gate"] : ["Match white above green", "Identify the split willow crossing"],
-            reasoning: "The observable markers match.", fair: true, difficulty: "moderate", defects: [] })) }) }, { type: "response.completed", response: { output: [] } });
+            reasoning: "The observable markers match.", fair: true, difficulty: repairs === 1 ? "obvious" : "moderate",
+            defects: repairs === 1 ? ["The label gives away the answer."] : ["No equally plausible alternative."] })) }) }, { type: "response.completed", response: { output: [] } });
         }
         if (body.text) {
           assert.equal(body.text.format.name, "campaign_plan");
@@ -356,6 +388,11 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             if (draftRequests === 2) {
               assert.match(body.input[0].content, /Link the climax to a combat encounter in the final act/);
               draft.blueprint.encounters[0]!.monsterKeys = ["zombie", "zombie"];
+              Object.assign(draft.blueprint.encounters[0].prep.challenge!, { kind:"protect", rounds:0 });
+              Reflect.deleteProperty(draft.blueprint.preparation.puzzles[0].mechanics.proof!, "evidence");
+              Reflect.deleteProperty(draft.blueprint.preparation,"partyGuidance");
+              Reflect.deleteProperty(draft.blueprint.encounters[1].prep,"partyVariants");
+              draft.blueprint.detourGuidance += " Follow the path.".repeat(65);
            }
           if (draftRequests === 3) delete draft.blueprint.mainStory.climax.requiredBattle;
           if (draftRequests === 4) {
@@ -378,6 +415,11 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           if (draftRequests === 6) {
             assert.match(body.input[0].content, /Keep the tested replacement roster already applied to the draft/);
             const { climax } = draft.blueprint.mainStory;
+            const prefix = "The heroes restore the protective flood seal and safeguard the village by using ";
+            climax.routes![0].objective!.condition = prefix + "the bell.";
+            climax.routes![1].objective!.condition = prefix + "the channel.";
+            for (const link of draft.blueprint.preparation.branches![0].followUps!)
+              if (link.condition === "channel-open") link.condition = climax.routes![1].objective!.condition;
             const finale = draft.blueprint.encounters[climax.encounterIndex]!;
             finale.monsterKeys = ["homunculus", "homunculus", "homunculus"];
             finale.setup = "The homunculi stir beside the bell seal.";
@@ -794,6 +836,10 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     { type: "progress", stage: "checking" },
     { type: "progress", stage: "retrying" },
     { type: "progress", stage: "checking" },
+    { type: "progress", stage: "retrying" },
+    { type: "progress", stage: "checking" },
+    { type: "progress", stage: "retrying" },
+    { type: "progress", stage: "checking" },
     { type: "progress", stage: "saving" },
   ]);
   const complete = creationEvents.at(-1);
@@ -818,6 +864,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(customCampaign.premise, mockScenario(brief).premise);
   const customPlan = getCampaignPlay(customCampaign.id).plan!;
   const customClimax = customPlan.mainStory.climax!;
+  assert.notEqual(customClimax.routes![0].objective!.condition,customClimax.routes![1].objective!.condition);
+  assert.equal(customPlan.preparation!.branches![0].followUps![0].condition,customClimax.routes![1].objective!.condition);
   const originalBlueprint = mockScenario({ ...brief, oneOffHours: 1 }).blueprint;
   assert.deepEqual(customPlan.oneOffRoute, originalBlueprint.oneOffRoute);
   assert.equal(customClimax.encounterIndex, originalBlueprint.mainStory.climax.encounterIndex);
@@ -826,6 +874,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(customPlan.encounters[customClimax.encounterIndex]!.setup, "The homunculi stir beside the bell seal.");
   assert.equal(customClimax.requiredBattle?.opposition, "The homunculi attack anyone reaching for the seal.");
   assert.equal(draftRequests, 6);
+  assert.equal(repairs,2);
+  assert.equal(attemptsAfterRepair,8);
 
   const joined = await app.inject({
     method: "POST", url: "/api/join", remoteAddress: "192.168.1.2",
@@ -1199,8 +1249,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   // advance the quest, validate the epilogue and publish the final message.
   const fork = await app.inject({ url: "/api/table/export", headers: hostHeaders });
   for (const [status, command, text, epilogue] of [
-    ["failed", "Let the flood break the seal", "The seal breaks and water fills the streets.", "By morning the inn stands empty."],
-    ["partial", "Evacuate the residents instead", "The streets flood but the ferrymen save the residents.", "At dawn Mara serves breakfast on the hill."],
+    ["failed", "End the quest in failure", "The seal breaks and water fills the streets.", "By morning the inn stands empty."],
+    ["partial", "End the quest with partial success", "The streets flood but the ferrymen save the residents.", "At dawn Mara serves breakfast on the hill."],
     ["abandoned", "Abandon the quest", "The party turns back and leaves the bell behind.", "Days later the ferries stop running."],
   ] as const) {
     const imported = await app.inject({ method: "POST", url: "/api/campaigns/import", headers: local, payload: fork.json() });

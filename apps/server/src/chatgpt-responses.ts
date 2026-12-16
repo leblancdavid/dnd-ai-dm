@@ -107,8 +107,12 @@ async function requestFailure(response: Response) {
   return providerFailure(error?.error?.code, response.status, response.headers.get("x-request-id"));
 }
 
+const wireSchemas = new WeakMap<z.ZodTypeAny, Record<string, unknown>>();
 function jsonSchema(schema: z.ZodTypeAny) {
+  const cached = wireSchemas.get(schema);
+  if (cached) return cached;
   const { $schema, ...parameters } = z.toJSONSchema(schema, { target: "draft-07", io: "input" });
+  wireSchemas.set(schema, parameters);
   return parameters;
 }
 

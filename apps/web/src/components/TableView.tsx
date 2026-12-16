@@ -187,6 +187,9 @@ export default function TableView({ session, onLeave }: Props) {
     context: string;
   } | null>(null);
   const [readAloud, setReadAloud] = useState(loadReadAloud);
+  const [syncReading, setSyncReading] = useState(() => {
+    try { return localStorage.getItem("lorekeeper.syncReading") === "on"; } catch { return false; }
+  });
   const [showPlayerNames, setShowPlayerNames] = useState(() => {
     try {
       return localStorage.getItem(showPlayerNamesKey) === "on";
@@ -276,10 +279,10 @@ export default function TableView({ session, onLeave }: Props) {
   }, [encounterActive]);
 
   useEffect(() => {
-    if (readAloud && !sharedAudio && sessionStatus === "lobby") {
+    if (readAloud && !sharedAudio && (sessionStatus === "lobby" || sessionStatus === "active")) {
       void api.prefetchNarration(session.token, narratorVoice, { opening: true }).catch(() => {});
     }
-  }, [narratorVoice, readAloud, session.token, sessionStatus, sharedAudio]);
+  }, [narratorVoice, readAloud, session.token, sessionStatus, sharedAudio, state?.play.session.decision?.id]);
 
   useEffect(() => {
     if (!readAloud || sharedAudio) return;
@@ -874,6 +877,7 @@ export default function TableView({ session, onLeave }: Props) {
     queued: queuedNarration,
     sharedMessageId: sharedAudio ? state.turn.narrationMessageId : undefined,
     paceDraft: readAloud || sharedAudio,
+    previewFirst: readAloud && !sharedAudio && !syncReading,
     resolving: resolving && !narrating,
   };
   const campaignResult = !resolving && !narrating && !queuedNarration.size && state.play.conclusion && (
@@ -1390,6 +1394,12 @@ export default function TableView({ session, onLeave }: Props) {
             : <path d="m16 9 6 6m0-6-6 6" />}
         </svg>
       </button>
+      {readAloud && !streamMode && <label className="small"><input type="checkbox" checked={syncReading}
+        onChange={event => {
+          const sync = event.target.checked;
+          setSyncReading(sync);
+          try { localStorage.setItem("lorekeeper.syncReading", sync ? "on" : "off"); } catch { /* Session only */ }
+        }} /> Sync first line to speech</label>}
       <p role="status">{streamMode && narrationError
         ? "Audio couldn’t play. Select the speaker to try again."
         : narrationStatus}</p>

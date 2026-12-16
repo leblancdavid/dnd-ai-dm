@@ -4,7 +4,7 @@ import { NpcFacetSchema, RecordQuestUpdateSchema, StoryStageSchema, storyNarrati
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { currentFact, keyOf, meaningfulOutcome, openAction, superseded } from "./story-state";
 import { puzzleTransition } from "./story-puzzles";
-import { actorMention, subjectMatch, command, thwarted, witnessedResult, interpret, words } from "./story-intent";
+import { actorMention, subjectMatch, command, thwarted, causalResult, matchesAction, inspectionResult, interpret, words, repeatedState, completedIntent } from "./story-intent";
 import { direct } from "./story-director";
 
 const quote = z.string().trim().min(1).max(400);
@@ -78,8 +78,20 @@ export function expandEvidence(note: z.infer<typeof decisionStorySchema>, draft:
     reject?.("No narration was sent. Write the spoken result as normal text before calling ask_player, then cite paragraph 0.");
     return;
   }
-  const resolve = (value: unknown) => typeof value === "number" || typeof value === "string" && /^\d{1,2}$/.test(value)
-    ? paragraphs[Number(value)] ?? "" : value;
+  const resolve = (value: unknown) => {
+    if (typeof value === "number" || typeof value === "string" && /^\d{1,2}$/.test(value))
+      return paragraphs[Number(value)] ?? "";
+    if (typeof value !== "string") return value;
+    const exact = storyNarration(value).join(" ");
+    if (exact && paragraphs.some(p => p.includes(exact))) return exact;
+    // Recover typographic punctuation only, never substitute a similar claim.
+    const normalize = (s: string) => s.replace(/[“”]/g,'"').replace(/[’‘]/g,"'");
+    const matches = paragraphs.flatMap(line => {
+      const start = normalize(line).indexOf(normalize(exact));
+      return start < 0 ? [] : [line.slice(start,start+exact.length)];
+    });
+    return exact && matches.length === 1 ? matches[0] : value;
+  };
   for (const key of ["goal","danger","fact","deduction"] as const)
     if (rest[key] != null) Object.assign(rest, { [key]: resolve(rest[key]) });
   for (const key of ["world","npcs","developments","knowledge","complete","settled","journal","milestone","callback"] as const) {
@@ -94,7 +106,7 @@ export function expandEvidence(note: z.infer<typeof decisionStorySchema>, draft:
   const outcomes: StoryUpdate["outcomes"] = [];
   for (const entry of references ?? []) {
     const reference = typeof entry.quote === "number" || /^\d{1,2}$/.test(entry.quote) ? Number(entry.quote) : undefined;
-    let quote = reference === undefined ? String(entry.quote) : paragraphs[reference];
+    let quote = reference === undefined ? String(resolve(entry.quote)) : paragraphs[reference];
     const actor = actors[entry.action];
     if (actor && !entry.together) {
       const supports = (line: string) => actorMention(line, actor.name) && subjectMatch(actor.text, line, entry.status);
@@ -104,7 +116,8 @@ export function expandEvidence(note: z.infer<typeof decisionStorySchema>, draft:
         const excerpt = quote;
         const containing = paragraphs.filter(line => line.includes(excerpt));
         if (containing.length === 1 && containing[0].length <= 400 && supports(containing[0]) &&
-            !actors.some(other => other !== actor && actorMention(containing[0], other.name)))
+            (!actors.some(other => other !== actor && actorMention(containing[0], other.name)) ||
+             entry.status === "deferred" && command(containing[0]).startsWith(`${command(actor.name)} `)))
           quote = containing[0];
       } else if (reference !== undefined && (!quote || !supports(quote))) {
         const candidates = paragraphs.filter(supports);
@@ -147,6 +160,17 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
   memory: NarrativeMemory | undefined, intents: string[], party: Character[], actorIds: (string | undefined)[] = []) {
   const mentions = (line: string, subject: string) => ` ${command(line)} `.includes(` ${command(subject)} `);
   const sentences = spoken.split(/(?<=[.!?])\s+/);
+  // A viewpoint character is not the subject of an observed NPC's action.
+  // Retain coordinated verbs ("Ada bends down and pockets ...").
+  const acts = (prefix:string,name:string) => {
+    const line = ` ${words(prefix).join(" ")} `;
+    const actor = ` ${words(name).join(" ")} `;
+    const start = line.lastIndexOf(actor);
+    if (start < 0) return false;
+    const after = line.slice(start + actor.length);
+    return !/\b(?:sees?|saw|watches?|witnesses|hears?|notices?|observes?|while|where|as|that|says?|tells?)\b/.test(after) ||
+      /\b(?:and|then) $/.test(after);
+  };
   for (const entry of update.outcomes ?? []) {
     const intent = intents[entry.action];
     if (!intent) continue;
@@ -154,17 +178,67 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
       return "Only an explicit withdrawal abandons an action.";
     if (!["resolved","success"].includes(entry.status)) continue;
     const evidence = sentences.filter(s => s.includes(entry.quote) || entry.quote.includes(s)).join(" ");
-    const route = plan?.mainStory.climax?.routes?.find(r => r.objective?.commands.some(c => command(c) === command(intent)));
+    if (!inspectionResult(intent,entry.quote) && !update.puzzle)
+      return "Describe what the inspection reveals or rules out, not just scenery.";
+    const route = plan?.mainStory.climax?.routes?.find(r => r.objective && matchesAction(intent,r.objective.commands));
     if (!route && !memory?.finale && plan?.mainStory.climax?.routes?.some(({ objective }) =>
       objective?.commands.some(c => command(intent).startsWith(`${command(c)} `)) &&
       sentences.some(s => !thwarted(s) && ` ${words(s).join(" ")} `.includes(` ${words(objective.result).join(" ")} `))))
       return "That extended command is not confirmed. Ask for the exact objective command before narrating its result.";
-    if (route?.objective && (interpret(intent).clarify || !witnessedResult(entry.quote, route.objective.result) ||
+    const hero = party.find(h => h.playerId && h.playerId === actorIds[entry.action]);
+    const actor = hero && characterNarrationName(hero, party);
+    if (route?.objective && (!causalResult(intent, entry.quote, route.objective, actor) ||
         thwarted(evidence) || sentences.some(s => thwarted(s) && subjectMatch(intent, s))))
       return "Use blocked or denied for an ineffective command. For a realized objective include its exact result in the same outcome paragraph.";
-    const branch = plan?.preparation?.branches?.find(b => b.commands.some(c => command(c) === command(intent)));
+    const branch = plan?.preparation?.branches?.find(b => matchesAction(intent,b.commands));
+    if (branch && actor && !/^(ask|persuade|negotiate|bargain|offer)$/.test(interpret(intent).verb) &&
+        !completedIntent(intent,entry.quote,actor)) return "Quote the acting hero completing the branch, or mark the attempt unfinished.";
     if (branch && thwarted(evidence)) return "A refusal or setback is not a completed branch. Use denied, blocked or failure.";
     if (entry.status === "success" && thwarted(evidence)) return "Success contradicts the stated setback.";
+  }
+  // Check each verb separately: "takes a seat and pockets the ring" is still
+  // a transfer. Seating is contextual, not an exemption for furniture.
+  function* transfers(sentence: string, name: string, playerId?: string | null) {
+    const line = sentence.replace(/“[^”]*”|"[^"]*"/g, " ");
+    for (const match of line.matchAll(/\b(pockets?|collects?|takes?|receives?|grabs?|keeps?|hands? over|gives?|owns?|transfers?)\s+/gi)) {
+      const prefix = line.slice(0,match.index).trim();
+      if (!acts(prefix,name) || /\b(?:may|would|could|might|can|to|cannot|never|not|will|won['’]t|doesn['’]t)$/i.test(prefix)) continue;
+      const object = line.slice(match.index+match[0].length).split(/\s+(?:and|then|but|while|as)\s+|[;,.!?]/i)[0].trim();
+      if (!object || /^(?:an? |the )?(?:look|step|moment|breath|time|turn|lead|shelter|cover|hold|care|chance|arm|hand|warning|nod|answer|directions?|notice|watch|pace|distance|place|word|reply|response|news|advice|footing|balance|way)\b/i.test(object)) continue;
+      if (/^takes?$/i.test(match[1]) && (/^(?:a |the )?seat\b/i.test(object) ||
+          /^(?:[\p{L}'’-]+ ){0,4}(?:stool|chair|bench|seat)(?: (?:beside|by|near|next to|at) .+)?$/iu.test(object) &&
+          !/\b(?:away|home|from|along|off|out|with (?:him|her|them))\b/i.test(object) &&
+          intents.some((t,i) => (!actorIds.length || actorIds[i] === playerId) &&
+            /^(?:sit|take seat)\b/.test(command(t)) && !interpret(t).excluded && !interpret(t).condition))) continue;
+      yield object;
+    }
+  }
+  // An explicit first transfer can finish before a second action. Only the
+  // first clause supplies an object; it never authorizes a second transfer.
+  const transfersRequested = intents.map(intent => {
+    const parsed = interpret(intent);
+    const pair = intent.match(/^([^.!?;]+?)\s+and\s+(?:then\s+)?(?:ask|tell|thank|explain|brace|secure|use|inspect|examine|light|open|close|carry|help|place|set|tie|attach|fit|repair)\s+(.+)$/i);
+    return pair && !parsed.condition && !parsed.excluded && !/[?;"“”]|\b(?:and|then)\b/i.test(pair[2])
+      ? interpret(pair[1]) : parsed;
+  });
+  const transferRecorded = (i:number,object:string) => update.outcomes?.some(o => o.action === i &&
+    (["success","resolved"].includes(o.status) || o.status === "partial" && actorIds[i] &&
+      transfersRequested[i].object !== interpret(intents[i]).object &&
+      party.some(h => h.playerId === actorIds[i] &&
+        [...transfers(o.quote,characterNarrationName(h,party),h.playerId)].includes(object))));
+  // A missing world note must not let narrated transfers bypass authorization.
+  for (const hero of party) {
+    const name = characterNarrationName(hero,party);
+    for (const line of sentences) for (const object of transfers(line,name,hero.playerId)) {
+      if (/\b(?:refusal|without permission|against .{1,40} will)\b/i.test(line))
+        return "Resolve the disputed transfer before narrating possession.";
+      const authorized = transfersRequested.some((intent,i) => (!actorIds.length || actorIds[i] === hero.playerId) &&
+        !intent.clarify && /^(?:take|accept|receive|collect|retrieve|grab|pick|buy|keep|give|pass|hand|pocket|return|deliver|trade|steal)$/.test(intent.verb) &&
+        subjectMatch(`take ${intent.object}`,object) &&
+        transferRecorded(i,object));
+      if (!authorized)
+        return "A change of possession requires the acting hero's authorized handoff or collection. Replace the draft: show only the person's response or the item made available. Keep the item with its holder. Ask the acting hero to choose the handoff.";
+    }
   }
   const writes = new Set<string>();
   for (const item of update.world ?? []) {
@@ -172,10 +246,10 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
     if (writes.has(subject) || superseded(memory, item.quote)) return "Record a single current state per subject; do not restore obsolete reports.";
     writes.add(subject);
     const object = subject.replace(/ (owner|location|state|possession)$/, "");
-    if (/\b(?:takes?|receives?|pockets?|collects?|owns?|gives?|hands? over|transfers?)\b/i.test(item.quote) &&
-        party.some(h => actorMention(item.quote, characterNarrationName(h, party))) && !intents.some((t,i) => !interpret(t).clarify &&
+    if (party.some(h => item.quote.split(/(?<=[.!?])\s+/).some(line =>
+        !transfers(line,characterNarrationName(h,party),h.playerId).next().done)) && !intents.some((t,i) => !transfersRequested[i].clarify &&
           (!actorIds.length || party.some(h => h.playerId === actorIds[i] && actorMention(item.quote, characterNarrationName(h, party)))) &&
-          !update.outcomes?.some(e => e.action === i && !["resolved","success"].includes(e.status)) &&
+          !update.outcomes?.some(e => e.action === i && !["resolved","success","partial"].includes(e.status)) &&
           /^(?:take|receive|accept|pocket|collect|give|hand|transfer|retrieve|pick|buy|sell|return|bring|deliver|pass|grab|claim|keep|lift|untie|secure|hold)$/.test(interpret(t).verb) &&
           (mentions(t, object) || subjectMatch(t, item.quote))))
       return "A change of possession requires an authorized handoff or collection.";
@@ -211,12 +285,17 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
   actorIds: (string | undefined)[] = []) {
   const { callback, puzzle } = update;
   const spoken = storyNarration(text).join(" ");
+  if (repeatedState(spoken)) return "The last passage repeats a state. State each physical result once.";
   const quotes = [update.deduction, update.goal, update.danger, update.fact, callback?.quote, puzzle?.quote, puzzle?.alternative, puzzle?.cost,
     update.journal?.text, update.milestone?.quote, ...update.knowledge?.map(({ fact }) => fact) ?? [],
     ...[...update.world ?? [], ...update.npcs ?? [], ...update.developments ?? [], ...update.complete ?? []].map(({ quote }) => quote),
     ...(update.settled ?? []).map(({ quote }) => quote),
     ...(update.outcomes ?? []).map(({ quote }) => quote)];
-  if (quotes.some((line) => line && !spoken.includes(line))) return "Use verbatim spoken excerpts from this turn for story notes.";
+  if (quotes.some((line) => line && !spoken.includes(line))) {
+    if (puzzle && [puzzle.quote,puzzle.cost,puzzle.alternative].some(line => line && !spoken.includes(line)))
+      return "Puzzle evidence is missing. Narrate the exact prepared response once and quote it verbatim.";
+    return "Use verbatim spoken excerpts from this turn for story notes. Retry ask_player with zero-based paragraph numbers (0 for the first paragraph) instead of paraphrases. Omit unsupported optional notes.";
+  }
   const contradiction = consistencyError(update, spoken, plan, memory, intents, party, actorIds);
   if (contradiction) return contradiction;
   if ([...update.outcomes ?? [], ...update.complete ?? [], ...update.settled ?? []].some(({ quote }) =>
@@ -235,11 +314,20 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
     return a.actionId === actionId && openAction(a) && a.status !== "awaiting-roll" && view.witnesses.includes(a.playerId) &&
       (!a.witnesses || view.witnesses.every(id => a.witnesses!.includes(id))) &&
       (a.location === view.location || a.status === "interrupted") && !!hero &&
-      actorMention(quote, characterNarrationName(hero, party)) && subjectMatch(a.intent, quote);
+      completedIntent(a.intent,quote,characterNarrationName(hero,party));
   }))) return "Choose an outstanding action in this group and quote its actor and result.";
   if (update.settled?.length) {
     const prior = memory && recallScene(memory, view).scene;
-    if (update.settled.some(({ index }) => !prior?.deferred?.[index])) return "Choose an outstanding deferred action.";
+    for (const { index, quote } of update.settled) {
+      const line = prior?.deferred?.[index];
+      if (!line) return "Choose an outstanding deferred action.";
+      const linked = memory?.actions?.filter(a => a.status === "deferred" && a.evidence === line && a.location === view.location) ?? [];
+      if (!linked.length || linked.some(a => {
+        const hero = party.find(h => h.playerId === a.playerId);
+        return !hero || !view.witnesses.includes(a.playerId) || (a.witnesses && !view.witnesses.every(id => a.witnesses!.includes(id))) ||
+          !completedIntent(a.intent,quote,characterNarrationName(hero,party));
+      })) return "Quote the deferred hero's actual result for this action in this scene.";
+    }
   }
   if (update.outcomes && new Set(update.outcomes.map(({ action }) => action)).size !== update.outcomes.length) {
     return "Give each action only one outcome.";
@@ -252,6 +340,15 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
       return "Give separate results unless the named heroes worked together on the same task.";
   }
   if (callback?.npc !== undefined && !plan?.npcs[callback.npc]) return "Use an existing NPC index or omit npc.";
+  // A move's exact feedback cannot be narrated as mere scenery and
+  // disappear on the next visit. Require the corresponding state change.
+  const unrecorded = plan?.preparation?.puzzles.some((p,index) => p.areaId === view.areaId &&
+    !resolved.includes(index) && !memory?.mechanisms?.some(m => m.index === index && m.outcome) &&
+    p.mechanics?.moves?.some((move,i) => move.effect === "advance" &&
+      move.at >= (memory?.mechanisms?.find(m => m.index === index)?.completedSteps ?? 0) &&
+      ` ${command(spoken)} `.includes(` ${command(move.response)} `) && !(puzzle?.index === index && (puzzle.moves?.includes(i) ||
+        puzzle.kind === "solved" && puzzle.alternative))));
+  if (unrecorded) return "That response requires a recorded move. Record the completed moves or defer the unconfirmed operation without narrating its result.";
   if (!puzzle) return null;
   if (!plan?.preparation?.puzzles[puzzle.index]) return "Choose an existing puzzle index.";
   const records = memory?.puzzles.filter(({ index }) => index === puzzle.index) ?? [];
@@ -323,7 +420,8 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
   }
   if (update.complete || update.settled) next.actions = next.actions?.map((action) => {
     const done = update.complete?.find((item) => item.actionId === action.actionId) ??
-      (action.status === "deferred" && action.location === view.location && view.witnesses.includes(action.playerId)
+      (action.status === "deferred" && action.location === view.location && view.witnesses.includes(action.playerId) &&
+        (!action.witnesses || view.witnesses.every(id => action.witnesses!.includes(id)))
         ? update.settled?.find(({ index }) => prior?.deferred?.[index] === action.evidence) : undefined);
     return done ? { ...action, status: "resolved", evidence: done.quote } : action;
   });
@@ -408,6 +506,7 @@ export function uncoveredActions(actions: SkillCheckRound["actions"], party: Cha
       (actorMention(entry.quote, name) || actions.length === 1 &&
         !party.some(h => h !== hero && actorMention(entry.quote, characterNarrationName(h, party)))) &&
       (subjectMatch(intent, entry.quote, entry.status) || actions.length === 1 && update.puzzle?.quote === entry.quote) &&
+      (update.puzzle || !["resolved","success"].includes(entry.status) || inspectionResult(intent,entry.quote)) &&
       !update.outcomes?.some(other => other !== entry && keyOf(other.quote) === keyOf(entry.quote) &&
         (!entry.together?.includes(other.action) || other.status !== entry.status)) &&
       meaningfulOutcome(entry.quote, party.map(({ name }) => name))) ? [] : [name];

@@ -40,10 +40,10 @@ import { streamWithChatGpt } from "./chatgpt-responses";
 import { npcNameCandidates } from "./npc-names";
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { sceneCuePrefix, sceneCueStream } from "./scene-cue";
-import { sceneBlueprint, turnBrief, turnTools } from "./turn-brief";
+import { adjacentExits, sceneBlueprint, scenePacket, turnBrief, turnTools } from "./turn-brief";
 import { decisionStorySchema, outcomesSchema, viewpoint, type StoryUpdate } from "./story-memory";
 import { openAction, settledPuzzles, superseded } from "./story-state";
-import { actorMention, followThrough, subjectMatch, thwarted } from "./story-intent";
+import { actorMention, followThrough, subjectMatch, thwarted, matchesAction, interpret, witnessedResult } from "./story-intent";
 import { preparedObservation } from "./story-director";
 
 export interface DmTurnResult {
@@ -106,6 +106,7 @@ export async function runDmTurn(args: SkillActions & {
   onEvent: (event: DmEvent) => void;
   onScene?: (description: string) => void;
   onRequest?: () => void;
+  resetDraft?: () => boolean;
   onUsage?: (input: number, output: number) => void;
   onToolRejection?: (name: string, reason: string) => void;
   onRejectedEnding?: () => void;
@@ -120,14 +121,29 @@ export async function runDmTurn(args: SkillActions & {
   const settled = args.progress ? settledPuzzles(args.memory, args.progress) : new Set<number>();
   const local = args.plan?.areas.find(a => args.scene ? a.name === args.scene.location : a.id === args.progress?.currentAreaId);
   const puzzleScene = !!local && args.plan?.preparation?.puzzles.some((p,i) => p.areaId === local.id && !settled.has(i));
-  const routine = !!(solo && local && !args.aftermath && !args.conclusion && !context.combat?.active && !puzzleScene &&
+  const verb = solo && interpret(solo.text).verb;
+  const conversation = !!verb && /^(ask|tell|speak|talk|greet|thank|offer)$/.test(verb);
+  const questionOnly = conversation && verb === "ask" && !args.preparedTest && !args.memory?.puzzles.some(p =>
+    args.plan?.preparation?.puzzles[p.index]?.areaId === local?.id && !settled.has(p.index));
+  const routine = !!(solo && local && !args.aftermath && !args.conclusion && !context.combat?.active && (!puzzleScene || questionOnly) &&
     (!args.battleWon || args.memory?.finale) && !args.progress?.explorationSpells?.length && !solo.plannedCheck &&
     !args.recordedChecks?.length && offeredTools.ask_player && followThrough(solo.text) &&
     !/\b(?:spell|cast|attack|kill|fight|steal|travel|depart|leave|split|secret|magic|end|abandon|surrender)\b/i.test(solo.text) &&
-    !args.plan?.preparation?.branches?.some(b => b.areaId === local.id && b.commands.some(c => c.toLowerCase() === solo.text.toLowerCase())) &&
+    !args.plan?.preparation?.branches?.some(b => matchesAction(solo.text,b.commands) || matchesAction(solo.text,b.dispatch?.commands ?? [])) &&
     !args.memory?.scenes.some(s => s.location === local.name && s.danger) && !instruction?.includes("Follower choices") &&
     !instruction?.includes("A cut to") && !args.plan?.mainStory.climax?.routes?.some(r =>
-      r.objective?.commands.some(c => c.toLowerCase() === solo.text.toLowerCase())));
+      r.objective && matchesAction(solo.text,r.objective.commands)));
+  // A settled roll or mechanism and a post-battle choice need their local
+  // constraints, not an entire adventure, roster and unrelated side plots.
+  const focused = !!(solo && local && !routine && !args.aftermath && !args.conclusion && !context.combat?.active &&
+    !args.progress?.explorationSpells?.length && !args.plan?.areas.some(a => a !== local && solo.text.toLowerCase().includes(a.name.toLowerCase())) &&
+    (args.preparedTest || args.recordedChecks?.length || (args.battleWon &&
+      (followThrough(solo.text) || args.plan?.mainStory.climax?.routes?.some(r => r.objective && matchesAction(solo.text,r.objective.commands))))) &&
+    !/\b(?:spell|cast|fight|attack|travel|split|magic|summon|rest)\b/i.test(solo.text));
+  const mode = args.aftermath ? "aftermath" : puzzleScene && (args.preparedTest ||
+    args.memory?.puzzles.some(p => args.plan?.preparation?.puzzles[p.index]?.areaId === local?.id && !settled.has(p.index))) ? "puzzle" :
+    verb && /^(travel|leave|depart|follow|go|return)$/.test(verb) ? "travel" :
+    !routine ? "consequence" : conversation ? "conversation" : "investigation";
   if (routine) {
     for (const name of Object.keys(offeredTools))
       if (!["ask_player","request_skill_check"].includes(name)) delete offeredTools[name];
@@ -182,10 +198,14 @@ export async function runDmTurn(args: SkillActions & {
         ...(!outstanding && { complete: true as const }),
         ...(!deferred && { settled: true as const }),
         ...(!args.memory?.developments?.some(e => !e.shown) && { developments: true as const }),
-        ...(!puzzleScene && { puzzle: true as const }),
+        ...((!puzzleScene || args.preparedTest) && { puzzle: true as const }),
+        ...(routine && !conversation && { npcs: true as const }),
+        ...(routine && !args.scene && context.party.length === 1 && { knowledge:true as const }),
         ...(routine && { pronunciations: true as const, deduction: true as const, milestone: true as const }),
       }).strict();
-      offeredTools.ask_player = { ...ask, inputSchema: ask.inputSchema.extend({ story: story.optional() }) };
+      const schema = routine && !args.scene ? ask.inputSchema.pick({ playerId:true, question:true, suggestions:true,
+        suggestionChecks:true, suggestionAudiences:true, responders:true }) : ask.inputSchema;
+      offeredTools.ask_player = { ...ask, inputSchema: schema.extend({ story: story.optional() }) };
     }
     const intents = args.skillActions.map(a => a.text).join(" ");
     if (!/\b(rest|sleep|camp|overnight)\b/i.test(intents)) delete offeredTools.long_rest;
@@ -260,7 +280,7 @@ export async function runDmTurn(args: SkillActions & {
         description: "Advance a main-story act using its zero-based milestone index and a short excerpt from the public outcome just narrated. For the final act's resolution, also quote the narrated epilogue and record whether the starting quest was completed or failed.",
         inputSchema: RecordStoryCheckpointSchema,
         execute: async ({ index, stage, text: excerpt, epilogue, questStatus, route }) => {
-          const note = storyNarration(excerpt).join(" ");
+          let note = storyNarration(excerpt).join(" ");
           const narration = storyNarrationParts(text);
           const finalResolution = stage === "resolved" && index === (args.plan?.mainStory.milestones.length ?? 0) - 1;
           if (finalResolution && (questStatus || epilogue || (note && narration.some((part) => part.text.includes(note))))) {
@@ -276,6 +296,17 @@ export async function runDmTurn(args: SkillActions & {
             const closingNote = storyNarration(epilogue ?? "").join(" ");
             if (!outcome.includes(note) || !closingNote || !aftermath.includes(closingNote)) {
               return { ok: false, error: "Narrate the outcome, then a separate closing paragraph about what happens afterward. Quote the outcome in text and the closing paragraph in epilogue." };
+            }
+            // The narrator may cite a consequence instead of the exact result.
+            // Bind only an already earned route and its witnessed sentence;
+            // never substitute a different route or infer a missing ending.
+            const earned = args.memory?.finale;
+            if (questStatus === "completed" && earned && (route === undefined || route === earned.route)) {
+              const objective = args.plan?.mainStory.climax?.routes?.[earned.route]?.objective;
+              if (objective?.condition === earned.condition && witnessedResult(outcome,objective.result)) {
+                route = earned.route;
+                note = objective.result;
+              }
             }
           }
           const result = recordStoryCheckpoint(index, stage, questStatus, route, note);
@@ -321,7 +352,7 @@ export async function runDmTurn(args: SkillActions & {
       knownBy.some(h => h.playerId && args.scene!.playerIds.includes(h.playerId))) ? [{ fact, knownBy }] : [];
   }).slice(0, 16);
 
-  const nameCandidates = !routine && npcNameCandidates(2, [
+  const nameCandidates = !routine && !focused && npcNameCandidates(2, [
     context.campaign.premise,
     context.campaign.summary,
     ...context.party.map(({ name }) => name),
@@ -331,14 +362,13 @@ export async function runDmTurn(args: SkillActions & {
   const system = [
     buildSystemPrompt({
       campaign: { ...context.campaign, summary: context.campaign.summary.split("\n").filter((line) => !superseded(args.memory, line)).join("\n") },
-      puzzleScene, routine,
-      blueprint: routine && args.plan && local ? JSON.stringify({ location: local.name, geography: local.geography,
-        discovery: local.discovery, people: args.plan.npcs.flatMap((n,i) => n.areaId === local.id ?
-          [{ index: i, name: n.name, role: n.role, conversation: n.conversation }] : []),
-        challenges: args.plan.mainStory.milestones.find(m => m.areaId === local.id)?.skillChallenges,
-        traps: args.plan.preparation?.traps.filter(t => t.areaId === local.id) })
+      puzzleScene, routine: routine || focused,
+      blueprint: args.plan && local && (routine || mode === "aftermath") ? [scenePacket(args.plan, local, mode),
+        routine && puzzleScene ? `Local puzzles: ${JSON.stringify(args.plan.preparation?.puzzles.flatMap((p,index) =>
+          p.areaId === local.id && !settled.has(index) ? [{index,setup:p.setup,clues:p.clues}] : []))}. Only share evidence this person can give. Record a revealed puzzle clue as kind clue. Never solve for them.` : "",
+      ].filter(Boolean).join("\n")
         : args.plan ? campaignBlueprint(args.plan, context.party.length, args.progress, args.scene,
-        recent.slice(-6).map(({ content }) => content).join(" "), args.memory) : undefined,
+        recent.slice(-6).map(({ content }) => content).join(" "), args.memory, focused ? "local-result" : mode) : undefined,
       players: context.players,
       party: context.party,
       combat: context.combat,
@@ -349,7 +379,7 @@ export async function runDmTurn(args: SkillActions & {
       storyLanguage: args.storyLanguage,
       disruptiveActions: args.disruptiveActions,
     }),
-    args.plan && !routine ? publicReferences(args.plan, history.filter((message) => !superseded(args.memory, message.content))) : "",
+    args.plan && !routine && !focused ? publicReferences(args.plan, history.filter((message) => !superseded(args.memory, message.content))) : "",
     args.scene
       ? `## Current viewpoint\n${JSON.stringify(args.scene)}\nOrdinary discoveries in this scene are shared by these seats. A shared question must use only what its recipients know in common.`
       : "",
@@ -361,7 +391,8 @@ export async function runDmTurn(args: SkillActions & {
     nameCandidates
       ? `## Names for new NPCs\nKeep established names, including those in the blueprint. If an improvised NPC needs a name, prefer an unused candidate that fits the setting. Use a distinct given name and remember it in later scenes. Treat these candidates as private suggestions, never as people already present.\n${nameCandidates}`
       : "",
-    routine ? JSON.stringify({ quests: args.progress?.quests.map(q => ({ id:q.id, title:q.title, status:q.status })) }) : args.progress
+    routine || focused ? JSON.stringify({ quests: args.progress?.quests.map(q => ({ id:q.id, title:q.title, status:q.status })),
+      storyStages: focused ? args.progress?.storyStages : undefined }) : args.progress
         ? `## Recorded campaign progress\n${JSON.stringify({ ...args.progress,
           areas: args.progress.areas.map(({ id, name }) => ({ id, name })),
           quests: args.progress.quests.map((quest) => ({ ...quest, updates: quest.updates?.filter(({ text }) => !superseded(args.memory, text)).slice(-3) })),
@@ -372,7 +403,7 @@ export async function runDmTurn(args: SkillActions & {
       ? "This campaign has concluded. Treat the recorded result as final and any further requested scenes as epilogue. Do not reopen the main crisis."
       : "",
     "In story prose, use inline **bold** sparingly when the party first learns the name of a significant NPC or object. Emphasize only the words actually revealed, and skip routine details and repeats.",
-    args.onScene && !routine
+    args.onScene && !routine && !focused
       ? [
         "## Scene illustrations",
         `When the party actually enters a visually distinct place (even within the same area), or the setting changes dramatically, start the new scene with one line in this exact format: ${sceneCuePrefix} visible subject and action, setting, distinctive visual details]]`,
@@ -395,19 +426,23 @@ export async function runDmTurn(args: SkillActions & {
     ].join("\n") : "",
     args.plan && args.progress && !args.conclusion
       ? turnBrief(args.plan, args.progress, args.scene, args.memory, context.party, args.battleWon, args.skillActions) : "",
-    routine ? "After the spoken result resolve in a single ask_player.story batch. No travel, combat, spell effects or endings here. If danger prevents the action, show it and stop. Save changed objects under stable world subjects." : offeredTools.start_combat || args.aftermath || (offeredTools.ask_player && args.recordOutcomes) ? [
+    args.plan && local && args.skillActions?.length && !context.combat?.active
+      ? `Stay at ${local.name} until movement is recorded${offeredTools.set_party_scenes ? " with set_party_scenes or by the host" : " by the host"}. For a distant destination defer the action and offer a connecting exit. Do not bring distant people into earshot. Adjacent exits: ${adjacentExits(args.plan,local.id).map(e => e.name).join(", ")}.` : "",
+    routine ? "After the spoken result resolve in a single ask_player.story batch. No travel, combat, spell effects or endings here. If danger prevents the action, show it and stop. Save changed objects under stable world subjects." :
+    focused ? "Use recorded results exactly once. Never roll again, award an unearned outcome or speak mechanics. Show the cause, a sensory change and a real next choice. Record changed possessions in world. Save public updates in ask_player.story. The table binds any prepared move; omit puzzle when supplied." : offeredTools.start_combat || args.aftermath || (offeredTools.ask_player && args.recordOutcomes) ? [
       "Prefer ONE ask_player.story batch instead of separate record tools for knowledge, journal and nonfinal milestone changes. Only use separate tools before movement or if no decision follows. Record ending checkpoints separately.",
       "Current facts override older prose. Track world changes by stable subject, NPC facets by prepared index (hero = character ID), and unfamiliar spoken names with phonetic sounds. Known:false is private world state. Reveal due changes through observation; record their index and quote in developments. Mechanisms describe physical state, not hero knowledge. Treat outstanding intents as unconfirmed; finish earlier ones with complete. Give the next decision a stable purpose. If players exhaust an approach, move to another source, a consequence or a real trade-off; finish authorized routine work.",
       "Save changes in ask_player.story in the same call as the next decision. Use short exact excerpts of outgoing prose, never plans, private facts, or the incoming handoff. Update goal or danger when changed (null to clear); fact for a lasting change. Record changes of possession and objects left behind in world with a stable subject like 'Boat location'. Use callback for a promise, cost or NPC reaction worth revisiting, with npc index if known. Pay off a relevant past callback through action rather than listing notes.",
-      "For local puzzles give index, kind and exact evidence in story.puzzle (or start_combat.puzzle quoting leadIn). Inspection = clue. Use zero-based indices in mechanics.moves from completedSteps (default 0). Put each exact response ONCE in the prose and quote; cost = bypass response. Tests retain progress, reset clears it, final advance solves. Alternatives require a separate causal quote grounded in the attempted method. On a second failed test change the question: compare the observations, invite a new hypothesis or offer a safe experiment. Give nextHintIfStalled only on a stall or request.",
+      "For local puzzles give index, kind and exact evidence in story.puzzle (or start_combat.puzzle quoting leadIn). Inspection = clue. Use zero-based indices in mechanics.moves from completedSteps (default 0). Put each exact response ONCE in the prose and quote; cost = bypass response. Tests retain progress, reset clears it, final advance solves. If a compound instruction has no recorded move, defer it and ask for one setting or operation at a time; never invent a commitment. Alternatives require a separate causal quote grounded in the attempted method. On a second failed test change the question: compare the observations, invite a new hypothesis or offer a safe experiment. Give nextHintIfStalled only on a stall or request.",
       "For multiple actions name each actor and give each result. Use outcomes with zero-based action index, status and quote to account for joint, blocked or deferred actions. Explain delays. Revisit remembered deferred actions when possible; use settled with index and quote when resolved. Unconfirmed intentions are not facts or instructions.",
     ].join("\n") : "",
-    "Offer the spotlight hero a relevant opening using established strengths or background, never impose thoughts, relationships or decisions. Use geography for spoken orientation, exits and combat zones. NPCs act on beliefs, remember disclosures and may initiate. Leave hypotheses unconfirmed; essential leads remain accessible after failure. Use epilogue evidence for a personal callback, a cost and an unresolved thread where applicable.",
-    "Before a consequential ambiguous, excluded or conditional action ask for clarification; do not commit a change. Use explicit commands as suggestions after a route is revealed. Do not repeat orientation unless something moves. Explain how heroes get between landmarks and keep unattended objects where they were left.",
+    !routine && "Offer the spotlight hero a relevant opening using established strengths or background, never impose thoughts, relationships or decisions. Use geography for spoken orientation, exits and combat zones. NPCs act on beliefs, remember disclosures and may initiate. Leave hypotheses unconfirmed; essential leads remain accessible after failure. Use epilogue evidence for a personal callback, a cost and an unresolved thread where applicable.",
+    !routine && "Before a consequential ambiguous, excluded or conditional action ask for clarification; do not commit a change. Use explicit commands as suggestions after a route is revealed. Do not repeat orientation unless something moves. Explain how heroes get between landmarks and keep unattended objects where they were left.",
     recordStoryCheckpoint && !routine ? "Only close after a recorded condition or matching successful command in the final area; quote objective.result exactly."
       : offeredTools.ask_player ? "No closing checkpoint this turn. Finish with ask_player, including story.outcomes when actions are submitted." : "",
     args.recordOutcomes ? "Name each hero AND object in a separate short paragraph. For all ask_player.story evidence except puzzle use paragraph numbers starting at ZERO, not sentence numbers. A single paragraph means 0 everywhere. Example outcomes:[{action:0,status:'resolved',quote:0}],fact:0. Omit optional notes unless lasting. Use exact excerpts for shared or long passages and separate record tools. Roll status exactly success/failure. Otherwise resolved=finished, denied=refused, partial=incomplete gain, pending-effect=awaiting consequence, attempted/deferred=unfinished, abandoned=explicit withdrawal. Never mark an ineffective objective resolved. Include exact requiredResult or negotiatedResult in that hero's paragraph when earned." : "",
-    "Make the cost personal: show someone affected doing or saying something specific when observable. Let NPCs act on routine, fear and changed beliefs. Ask about the next concrete decision, contrasting real options, not 'What do you do about X?'. On departure account for unresolved commitments; never choose for a hero.",
+    "Show an obstacle acting, not a rules refusal. Name what remains possible. Never paraphrase an exact result in adjacent sentences. Use a witnessed secondary discovery when relevant; pay off the last human cost with a concrete change in someone's life before raising another. Contrast real options. On departure account for commitments. Only the acting seat confirms its own choice (target playerId).",
+    !routine && "Acceptance, dispatch and delivery differ. Quote a dispatch.result once on departure, not when agreeing. Only a host can abandon or choose a partial ending. Do not narrate loss without host direction or confirmed final defeat.",
     instruction ? `## This turn\n${instruction}` : "",
     args.recordedChecks?.length
       ? "Continue at the point of uncertainty. Match each recorded check to the hero and attempt. Once the necessary rolls are in, show what each hero achieved, missed or lost and how the results fit together. Account for outstanding actions without repeating the lead-in."
@@ -440,6 +475,8 @@ export async function runDmTurn(args: SkillActions & {
   const promptCalls = new Set<string>();
   let promptRejected = false;
   let afterTool = false;
+  let replaceRejected = false;
+  let rejectedMoves = 0;
   let outcomeStart: number | undefined;
   const prose = sceneCueStream((delta) => {
     // A new response after a tool can start without leading whitespace.
@@ -472,6 +509,11 @@ export async function runDmTurn(args: SkillActions & {
 
     switch (part.type) {
       case "text-delta": {
+        if (replaceRejected && !toolEvents.length && args.resetDraft?.()) {
+          text = "";
+          afterTool = false;
+        }
+        replaceRejected = false;
         prose.push(part.textDelta ?? part.text ?? "");
         break;
       }
@@ -519,6 +561,32 @@ export async function runDmTurn(args: SkillActions & {
             return finish();
           }
           promptRejected = true;
+          replaceRejected = part.toolName === "ask_player" && !!text && !!args.skillActions?.length;
+          // Do not spend an entire turn retrying an ambiguous mechanism.
+          // Only replace an unreleased draft, and never discard a bound move.
+          if (replaceRejected && solo && puzzleScene && !args.preparedTest && !solo.plannedCheck &&
+              !args.recordedChecks?.length && !toolEvents.length && value && typeof value === "object" &&
+              "error" in value && /specific move|available move|recorded move|move indices|puzzle evidence/i.test(String(value.error)) &&
+              ++rejectedMoves === 2) {
+            const hero = context.party.find(h => h.id === solo.characterId);
+            const control = solo.text.match(/\b(?:peg|handle|lever|selector|dial|slider|switch|wheel|shutter|button|valve)\b/i)?.[0].toLowerCase();
+            const ask = offeredTools.ask_player as {execute(input:unknown):Promise<{ok:boolean;error?:string}>};
+            if (hero && control && ask && args.resetDraft?.()) {
+              text = `${characterNarrationName(hero,context.party)} has not moved the ${control} yet.`;
+              onEvent({type:"text",value:text});
+              const repeated = args.memory?.actions?.some(a => a.playerId === solo.playerId &&
+                a.actionId !== solo.actionId && a.intent === solo.text && a.status === "deferred");
+              const retry = await ask.execute({playerId:solo.playerId,
+                question:repeated ? `Which clue or safe alternative would you like to explore before using the ${control}?`
+                  : `What single action do you want to take with the ${control}?`,
+                suggestions:repeated ? ["Ask for a hint","Look for another approach"] :
+                  [`Inspect the ${control}`, "Compare the clues again"], suggestionChecks:[null,null],
+                story:{outcomes:[{action:0,status:"deferred",quote:text}]}});
+              if (!retry.ok) args.onToolRejection?.("ask_player",retry.error ?? "Clarification rejected");
+              promptRejected = !retry.ok;
+              return finish();
+            }
+          }
           break;
         }
         const event = part.toolCallId ? pending.get(part.toolCallId) : undefined;
@@ -594,7 +662,7 @@ export async function runDmTurn(args: SkillActions & {
 }
 
 function campaignBlueprint(plan: CampaignPlan, partySize: number, progress?: CampaignPlayView["progress"],
-  scene?: PartyScenes[number], recent?: string, memory?: CampaignPlay["narrative"]): string {
+  scene?: PartyScenes[number], recent?: string, memory?: CampaignPlay["narrative"], mode = "consequence"): string {
   const range = plan.partyRange;
   const size = range && plannedPartySize(range, partySize);
   const pacing = plan.oneOffHours && oneOffPacing(plan.oneOffHours, plan.oneOffRoute);
@@ -614,9 +682,19 @@ function campaignBlueprint(plan: CampaignPlan, partySize: number, progress?: Cam
       }
     : plan;
 
+  const packet = progress && sceneBlueprint(plan, progress, scene, recent, blueprint.encounters, memory);
+  if (packet && (mode === "puzzle" || mode === "travel" || mode === "local-result")) {
+    const local = plan.areas.find(a => scene ? a.name === scene.location : a.id === progress?.currentAreaId);
+    if (local) return [
+      "## Private campaign blueprint", scenePacket(plan,local,mode),
+      JSON.stringify({ puzzles: packet.preparation?.puzzles, encounters: mode === "local-result" ? undefined : packet.encounters, conflict: plan.mainStory.conflict,
+        stakes: plan.mainStory.stakes, routes: mode === "travel" ? plan.areas.map(({id,name}) => ({id,name})) : undefined }),
+      "Private preparation. Do not reveal solutions. Orient once. Give exact feedback only for confirmed moves. The host records travel. Use start_combat for active opposition, oneOffClimax:true only for the final battle.",
+    ].join("\n");
+  }
   return [
     "## Private campaign blueprint",
-    JSON.stringify(progress ? sceneBlueprint(plan, progress, scene, recent, blueprint.encounters, memory) : blueprint),
+    JSON.stringify(packet ?? blueprint),
     "Private prep, not character knowledge. On arrival show what is visible; draw one detail from atmosphere or portrayal. Consult a distant scene before resolving a challenge. Arrival alone triggers nothing. Honor established objects, motives, resources and choices.",
     "Earn each clue from a source the heroes actually approach. Distinguish observation from suspicion. Show a mechanism before asking about it. Offer skillChallenges where their trigger and stakes fit, never to confirm a correct deduction. Give earned answers immediately. If stuck, show what was ruled out, then offer a different source, prepared fallback or observable development. Keep optional hooks optional.",
     "When resistance becomes active, use start_combat with a visible leadIn; before then, warn and offer a choice if possible. Carry forward earned advantages, promises, costs and skipped preparations. Resolve consequences for specific people and places. After an ineffective action show an observable response from nearby opposition instead of repeating the setup.",

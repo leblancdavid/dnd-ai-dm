@@ -140,6 +140,8 @@ const preparation = z.object({
   })).max(16).optional(),
   branches: z.array(z.object({
     areaId: key, subject: key, commands: z.array(key).min(1).max(6),
+    requestAreas: z.array(key).max(8).optional(),
+    dispatch: z.object({ commands: z.array(key).min(1).max(6), result: detail }).optional(),
     success: detail, failure: detail, delay: detail, negotiation: detail, detour: detail,
     followUps: z.array(z.object({ outcome: z.enum(["success","failure","delay","negotiation","detour"]),
       areaId: key, subject: key, change: z.string().trim().min(4).max(400), condition: key.optional() })).max(10).optional(),
@@ -184,7 +186,7 @@ export const CampaignBlueprintSchema = z.object({
       finding: z.string().trim().min(10).max(300),
       question: z.string().trim().min(8).max(160),
       suggestions: z.array(z.string().trim().min(3).max(120)).length(2),
-    })).max(3).optional(),
+    })).max(6).optional(),
     geography: z.object({ entry: detail, distances: detail, elevation: detail, sight: detail, concealed: detail,
       objects: detail, hazards: detail }).optional(),
     discovery: detail.optional().describe("Private first-visit preparation: what heroes can interact with on arrival and what different approaches reveal"),
@@ -1380,6 +1382,8 @@ const memoryLine = z.string().trim().min(1).max(400);
 export const ActionStatusSchema = z.enum(["pending", "awaiting-roll", "success", "failure", "resolved", "blocked", "attempted", "deferred", "interrupted", "partial", "denied", "pending-effect", "abandoned"]);
 export const NpcFacetSchema = z.enum(["attitude", "promise", "knowledge", "grievance", "favor", "location", "objective", "availability", "suspects", "mistaken", "conceals", "disclosed", "trade", "fulfilled", "broken"]);
 const narrativeMemory = z.object({
+  commitments: z.array(z.object({ subject: key, playerId: key, witnesses: z.array(key),
+    phase: z.enum(["accepted","dispatched","fulfilled","failed"]), quote: memoryLine })).optional(),
   branchResults: z.array(z.object({ subject: key, outcome: z.enum(["success","failure","delay","negotiation","detour"]) })).optional(),
   finale: z.object({ route: entryIndex, condition: key }).optional(),
   ledger: z.array(z.object({ subject: key, quote: memoryLine, witnesses: z.array(key), areaId: key.optional(),

@@ -6,10 +6,42 @@ import { characterSpells } from "@dnd/rules-engine";
 import { z } from "zod";
 import { recallScene, viewpoint } from "./story-memory";
 import { availableRoutes, openAction, settledPuzzles, superseded } from "./story-state";
-import { directorBrief } from "./story-director";
-import { command, interpret } from "./story-intent";
+import { climaxArea, directorBrief } from "./story-director";
+import { command, interpret, matchesAction } from "./story-intent";
 
 type Progress = CampaignPlayView["progress"];
+
+export function adjacentExits(plan: CampaignPlan, id: string) {
+  return plan.routes.filter(r => r.from === id || r.to === id).map(r => ({
+    name: plan.areas.find(a => a.id === (r.from === id ? r.to : r.from))!.name,
+    description: r.description,
+  }));
+}
+
+// Cache only static area preparation. Never cache a party's facts, history,
+// eligibility, private knowledge or mutable mechanism state.
+const packets = new WeakMap<CampaignPlan, Map<string,string>>();
+export function scenePacket(plan: CampaignPlan, area: CampaignPlan["areas"][number], mode: string) {
+  const local = area.id;
+  const key = JSON.stringify([local,mode]);
+  const cache = packets.get(plan) ?? new Map<string,string>();
+  const cached = cache.get(key);
+  if (cached) return cached;
+  const conversation = mode === "conversation";
+  const packet = JSON.stringify({
+    mode, location: area.name, description: area.description, discovery: area.discovery,
+    geography: conversation ? undefined : area.geography,
+    people: plan.npcs.flatMap((n,i) => n.areaId === local ?
+      [{ index:i, name:n.name, role:n.role, conversation: conversation ? n.conversation : undefined }] : []),
+    challenges: plan.mainStory.milestones.find(m => m.areaId === local)?.skillChallenges,
+    traps: conversation ? undefined : plan.preparation?.traps.filter(t => t.areaId === local),
+    routes: mode === "travel" ? plan.routes.filter(r => r.from === local || r.to === local) : undefined,
+    aftermath: mode === "aftermath" ? plan.encounters.filter(e => e.areaId === local).map(e => e.prep?.aftermath) : undefined,
+  });
+  cache.set(key,packet);
+  packets.set(plan,cache);
+  return packet;
+}
 
 /** Index the existing prep, without inferring an arrival, discovery or puzzle attempt. */
 export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyScenes[number],
@@ -30,8 +62,9 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   const resolved = [...settledPuzzles(memory, progress)];
   const routes = battleWon === false || storyStages?.slice(0, -1).some(stage => stage !== "resolved")
     ? [] : availableRoutes(plan, memory, storyStages ?? [], progress) ?? [];
-  const choiceDue = area && area.id === plan.mainStory.milestones.at(-1)?.areaId && !memory?.finale &&
-    routes.length > 1 && !routes.some(r => r.objective?.commands.some(c => command(c) === command(submissions)));
+  const atClimax = !!area && area.id === climaxArea(plan);
+  const choiceDue = atClimax && !memory?.finale &&
+    routes.length > 1 && !routes.some(r => r.objective && matchesAction(submissions,r.objective.commands));
   const visible = (witnesses: string[]) => view.witnesses.length > 0 && view.witnesses.every((id) => witnesses.includes(id));
   const puzzles = plan.preparation?.puzzles.flatMap((puzzle, index) =>
     puzzle.areaId === area?.id && !resolved.includes(index) ? [{ index, title: puzzle.title }] : []);
@@ -48,13 +81,30 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   const changes = memory?.ledger?.some(e => e.areaId === view.areaId && ["branch","combat","choice"].includes(e.kind));
   const arrival = !recalled?.scene ? "first" : recalled.scene.danger ? "urgent" : changes ? "changed"
     : memory?.actions?.some(a => a.location === view.location && a.status === "failure" && view.witnesses.includes(a.playerId)) ? "setback" : "peaceful";
-  const active = routes.find(r => r.objective?.commands.some(c => actions.some(a => command(c) === command(a.text))));
+  const active = atClimax
+    ? routes.find(r => actions.some(a => r.objective && matchesAction(a.text,r.objective.commands))) : undefined;
+  const priorArea = memory?.scenes.find(s => visible(s.witnesses))?.location;
+  const pressure = battleWon === false && atClimax
+    ? plan.mainStory.climax?.requiredBattle : undefined;
   const settledHere = resolved.some(i => plan.preparation?.puzzles[i]?.areaId === view.areaId);
+  // Supply the authored finding for a descriptive request without treating
+  // a partial noun match as authority to resolve the player's action.
+  const findings = area?.observations?.flatMap(o => {
+    if (o.requires || o.kind && !["inspect","read"].includes(o.kind) || superseded(memory,o.finding)) return [];
+    return actions.some(a => /^(read|look|inspect|examine|study|check|search)$/.test(interpret(a.text).verb) &&
+      o.subjects.some(s => ` ${command(a.text)} `.includes(` ${command(s)} `))) ? [o.finding] : [];
+  });
   return [
     "## Private turn brief",
     "Use as a lookup, not a script. Of the background developments, only due events are new. Show the remaining effects of past events, never replay the original actions. Mention a settled bypass cost again only when it takes effect.",
     JSON.stringify({
       location: scene?.location ?? area?.name,
+      visibleFindingsIfExamined: findings?.length ? findings : undefined,
+      transition: priorArea && priorArea !== view.location ? `Bridge from ${priorArea} to ${view.location} with one physical landmark. Account for belongings and unfinished work.` : undefined,
+      pressure: pressure && { opposition: pressure.opposition, escalation: pressure.escalation,
+        direction: "Show the foe doing something specific to contest this action, without deciding a combat result. Show an opening or tradeoff." },
+      momentum: memory?.pace?.some(p => visible(p.witnesses) && p.streak >= 2)
+        ? "Use a witnessed discovery now. Let someone act on it. Offer a route or immediate choice rather than another interview." : undefined,
       arrival: (!recalled?.scene || returning) && area?.arrivals ? area.arrivals[arrival] : undefined,
       dramaticPurpose: settledHere ? undefined : area?.scene,
       localAgendas: plan.npcs.flatMap(({ areaId, agenda }, npc) =>
@@ -80,7 +130,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
         (action.location === view.location || action.status === "interrupted")).slice(0, 12),
       achieved: memory?.finale,
       choiceDue: choiceDue ? "Before handing back play, show BOTH paths through visible evidence. Explain how each works, who it protects and what it risks. Suggestions MUST use the exact objective.commands strings without elaboration. If a submission resembles an objective but has no requiredResult, ask for confirmation with the exact command; do not narrate success." : undefined,
-      requiredResult: active?.objective && `For an effective action speak this exact sentence in the actor's paragraph and cite that paragraph: ${active.objective.result} Otherwise use blocked or denied.`,
+      requiredResult: active?.objective && `Show the acting hero performing the command with its verb and object, then this exact sentence in the same paragraph: ${active.objective.result} Otherwise use blocked or denied.`,
       humanConsequence: (active?.objective ?? (memory?.finale && plan.mainStory.climax?.routes?.[memory.finale.route]?.objective))?.aftermath,
       eligibleEndings: (choiceDue || active || memory?.finale ? routes : []).map((route) =>
         ({ index: plan.mainStory.climax?.routes?.indexOf(route), ...route })),

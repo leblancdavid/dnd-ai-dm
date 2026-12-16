@@ -1784,6 +1784,8 @@ export function importCampaign(input: unknown) {
         },
         narrative: archive.play.narrative && {
           ...archive.play.narrative,
+          commitments: archive.play.narrative.commitments?.flatMap(c => playerIds.has(c.playerId)
+            ? [{ ...remapWitnesses(c), playerId: playerIds.get(c.playerId)! }] : []),
           actions: archive.play.narrative.actions?.flatMap((action) => playerIds.has(action.playerId)
             ? [{ ...action, playerId: playerIds.get(action.playerId)!,
               witnesses: action.witnesses?.flatMap(id => playerIds.has(id) ? [playerIds.get(id)!] : []) }] : []),

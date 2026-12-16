@@ -9,19 +9,59 @@ const terms = (text: string) => keyOf(text).match(/[\p{L}\p{N}]+/gu)?.filter((wo
   !/^(the|an?|to|by|on|with|use|using|it|and|of|at|is|for|in|that|this|from|when|you|your|as|into)$/.test(word)) ?? [];
 const overlaps = (left: string, right: string) => terms(left).some((term) => terms(right).includes(term));
 
-function selected(action: string, intent: string) {
-  const parsed = interpret(intent);
-  if (parsed.clarify) return false;
+function operation(intent: string, puzzle: Puzzle) {
+  // Watching a known readout is part of the move. Do not discard a second
+  // operation, a condition, or an inspection of an unrelated object.
+  const suffix = intent.match(/(?:,\s*then|\s+and(?: then)?)\s+(?:inspect|observe|watch|check|examine) (?:its|the) ([\p{L} -]+?)[.!]?$/iu);
+  if (!suffix || interpret(suffix[1]).clarify) return intent;
+  const display = command(suffix[1]);
+  const publicControls = command(`${puzzle.setup} ${puzzle.mechanics?.orientation ?? ""}`);
+  if (display === "preview" && /\bpreview\w*\b/i.test(puzzle.mechanics?.rule ?? "") ||
+      /\b(?:strip|lamp|indicator|pointer|gauge|display|dial|light)$/.test(display) &&
+      ` ${publicControls} `.includes(` ${display} `)) return intent.slice(0,suffix.index);
+  return intent;
+}
+
+function selected(action: string, intent: string, puzzle: Puzzle) {
+  const request = operation(intent,puzzle).replace(/\s+to prime (?:it|the wheel)[.!]?$/i, "");
+  const parsed = interpret(request);
+  if (parsed.clarify || /[.!]\s*\S/.test(intent)) return false;
   const label = command(action);
+  // A purpose clause may restate the recorded selection but never change
+  // it. Require the preceding advance and the exact same named setting.
+  const commit = command(request).match(/^pull (signal )?(handle|lever) to (?:commit|send) ([\p{L}\p{N}]+)(?: (socket|signal|selection|siding))?$/u);
+  if (commit && label === `pull ${commit[2]}` && (!commit[1] || /\bsignal lever\b/i.test(puzzle.setup))) {
+    const at = puzzle.mechanics?.moves?.find(m => m.action === action)?.at;
+    return !!at && !!puzzle.mechanics?.moves?.some(m => m.at === at-1 && m.effect === "advance" &&
+      (command(m.action) === `place peg in ${commit[3]} socket` && commit[4] === "socket" ||
+       command(m.action) === `select ${commit[3]}` && commit[4] !== "socket"));
+  }
+  // A preview places the peg but never commits the handle. Only recognize
+  // this distinction when the prepared rule explicitly establishes it.
+  if (/\bpreview\w*\b/i.test(puzzle.mechanics?.rule ?? "") && /\bhandle\b/i.test(puzzle.mechanics?.orientation ?? "")) {
+    const placement = command(request).match(/^(?:place|put|move|set|insert) peg (?:in|into|to) ([\p{L}\p{N}]+) socket(?: to preview (?:its |that )?channel(?: on ([\p{L} ]+))?)?$/u);
+    if (placement?.[2] && !` ${command(`${puzzle.setup} ${puzzle.mechanics?.orientation}`)} `.includes(` ${placement[2]} `)) return false;
+    if (placement && (label === `place peg in ${placement[1]} socket` || label === `test ${placement[1]} socket`) &&
+        puzzle.mechanics?.moves?.some(m => m.action === action && (m.effect === "test" ||
+          m.effect === "advance" && m.at + 1 < (puzzle.mechanics?.steps?.length ?? 0)))) return true;
+  }
+  const selection = label.match(/^(?:select|choose|test) ([\p{L}\p{N}]+)$/u);
+  if (selection && /\bselector\b/i.test(`${puzzle.setup} ${puzzle.mechanics?.orientation}`)) {
+    const setting = command(request).match(/^(?:(?:set|turn|move) selector to |(?:select|choose) )([\p{L}\p{N}]+)$/u);
+    if (setting) return setting[1] === selection[1];
+  }
+  if (label === "pull lever" && command(request) === "pull signal lever" &&
+      /\bsignal lever\b/i.test(`${puzzle.setup} ${puzzle.mechanics?.orientation}`)) return true;
   const target = parsed.destination ?? parsed.object;
   if (terms(action).length === 1) {
-    if (parsed.destination && !/^(peg|dial|switch|lever|slider|pointer|wheel|marker)$/.test(parsed.object)) return false;
+    if (parsed.from || command(request).split(/\s+(?:to|onto|into|at|on)\s+/).length > 2) return false;
+    if (parsed.destination && !/^((?:wheel s )?peg|dial|switch|lever|slider|pointer|wheel|marker)$/.test(parsed.object)) return false;
     if (!parsed.destination && !/\b(mark|setting|button|symbol|lever|slot|dial|wheel)\b/.test(target)) return false;
     return /^(slide|move|push|pull|set|turn|try|press|match|select|choose)$/.test(parsed.verb) &&
       target.replace(/ instead$/, "").replace(/ (mark|setting|button|symbol|lever|slot|dial|wheel)$/, "") === label;
   }
-  return command(intent) === label || (/^(slide|move|push|pull|set|turn|try|press|open|release|match|select|choose|follow|compare|nudge|signal|find|identify|sing|check)$/.test(parsed.verb) &&
-    (target === label || terms(action).every(word => terms(intent).includes(word))));
+  return command(request) === label || (/^(try|select|choose)$/.test(parsed.verb) && parsed.object === label &&
+    !parsed.destination && !parsed.from);
 }
 
 /** A priced alternative needs an explicit commitment mentioning the specific cost.
@@ -49,6 +89,24 @@ function acceptsBypass(intent: string, action: string, cost: string) {
   return terms(harm).length >= 3 && command(cost).endsWith(` ${harm}`);
 }
 
+// A single hero may explicitly perform consecutive prepared steps. Match
+// every clause in order; never cherry-pick a setting from a longer request.
+function sequence(puzzle: Puzzle, start: number, intent: string) {
+  const moves = puzzle.mechanics?.moves;
+  if (!moves || /[.!]\s*\S/.test(intent)) return;
+  const clauses = operation(intent,puzzle).trim().split(/\s*,\s*(?:(?:and|then)\s+)?|\s+(?:and then|and|then)\s+/i);
+  if (!start && command(clauses[0]) === `reset ${command(puzzle.title)}` &&
+      /\breset freely\b/i.test(puzzle.mechanics!.rule) && !interpret(clauses[0]).clarify) clauses.shift();
+  if (clauses.length < 2 || clauses.length > 4) return;
+  const indices: number[] = [];
+  for (const [i,clause] of clauses.entries()) {
+    const matches = moves.flatMap((m,j) => m.at === start+i && selected(m.action,clause,puzzle) ? [j] : []);
+    if (matches.length !== 1 || moves[matches[0]].effect !== "advance") return;
+    indices.push(matches[0]);
+  }
+  return indices;
+}
+
 /** Recognize only explicit, unambiguous choices. Observations and creative
  * methods still go through normal adjudication. */
 export function preparedMove(plan: CampaignPlan | null, areaId: string | null, intent: string,
@@ -58,10 +116,18 @@ export function preparedMove(plan: CampaignPlan | null, areaId: string | null, i
   plan.preparation.puzzles.forEach((puzzle, index) => {
     if (puzzle.areaId !== areaId || settled.has(index)) return;
     const at = mechanisms.find((item) => item.index === index)?.completedSteps ?? 0;
+    const chain = sequence(puzzle,at,intent);
+    if (chain) {
+      const result: Event = {index, moves:chain,
+        kind:at + chain.length === puzzle.mechanics?.steps?.length ? "solved" : "progress",
+        quote:chain.map(i => puzzle.mechanics!.moves![i].response).join(" ")};
+      if (result.quote.length <= 400 && !puzzleTransition(puzzle,at,result,[intent])) candidates.push(result);
+      return;
+    }
     puzzle.mechanics?.moves?.forEach((move, i) => {
       if (move.at !== at) return;
       const bypass = move.effect === "bypass";
-      if (bypass ? !acceptsBypass(intent, move.action, move.response) : !selected(move.action, intent)) return;
+      if (bypass ? !acceptsBypass(intent, move.action, move.response) : !selected(move.action, intent,puzzle)) return;
       const kind = bypass ? "bypassed" : move.effect === "advance" ? at + 1 === puzzle.mechanics?.steps?.length ? "solved" : "progress"
         : move.effect === "test" ? "test" : "progress";
       const result: Event = { index, moves: [i], kind, quote: move.response, ...(bypass && { cost: move.response }) };
@@ -83,7 +149,7 @@ export function puzzlePlanError(puzzle: Puzzle, young = false) {
   const proof = puzzle.mechanics.proof;
   if (proof && !`${puzzle.mechanics.orientation} ${puzzle.clues}`.includes(proof.evidence))
     return "The spoken evidence must contain the distinguishing observation.";
-  let evidence = `${puzzle.setup} ${puzzle.clues}`;
+  let evidence = `${puzzle.setup} ${puzzle.mechanics.orientation} ${puzzle.clues}`;
   for (const [i, step] of steps.entries()) {
     const local = moves.filter((move) => move.at === i);
     const advance = local.filter((move) => move.effect === "advance");
@@ -122,19 +188,22 @@ export function puzzleTransition(puzzle: Puzzle, start: number, event: Event, in
   let kind: Event["kind"] = "test";
   const advanced: number[] = [];
   const answers: string[] = [];
+  const chain = intents.length === 1 && event.moves.length > 1 ? sequence(puzzle,start,intents[0]) : undefined;
+  if (chain && (event.moves.length !== chain.length || event.moves.some((m,i) => m !== chain[i])))
+    return "Use the exact submitted move sequence.";
   for (const index of event.moves) {
     const move = moves[index];
     if (!move || move.at !== at || kind === "bypassed" || kind === "solved") return `Choose an available move at step ${at}.`;
     // A common noun ("peg") cannot override the chosen setting ("fish").
     const competing = moves.filter((other) => other.at === at && other !== move);
-    if (!intents.some((intent) => {
-      const words = new Set(terms(intent));
-      const score = (action: string) => terms(action).filter((word) => words.has(word)).length;
-      const match = score(move.action);
+    if (!chain && !intents.some((intent) => {
       const choice = move.effect === "bypass"
         ? acceptsBypass(intent, move.action, move.response)
-        : selected(move.action, intent);
-      return choice && match > 0 && competing.every((other) => score(other.action) < match);
+        : selected(move.action, intent,puzzle);
+      // Compare full commands. Shared words like "peg" and "socket" must
+      // not outweigh an explicitly selected position.
+      return choice && competing.every(other => other.effect === "bypass"
+        ? !acceptsBypass(intent,other.action,other.response) : !selected(other.action,intent,puzzle));
     })) return "Use the specific move attempted. Ask for clarification if the setting is ambiguous.";
     answers.push(move.response);
     if (move.effect === "advance") {

@@ -50,10 +50,11 @@ export function storyNarration(content: string): string[] {
 
 export function draftNarration(content: string): string[] {
   const complete = storyNarration(content.slice(0, content.lastIndexOf("\n") + 1));
-  if (complete.length) return complete;
+  if (complete.length && content.endsWith("\n")) return complete;
   // Do not synthesize a partial word/markdown link or a still-growing sentence.
   const parts = storyNarration(content);
-  return parts.length > 1 && !content.includes("[") && !content.includes("`") ? parts.slice(0, 1) : [];
+  return parts.length > complete.length + 1 && !content.includes("[") && !content.includes("`")
+    ? parts.slice(0, -1) : complete;
 }
 
 /** Pronunciation substitutions are audio-only; the visible story keeps the exact spelling. */

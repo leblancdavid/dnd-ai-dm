@@ -5,8 +5,8 @@ import { mockScenario } from "../src/mock-scenario";
 import { checkStoryUpdate, decisionStorySchema, expandEvidence, recallScene, rememberScene, uncoveredActions } from "../src/story-memory";
 import { achieved, applyFollowUps, branchEffects, combatChallenge, directorBrief, preparedObservation } from "../src/story-director";
 import { sceneBlueprint } from "../src/turn-brief";
-import { followThrough } from "../src/story-intent";
-import { superseded } from "../src/story-state";
+import { followThrough, matchesAction, repeatedState } from "../src/story-intent";
+import { objectiveError, superseded } from "../src/story-state";
 import type { Character, CombatState } from "@dnd/shared";
 import { advanceDevelopments, availableRoutes, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, unverifiedEnding,
   storyReminder, trackActions, withdrawIntent } from "../src/story-state";
@@ -20,6 +20,128 @@ function fixture() {
     progress: { revision: 0, currentAreaId: "inn", visitedAreaIds: ["inn"], elapsedMinutes: 0, exploration: [], travelledPaths: [], quests: [] } };
   return { play, plan, progress: play.progress!, memory: play.narrative! };
 }
+
+test("objective proof requires the cause as well as the result, including paraphrases", () => {
+  const { plan, memory, play, progress } = fixture();
+  const view = { location: "Bell", areaId: "bell", witnesses: ["a"] };
+  const party = [{name:"Ada",playerId:"a"}] as Character[];
+  for (const [intent,quote] of [
+    ["Pull the emergency lever","Ada pulls the emergency lever, but the linkage snaps. The surge floods the mill yard instead."],
+    ["Pull the emergency lever","Ada pulls the emergency cord. The surge floods the mill yard instead."],
+    ["Pull the emergency lever","Ada opens the relief channel. The surge floods the mill yard instead."],
+    ["Free the clapper","Ada reads the inscription on the clapper. The bell rings."],
+    ["Inspect the locked door","Rain runs down the locked door."],
+    ["Inspect the door","Ada inspects the door."],
+    ["Take the ring","Ada takes the ring from Ben despite his refusal."],
+    ["Take the ring from Ben","Ada takes the necklace from Ben."],
+    ["Inspect the ring","Ada pockets the ring."],
+  ]) {
+    const outcomes = [{ action:0, status:"resolved" as const, quote }];
+    assert.ok(checkStoryUpdate({outcomes},quote,plan,memory,view,[],party,[intent],["a"]),quote);
+    assert.equal(achieved(plan,view,{party:true,actions:[{playerId:"a",text:intent}],results:[]},outcomes,undefined,true),undefined);
+  }
+  const round = { party:true,actions:[{playerId:"a",text:"Free the jammed bell clapper"}],results:[] };
+  const proof = [{action:0,status:"resolved" as const,quote:"Ada frees the clapper. The bell rings."}];
+  assert.ok(objectiveError(play,"inn",["climax"],true,round,proof));
+  assert.ok(objectiveError(play,"bell",["climax"],false,round,proof));
+  assert.equal(objectiveError(play,"bell",["climax"],true,round,proof),null);
+  const wrong = "Ada watches Ben free the clapper. The bell rings.";
+  assert.ok(checkStoryUpdate({outcomes:[{action:0,status:"resolved",quote:wrong}]},wrong,plan,memory,view,[],party,["Free the clapper"],["a"]));
+  assert.equal(achieved(plan,view,round,[{action:0,status:"resolved",quote:"Ada frees the clapper. The bell rings."}],undefined,true)?.route,0);
+  assert.equal(achieved(plan,view,round,[{action:0,status:"resolved",quote:"Ada frees the bell’s jammed clapper. The bell rings."}],undefined,true)?.route,0);
+  assert.ok(matchesAction("Ask a ferryman to carry the warning to the mill.",["Ask the ferryman to warn the mill"]));
+  assert.ok(matchesAction("Free the bell’s jammed clapper.",["Free the jammed bell clapper"]));
+  assert.ok(!matchesAction("Ask the ferryman to warn the mill if safe.",["Ask the ferryman to warn the mill"]));
+  for (const text of ['“Free the clapper”', "Do not free the clapper", "Free the clapper unless Mara objects",
+    "Free the clapper and open the gate", "Free the clapper on the model", "Free the second clapper"])
+    assert.ok(!matchesAction(text,["Free the clapper"]),text);
+  for (const status of ["abandoned","failed","partial"])
+    assert.ok(endingError(play,progress,["lead"],status,undefined,"Ada inspects the door.",false));
+  assert.equal(endingError(play,progress,["lead"],"abandoned",undefined,"The party turns back.",false,{host:"Abandon the quest"}),null);
+  assert.ok(endingError(play,progress,["lead"],"abandoned",undefined,"The party turns back.",false,{host:"Abandon the quest if the bridge falls"}));
+  assert.equal(endingError(play,progress,["climax"],"failed",undefined,"The tide overwhelms the party.",false,{defeat:true}),null);
+  assert.ok(endingError(play,progress,["climax"],"partial",undefined,"The tide overwhelms the party.",false,{defeat:true}));
+  assert.ok(repeatedState("Ada leaves the wheel unprimed. The wheel stays unprimed."));
+  assert.ok(!repeatedState("The wheel is unprimed. The wheel is primed."));
+  const witness = "Ada can see a ferryman return to the lower steps, where he takes up a mooring rope.";
+  assert.equal(checkStoryUpdate({world:[{subject:"Ferryman",quote:witness}]},witness,plan,memory,view,[],party),null);
+  const theft = "Ada sees the ring and pockets it.";
+  assert.ok(checkStoryUpdate({},theft,plan,memory,view,[],party));
+  const greeting = "Ada takes the stool beside the lamplighter and introduces herself.";
+  const lamps = "Ada takes the lamps and asks Runa to point out the houses.";
+  const collect = (intent:string) => checkStoryUpdate({world:[{subject:"Lamps",quote:lamps}],
+    outcomes:[{action:0,quote:lamps,status:"resolved"}]},lamps,plan,memory,view,[],party,[intent],["a"]);
+  assert.equal(collect("Take the lamps and ask Runa to point out the houses."),null);
+  assert.ok(collect("Offer to carry Runa’s finished lamps."));
+  const offer = "Ada offers to carry the lamps. Runa nods and sets two aside.";
+  assert.equal(checkStoryUpdate({outcomes:[{action:0,quote:offer,status:"resolved"}]},offer,
+    plan,memory,view,[],party,["Offer to carry Runa’s finished lamps."],["a"]),null);
+  const wedge = "Ada takes the wedge. The snowbank still needs bracing.";
+  const brace = (intent:string) => checkStoryUpdate({world:[{subject:"Wedge",quote:wedge}],
+    outcomes:[{action:0,quote:wedge,status:"partial"}]},wedge,plan,memory,view,[],party,[intent],["a"]);
+  assert.equal(brace("Take the wedge and brace the snowbank with Ben."),null);
+  assert.ok(brace("Take the rope and brace the wedge with Ben."));
+  assert.ok(brace("Take the wedge and brace the snowbank if Ben agrees."));
+  for (const text of ["Take the key and ask Runa about lamps.", "Take the lamps if safe and ask Runa about houses.",
+    "Do not take the lamps and ask Runa about houses.", "Take the lamps and ask Runa to wait and leave."])
+    assert.ok(collect(text),text);
+  assert.equal(checkStoryUpdate({world:[{subject:"Greeting",quote:greeting}]},greeting,plan,memory,view,[],party,
+    ["Sit beside the lamplighter and introduce myself."],["a"]),null);
+  const seating = "Ada takes the free stool beside the lamplighter and introduces herself.";
+  assert.equal(checkStoryUpdate({},seating,plan,memory,view,[],party,
+    ["Sit on the free stool beside the lamplighter and introduce myself."],["a"]),null);
+  for (const line of ["Ada takes the stool away.", "Ada takes a seat and pockets the ring.", "Ada takes the ring from his hand."])
+    assert.ok(checkStoryUpdate({},line,plan,memory,view,[],party,["Sit beside the lamplighter."],["a"]),line);
+  for (const [intent,quote] of [
+    ["Look under the bench","Ada, the bench conceals a ribbon tucked beneath it."],
+    ["Ask Mara for transport","Ada receives an answer about transport from Mara."],
+    ["Climb the wet stone","Ada slips from the wet stone as her grip gives way."],
+  ]) assert.equal(checkStoryUpdate({outcomes:[{action:0,status:"resolved",quote}]},quote,plan,memory,view,[],party,[intent],["a"]),null);
+});
+
+test("unrelated weather cannot settle a deferred rescue; starting it earns no branch", () => {
+  const {plan,memory} = fixture();
+  const party = [{name:"Ada",playerId:"a"}] as Character[];
+  const view = { location:"Marsh",areaId:"marsh",witnesses:["a"] };
+  const round = { party:true,actions:[{actionId:"rescue",playerId:"a",text:"Rescue Mara's brother"}],results:[] };
+  const quote = "Ada waits to rescue Mara's brother.";
+  const outcomes = [{ action:0,status:"deferred" as const,quote }];
+  const saved = rememberScene(memory,view,quote,{outcomes});
+  trackActions(saved,view.location,round,outcomes);
+  const rain = "Rain falls on the roof.";
+  assert.ok(checkStoryUpdate({settled:[{index:0,quote:rain}]},rain,plan,saved,view,[],party));
+  const watching = "Ada watches Mara’s brother from the bank.";
+  assert.ok(checkStoryUpdate({complete:[{actionId:"rescue",quote:watching}]},watching,plan,saved,view,[],party));
+  branchEffects(plan,saved,view,round,[{action:0,status:"resolved",quote:"Ada starts the rescue of Mara’s brother."}]);
+  assert.equal(saved.branchResults,undefined);
+});
+
+test("a courier agreement survives saving and only fulfills after dispatch and arrival", () => {
+  const {plan,play,memory} = fixture();
+  const view = {location:"Inn",areaId:"inn",witnesses:["a"]};
+  const act = (text:string, quote:string) => branchEffects(plan,memory,view,
+    {party:true,actions:[{text,playerId:"a"}],results:[]},[{action:0,status:"resolved",quote}]);
+  act("Ask a ferryman to carry the warning to the mill.","Ada hears the ferryman agree: “I’ll carry the warning to the mill.”");
+  assert.equal(memory.commitments?.[0].phase,"accepted");
+  assert.deepEqual(directorBrief(plan,memory,{...view,witnesses:["b"]},[],false).commitments,[]);
+  assert.equal(directorBrief(plan,memory,view,[],false).decisions?.[0].dispatch?.result,"The ferryman leaves with the warning.");
+  const delayed = CampaignPlaySchema.parse(play);
+  const earlier = delayed.progress!;
+  delayed.progress = {...earlier,currentAreaId:"marsh"};
+  advanceDevelopments(delayed,earlier);
+  const onCauseway = delayed.progress;
+  delayed.progress = {...onCauseway,elapsedMinutes:70};
+  advanceDevelopments(delayed,onCauseway);
+  assert.equal(delayed.narrative?.commitments?.[0].phase,"failed");
+  act("Let the ferryman leave promptly with the warning","Ada waves him off. The ferryman leaves with the warning.");
+  assert.equal(memory.commitments?.[0].phase,"dispatched");
+  const copy = CampaignPlaySchema.parse(play);
+  const before = copy.progress!;
+  copy.progress = {...before,currentAreaId:"bell"};
+  advanceDevelopments(copy,before);
+  assert.equal(copy.narrative?.commitments?.[0].phase,"fulfilled");
+  assert.equal(copy.narrative?.branchResults?.[0].outcome,"negotiation");
+});
 
 test("a mention, jam, denial or unfulfilled action cannot earn a route or trigger an affirmative branch", () => {
   const { plan, memory } = fixture();
@@ -89,6 +211,7 @@ test("paragraph references survive audio splitting and cannot cite an absent par
   assert.equal(expanded?.npcs?.[0].quote, second);
   assert.equal(expanded?.milestone?.quote, first);
   assert.equal(expandEvidence(note, first), undefined);
+  assert.equal(expandEvidence({fact:"Ada finds Mara's boat."},"Ada finds Mara’s boat.")?.fact,"Ada finds Mara’s boat.");
 });
 
 test("settled puzzles leave no playable move table in the private blueprint", () => {
@@ -109,6 +232,11 @@ test("short evidence references bind to the current spoken passage without bypas
   assert.deepEqual(uncoveredActions(actions, party, text, expanded), []);
   assert.equal(expandEvidence(note, "Ada finds the door barred."), undefined);
   const actors = actions.map((a, i) => ({ text: a.text, name: party[i].name }));
+  const request = {playerId:"a", text:"Ask someone at the station to carry Rowan the proposal to keep the gate closed."};
+  const reply = "Ada’s proposal finds a willing messenger. Thora agrees to tell Rowan.";
+  assert.deepEqual(uncoveredActions([request],party,reply,expandEvidence({
+    outcomes:[{action:0,quote:0,status:"pending-effect"}],
+  }, reply,[{name:"Ada",text:request.text}])),[]);
   const passage = "Ada checks the door. It is barred.\n\nBen checks the rope. It is frayed.";
   const excerpts = expandEvidence({ outcomes: [
     { action: 0, status: "resolved", quote: "It is barred." },
@@ -136,6 +264,11 @@ test("a prepared observation is local, single use and invalidated by a change to
   assert.match(first.text, /grooves/);
   assert.equal(checkStoryUpdate(first.prompt.story, first.text, plan, memory, view, [], [], [inspect]), null);
   const seen = rememberScene(memory, view, first.text, first.prompt.story);
+  const ask = "Ask Mara who changes the panes";
+  assert.equal(preparedObservation(plan,"inn",seen,ask,"Ada",undefined,["a","b"]),undefined);
+  const answer = preparedObservation(plan,"inn",seen,ask,"Ada",undefined,["a"])!;
+  assert.match(answer.text,/I change the panes/);
+  assert.equal(checkStoryUpdate(answer.prompt.story,answer.text,plan,seen,view,[],[],[ask]),null);
   assert.ok(preparedObservation(plan, "inn", seen, "Recall the lamp", "Ada", undefined, ["a"]));
   assert.equal(preparedObservation(plan, "inn", seen, "Recall the lamp", "Ada", undefined, ["a","b"]), undefined);
   assert.ok(preparedObservation(plan, "inn", memory, "Read the landing sign", "Ada"));
@@ -207,6 +340,57 @@ test("two unrelated actions cannot borrow evidence; explicit cooperation can sha
     ({ action, status: "resolved", quote: joint, together: [0,1] })) }), []);
 });
 
+test("spoken selector positions match prepared moves without committing another setting", () => {
+  const {plan} = fixture();
+  const p = plan.preparation!.puzzles[0];
+  p.setup = "Turn the selector to north or middle, then pull the signal lever.";
+  p.mechanics!.steps = ["Select north","Pull lever"];
+  p.mechanics!.moves = [
+    {at:0, action:"Select north",effect:"advance",response:"The north lamp glows."},
+    {at:0, action:"Test middle",effect:"test",response:"The middle lamp glows."},
+    {at:1, action:"Pull lever",effect:"advance",response:"The bell rings."},
+  ];
+  const move = (text:string, completedSteps=0) => preparedMove(plan,p.areaId,text,new Set(),[{index:0,completedSteps}]);
+  assert.equal(move("Turn the selector to north.")?.kind,"progress");
+  assert.equal(move("Set the selector to middle.")?.kind,"test");
+  assert.equal(move("Pull the signal lever.",1)?.kind,"solved");
+  assert.equal(move("Pull the signal lever to send the north signal.",1)?.kind,"solved");
+  assert.equal(move("Pull the signal lever to send the north signal."),undefined);
+  assert.equal(move("Pull the signal lever to send the south signal.",1),undefined);
+  assert.equal(move("Turn the selector to north or middle."),undefined);
+  assert.equal(move("Test north."),undefined);
+  assert.equal(move("Pull the signal lever to commit the middle selection.",1),undefined);
+  assert.equal(move("Turn the other selector to north."),undefined);
+  assert.deepEqual(move("Turn the selector to north, then pull the signal lever.")?.moves,[0,2]);
+  assert.equal(move("Turn the selector to middle and pull the signal lever."),undefined);
+  assert.equal(move("Pull the signal lever and turn the selector to north."),undefined);
+  assert.equal(move("Turn the selector to north and pull the lever if safe."),undefined);
+  assert.equal(move("Turn the selector to north and pull the lever and leave."),undefined);
+  p.title = "The Practice Shutter";
+  p.mechanics!.rule = "A resting peg previews the channel. A demonstration can be reset freely.";
+  p.mechanics!.orientation = "Pull the handle to commit the selected channel on the glass strip.";
+  p.mechanics!.moves[0].action = "Place peg in middle socket";
+  p.mechanics!.moves[1].action = "Test left socket";
+  p.mechanics!.moves[2].action = "Pull handle";
+  const request = "Reset the practice shutter, place the peg in the middle socket, and pull the handle.";
+  assert.deepEqual(move(request)?.steps,[0,1]);
+  assert.equal(move("Move the peg to the middle socket to preview its channel.")?.kind,"progress");
+  assert.equal(move("Place the peg in the left socket to preview its channel.")?.kind,"test");
+  assert.equal(move("Place the peg in the left socket to preview its channel on the glass strip.")?.kind,"test");
+  assert.equal(move("Place the peg in the left socket to preview its channel on the second shutter."),undefined);
+  assert.equal(move("Move the peg to the middle socket and observe its preview.")?.kind,"progress");
+  assert.equal(move("Move the peg to the middle socket and inspect the glass strip.")?.kind,"progress");
+  assert.equal(move("Move the peg to the middle socket and inspect the secret strip."),undefined);
+  assert.equal(move("Move the peg to the middle socket and inspect the glass strip if safe."),undefined);
+  assert.equal(move("Pull the handle to commit the middle socket."),undefined);
+  assert.equal(move("Pull the handle to commit the left socket.",1),undefined);
+  assert.equal(move("Pull the handle to commit the middle socket.",1)?.kind,"solved");
+  assert.equal(move("Move the peg to the middle socket to preview its channel if safe."),undefined);
+  assert.equal(move("Move the peg to the middle socket to preview its channel and leave."),undefined);
+  p.mechanics!.rule = "The reset costs a tool.";
+  assert.equal(move(request),undefined);
+});
+
 test("only a confirmed direct command after victory in the final area earns a route", () => {
   const { plan, play, progress } = fixture();
   const view = { location: "Bell", areaId: "bell", witnesses: ["a"] };
@@ -218,6 +402,13 @@ test("only a confirmed direct command after victory in the final area earns a ro
   for (const quote of ["Ada walks away.", "The bell remains trapped.", "Ada can’t free the bell."])
     assert.equal(achieved(plan, view, round, [{ ...result[0], quote }], undefined, true), undefined);
   assert.equal(achieved(plan, view, round, result, undefined, true)?.condition, "bell-released");
+  plan.mainStory.milestones[0].areaId = "inn";
+  assert.equal(achieved(plan, view, round, result, undefined, true)?.condition, "bell-released");
+  assert.ok(objectiveError(play,"inn",["climax"],true,round,result));
+  assert.equal(objectiveError(play,"bell",["climax"],true,round,result),null);
+  plan.mainStory.climax!.routes![0].objective!.commands.push("Free the counterweight");
+  assert.equal(achieved(plan, view, round, [{ ...result[0],
+    quote: "Ada frees the counterweight. The bell rings." }], undefined, true), undefined);
   assert.ok(endingError(play, progress, ["climax"], "completed", 0, "The bell remains trapped. The seal fails.", true));
   assert.ok(unverifiedEnding("The floodwaters recede and every home is safe."));
 });
@@ -288,9 +479,13 @@ test("a move requires a local mechanism, matching player selection and prepared 
   const { plan, memory } = fixture();
   const prepared = plan.preparation!.puzzles[0];
   assert.equal(puzzlePlanError(prepared), null);
+  assert.equal(puzzlePlanError({...prepared,setup:"Three water marks.",clues:"The debris marks the peak."}),null);
   const view = { areaId: "bell", location: "Bell", witnesses: ["a"] };
   const quote = prepared.mechanics!.moves![0].response;
   assert.equal(preparedMove(plan, "bell", "Slide the peg to reed", new Set())?.kind, "solved");
+  assert.equal(preparedMove(plan, "bell", "Slide the wheel’s peg to the reed mark to prime it.", new Set())?.kind, "solved");
+  assert.equal(preparedMove(plan, "bell", "Slide the peg to reed. Turn the wheel.", new Set()), undefined);
+  assert.equal(preparedMove(plan, "bell", "Slide the peg to reed to the boat", new Set()), undefined);
   assert.equal(preparedMove(plan, "bell", "Slide the peg to fish", new Set())?.kind, "test");
   assert.equal(preparedMove(plan, "bell", "Should I slide the peg to reed?", new Set()), undefined);
   assert.equal(preparedMove(plan, "bell", "Slide the peg to reed", new Set([0])), undefined);

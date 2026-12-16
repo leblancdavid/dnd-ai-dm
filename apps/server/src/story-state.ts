@@ -1,8 +1,8 @@
 import { campaignConclusion, campaignProgress, type CampaignPlay, type CampaignPlan, type CampaignProgress,
   type NarrativeMemory, type StoryStage, type SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
-import { command, subjectMatch, thwarted, witnessedResult } from "./story-intent";
-import { applyFollowUps, branchEffects } from "./story-director";
+import { command, completed, matchesAction, subjectMatch, thwarted, witnessedResult } from "./story-intent";
+import { applyFollowUps, branchEffects, climaxArea } from "./story-director";
 
 export const emptyMemory = (): NarrativeMemory => ({ scenes: [], callbacks: [], puzzles: [] });
 export function unverifiedEnding(text: string) {
@@ -81,11 +81,37 @@ export function availableRoutes(plan: CampaignPlan, memory: NarrativeMemory | un
     (blockedByEvent === undefined || !memory?.developments?.some(({ index }) => index === blockedByEvent)));
 }
 
+/** Gate the result when spoken, before it can become a fact or be banked for a later checkpoint. */
+export function objectiveError(play: CampaignPlay, areaId: string | null | undefined, stages: (StoryStage | null)[],
+  won: boolean, round: SkillCheckRound | undefined, outcomes: StoryUpdate["outcomes"]) {
+  const { plan, narrative, progress } = play;
+  if (!plan || !round || !progress) return null;
+  const eligible = availableRoutes(plan,narrative,stages,progress);
+  const selected = plan.mainStory.climax?.routes?.filter(({objective}) => objective && outcomes?.some(o =>
+    round.actions[o.action] && completed(round,o.action,o.status) && matchesAction(round.actions[o.action].text,objective.commands))) ?? [];
+  if (!selected.length) return null;
+  if (selected.length > 1 || narrative?.finale) return "Only one final approach can take effect. Respect any recorded result.";
+  if (!won || areaId !== climaxArea(plan) || stages.slice(0,-1).some(s => s !== "resolved") ||
+      !eligible?.includes(selected[0])) return "That approach is not available here yet. Show the obstacle and record blocked.";
+  return null;
+}
+
 /** Every entry point, including a correction to a failed journal, uses the same gate. */
 export function endingError(play: CampaignPlay, progress: CampaignProgress, stages: (StoryStage | null)[],
-  status: string | undefined, route: number | undefined, evidence: string | undefined, won: boolean) {
+  status: string | undefined, route: number | undefined, evidence: string | undefined, won: boolean,
+  authority?: { host?: string; defeat?: boolean; confirmed?: string }) {
   if (!play.plan || stages.slice(0, -1).some((stage) => stage !== "resolved")) return "Resolve earlier acts before closing the story.";
-  if (status !== "completed") return null;
+  if (status !== "completed") {
+    if (!status || !["abandoned","partial","failed"].includes(status)) return "Specify the final quest status.";
+    if (authority?.confirmed === status) return null;
+    const host = authority?.host?.trim().replace(/[.!]$/, "");
+    const directed = host && !/[?;"“”]|\b(?:if|unless|not|never|might|would|could|pretend|discuss)\b/i.test(host) &&
+      (status === "abandoned" ? /^(?:abandon|give up|leave) (?:the |this )?(?:quest|adventure|mission|campaign)$/i.test(host)
+        : status === "partial" ? /^end (?:the )?(?:quest|campaign) with partial success$/i.test(host)
+        : status === "failed" && /^end (?:the )?(?:quest|campaign) in failure$/i.test(host));
+    if (!directed && !(status === "failed" && authority?.defeat)) return "A loss, partial result or abandonment needs a confirmed host decision or recorded defeat.";
+    return evidence && meaningfulOutcome(evidence) ? null : "Quote the observable consequence of this ending.";
+  }
   const climax = play.plan.mainStory.climax;
   if (play.plan.length === "one-off" && climax?.requiredBattle && !won) return "The required final battle has not been won.";
   if (climax?.routes) {
@@ -124,6 +150,9 @@ export function advanceDevelopments(play: CampaignPlay, before?: CampaignProgres
   if (play.plan.preparation?.branches?.length && before.currentAreaId)
     branchEffects(play.plan, play.narrative ??= emptyMemory(), { areaId: before.currentAreaId, location: before.currentAreaId, witnesses: [] },
       undefined, undefined, { minute, departed: moved });
+  if (moved && progress.currentAreaId && play.narrative?.commitments?.some(c => c.phase === "dispatched"))
+    branchEffects(play.plan, play.narrative, { areaId: progress.currentAreaId, location: progress.currentAreaId, witnesses: [] },
+      undefined, undefined, { minute, departed: false });
   if (play.narrative) applyFollowUps(play.plan, play.narrative, progress.currentAreaId);
   if (!events?.length) return;
   const puzzles = settledPuzzles(play.narrative, progress);

@@ -359,9 +359,13 @@ async function openTable(page: Page, { token, state: { campaign, me } }: Session
 
 test("story timing from submitting an answer through the next playable decision", async ({ page, request }) => {
   const audio = process.env.STORY_AUDIO_TEST === "1";
+  const live = process.env.STORY_LIVE_TEST === "1";
+  const sync = audio && process.env.STORY_SYNC_TEST === "1";
+  if (sync) await page.addInitScript(() => localStorage.setItem("lorekeeper.syncReading", "on"));
   if (!audio) await page.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
-  else test.setTimeout(120_000);
+  if (audio || live) test.setTimeout(180_000);
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    headers: { origin: `http://127.0.0.1:${process.env.LOREKEEPER_TEST_PORT}` },
     data: { setting: "A riverside village", tone: "hopeful" },
   }));
   const player = await json<SessionResponse>(await request.post("/api/join", {
@@ -377,7 +381,7 @@ test("story timing from submitting an answer through the next playable decision"
   await openTable(page, player);
   const prompt = page.getByRole("region", { name: "What do you do first?" });
   await prompt.getByRole("button", { name: "Choose my own action" }).click();
-  await prompt.getByRole("textbox").fill("I greet the innkeeper");
+  await prompt.getByRole("textbox").fill(live ? "I ask Mara about the crossing" : "I greet the innkeeper");
   const submit = prompt.getByRole("button", { name: "Submit answer" });
   await submit.evaluate(button => button.addEventListener("click", () => {
     const start = performance.now();
@@ -395,14 +399,23 @@ test("story timing from submitting an answer through the next playable decision"
   await submit.click();
   const timings = () => page.evaluate(() => Object.fromEntries(performance.getEntriesByType("measure")
     .filter(entry => entry.name.startsWith("story:")).map(entry => [entry.name, Math.round(entry.duration)])));
-  await expect.poll(timings).toHaveProperty("story:decision");
+  await expect.poll(timings, { timeout: live ? 120_000 : 10_000 }).toHaveProperty("story:decision");
+  if (live) {
+    const table = await json<TableState>(await request.get("/api/table", { headers }));
+    const delivered = table.messages.filter(m => m.role === "assistant").at(-1)?.content ?? "";
+    expect(delivered).toMatch(/Mara|crossing|old road/i);
+    expect(delivered).not.toMatch(/scene pauses|Mock DM|interrupted/i);
+    expect(table.play.session.decision?.question).not.toBe("What do you do first?");
+  }
   await expect.poll(timings, { timeout: audio ? 100_000 : 5000 }).toHaveProperty("story:first-render");
   if (audio) {
     await expect.poll(timings, { timeout: 100_000 }).toHaveProperty("story:first-audio");
     expect(await timings()).toHaveProperty("story:audio-ready");
   }
   const measured = await timings();
-  console.log("Story browser timings (mock, ms)", measured);
+  if (audio && sync) expect(measured["story:first-render"]).toBeGreaterThanOrEqual(measured["story:first-audio"] - 50);
+  if (audio && !sync) expect(measured["story:first-render"]).toBeLessThanOrEqual(measured["story:first-audio"] + 50);
+  console.log(`Story browser timings (${live ? "live" : "mock"}, ms)`, measured);
   expect(measured["story:submission"]).toBeGreaterThanOrEqual(0);
   expect(measured["story:turn"]).toBeGreaterThanOrEqual(measured["story:first-text"]);
   expect(measured["story:decision"]).toBeGreaterThanOrEqual(measured["story:turn"]);

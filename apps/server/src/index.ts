@@ -341,9 +341,9 @@ import { resolveCombatRuling, suggestCombatRuling } from "./combat-ruling";
 import { runDmTurn, type CombatAftermath, type PartyDecisionResponse } from "./dm";
 import { roundBrief } from "./turn-brief";
 import { checkStoryUpdate, consistencyError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
-import { endingError, checkDisposition, decisionKey, emptyMemory, openAction, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, withdrawCheck } from "./story-state";
+import { endingError, objectiveError, checkDisposition, decisionKey, emptyMemory, openAction, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, withdrawCheck } from "./story-state";
 import { preparedMove } from "./story-puzzles";
-import { achieved, branchEffects, combatChallenge, record } from "./story-director";
+import { achieved, branchEffects, combatChallenge, preparedObservation, record } from "./story-director";
 import { env } from "./env";
 import { httpOrigin, localNetwork } from "./lan";
 import { narratorPreview, renderNarration } from "./narrator";
@@ -1180,7 +1180,7 @@ type CombatBeat = {
   combine: boolean;
   falls: ReturnType<typeof combatFalls>;
 };
-type CombatEnd = { outcome: CombatAftermath; finalScene: ReturnType<typeof combatScene> };
+type CombatEnd = { outcome: CombatAftermath; finalScene: ReturnType<typeof combatScene>; finalDefeat?: boolean };
 const combatNarrationQueues = new Map<string, { beats: CombatBeat[]; done: Promise<void> }>();
 const pendingCombatAftermath = new Map<string, CombatEnd>();
 
@@ -1198,7 +1198,8 @@ function publishCombatMessages(
 ): void {
   for (const message of messages) broadcastMessage(message);
   if (outcome !== "ongoing") {
-    pendingCombatAftermath.set(campaignId, { outcome, finalScene: combatScene(combat, getCharacters(campaignId)) });
+    pendingCombatAftermath.set(campaignId, { outcome, finalScene: combatScene(combat, getCharacters(campaignId)),
+      finalDefeat: outcome === "defeat" && !!combat.storyClimax });
   }
   const pending = messages.filter(({ narration }) => narration === undefined);
   if (!pending.length) return;
@@ -1964,7 +1965,7 @@ async function runTurnChain(
       draftText += event.value;
       const draft = narrationDrafts.get(campaignId);
       if (draft && draft.parts.length >= narrationPrefetchParts) return;
-      if (!completeOpening && !event.value.includes("\n") && (draft || draftText.length < 80 || !/\p{Lu}/u.test(event.value))) return;
+      if (!completeOpening && !event.value.includes("\n") && (draft || draftText.length < 48 || !/\p{Lu}/u.test(event.value))) return;
       const parts = draftNarration(completeOpening ? `${draftText}\n` : draftText).slice(0, narrationPrefetchParts);
       const previousCount = draft?.parts.length ?? 0;
       if (parts.length <= previousCount) return;
@@ -2047,14 +2048,16 @@ async function runTurnChain(
       }
       else publishEvent(event);
     };
+    const objectiveGate = (entries: StoryUpdate["outcomes"]) => objectiveError(play, view.areaId, storyStages ?? [],
+      !restricted && (!requiredBattle || battleWon), skillRound, entries);
     const recordOutcomes = skillRound ? (entries: NonNullable<StoryUpdate["outcomes"]>) => {
       if (entries.some(({ action }) => skillRound.actions[action] && alreadyDone(skillRound.actions[action])))
         return "Omit already resolved actions.";
       const merged = [...storyUpdate?.outcomes?.filter((prior) => !entries.some((entry) => entry.action === prior.action)) ?? [], ...entries];
       const mismatch = checkDisposition(skillRound, merged);
       if (mismatch) return mismatch;
-      const error = checkStoryUpdate({ outcomes: merged }, draftText, play.plan, play.narrative, view, resolvedPuzzles, party,
-        skillRound.actions.map(a => a.text));
+      const error = objectiveGate(merged) ?? checkStoryUpdate({ outcomes: merged }, draftText, play.plan, play.narrative, view, resolvedPuzzles, party,
+        skillRound.actions.map(a => a.text),skillRound.actions.map(a => a.playerId));
       if (!error) storyUpdate = { ...storyUpdate, outcomes: merged };
       return error;
     } : undefined;
@@ -2084,7 +2087,8 @@ async function runTurnChain(
             const condition = earned();
             if (condition) (snapshot.narrative ??= emptyMemory()).finale = condition;
             const error = endingError(snapshot, current, storyStages, endingStatus, route, evidence,
-              !!battleWon || (toolVictory && wonStoryClimax(campaignId)));
+              !!battleWon || (toolVictory && wonStoryClimax(campaignId)), { host: hostCommand,
+                defeat: typeof request === "object" && !!request?.finalDefeat });
             if (error) return { ok: false as const, error };
           }
           if (finalResolution && skillRound && (uncoveredActions(skillRound.actions, party, draftText, storyUpdate, play.narrative).length ||
@@ -2125,6 +2129,12 @@ async function runTurnChain(
           s.recent.includes(message.narration!.at(-1)!.slice(0, 400).trimEnd()))));
     const history = sceneHistory(currentScene);
     const turn = {
+      resetDraft: () => {
+        if (!hold || released || storyUpdate || updatedProgress || stagedScenes || stagedSkillCheck || stagedDecision || journal.operations.length) return false;
+        draftText = "";
+        heldCue = undefined;
+        return true;
+      },
       onRejectedEnding: () => { rejectedEnding = true; },
       history,
       earlierStory: history.slice(-40).some(({ combatTurn }) => combatTurn)
@@ -2179,6 +2189,11 @@ async function runTurnChain(
           story = { ...story, puzzle: { ...move, hint: story?.puzzle?.hint } };
         }
         if (stagedDecision || stagedSkillCheck) return "A prompt is already queued.";
+        if (!handoff && !handoffDue && skillRound?.actions.length === 1 &&
+            /\b(?:confirm|did you mean|do you mean|clarify)\b/i.test(input.question)) {
+          input.playerId = skillRound.actions[0].playerId;
+          delete input.responders;
+        }
         const targeted = input.playerId !== null || input.responders;
         const scenes = stagedScenes ?? play.session.partyScenes;
         if (targeted && scenes?.length && handoffDue) {
@@ -2213,7 +2228,7 @@ async function runTurnChain(
         }
         if (story) {
           if (stagedScenes && story.knowledge?.length) return "Record discoveries separately before or after subgroup movement.";
-          const error = checkStoryUpdate(story, draftText, play.plan, play.narrative, view, resolvedPuzzles, party,
+          const error = objectiveGate(story.outcomes) ?? checkStoryUpdate(story, draftText, play.plan, play.narrative, view, resolvedPuzzles, party,
             skillRound?.actions.map(a => a.text), skillRound?.actions.map(a => a.playerId));
           if (error) return error;
         }
@@ -2275,7 +2290,7 @@ async function runTurnChain(
         },
         preparedRosters: play.plan?.encounters.flatMap(({ kind, monsterKeys, prep }) =>
           kind === "combat" ? [monsterKeys, ...(prep?.partyVariants ?? []).map((variant) => variant.monsterKeys)] : []),
-        climaxRosters: climax?.kind === "combat"
+        climaxRosters: climax?.kind === "combat" && climax.areaId === view.areaId
           ? [climax.monsterKeys, ...(climax.prep?.partyVariants ?? []).map(({ monsterKeys }) => monsterKeys)] : undefined,
         redirectDisruptiveActions: play.session.disruptiveActions === "redirect" && Boolean(decisionScope),
         ...(decisionScope === "party" && { freePlayCasterIds: skillActions?.map(({ characterId }) => characterId) ?? [] }),
@@ -3122,12 +3137,27 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
   if (audioIsShared()) return reply.code(403).send(sharedAudioError);
   const { voice, source, prefetch } = NarrationRequestSchema.parse(request.body);
   if ("opening" in source) {
-    const { pendingOpening, plan } = getCampaignPlay(auth.campaign.id);
-    if (!prefetch || !pendingOpening) return reply.code(404).send({ error: "There is no story narration for this passage." });
-    const parts = storyNarration(openingBackdrop(pendingOpening)).slice(0, narrationPrefetchParts);
+    const play = getCampaignPlay(auth.campaign.id);
+    const { pendingOpening, plan, session, narrative } = play;
+    if (!prefetch) return reply.code(404).send({ error: "There is no story narration for this passage." });
+    const parts = pendingOpening ? storyNarration(openingBackdrop(pendingOpening)).slice(0, narrationPrefetchParts) : [];
+    // Warm only deterministic, public first clips. Playback still requires
+    // a delivered message; a suggestion is never evidence for an action.
+    const decision = session.decision;
+    if (!pendingOpening && plan && decision && !session.partyScenes?.length && !decision.suggestionAudiences) {
+      const party = getCharacters(auth.campaign.id);
+      const hero = decision.playerId ? party.find(h => h.playerId === decision.playerId) : party.length === 1 ? party[0] : undefined;
+      if (hero?.playerId) for (const [index,intent] of decision.suggestions.entries()) {
+        if (decision.suggestionChecks?.[index] || parts.length >= 2) continue;
+        const observation = preparedObservation(plan,campaignProgress(play).currentAreaId,narrative,intent,
+          characterNarrationName(hero,party),undefined,party.flatMap(h => h.playerId ? [h.playerId] : []));
+        if (observation) parts.push(storyNarration(observation.text)[0]);
+      }
+    }
+    if (!pendingOpening && !parts.length) parts.push(narratorPreview);
     if (!parts.length) return reply.code(404).send({ error: "There is no story narration for this passage." });
     for (const part of parts) {
-      void renderNarration(spokenNames(part, plan), voice, { prefetch })?.catch((error) => request.log.warn(error, "Kokoro opening prefetch failed"));
+      void renderNarration(spokenNames(part, plan, narrative?.pronunciations), voice, { prefetch })?.catch((error) => request.log.warn(error, "Kokoro opening prefetch failed"));
     }
     return reply.code(202).send();
   }
@@ -3247,7 +3277,9 @@ app.patch("/api/table/progress", async (request, reply) => {
   if (play.plan && ending && ending !== campaignConclusion(play)) {
     const stages = campaignStoryStages(play.plan, result.progress);
     const checkpoint = result.progress.storyCheckpoints?.find((entry) => entry.index === stages.length - 1);
-    const error = endingError(play, result.progress, stages, ending, checkpoint?.route, checkpoint?.evidence, wonStoryClimax(campaignId));
+    const error = endingError(play, result.progress, stages, ending, checkpoint?.route, checkpoint?.evidence, wonStoryClimax(campaignId),
+      { confirmed: auth.player.role === "dm" && command.kind === "quest-status" &&
+          command.questId === play.progress?.quests[0]?.id && command.status === ending ? ending : undefined });
     if (error) return reply.code(409).send({ error });
   }
   play.progress = result.progress;

@@ -117,7 +117,10 @@ export function storyNarrationParts(content: string): { text: string; paragraph:
         for (const match of remaining.matchAll(boundary)) {
           const end = match.index! + match[0].length;
           if (end > 260) break;
-          if (end < 80 || /\b(?:Mr|Mrs|Ms|Dr|St|Sr|Jr|[A-Z])\.$/.test(remaining.slice(0, end).trimEnd())) continue;
+          // A full opening sentence can play early. Keep short dialogue
+          // exchanges together rather than splitting at a later interjection.
+          const minimum = /[.!?]/.test(remaining.slice(0,match.index)) ? 80 : 48;
+          if (end < minimum || /\b(?:Mr|Mrs|Ms|Dr|St|Sr|Jr|[A-Z])\.$/.test(remaining.slice(0, end).trimEnd())) continue;
           parts.push({ text: remaining.slice(0, end).trimEnd(), paragraph });
           remaining = remaining.slice(end);
           break;

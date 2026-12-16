@@ -24,6 +24,7 @@ export interface StoryPlayback {
   queued: ReadonlySet<string>;
   sharedMessageId?: string;
   paceDraft: boolean;
+  previewFirst?: boolean;
   resolving: boolean;
 }
 
@@ -52,16 +53,18 @@ function StoryWaiting({ label }: { label: string }) {
 
 const narrationLetters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-function NarratedPassage({ parts, clip, onReveal, highlight }: {
+function NarratedPassage({ parts, clip, onReveal, highlight, previewFirst }: {
+  previewFirst?: boolean;
   parts: string[];
   clip: TimedClip | null;
   onReveal?: (element: HTMLElement) => void;
   highlight?: StoryHighlighter;
 }) {
   const passage = useRef<HTMLDivElement>(null);
+  const preview = previewFirst && (!clip || clip.part === 0) && !!parts[0];
   const [sample, setSample] = useState<{ clip: TimedClip; elapsed: number }>();
   useEffect(() => {
-    if (!clip) return;
+    if (!clip || preview) return;
     const samplePlayback = () => {
       const elapsed = clip.elapsedMs();
       setSample({ clip, elapsed });
@@ -70,10 +73,10 @@ function NarratedPassage({ parts, clip, onReveal, highlight }: {
     const timer = window.setInterval(samplePlayback, 25);
     samplePlayback();
     return () => window.clearInterval(timer);
-  }, [clip]);
+  }, [clip, preview]);
 
   const elapsed = clip ? (sample?.clip === clip ? sample.elapsed : clip.elapsedMs()) : 0;
-  const activeText = clip ? parts[clip.part] : undefined;
+  const activeText = clip && !preview ? parts[clip.part] : undefined;
   const { groups, letterCount } = useMemo(() => {
     const text = activeText ?? "";
     let letterCount = 0;
@@ -90,7 +93,7 @@ function NarratedPassage({ parts, clip, onReveal, highlight }: {
   const typingMs = clip ? Math.max(1, clip.durationMs - Math.min(240, clip.durationMs * 0.1)) : Infinity;
   const revealed = Math.min(letterCount, 1 + Math.floor(elapsed * letterCount / typingMs));
   const waiting = !clip || elapsed >= clip.durationMs;
-  const completed = clip ? parts.slice(0, clip.part) : [];
+  const completed = preview ? [parts[0]] : clip ? parts.slice(0, clip.part) : [];
   useLayoutEffect(() => {
     if (passage.current) onReveal?.(passage.current);
   }, [onReveal, clip?.part, completed.length, revealed, waiting]);
@@ -246,6 +249,7 @@ export default function StoryStream({
                 <div>
                   {!combatTurn?.announcement && (narrating ? (
                     <NarratedPassage
+                      previewFirst={playback.previewFirst && (!activeMessageId || activeMessageId === message.id)}
                       parts={narration} clip={part?.messageId === message.id ? part : null}
                       highlight={highlight}
                       onReveal={!part || part.messageId === message.id ? followLatest : undefined}
@@ -305,6 +309,7 @@ export default function StoryStream({
             <div>
               {pacedDraft ? (
                 <NarratedPassage
+                  previewFirst={playback.previewFirst}
                   parts={draft.narration ?? []}
                   clip={part && part.messageId === draft.messageId ? part : null}
                   highlight={highlights?.()}
