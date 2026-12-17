@@ -305,7 +305,7 @@ test("a change of source keeps both audible clues independently accessible witho
 test("an environmental crossing hides the route until chosen and binds evidence to the chosen path",()=>{
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
   const draft=mockScenario(brief).blueprint;
-  const puzzle=compileKeyBank({...seed,device:"crossing",reasoning:"sequence"});
+  const puzzle=compileKeyBank({...seed,purpose:"release the pump controls",device:"crossing",reasoning:"sequence"});
   draft.preparation.puzzles=[puzzle];
   const plan=CampaignPlanSchema.parse({...draft,...brief,ruleset:RULESET});
   assert.equal(puzzlePlanError(puzzle),null);
@@ -326,6 +326,10 @@ test("an environmental crossing hides the route until chosen and binds evidence 
   assert.equal(unnamedControl(puzzle,"Test the footing of the paths safely from the fork.")?.positions.length,3);
   for (const position of positions) {
     const tap=preparedMove(plan,"inn",`Test the footing of the ${position} path from here.`,new Set())!;
+    assert.deepEqual(preparedMove(plan,"inn",`Test the footing of the ${position} path safely from here.`,new Set()),tap);
+    const release=`Take the ${position} path toward the release.`;
+    assert.ok(puzzlePromptError(plan,"inn",emptyMemory(),[],"Where next?",[release]));
+    assert.equal(preparedMove(plan,"inn",`Take the ${position} path toward the release if safe.`,new Set()),undefined);
     assert.deepEqual(preparedMove(plan,"inn",`Test the footing of the ${position} path from the station.`,new Set()),tap);
     assert.deepEqual(preparedMove(plan,"inn",`Test the ${position} path's footing from the fork.`,new Set()),tap);
     assert.equal(preparedMove(plan,"inn",`Test the ${position} path's footing from the bridge.`,new Set()),undefined);
@@ -333,6 +337,7 @@ test("an environmental crossing hides the route until chosen and binds evidence 
     assert.match(preparedPassage(puzzle,tap,"Iris")!,new RegExp(`Iris tests the ${position} path`));
     const request=`Take the ${position} path to the ${seed.target}.`;
     const chosen=preparedMove(plan,"inn",request,new Set())!;
+    assert.deepEqual(preparedMove(plan,"inn",release,new Set()),chosen);
     assert.equal(commitsChoice(puzzle,chosen),true);
     assert.equal(chosen.kind==="solved",step.includes(position));
     const quote=preparedPassage(puzzle,chosen,"Iris")!;

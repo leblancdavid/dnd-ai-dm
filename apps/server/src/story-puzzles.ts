@@ -286,7 +286,12 @@ function operation(intent: string, puzzle: Puzzle) {
     if (/\b(?:at|mark|marks) the fork\b/i.test(puzzle.setup))
       intent=intent.replace(/^(test [\p{L} ’'-]+) from the fork[.!]?$/iu,"$1 from here");
     intent=intent.replace(/^test (?:the )?(left|middle|right) path['’]s footing( from here)?[.!]?$/i,"test the footing of the $1 path$2")
+      .replace(/^(test the footing of the (?:left|middle|right) (?:path|trail)) safely from here[.!]?$/i,"$1 from here")
       .replace(/^test the footing of the paths( safely)?( from here)?[.!]?$/i,"test footing$1$2");
+    // A stated purpose cannot select a path. Only trim it after the player
+    // explicitly commits to a side at a release station.
+    if (/\brelease\b/i.test(puzzle.mechanics?.orientation ?? ""))
+      intent=intent.replace(/^((?:take|follow) the (?:left|middle|right) (?:path|trail)) towards? the release[.!]?$/i,"$1");
   }
   if (puzzle.mechanics?.socketBoard) {
     if (puzzle.mechanics.socketBoard.reset==="free" && puzzle.mechanics.moves?.some(m=>

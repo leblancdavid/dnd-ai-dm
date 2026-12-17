@@ -527,6 +527,14 @@ export function puzzlePromptError(plan:CampaignPlan|null|undefined,area:string|n
         return "Ask the players which option they choose. Do not recommend a specific position.";
     }
     const label=command(answer.action);
+    if (/^follow (left|middle|right) path$/.test(label)) {
+      const options=[question,...suggestions].map(command);
+      const offers=options.filter(s=>/\b(?:take|follow|traverse|walk along|cross on|commit to)\b/.test(s));
+      const sides=["left","middle","right"].filter(side=>offers.some(s=>
+        new RegExp(`\\b${side} (?:path|trail)\\b`).test(s)));
+      if (sides.length && sides.length<3 && !offers.some(s=>/\bleft (?:or |and )?middle (?:or |and )?right\b/.test(s)))
+        return "Ask which path the players choose without recommending a specific direction.";
+    }
     const alternatives=moves.map(m=>command(m.action)).filter(s=>s.split(" ")[0]===label.split(" ")[0]);
     if (alternatives.length<2 || label.split(" ").length<2) continue;
     const menu=` ${[question,...suggestions].map(command).join(" | ")} `;

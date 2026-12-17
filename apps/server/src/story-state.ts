@@ -5,7 +5,7 @@ import type { StoryUpdate } from "./story-memory";
 import { publicAftermath } from "./one-off";
 import { recordDetour } from "./story-route";
 import { preparations,readyRoute } from "./story-readiness";
-import { preparedSequence, command, completed, completedIntent, directRequest, interpret, matchesAction, objectiveCommand, subjectMatch, checkSetback, witnessedResult, confirmsVerb, causalResult } from "./story-intent";
+import { preparedSequence, command, completed, completedIntent, directRequest, interpret, matchesAction, objectiveCommand, subjectMatch, checkSetback, witnessedResult, confirmsVerb, causalResult, followThrough, helpAndAsk } from "./story-intent";
 import { clauses, contestedActions, deliveryTarget, permissionRequest, reciprocal, recordTransfer, servingQuote, sharedServing, stepEvidence, transfer, transferEvidence } from "./story-operations";
 import { applyFollowUps, branchEffects, climaxArea } from "./story-director";
 import { requestsControl } from "./story-puzzles";
@@ -51,8 +51,11 @@ export function checkDisposition(round: SkillCheckRound, entries: StoryUpdate["o
         reciprocal(other.text,action.text,actors[j],actors[entry.action])) &&
       !entries?.some(o => o.action === j && ["resolved","success"].includes(o.status))))
       return "Confirm both sides of the same handoff together or leave both pending.";
-    if (entry.status === "success" && checkSetback(action.text,entry.quote))
+    if (entry.status === "success" && checkSetback(action.text,entry.quote)) {
+      const guidance=roll?.success && helpAndAsk(action.text) && followThrough(action.text);
+      if (guidance) return `Keep the successful physical check separate from the witness's reply. Use this exact structure: ${guidance}`;
       return "The quoted result describes a setback. Cite the actual success or correct the outcome.";
+    }
     if (!roll && action.plannedCheck && entry.status !== "blocked") return "Request the planned skill check first.";
     if (roll?.success !== undefined && entry.status !== (roll.success ? "success" : "failure"))
       return "The outcome contradicts the recorded check. Use its exact success or failure status.";
