@@ -253,6 +253,21 @@ test("the stalled two-surface comparison needs two actual rolls and one unambigu
     assert.ok(assessTurn({...t,round,update,text,memory:emptyMemory()}).accepted);
   }
   assert.equal(recordedOutcomes(plan,view.areaId!,{actions,results:[first,{...second,success:false}]},names),undefined);
+  const site=plan.areas.find(a=>a.id===view.areaId)!;
+  site.description="The cart’s wheels are gritty.";
+  const qualified=actions.map(a=>({...a,text:a.text.replace("wheel","cart wheel")}));
+  const bind=()=>challengeId(plan,view.areaId!,qualified[0].text,task.check);
+  assert.equal(bind(),id);
+  assert.equal(challengeId(plan,view.areaId!,qualified[0].text.replace("cart","wagon"),task.check),null);
+  const mixed={party:true,actions:qualified,results:[second,{...first,success:false}]};
+  const outcomes=recordedOutcomes(plan,view.areaId!,mixed,names)!.outcomes;
+  assert.deepEqual(outcomes.map(o=>o.status),["failure","success"]);
+  assert.ok(outcomes[0].quote.endsWith(task.setback) && outcomes[1].quote.endsWith(task.success));
+  assert.ok(assessTurn({...t,round:mixed,update:{outcomes},text:outcomes.map(o=>o.quote).join("\n\n"),memory:emptyMemory()}).accepted);
+  task.setback="The rain erases both marks.";
+  assert.equal(recordedOutcomes(plan,view.areaId!,mixed,names),undefined);
+  site.description+=" The wagon’s wheel is shiny.";
+  assert.equal(bind(),null);
   plan.mainStory.milestones[0].skillChallenges!.push(structuredClone(task));
   assert.equal(challengeId(plan,view.areaId!,actions[0].text,task.check),null);
 });

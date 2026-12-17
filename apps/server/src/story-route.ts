@@ -74,6 +74,19 @@ function passedEncounter(plan:CampaignPlan,memory:NarrativeMemory|undefined,inde
 }
 
 export function passageGrant(intent:string,quote:string,destination:string) {
+  // A successful request followed by the defender physically opening the
+  // route is direct evidence. A gap alone, or an offer to open one, isn't.
+  const opening=intent.trim().match(/^(?:ask|persuade) (?:the )?(\p{L}+?)s? to open (?:the )?(?:way|path|road|gate|barricade)(?: so (?:the party|we) can (?:investigate|reach|help|aid|rescue) [\p{L} ’'-]+)?[.!]?$/iu);
+  if (opening && !qualified(intent.replace(/\bwithout (?=depriving|harming|disturbing|damaging)/iu,"")) &&
+      !/\b(?:or|before|after|instead|pretend|imagine|other|another)\b/i.test(intent)) {
+    const cleared=quote.match(/^[\p{L}’-]+(?: [\p{L}’-]+)?['’]s request to open the (?:way|path|road|gate|barricade) to (?:the )?([\p{L} -]+?) succeeds: the (\p{L}+?)s? (?:shifts?|push(?:es)?|moves?|rolls?|pulls?) (?:a|the) (?:cart|crate|barrier|barricade|wagon|gate) aside, opening a gap in the (?:barrier|barricade|gate|fence|wall)\.(?: The (\p{L}+) says, [“"]([^“”"]+)[”"])?$/iu);
+    if (cleared && cleared[2].toLowerCase()===opening[1].toLowerCase() &&
+        ` ${destination.toLowerCase()} `.includes(` ${cleared[1].toLowerCase()} `) &&
+        (!cleared[3] || cleared[3].toLowerCase()===opening[1].toLowerCase() &&
+          !qualified(cleared[4].replace(/\bI don['’]t want\b/gi,"")) &&
+          !/\b(?:you|your|pass|passage|through|enter|gap|gate|barricade|way|path|road|but|until|only|first|wait|stop|except|blocked|closed|locked|deny|refuse|stay|back|forbidden|before|after|later|instead)\b/i.test(cleared[4])))
+      return opening[1];
+  }
   const appeal=intent.trim().match(/^tell (?:the )?(\p{L}+?)s? about [\p{L} ’'-]+,? and ask for passage to (?:the )?([\p{L} -]+)[.!]?$/iu);
   if (appeal && !` ${destination.toLowerCase()} `.includes(` ${appeal[2].toLowerCase()} `)) return;
   const request=intent.trim().match(/^(?:ask|persuade) (?:the )?(?:armed )?(\p{L}+?)s? (?:for passage|to let (?:the party|us) (?:pass|through))(?: to (?:help|aid|rescue) [\p{L} -]+)?[.!]?$/iu) ??

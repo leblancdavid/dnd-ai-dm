@@ -434,6 +434,7 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
   const request = namedControl(operation(intent,puzzle),puzzle);
   if (puzzle.mechanics?.keyBank) {
     const safe=request.match(/^(?:safely )?light[ -]test (?:the )?(left|middle|right) (?:spring )?key[.!]?$/i) ??
+      (puzzle.mechanics.keyBank.directPins ? request.match(/^(?:lightly )?test (?:the )?(left|middle|right) (?:spring )?key without (?:engaging|moving|depressing) (?:its|the) pin[.!]?$/i) : null) ??
       request.match(/^(?:lightly )?test (?:the )?(left|middle|right) (?:spring )?key (?:with a light press|without pressing it (?:fully|down))[.!]?$/i) ??
       request.match(/^(?:use|make|perform) a (?:safe )?light test (?:on|of) (?:the )?(left|middle|right) (?:spring )?key(?: to identify (?:its service|what it serves))?[.!]?$/i);
     if (safe) return command(action)===`test ${safe[1].toLowerCase()} key` &&

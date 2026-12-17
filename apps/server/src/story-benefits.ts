@@ -73,10 +73,23 @@ export function investigationChallenge(plan:CampaignPlan,area:string,text:string
   // Require the exact pair in the same local trigger, not two independent
   // keyword hits or an additional operation after "and".
   if (/^compare /i.test(text.trim()) && /^[\p{L} -]+[.!]?$/u.test(text.trim())) {
-    const comparison=command(text).match(/^(compare [\p{L} -]+?) on ([\p{L}-]+) and ([\p{L}-]+)$/u);
+    const comparison=command(text).match(/^(compare [\p{L} -]+?) on ((?:[\p{L}-]+ )?[\p{L}-]+) and ((?:[\p{L}-]+ )?[\p{L}-]+)$/u);
     if (!comparison || comparison[2]===comparison[3] || interpret(comparison[1]).clarify ||
         interpret(text).condition || interpret(text).excluded) return;
-    const [,task,a,b]=comparison;
+    const [,task,left,right]=comparison;
+    // Resolve a qualified part only when local authored descriptions name
+    // exactly one owner of that part ("the cart's wheels" -> "cart wheel").
+    const surface=(label:string)=>{
+      const [owner,part]=label.split(" ");
+      if (!part) return owner;
+      const site=plan.areas.find(a=>a.id===area);
+      if (!site) return;
+      const owners=new Set([site.description,site.discovery,...(site.observations?.map(o=>o.finding) ?? [])]
+        .flatMap(line=>[...command(line ?? "").matchAll(new RegExp(`(\\p{L}+) s ${part}s?(?= |$)`,"gu"))].map(m=>m[1])));
+      return owners.size===1 && owners.has(owner) ? part : undefined;
+    };
+    const a=surface(left),b=surface(right);
+    if (!a || !b || a===b) return;
     const candidates=plan.mainStory.milestones.flatMap(m=>m.skillChallenges?.filter(c=>
       c.check.skill==="investigation" && challengeArea(plan,m.areaId,c)===area &&
       c.commands?.some(label=>command(label)===task) && c.trigger.split(/[.!?;,]/).some(line=>
@@ -198,8 +211,18 @@ export function recordedOutcomes(plan:CampaignPlan,area:string,round:Pick<SkillC
     // Never reorder attempts to manufacture a successful final state.
     const first=effects.find(e=>e.playerId===round.actions[0].playerId);
     const second=effects.find(e=>e.playerId===round.actions[1].playerId);
-    if (!first || first.success || !second?.success || !incidentalSetback(first.consequence) ||
-        !/^(?:help [\p{L} ’'-]+ )?(?:steady|brace|hold|settle|secure|lift|repair) /iu.test(round.actions[0].text)) return;
+    if (!first || first.success || !second?.success) return;
+    const text=round.actions[0].text;
+    const incidental=incidentalSetback(first.consequence) &&
+      /^(?:help [\p{L} ’'-]+ )?(?:steady|brace|hold|settle|secure|lift|repair) /iu.test(text);
+    // One observer can miss a blurred detail that the next can still
+    // compare. Never treat loss or destruction of the evidence this way.
+    const comparison=/^compare /i.test(text) && investigationChallenge(plan,area,text);
+    const obscured=comparison && /^(?:a|the) \p{L}+ (?:blurs|obscures) (?:the |part of the )?[\p{L} -]+(?:; [\p{L} ’'-]+ remain(?:s)? available)?[.!]$/iu.test(first.consequence) &&
+      !/\b(?:all|every|completely|entirely|both|only|and|but)\b/i.test(first.consequence.split(";")[0]) &&
+      /^the [\p{L} -]+ (?:align|match|correspond)\b/iu.test(second.consequence) &&
+      !/\b(?:never|not|no|cannot|if|unless|might|could|would|may|fail|only)\b/i.test(second.consequence);
+    if (!incidental && !obscured) return;
   }
   for (const [action,submission] of round.actions.entries()) {
     const earned=effects.filter(e=>e.playerId===submission.playerId);

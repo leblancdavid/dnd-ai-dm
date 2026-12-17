@@ -254,6 +254,15 @@ test("a public grant or a travelled detour clears only the earlier handoff, neve
     assert.ok(guardedExit(plan,from,to,rejected));
   }
   const granted=attempt(quote);
+  const negotiate="Ask the worker to open the way so the party can reach the lock without harming the crew.";
+  const gap="Ben’s request to open the way to the lock succeeds: the worker shifts a crate aside, opening a gap in the barricade.";
+  const response=`${gap} The worker says, “I don’t want anyone stranded.”`;
+  assert.equal(guardedExit(plan,from,to,attempt(response,true,witnesses,negotiate)),false);
+  for (const invalid of [gap.replace("lock","yard"),gap.replace("worker","merchant"),gap.replace("succeeds","fails"),
+    `${gap} The worker says, “Wait until morning.”`,`${gap} The worker shuts the gate again.`,
+    `${gap} The worker says, “You cannot pass.”`])
+    assert.equal(attempt(invalid,true,witnesses,negotiate).passages,undefined,invalid);
+  assert.equal(attempt(gap,false,witnesses,negotiate).passages,undefined);
   assert.equal(granted.passages?.[0].grant?.actionId,"7-0");
   const appeal="Tell the worker about the stranded crew and ask for passage to the lock.";
   const opened='Ben asks for passage. The worker shifts the crate aside with a scrape. “You came to help? Go on, then.” The uphill path is open.';
@@ -1137,6 +1146,8 @@ test("reversible tests, near miss, paid bypass and final press use the normal sa
     assert.deepEqual(move(`Test the ${side} key with a light press.`),tap);
     assert.deepEqual(move(`Use a safe light test on the ${side} key to identify its service.`),tap);
     assert.deepEqual(move(`Safely light-test the ${side} key.`),tap);
+    assert.deepEqual(move(`Lightly test the ${side} key without engaging its pin.`),tap);
+    assert.equal(move(`Lightly test the ${side} key without engaging its pin, then press it.`),undefined);
     assert.equal(move(`Safely light-test the ${side} key and press it.`),undefined);
     assert.equal(move(`Use a safe light test on the ${side} key and press it.`),undefined);
     assert.deepEqual(move(`Lightly test the ${side} spring key without pressing it down.`),tap);
