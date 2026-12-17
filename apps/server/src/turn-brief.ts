@@ -183,10 +183,20 @@ export function revisitedChecks(plan:CampaignPlan,area:CampaignPlan["areas"][num
   return relevant?.length ? actions.flatMap(({text},index)=>revisitedTask(plan,area.id,text,relevant) ? [index] : []) : [];
 }
 
+function needsLiveAftermath(plan:CampaignPlan,memory?:NarrativeMemory) {
+  return plan.length==="one-off" && memory?.mechanisms?.some(m=>m.outcome==="bypassed");
+}
+
+type EndingRoute=NonNullable<NonNullable<CampaignPlan["mainStory"]["climax"]>["routes"]>[number];
+function withoutAftermath(route:EndingRoute) {
+  return {...route,objective:route.objective && {...route.objective,aftermath:undefined}};
+}
+
 export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyScenes[number],
   memory?: NarrativeMemory, party: Character[] = [], battleWon?: boolean, actions: SkillCheckRound["actions"] = [], compact = false,
   activePlayMs?:number) {
   const submissions = actions.map(a => a.text).join(" ");
+  const liveAftermath=needsLiveAftermath(plan,memory);
   const submitted = new Set(actions.map(a => a.actionId));
   const { storyStages, quests, exploration } = progress;
   const index = storyStages?.findIndex((stage) => stage !== "resolved") ?? -1;
@@ -357,9 +367,10 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
       achieved: memory?.finale && {route:memory.finale.route,condition:memory.finale.condition},
       choiceDue: choiceDue ? "Before handing back play, show BOTH paths through visible evidence. Explain how each works, who it protects and what it risks. Suggestions MUST use the exact objective.commands strings without elaboration. If a submission resembles an objective but has no requiredResult, ask for confirmation with the exact command; do not narrate success." : undefined,
       requiredResult: active?.objective && `Show the acting hero performing the command with its verb and object, then this exact sentence in the same paragraph: ${active.objective.result} Otherwise use blocked or denied.`,
-      humanConsequence: (active?.objective ?? (memory?.finale && plan.mainStory.climax?.routes?.[memory.finale.route]?.objective))?.aftermath,
+      humanConsequence: liveAftermath ? undefined :
+        (active?.objective ?? (memory?.finale && plan.mainStory.climax?.routes?.[memory.finale.route]?.objective))?.aftermath,
       eligibleEndings: (choiceDue || active || memory?.finale ? routes : []).map((route) =>
-        ({ index: plan.mainStory.climax?.routes?.indexOf(route), ...route })),
+        ({ index: plan.mainStory.climax?.routes?.indexOf(route), ...(liveAftermath ? withoutAftermath(route) : route) })),
       journal: quest && { title: quest.title, lastUpdate: quest.updates?.filter(({ text }) => !superseded(memory, text)).at(-1)?.text },
       milestone: act && { index, stage: storyStages?.[index], objective: act.objective,
         evidenceSource: !storyStages?.[index] || storyStages[index] === "lead" ? act.clue?.discovery : undefined },
@@ -388,7 +399,8 @@ export function sceneBlueprint(plan: CampaignPlan, progress: Progress, scene?: P
       focus.has(areaId) || text.includes(name.toLowerCase()) ? { areaId, name, role, ...npc, conversation: areaId === local?.id ? conversation : undefined } : { areaId, name, role }),
     mainStory: {
       ...plan.mainStory,
-      ...(waiting && {climax:undefined}),
+      ...(waiting ? {climax:undefined} : needsLiveAftermath(plan,memory) && plan.mainStory.climax &&
+        {climax:{...plan.mainStory.climax,routes:plan.mainStory.climax.routes?.map(withoutAftermath)}}),
       milestones: plan.mainStory.milestones.map((item, i) =>
         i === act || focus.has(item.areaId) ? item : { areaId: item.areaId, objective: item.objective }),
     },

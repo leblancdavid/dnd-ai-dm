@@ -194,7 +194,7 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>, practice=false
         }),backup(0),{at:1,action:"Pull the handle",effect:"advance",response:result},
           {at:1,action:"Lift the peg",effect:"test",response:"The peg comes free. No socket is selected."},backup(1)]}};
   }
-  const setup = `${pair} sit beside three spring keys. Pressing the exposed pin beneath a key works exactly like pressing that key. Backup instructions read: “${bypass.replace(/[.!]$/,"")}. The price: ${cost}”`;
+  const setup = `${pair} sit beside three spring keys. Each key pushes down the exposed pin beneath it. Pressing that pin directly has the same effect. Backup instructions read: “${bypass.replace(/[.!]$/,"")}. The price: ${cost}”`;
   const orientation = `To ${purpose.replace(/[.!]$/,"")}, press the ${target} key. Left, middle and right serve ${[...circuits].sort().join(", ")}, one each in unknown order. Light tests are safe. A wrong press locks all keys and pins. Only the backup will work then. Read the ${one} and ${two}.`;
   const clues = evidence(plaque,book);
   const step = `Press the ${answer} key`;

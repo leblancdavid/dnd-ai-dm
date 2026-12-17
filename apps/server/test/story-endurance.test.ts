@@ -9,7 +9,7 @@ import { advanceDevelopments, emptyMemory, endingError, settledPuzzles, trackAct
 import { checkStoryUpdate, rememberScene, type StoryUpdate } from "../src/story-memory";
 import { achieved, branchEffects } from "../src/story-director";
 import { preparedMove } from "../src/story-puzzles";
-import { revisitedChecks, turnBrief } from "../src/turn-brief";
+import { revisitedChecks, sceneBlueprint, turnBrief } from "../src/turn-brief";
 
 test("a private physical setback cautions a later attempt without sharing its history",()=>{
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
@@ -42,6 +42,31 @@ test("a private physical setback cautions a later attempt without sharing its hi
   assert.equal(packet("Secure the gate").changedOpportunity,undefined);
   memory.actions[0].location="Elsewhere";
   assert.equal(packet("Secure the cart").changedOpportunity,undefined);
+});
+
+test("a paid bypass suppresses the ordinary closing image and preserves only witnessed costs",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,ruleset:RULESET,...brief});
+  const party=[{name:"Ada",playerId:"a"},{name:"Ben",playerId:"b"}] as Character[];
+  const memory=emptyMemory();
+  const objective=plan.mainStory.climax!.routes![0].objective!;
+  objective.aftermath="The unbroken windows shine at sunset.";
+  memory.finale={route:0,condition:objective.condition};
+  const progress={currentAreaId:"bell",quests:[],revision:0,areas:[],paths:[],elapsedMinutes:0,exploration:[]};
+  const packet=()=>turnBrief(plan,progress,undefined,memory,party,true);
+  const blueprint=()=>sceneBlueprint(plan,progress,undefined,"",plan.encounters,memory);
+  const cost="The windows shatter.";
+  memory.mechanisms=[{index:0,progress:"The door opens.",outcome:"solved",witnesses:["a","b"]}];
+  assert.match(packet(),/unbroken windows/);
+  assert.match(JSON.stringify(blueprint()),/unbroken windows/);
+  Object.assign(memory.mechanisms[0],{outcome:"bypassed",cost});
+  assert.doesNotMatch(packet(),/unbroken windows/);
+  assert.match(packet(),/windows shatter/);
+  assert.doesNotMatch(JSON.stringify(blueprint()),/unbroken windows/);
+  assert.equal(blueprint().mainStory.climax?.routes?.[0].objective?.result,objective.result);
+  memory.mechanisms[0].witnesses=["a"];
+  assert.doesNotMatch(packet(),/windows shatter|unbroken windows/);
+  assert.equal(objective.aftermath,"The unbroken windows shine at sunset.");
 });
 
 test("a public finale credits meaningful work rather than a withdrawal or a private success",()=>{
