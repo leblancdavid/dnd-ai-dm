@@ -4,6 +4,7 @@ import { characterNarrationName } from "./story-narration";
 import { actorMention, causalResult, command, completed, confirmsVerb, directRequest, inspectionKey, interpret, matchesAction as matches, objectiveCommand, surveyRequest, thwarted, witnessedResult, words } from "./story-intent";
 import { currentFact, decisionKey, openAction, superseded, unverifiedEnding } from "./story-state";
 import { freeEvidence, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
+import { servingQuote, sharedServing } from "./story-operations";
 
 type View = { areaId?: string | null; location: string; witnesses: string[] };
 type Entry = NonNullable<NarrativeMemory["ledger"]>[number];
@@ -433,6 +434,7 @@ export function localContacts(plan:CampaignPlan,memory:NarrativeMemory|undefined
         memory?.developments?.some(d => {
           const event = plan.preparation?.developments?.[d.index];
           if (event?.npc !== index) return false;
+          if (d.shown && event.trigger==="departure" && moved?.quote===event.change && moved.areaId===view.areaId) return false;
           // A spoken warning alone doesn't move the witness. A second
           // action or an ambiguous report still needs adjudication.
           const warning = event.change.match(/^([\p{L}'’-]+) warns ([\p{L}'’-]+) that [^.!?;,]+[.!]$/u);
@@ -446,6 +448,26 @@ export function localContacts(plan:CampaignPlan,memory:NarrativeMemory|undefined
     if (!names.some(name => name && actorMention(submission,name))) return [];
     return [{index,name:npc.name,names}];
   });
+}
+
+/** A request for ordinary hospitality can be answered jointly. Require a
+ * direct request heard by this audience, not a private preference or rumor. */
+export function requestedServing(plan:CampaignPlan,memory:NarrativeMemory|undefined,view:View,
+  gift:NonNullable<ReturnType<typeof sharedServing>>,party:Character[],actorIds:(string|undefined)[]) {
+  const actors=actorIds.map(id=>party.find(h=>id && h.playerId===id && view.witnesses.includes(id) &&
+    h.hp>0 && !h.supplies?.contactMadness));
+  const names=actors.flatMap(h=>h ? [characterNarrationName(h,party)] : []);
+  const contacts=localContacts(plan,memory,view,gift.recipient);
+  if (names.length!==2 || new Set(names.map(command)).size!==2 || contacts.length!==1 ||
+      !contacts[0].names.includes(gift.holder) || party.some(h=>command(h.name).split(" ")[0]===gift.holder) ||
+      memory?.custody?.some(c=>c.item.split(" ").some(w=>gift.item.split(" ").includes(w) && w!=="of"))) return;
+  const npc=contacts[0].index;
+  const substance=gift.item.split(" ").at(-1)!;
+  const request=new RegExp(`^(?:${substance},? please|please (?:bring|give) me ${gift.serving})[.!?]`,"iu");
+  const heard=memory?.relationships?.some(r=>r.npc===npc && r.facet==="disclosed" &&
+    view.witnesses.every(id=>r.witnesses.includes(id)) && !superseded(memory,r.quote) &&
+    [...r.quote.matchAll(/[“"]([^“”"]+)[”"]/g)].some(m=>request.test(m[1])));
+  if (heard) return servingQuote(gift,names);
 }
 
 /** Only replay whole prepared facts already recorded for this audience.

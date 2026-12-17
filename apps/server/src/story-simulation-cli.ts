@@ -21,7 +21,7 @@ import { generateScenario } from "./scenario";
 import { commitsChoice, preparedMove, preparedPassage, resumeOperation, writtenClue } from "./story-puzzles";
 import { branchEffects, climaxArea, combatChallenge, record, retireOpposition } from "./story-director";
 import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
-import { advanceDevelopments, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, objectiveError, openAction, pendingBattlePuzzle, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, trackActions, victoryDecision, withdrawIntent } from "./story-state";
+import { advanceDevelopments, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, objectiveError, openAction, pendingBattlePuzzle, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, trackActions, victoryDecision, withdrawIntent, witnessTravel } from "./story-state";
 import { buildTools, resolveSkillCheck, type ToolContext } from "./tools";
 import { simulateBattle } from "./combat-simulation";
 import { closingTurn, pendingRelease, releaseDecision } from "./story-state";
@@ -477,11 +477,12 @@ async function* playtest(): AsyncGenerator<Beat> {
       decisionsHere = 0;
       const priorCount=memory.passages?.length ?? 0;
       moveCargo(memory,party,area.id,id);
+      const crossing=witnessTravel(play,before,players.map(p=>p.id));
       advanceDevelopments(play, before);
       emit({travel:{from:area.id,to:id,carried:passengers.map(h=>h.name)},passage:memory.passages?.[priorCount]});
       const arrivalStart = history.length;
       const firstVisit = !before.visitedAreaIds.includes(id);
-      append(`${travelers.walkers} ${travelers.verb} from ${area.name} to ${exit.name}${travelers.carrying}. ${exit.description}${firstVisit ? ` ${plan.areas.find(a => a.id === id)!.description}` : ""}`);
+      append(`${travelers.walkers} ${travelers.verb} from ${area.name} to ${exit.name}${travelers.carrying}. ${crossing.length ? crossing.join(" ") : exit.description}${firstVisit ? ` ${plan.areas.find(a => a.id === id)!.description}` : ""}`);
       const settled = settledPuzzles(memory, play.progress);
       const blocked=blockedStations(plan,memory,settled);
       const puzzle = plan.preparation?.puzzles.find((p,index) => p.areaId === id && !settled.has(index) && !blocked.has(index) &&
@@ -1033,9 +1034,17 @@ for await (const beat of playtest()) {
     if (update.puzzle && ["solved","bypassed"].includes(update.puzzle.kind) &&
         !saved.mechanisms?.some(m => m.index === update.puzzle!.index && m.outcome === update.puzzle!.kind))
       flag("stateDrift","Missing mechanism result");
-    for (const npc of update.npcs ?? []) if (!saved.relationships?.some(r => r.npc === npc.npc &&
-      r.hero === npc.hero && r.facet === npc.facet && r.quote === npc.quote && view.witnesses.every(id => r.witnesses.includes(id))))
-      flag("stateDrift",`Missing NPC change or witnesses: ${npc.npc}/${npc.facet}/${npc.hero ?? "party"}`);
+    for (const npc of update.npcs ?? []) {
+      const location=saved.relationships?.find(r=>r.npc===npc.npc && r.facet==="location");
+      const sighting=(npc.facet==="location" || npc.facet==="availability") && view.areaId &&
+        (location ? location.areaId : plan.npcs[npc.npc]?.areaId)===view.areaId &&
+        saved.ledger?.some(e=>e.kind==="personal" && e.areaId===view.areaId &&
+          e.subject===`sighting:${npc.npc}:${npc.facet}:${npc.hero ?? "party"}` && e.quote===npc.quote &&
+          e.witnesses.length===view.witnesses.length && view.witnesses.every(id=>e.witnesses.includes(id)));
+      if (!sighting && !saved.relationships?.some(r => r.npc === npc.npc &&
+          r.hero === npc.hero && r.facet === npc.facet && r.quote === npc.quote && view.witnesses.every(id => r.witnesses.includes(id))))
+        flag("stateDrift",`Missing NPC change or witnesses: ${npc.npc}/${npc.facet}/${npc.hero ?? "party"}`);
+    }
     for (const record of memory.commitments ?? []) if (!saved.commitments?.some(c => c.subject === record.subject &&
       c.phase === record.phase && c.playerId === record.playerId && c.quote === record.quote))
       flag("stateDrift","Lost negotiation");

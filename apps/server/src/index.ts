@@ -364,7 +364,7 @@ import { arrivalBrief, obstacleDecision, roundBrief } from "./turn-brief";
 import { activePlayMs, setPlayClock } from "./one-off";
 import { availableCover, benefitError, challengeId, heroStatus, saveBenefits, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
 import { inspectionProof } from "./story-round";
-import { pendingRelease, releaseDecision } from "./story-state";
+import { pendingRelease, releaseDecision, witnessTravel } from "./story-state";
 import { beforeBattle,savePreparation } from "./story-readiness";
 import { bindCustody } from "./story-operations";
 import { checkStoryUpdate, consistencyError, puzzlePromptError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
@@ -3557,9 +3557,14 @@ app.patch("/api/table/progress", async (request, reply) => {
     if (error) return reply.code(409).send({ error });
   }
   const returning = command.kind === "travel" && play.progress?.visitedAreaIds.includes(command.areaId);
+  const previousProgress=play.progress;
   if (command.kind==="travel" && play.progress?.currentAreaId && !play.session.partyScenes?.length)
     moveCargo(play.narrative,getCharacters(campaignId),play.progress.currentAreaId,command.areaId);
   play.progress = result.progress;
+  if (command.kind==="travel" && previousProgress) {
+    const crossing=witnessTravel(play,previousProgress,rosterIds(getPlayers(campaignId)));
+    if (crossing.length) result.log+=` ${crossing.join(" ")}`;
+  }
   if (pinOnly) {
     commitPlayUpdate(campaignId, play, []);
     return playView(play, auth.player.id, auth.player.role);

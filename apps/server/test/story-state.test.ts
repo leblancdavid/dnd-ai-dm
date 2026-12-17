@@ -4,13 +4,13 @@ import { CampaignPlanSchema, CampaignPlaySchema, campaignConclusion, RULESET, ty
 import { mockScenario } from "../src/mock-scenario";
 import { checkStoryUpdate, decisionStorySchema, expandEvidence, recallScene, rememberScene, uncoveredActions } from "../src/story-memory";
 import { achieved, applyFollowUps, branchEffects, combatChallenge, directorBrief, preparedObservation, puzzleLead, puzzleReturn } from "../src/story-director";
-import { arrivalBrief, obstacleDecision, sceneBlueprint } from "../src/turn-brief";
+import { arrivalBrief, obstacleDecision, sceneBlueprint, scenePacket, witnessedCast } from "../src/turn-brief";
 import { activePlayMs, oneOffDirection, restoredClock, setPlayClock } from "../src/one-off";
 import { dependencyPassages, finaleRehearsal, rosterPassages } from "../src/scenario";
 import { CampaignEncounterReviewError } from "../src/campaign-encounter-review";
 import { inspectControls, inspectPreview, witnessClue } from "../src/story-puzzles";
 import { causalResult, checkSetback, completedIntent, followThrough, helpExchange, inspectionResult, matchesAction, repeatedState } from "../src/story-intent";
-import { objectiveError, preparedEnding, superseded, victoryDecision } from "../src/story-state";
+import { objectiveError, preparedEnding, superseded, victoryDecision, witnessTravel } from "../src/story-state";
 import type { Character, CombatState } from "@dnd/shared";
 import { advanceDevelopments, availableRoutes, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, pendingBattlePuzzle, unverifiedEnding,
   storyReminder, trackActions, withdrawIntent } from "../src/story-state";
@@ -18,7 +18,7 @@ import { spokenNames } from "../src/story-narration";
 import { missingSetting, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, resumeOperation, writtenClue } from "../src/story-puzzles";
 import { bindCustody, clauses, conflict, interactions, transfer, waitingHandoff, witnessedPickup } from "../src/story-operations";
 import { availableCover, benefitError, challengeId, preparedBenefits, saveBenefits } from "../src/story-benefits";
-import { pairedObservations, retireOpposition, witnessedReplies } from "../src/story-director";
+import { localContacts, pairedObservations, retireOpposition, witnessedReplies } from "../src/story-director";
 import { objectivePassage } from "../src/story-intent";
 import {beforeBattle,preparation,readyRoute,savePreparation} from "../src/story-readiness";
 import {pendingDecision,recoveryDecision} from "../src/story-state";
@@ -1486,6 +1486,8 @@ test("a private speech citation cannot move a local witness or publish their rep
   for (const facet of ["location","availability"] as const) {
     const next=rememberScene(memory,view,quote,{npcs:[{npc:0,facet,quote}]},[],plan);
     assert.equal(next.relationships?.length ?? 0,0);
+    const saved=CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(next)))!;
+    assert.deepEqual(saved.ledger?.[0],{kind:"personal",areaId:"inn",subject:`sighting:0:${facet}:party`,quote,witnesses:["a"]});
     const shared={...view,witnesses:["a","b"]};
     assert.equal(checkStoryUpdate({},'Mara says, “Good morning.”',plan,next,shared,[]),null);
     assert.doesNotMatch(JSON.stringify(recallScene(next,shared)),/driver left/);
@@ -1601,6 +1603,34 @@ test("custody and compound actions survive reload without transferring ownership
   assert.equal(transfer("Take charge of the boat")?.mode,"control");
   assert.deepEqual(interactions(plan),interactions(savedPlan()));
   function savedPlan() { return CampaignPlanSchema.parse(JSON.parse(JSON.stringify(plan))); }
+});
+
+test("matching hospitality requests require one witnessed gift, not a conflict or two transfers",()=>{
+  const {plan,memory}=fixture();
+  const view={areaId:"inn",location:"Inn",witnesses:["a","b"]};
+  const party=[{name:"Ada",playerId:"a",hp:10},{name:"Ben",playerId:"b",hp:10}] as Character[];
+  const intents=["Give Mara a bowl of soup.","Give Mara a bowl of soup."];
+  const actions=intents.map((text,i)=>({playerId:view.witnesses[i],text,actionId:`serve-${i}`}));
+  const round={actions,party:true,results:[]};
+  const quote="Ada and Ben give Mara a bowl of soup together.";
+  const outcomes=[0,1].map(action=>({action,quote,status:"resolved" as const,together:[0,1]}));
+  const check=()=>checkStoryUpdate({outcomes},quote,plan,memory,view,[],party,intents,view.witnesses);
+  assert.equal(conflict(actions),undefined);
+  assert.equal(checkDisposition(round,outcomes),null);
+  assert.ok(check());
+  memory.relationships=[{npc:0,facet:"disclosed",quote:'Mara says, “Soup, please.”',witnesses:["a"]}];
+  assert.ok(check());
+  memory.relationships[0].witnesses=view.witnesses;
+  assert.equal(check(),null);
+  assert.ok(checkStoryUpdate({outcomes:outcomes.slice(0,1)},quote,plan,memory,view,[],party,intents,view.witnesses));
+  assert.ok(checkStoryUpdate({outcomes},`${quote} Ben gives Mara a ring.`,plan,memory,view,[],party,intents,view.witnesses));
+  trackActions(memory,view.location,round,outcomes,undefined,false,false,view.witnesses,["Ada","Ben"],view.areaId);
+  assert.equal(memory.custody?.length,1);
+  assert.equal(memory.custody?.[0].holder,"mara");
+  assert.equal(memory.actions?.filter(a=>a.status==="resolved").length,2);
+  assert.ok(check());
+  assert.ok(conflict(actions.map(a=>({...a,text:"Give Mara the bowl of soup."}))));
+  assert.ok(conflict(actions.map(a=>({...a,text:"Give Mara a silver key."}))));
 });
 
 test("conflicting plans stay open until their owners withdraw; unrelated controls do not conflict", () => {
@@ -2674,6 +2704,71 @@ test("persistent action follows the roll, rejects contradictions and survives in
     { complete: [{ actionId: "act", quote: "Ada slides back." }] });
   assert.equal(resumed.actions?.[0].status, "resolved");
   assert.equal(resumed.actions?.[0].check, "Failed climb");
+});
+
+test("only an explicit joint departure on the travelled leg moves a witness and establishes contact after reload",()=>{
+  const witnesses=["a","b"];
+  const crossing="Mara ferries the party to the island and ties the boat at the island landing.";
+  function setup(change=crossing) {
+    const {plan,play,memory,progress}=fixture();
+    plan.areas[1]={...plan.areas[1],id:"island",name:"Island Landing"};
+    plan.routes=[{from:"inn",to:"island",description:"Mara's boat crosses the channel."},
+      {from:"inn",to:"road",description:"A footpath."}];
+    plan.preparation!.developments=[{areaId:"inn",npc:0,trigger:"departure",subject:"boat",change}];
+    const before=structuredClone(progress);
+    progress.currentAreaId="island";
+    progress.elapsedMinutes=10;
+    progress.travelledPaths=[{from:"inn",to:"island"}];
+    return {plan,play,memory,before,progress};
+  }
+  const {play,plan,memory,before,progress}=setup();
+  assert.deepEqual(witnessTravel(play,before,witnesses),[crossing]);
+  advanceDevelopments(play,before);
+  assert.deepEqual(memory.developments,[{index:0,minute:10,shown:true}]);
+  assert.deepEqual(memory.world?.[0].witnesses,witnesses);
+  const saved=CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(memory)))!;
+  const view={areaId:"island",location:"Island Landing",witnesses};
+  assert.equal(localContacts(plan,saved,view,"Ask Mara about the crossing.").length,1);
+  assert.equal(localContacts(plan,saved,{...view,areaId:"inn"},"Ask Mara").length,0);
+  assert.equal(checkStoryUpdate({},'Mara says, “I can help.”',plan,saved,view,[]),null);
+  const reply='Mara says, “I can help.”';
+  const later=rememberScene(saved,view,reply,{npcs:[{npc:0,facet:"location",quote:reply}]},[],plan);
+  assert.equal(later.relationships?.find(r=>r.facet==="location")?.quote,crossing);
+  assert.equal(localContacts(plan,later,view,"Ask Mara").length,1);
+  const cast=witnessedCast(plan,saved,witnesses);
+  assert.equal(cast.npcs[0].areaId,"island");
+  assert.ok(JSON.parse(scenePacket(cast,plan.areas[1],"conversation")).people.some((p:{index:number})=>p.index===0));
+  assert.equal(witnessedCast(plan,saved,["c"]).npcs[0].areaId,"inn");
+  assert.equal(plan.npcs[0].areaId,"inn");
+  assert.deepEqual(witnessTravel(play,before,witnesses),[]);
+  const island=structuredClone(progress);
+  progress.currentAreaId="inn";
+  assert.deepEqual(witnessTravel(play,island,witnesses),[]);
+  assert.equal(memory.relationships![0].areaId,"island");
+  for (const change of ["Mara offers to ferry the party to the island.","Mara ferries the party to the island if paid.",
+    "Mara's boat carries the party to the island.","Mara ferries the party to the road."]) {
+    const t=setup(change);
+    assert.deepEqual(witnessTravel(t.play,t.before,witnesses),[]);
+    advanceDevelopments(t.play,t.before);
+    assert.ok(!t.memory.relationships?.some(r=>r.facet==="location"));
+  }
+  const unavailable=setup();
+  unavailable.memory.relationships=[{npc:0,facet:"availability",availability:"dead",quote:"Mara died.",witnesses}];
+  assert.deepEqual(witnessTravel(unavailable.play,unavailable.before,witnesses),[]);
+  const courier=setup("Mara carries the seal into the island with the party.");
+  assert.deepEqual(witnessTravel(courier.play,courier.before,witnesses),["Mara carries the seal into the island with the party."]);
+  const detour=setup("Mara carries the seal into the island with the party.");
+  detour.progress.currentAreaId="road";
+  detour.progress.travelledPaths=[{from:"inn",to:"road"}];
+  assert.deepEqual(witnessTravel(detour.play,detour.before,witnesses),[]);
+  advanceDevelopments(detour.play,detour.before);
+  assert.ok(!detour.memory.developments?.length && !detour.memory.world?.length);
+  const ambiguous=setup();
+  ambiguous.plan.npcs.push({...ambiguous.plan.npcs[0],name:"Mara Green"});
+  assert.deepEqual(witnessTravel(ambiguous.play,ambiguous.before,witnesses),[]);
+  const unrecorded=setup();
+  unrecorded.progress.travelledPaths=[];
+  assert.deepEqual(witnessTravel(unrecorded.play,unrecorded.before,witnesses),[]);
 });
 
 test("background changes trigger once, expire routes, and stay private until observed", () => {

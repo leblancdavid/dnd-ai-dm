@@ -129,6 +129,18 @@ export function obstacleDecision(plan:CampaignPlan, memory:NarrativeMemory|undef
     suggestionChecks:[null,null,null]};
 }
 
+// Project witnessed arrivals for narration only. Keep authored NPC indexes
+// stable and never write a party's current positions into its saved plan.
+export function witnessedCast(plan:CampaignPlan,memory:NarrativeMemory|undefined,audience:string[]):CampaignPlan {
+  const locations=memory?.relationships?.filter(r=>r.facet==="location" && r.areaId &&
+    audience.length && audience.every(id=>r.witnesses.includes(id)) && !superseded(memory,r.quote));
+  if (!locations?.length) return plan;
+  return {...plan,npcs:plan.npcs.map((npc,index)=>{
+    const moved=locations.find(r=>r.npc===index);
+    return moved?.areaId ? {...npc,areaId:moved.areaId} : npc;
+  })};
+}
+
 // Cache only static area preparation. Never cache a party's facts, history,
 // eligibility, private knowledge or mutable mechanism state.
 const packets = new WeakMap<CampaignPlan, Map<string,string>>();

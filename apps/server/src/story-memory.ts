@@ -7,11 +7,11 @@ import { inspectionPassage, inspectionPreview, isControlRequest, lockedKeys, loc
 import {preparationClarification} from "./story-readiness";
 import { blockedStations } from "./story-route";
 import { actorMention, preparedSequence, subjectMatch, command, thwarted, checkSetback, causalResult, matchesAction, objectiveCommand, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence, introductionQuestion, introExchange, executesUnconfirmed, nonEvent } from "./story-intent";
-import { climaxArea, direct, localContacts, oppositionAt, record } from "./story-director";
+import { climaxArea, direct, localContacts, oppositionAt, record, requestedServing } from "./story-director";
 import { helpAndAsk, helpExchange, inspectionKey } from "./story-intent";
 import type { InspectionProof } from "./story-round";
 import { permissionFor, permissionRequest, promisedCollection, witnessedOffer } from "./story-operations";
-import { ambiguousCustody, clauses, conflict, custodyLabel, interception, narratedTransfer, nonPossessive, permitsTransfer, receivedFrom, reciprocal, transfer, transferEvidence, witnessedInterception } from "./story-operations";
+import { ambiguousCustody, clauses, conflict, custodyLabel, interception, narratedTransfer, nonPossessive, permitsTransfer, receivedFrom, reciprocal, sharedServing, transfer, transferEvidence, witnessedInterception } from "./story-operations";
 
 const quote = z.string().trim().min(1).max(400);
 const index = z.number().int().min(0).max(15);
@@ -271,6 +271,15 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
     if (/\b(?:and|then) $/.test(after)) return true;
     return !after.trim() || after.trim().split(" ").every(w => /^(?:also|now|finally|directly|immediately|\p{L}+ly)$/u.test(w));
   };
+  const gift=sharedServing(intents);
+  let sharedLine:string|undefined;
+  if (gift && update.outcomes?.some(o=>["resolved","success","partial"].includes(o.status))) {
+    const line=plan && view && requestedServing(plan,memory,view,gift,party,actorIds);
+    if (!line || spoken!==line || update.outcomes.length!==2 || update.outcomes.some(o=>o.status!=="resolved" ||
+          o.quote!==line || o.together?.length!==2 || !o.together.includes(0) || !o.together.includes(1)))
+      return "A shared serving needs one witnessed request and one joint handoff. Otherwise clarify the source or recipient.";
+    sharedLine=line;
+  }
   for (const entry of update.outcomes ?? []) {
     const intent = intents[entry.action];
     if (!intent) continue;
@@ -298,7 +307,7 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
     if ((route || request && request.mode !== "use" || plan?.preparation?.branches?.some(b => matchesAction(intent,b.commands))) &&
         !assertedEvidence(spoken,entry.quote))
       return "Cite the full, unique sentence stating the completed operation, including its context. Do not cite a prediction or a fragment.";
-    if (actor && request && request.mode !== "use") {
+    if (actor && request && request.mode !== "use" && !sharedLine) {
       const event = transferEvidence(memory,actor,intent,entry.quote);
       if (!event) return "Show the acting hero actually completing the requested transfer, with the correct item, source and recipient. Otherwise record the obstacle.";
       const {holder,owner} = event;
@@ -357,6 +366,7 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
   // Check each verb separately: "takes a seat and pockets the ring" is still
   // a transfer. Seating is contextual, not an exemption for furniture.
   function* transfers(sentence: string, name: string, playerId?: string | null) {
+    if (sentence===sharedLine) return;
     const line = sentence.replace(/“[^”]*”|"[^"]*"/g, " ")
       .replace(/\bslips? ([^.,;!?]+?) into (?:his|her|their|a|the) (?:pocket|bag|pack)\b/gi,"pockets $1");
     for (const match of line.matchAll(/\b(pockets?|collects?|takes?|receives?|grabs?|keeps?|hands? over|hands?|gives?|owns?|transfers?|borrows?|passes|delivers?|accepts?|retrieves?|picks? up|sells?|lends?|buys?|returns?(?= [^.,;!?]+ to ))\s+/gi)) {
@@ -994,13 +1004,15 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
     }
   }
   for (const { subject, quote } of update.world ?? []) currentFact(next, subject, quote, view.witnesses);
+  const changes:NonNullable<StoryUpdate["npcs"]>=[];
   for (const entry of update.npcs ?? []) {
     const name = plan?.npcs[entry.npc]?.name;
     // An optional note about an already-local speaker can cite their whole
     // reply. It is not a departure, nor a change in anyone's availability.
-    if (name && view.areaId && plan?.npcs[entry.npc]?.areaId===view.areaId &&
+    const prior=next.relationships?.find(r=>r.npc===entry.npc && r.facet==="location");
+    if (name && plan && view.areaId && (prior ? prior.areaId : plan.npcs[entry.npc].areaId)===view.areaId &&
         (entry.facet==="location" || entry.facet==="availability") &&
-        !next.relationships?.some(r=>r.npc===entry.npc && (r.facet==="location" || r.facet==="availability"))) {
+        !next.relationships?.some(r=>r.npc===entry.npc && r.facet==="availability" && r.availability!=="present")) {
       const narration=entry.quote.replace(/“[^”]*”|"[^"]*"/g," ");
       const line=command(narration);
       // A witnessed interaction with an already-present NPC is not travel.
@@ -1010,12 +1022,16 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
         plan.npcs.filter(n=>words(n.name)[0]===first).length===1;
       const present=named && (entry.quote!==narration ||
         /\b(?:finds?|sees?|spots?|meets?)\b/i.test(narration) && /\b(?:at|beside|by|near|here)\b/i.test(narration));
-      if ((present || dialogueHere(entry.quote,[command(name),words(name)[0]])) &&
+      const speech=entry.quote!==narration && [command(name),first].some(n=>line.startsWith(n+" ") &&
+        /^(?:says|answers|replies|whispers|lowers (?:his|her|their) voice(?: over [\p{L} ]+)?)$/u.test(line.slice(n.length+1)));
+      if (speech || (present || dialogueHere(entry.quote,[command(name),first])) &&
           !/\b(?:not|never|no longer|missing|nowhere|away|elsewhere|outside|left|absent|departed|unconscious|dying|killed|fled|disappeared|vanished|lost|last seen)\b/i.test(narration) &&
-          !/\b(?:leaves?|depart\w*|exits?|goes|walks?|moves?|heads?|returns?|flees?|runs?|vanishes|disappears?|dies|dead|gone|absent|unavailable|falls?|collapses?|carried|taken|led)\b/i.test(narration)) continue;
-      if (entry.quote!==narration && [command(name),words(name)[0]].some(n=>line.startsWith(n+" ") &&
-          /^(?:says|answers|replies|whispers|lowers (?:his|her|their) voice(?: over [\p{L} ]+)?)$/u.test(line.slice(n.length+1)))) continue;
+          !/\b(?:leaves?|depart\w*|exits?|goes|walks?|moves?|heads?|returns?|flees?|runs?|vanishes|disappears?|dies|dead|gone|absent|unavailable|falls?|collapses?|carried|taken|led)\b/i.test(narration)) {
+        record(next,view,"personal",`sighting:${entry.npc}:${entry.facet}:${entry.hero ?? "party"}`,entry.quote);
+        continue;
+      }
     }
+    changes.push(entry);
     const areaId = entry.facet==="location" && name && arrival(entry.quote,name) ? view.areaId ?? undefined : undefined;
     const availability=entry.facet!=="availability" ? undefined : /\b(dead|deceased|dies|died)\b/i.test(entry.quote) ? "dead" as const :
       /\b(absent|departed|unavailable|gone|left)\b/i.test(entry.quote) ? "absent" as const :
@@ -1101,7 +1117,7 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
       .sort((a, b) => Number(!!b.outcome) - Number(!!a.outcome)).slice(0, 32);
   }
   if (text.trim()) {
-    direct(next, view, update, !prior, memory);
+    direct(next, view, {...update,npcs:changes}, !prior, memory);
     next.ledger = next.ledger?.map(item => {
       if (item.kind !== "branch" || item.areaId !== view.areaId || !spoken.includes(item.quote)) return item;
       const fact = next.world?.find(f => f.subject === item.subject);

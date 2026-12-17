@@ -403,6 +403,21 @@ export function recordTransfer(memory:NarrativeMemory, actor:string, text:string
   return event;
 }
 
+// Two identical requests for an indefinite serving can describe one act of
+// hospitality. Never combine unique property, purchases or counted stacks.
+export function sharedServing(intents:string[]) {
+  if (intents.length!==2 || intents[0]!==intents[1]) return;
+  const match=intents[0].trim().match(/^give (\p{L}+(?: \p{L}+)?) (a (?:cup|glass|bowl|plate|slice|piece) of [\p{L}]+)[.!]?$/iu);
+  const gift=match && transfer(intents[0]);
+  if (!match || !gift || gift.destination!==command(match[1]) || gift.item!==command(match[2]) ||
+      !/ (?:water|tea|milk|juice|broth|soup|bread|food|stew|fruit|rice|porridge)$/.test(gift.item)) return;
+  return {item:gift.item,recipient:match[1],holder:gift.destination,serving:match[2]};
+}
+
+export function servingQuote(gift:NonNullable<ReturnType<typeof sharedServing>>,actors:string[]) {
+  return `${actors.join(" and ")} give ${gift.recipient} ${gift.serving} together.`;
+}
+
 // Match incompatible operations on a shared target before either can commit.
 const opposites = [
   [/^(tie|moor|secure)$/, /^(untie|unmoor|release|cut)$/],
@@ -424,6 +439,7 @@ export function reciprocal(giver:string,receiver:string,from?:string,to?:string)
 
 export function conflict(actions:SkillCheckRound["actions"],actors?:string[]): string | undefined {
   if (actions.length !== 2 || actions[0].playerId === actions[1].playerId) return;
+  if (sharedServing(actions.map(a=>a.text))) return;
   const [leftParts,rightParts] = actions.map(a => clauses(a.text));
   if (leftParts.length > 1 || rightParts.length > 1) {
     for (const text of leftParts) for (const other of rightParts) {

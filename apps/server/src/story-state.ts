@@ -6,7 +6,7 @@ import { publicAftermath } from "./one-off";
 import { recordDetour } from "./story-route";
 import { preparations,readyRoute } from "./story-readiness";
 import { preparedSequence, command, completed, completedIntent, directRequest, interpret, matchesAction, objectiveCommand, subjectMatch, checkSetback, witnessedResult, confirmsVerb, causalResult } from "./story-intent";
-import { clauses, contestedActions, deliveryTarget, permissionRequest, reciprocal, recordTransfer, stepEvidence, transfer, transferEvidence } from "./story-operations";
+import { clauses, contestedActions, deliveryTarget, permissionRequest, reciprocal, recordTransfer, servingQuote, sharedServing, stepEvidence, transfer, transferEvidence } from "./story-operations";
 import { applyFollowUps, branchEffects, climaxArea } from "./story-director";
 import { requestsControl } from "./story-puzzles";
 
@@ -427,6 +427,49 @@ export function meaningfulOutcome(quote: string, names: string[] = []) {
     !/^(?:and|or|with|beside|the|a|an|to|you|they|is|are|was|were|he|she|it|near|next|at|by|for)$/.test(word));
 }
 
+// Only an explicit joint departure establishes travel. A vehicle's owner,
+// an offer of passage and a later trip are not evidence of a passenger.
+function departureTrip(change:string) {
+  return change.match(/^([\p{L}’'-]+(?: [\p{L}’'-]+)?) (?:ferries|guides|escorts|leads|takes) the party (?:to|into) (?:the )?([\p{L} -]+?)(?: and (?:ties|moors|docks) the boat at (?:the )?[\p{L} -]+)?[.!]$/iu) ??
+    change.match(/^([\p{L}’'-]+(?: [\p{L}’'-]+)?) (?:travels|walks|rides|crosses|carries the [\p{L} -]+?) (?:to|into) (?:the )?([\p{L} -]+?) with the party[.!]$/iu);
+}
+
+/** Call only for a successful whole-party travel command. The returned
+ * sentences are part of its public log, before any arrival recap. */
+export function witnessTravel(play:CampaignPlay,before:CampaignProgress,witnesses:string[]) {
+  const {plan,progress}=play;
+  const from=before.currentAreaId,to=progress?.currentAreaId;
+  if (plan?.length!=="one-off" || !progress || !from || !to || from===to || !witnesses.length ||
+      play.session.status!=="active" || play.session.partyScenes?.length ||
+      !progress.travelledPaths.some(r=>r.from===from && r.to===to || r.to===from && r.from===to) ||
+      !plan.routes.some(r=>r.from===from && r.to===to || r.to===from && r.from===to)) return [];
+  const memory=play.narrative??=emptyMemory();
+  const settled=settledPuzzles(memory,before);
+  const lines:string[]=[];
+  for (const [index,event] of (plan.preparation?.developments ?? []).entries()) {
+    const {npc,change,subject}=event;
+    if (event.trigger!=="departure" || event.areaId!==from || npc===undefined ||
+        memory.developments?.some(d=>d.index===index) || superseded(memory,change) ||
+        event.preventedByPuzzle!==undefined && settled.has(event.preventedByPuzzle)) continue;
+    const trip=departureTrip(change);
+    if (!trip || /\b(?:if|unless|before|after|later|instead|without|once|when|or|until)\b/i.test(change)) continue;
+    const name=command(trip[1]), destination=command(trip[2]);
+    const people=plan.npcs.filter(n=>command(n.name)===name || command(n.name).startsWith(`${name} `));
+    const places=plan.areas.filter(a=>command(a.name)===destination || command(a.name).startsWith(`${destination} `) ||
+      command(a.name).endsWith(` ${destination}`));
+    if (!destination || people.length!==1 || people[0]!==plan.npcs[npc] || places.length!==1 || places[0].id!==to ||
+        people[0].areaId!==from || memory.relationships?.some(r=>r.npc===npc && (r.facet==="location" || r.facet==="availability")) ||
+        memory.developments?.some(d=>plan.preparation?.developments?.[d.index]?.npc===npc) ||
+        memory.world?.some(f=>keyOf(f.subject)===keyOf(subject) || command(f.subject).startsWith(`${name} `) && /\b(?:location|availability)\b/i.test(f.subject)) ||
+        memory.custody?.some(c=>` ${command(change)} `.includes(` ${command(c.item)} `))) continue;
+    (memory.developments??=[]).push({index,minute:progress.elapsedMinutes+(progress.activityMinutes??0),shown:true});
+    currentFact(memory,subject,change,witnesses);
+    (memory.relationships??=[]).unshift({npc,facet:"location",areaId:to,quote:change,witnesses});
+    lines.push(change);
+  }
+  return lines;
+}
+
 /** Run inside the save transaction. A prompt, roll or chat message never ticks a clock. */
 export function advanceDevelopments(play: CampaignPlay, before?: CampaignProgress) {
   const events = play.plan?.preparation?.developments;
@@ -448,6 +491,8 @@ export function advanceDevelopments(play: CampaignPlay, before?: CampaignProgres
   if (!events?.length) return;
   const puzzles = settledPuzzles(play.narrative, progress);
   events.forEach(({ trigger, areaId, minutes, puzzle, preventedByPuzzle, subject, change }, index) => {
+    // A joint trip cannot also happen offstage, e.g. on a different exit.
+    if (play.plan?.length==="one-off" && trigger==="departure" && events[index].npc!==undefined && departureTrip(change)) return;
     if (play.narrative?.developments?.some((event) => event.index === index) ||
         (preventedByPuzzle !== undefined && puzzles.has(preventedByPuzzle))) return;
     const due = trigger === "elapsed" ? minutes !== undefined && minute >= minutes && before.elapsedMinutes + (before.activityMinutes ?? 0) < minutes
@@ -591,6 +636,15 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
   actors?: string[],areaId?:string|null) {
   const records = memory.actions ?? [];
   const contested = contestedActions(round.actions,actors);
+  const gift=sharedServing(round.actions.map(a=>a.text));
+  if (gift && actors?.length===2 && witnesses && !simulated && !round.results.length &&
+      !memory.custody?.some(c=>c.item===gift.item) && round.actions.every((a,i)=>a.actionId &&
+        witnesses.includes(a.playerId) && !records.some(r=>r.actionId===a.actionId && !openAction(r)) &&
+        outcomes?.some(o=>o.action===i && o.status==="resolved" && o.together?.includes(1-i) &&
+          o.quote===servingQuote(gift,actors)))) {
+    (memory.custody??=[]).unshift({item:gift.item,holder:gift.holder,owner:gift.holder,mode:"handoff",
+      quote:servingQuote(gift,actors),witnesses,areaId:areaId??undefined});
+  }
   for (const [i,a] of round.actions.entries()) if (!records.some(r => r.actionId === a.actionId && r.status!=="pending") &&
       outcomes?.some(o=>o.action===i && ["resolved","abandoned"].includes(o.status))) withdrawIntent(memory, a.playerId, a.text);
   const current = round.actions.flatMap<Action>(({ playerId, text, actionId }, i) => {

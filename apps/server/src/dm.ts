@@ -42,7 +42,7 @@ import { correctionInstructions, streamWithChatGpt } from "./chatgpt-responses";
 import { npcNameCandidates } from "./npc-names";
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { sceneCuePrefix, sceneCueStream } from "./scene-cue";
-import { adjacentExits, publicPayoff, revisitedChecks, sceneBlueprint, scenePacket, turnBrief, turnTools } from "./turn-brief";
+import { adjacentExits, publicPayoff, revisitedChecks, sceneBlueprint, scenePacket, turnBrief, turnTools, witnessedCast } from "./turn-brief";
 import { authoredCheck, compoundInspection, preparedBenefits, heroStatus, inspectionMethod, inspectionSubject, investigationChallenge, recordedOutcomes, accessChallenge, stabilizationTarget } from "./story-benefits";
 import { helpAndAsk } from "./story-intent";
 import { canFinishByNote, checkStoryUpdate, decisionStorySchema, expandEvidence, outcomesSchema, recallScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
@@ -50,8 +50,8 @@ import { availableRoutes, openAction, pendingBattlePuzzle, pendingDecision, sett
 import {beforeBattle,preparation,preparationClarification} from "./story-readiness";
 import { actorMention, objectivePassage, command, followThrough, introductionQuestion, introExchange, subjectMatch, thwarted, matchesAction, objectiveCommand, interpret, witnessedResult, spokenQuestion, resemblesObjective, words } from "./story-intent";
 import { bypassDecision, inspectControls, inspectPreview, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, relatedRecollection, selectorTerms, socketClarification, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
-import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
-import { climaxArea, heardPuzzleFacts, localContacts, preparedObservation, puzzleLead, questionLead, witnessedReplies } from "./story-director";
+import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, sharedServing, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
+import { climaxArea, heardPuzzleFacts, localContacts, preparedObservation, puzzleLead, questionLead, requestedServing, witnessedReplies } from "./story-director";
 import { informationRound, proofFor } from "./story-round";
 import { rosterView } from "./story-roster";
 import { unavailableStations } from "./story-route";
@@ -144,6 +144,8 @@ export async function runDmTurn(args: SkillActions & {
   const settled = args.progress ? settledPuzzles(args.memory, args.progress) : new Set<number>();
   const unavailable=unavailableStations(args.plan,args.memory,settled);
   const local = args.plan?.areas.find(a => args.scene ? a.name === args.scene.location : a.id === args.progress?.currentAreaId);
+  const narratedPlan=args.plan && witnessedCast(args.plan,args.memory,
+    args.scene?.playerIds ?? context.party.flatMap(h=>h.playerId ? [h.playerId] : []));
   const puzzleScene = !!local && args.plan?.preparation?.puzzles.some((p,i) => p.areaId === local.id && !unavailable.has(i));
   const verb = solo && interpret(solo.text).verb;
   const conversational = /^(ask|tell|speak|talk|greet|introduce|thank|offer|promise)$/;
@@ -1040,6 +1042,10 @@ export async function runDmTurn(args: SkillActions & {
   if (args.skillActions?.length) {
     const effects=args.plan && local ? preparedBenefits(args.plan,local.id,args.skillActions,args.recordedChecks ?? []) : [];
     const exactObjective=preparedResult && !solo?.plannedCheck && !args.recordedChecks?.length && !args.preparedTest;
+    const gift=sharedServing(args.skillActions.map(a=>a.text));
+    const joint=gift && args.plan && local && requestedServing(args.plan,args.memory,
+      {areaId:local.id,location:local.name,witnesses:args.scene?.playerIds ?? context.party.flatMap(h=>h.playerId ? [h.playerId] : [])},
+      gift,context.party,args.skillActions.map(a=>a.playerId));
     const replies=args.plan?.length==="one-off" && args.memory && local && !args.scene && !context.combat?.active
       ? witnessedReplies(args.plan,local.id,args.memory,args.skillActions,context.party,context.party.flatMap(h=>h.playerId ? [h.playerId] : [])) : [];
     const sharedRequest=args.skillActions.length===2 && args.skillActions[0].text===args.skillActions[1].text &&
@@ -1049,6 +1055,8 @@ export async function runDmTurn(args: SkillActions & {
       JSON.stringify(args.skillActions.map(({ characterId, text, playerId, actionId, plannedCheck }, index) => ({
         index, hero: context.party.find(h => h.id === characterId)?.name, text,
         direction: exactObjective ? `For success output ONLY this paragraph verbatim: ${preparedResult} Cite all of it as resolved. Preserve any real physical block. The offered route already defines the action and its price.` :
+          gift ? joint ? `If the serving is available and safe, narrate ONLY “${joint}” once. Resolve both with together:[0,1] citing paragraph 0. Otherwise state the obstacle for each hero.` :
+            "Clarify the source and recipient before giving anything. Leave each offer open." :
           interpret(text).verb==="approach" && !interpret(text).clarify ?
           "Describe movement toward the requested target and what is within reach, or the established obstacle. Approaching alone does not take, release or transfer anything." :
           helpAndAsk(text) || clauses(text).some(spokenQuestion) ? followThrough(text) : !plannedCheck && !args.recordedChecks?.some(r => r.playerId === playerId) &&
@@ -1100,11 +1108,11 @@ export async function runDmTurn(args: SkillActions & {
         premise: payoff ? args.progress?.quests[0]?.title ?? "" : context.campaign.premise,
         summary: payoff ? "" : context.campaign.summary.split("\n").filter((line) => !superseded(args.memory, line)).join("\n") },
       puzzleScene, routine: routine || focused || localRound,
-      blueprint: payoff ?? (args.plan && local && (routine || localRound || mode === "aftermath") ? [scenePacket(args.plan, local, mode),
+      blueprint: payoff ?? (args.plan && narratedPlan && local && (routine || localRound || mode === "aftermath") ? [scenePacket(narratedPlan, local, mode),
         routine && puzzleScene ? `Local puzzles: ${JSON.stringify(args.plan.preparation?.puzzles.flatMap((p,index) =>
           p.areaId === local.id && !unavailable.has(index) ? [{index,setup:p.setup,clues:p.clues,orientation:p.mechanics?.orientation}] : []))}. Only share evidence this person can give. Record a revealed puzzle clue as kind clue. Never solve for them.` : "",
       ].filter(Boolean).join("\n")
-        : args.plan ? campaignBlueprint(args.plan, context.party.length, args.progress, args.scene,
+        : narratedPlan ? campaignBlueprint(narratedPlan, context.party.length, args.progress, args.scene,
         args.skillActions?.map(a => a.text).join(" ") || recent.slice(-2).map(({ content }) => content).join(" "), args.memory, focused ? "local-result" : mode) : undefined),
       players: context.players,
       party: context.party,
@@ -1162,7 +1170,7 @@ export async function runDmTurn(args: SkillActions & {
        "Only conclude via record_story_checkpoint: resolved, questStatus completed (requires an eligible route index if prepared), failed, abandoned or partial (main goal lost but something saved), text quoted from the outcome naming the route's distinctive object or consequence, and epilogue from the closing paragraph. No ask_player at an ending. Never announce victory without evidence.",
     ].join("\n") : "",
     args.plan && args.progress && !args.conclusion && !payoff
-      ? turnBrief(args.plan, args.progress, args.scene, args.memory, context.party, args.battleWon, args.skillActions,routine || focused || localRound,args.activePlayMs) : "",
+      ? turnBrief(narratedPlan!, args.progress, args.scene, args.memory, context.party, args.battleWon, args.skillActions,routine || focused || localRound,args.activePlayMs) : "",
     args.plan && local && !payoff && !args.conclusion && (conversation || solo && transfer(solo.text)) &&
       `Private starting locations for consistency only. Never reveal unseen contents or grant an NPC knowledge from this list. Honor recorded moves. Do not invent local copies. If an item is elsewhere, show the failed search and mark the request blocked before any pickup or inspection: ${JSON.stringify(args.plan.areas.map(a=>[a.name,a.geography?.objects]))}`,
     local && args.plan && args.recordedChecks?.length && args.skillActions &&
