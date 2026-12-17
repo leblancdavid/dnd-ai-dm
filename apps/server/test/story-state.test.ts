@@ -20,7 +20,28 @@ import { availableCover, benefitError, challengeId, preparedBenefits, saveBenefi
 import { pairedObservations, retireOpposition } from "../src/story-director";
 import { objectivePassage } from "../src/story-intent";
 import {beforeBattle,preparation,readyRoute,savePreparation} from "../src/story-readiness";
-import {pendingDecision} from "../src/story-state";
+import {pendingDecision,recoveryDecision} from "../src/story-state";
+
+test("a witnessed change prompts the earlier owner without transferring credit or leaking private work",()=>{
+  const memory=emptyMemory();
+  const witnesses=["a","b"];
+  memory.actions=[
+    {actionId:"old",playerId:"a",location:"Camp",intent:"Help the guide move the heavy crate to shelter",status:"deferred",witnesses},
+    {actionId:"new",playerId:"b",location:"Camp",intent:"Move the crate into the tent",status:"resolved",witnesses,evidence:"Ben moves the crate into the tent."}
+  ];
+  const follow=recoveryDecision(memory,witnesses,witnesses,false,["new"])!;
+  assert.equal(follow.playerId,"a");
+  assert.match(follow.question,/Ben moves/);
+  assert.equal(memory.actions[0].status,"deferred");
+  memory.actions[0].witnesses=["a"];
+  assert.equal(recoveryDecision(memory,witnesses,witnesses,false,["new"]),undefined);
+  const hidden=recoveryDecision(memory,witnesses,witnesses,true)!;
+  assert.doesNotMatch(JSON.stringify(hidden),/crate|guide/);
+  assert.equal(withdrawIntent(memory,"b",hidden.suggestions[0]),undefined);
+  assert.equal(withdrawIntent(memory,"a",hidden.suggestions[0]),"old");
+  memory.actions[0].status="pending-effect";
+  assert.equal(recoveryDecision(memory,witnesses,witnesses,true),undefined);
+});
 import {recordedOutcomes} from "../src/story-benefits";
 import {accessChallenge} from "../src/story-benefits";
 import {closingTurn} from "../src/story-state";
@@ -1394,6 +1415,9 @@ test("simultaneous observations persist both discoveries without lending prerequ
   assert.equal(checkStoryUpdate(pair.prompt.story,pair.text,plan,memory,view,[],[],actions.map(a=>a.text)),null);
   const saved=rememberScene(memory,view,pair.text,pair.prompt.story,[],plan,actions);
   assert.equal(saved.ledger?.filter(e=>e.kind==="discovery").length,2);
+  const joint=pairedObservations(plan,area.id,memory,[actions[0],{...actions[1],text:actions[0].text}],["Ada","Ben"],view.witnesses)!;
+  assert.match(joint.text,/Ada and Ben examine the window lamp/);
+  assert.equal(checkStoryUpdate(joint.prompt.story,joint.text,plan,memory,view,[],[],actions.map(()=>actions[0].text)),null);
   area.observations!.find(o=>o.kind==="read")!.requires=area.observations![0].finding;
   assert.equal(pairedObservations(plan,area.id,memory,actions,["Ada","Ben"],view.witnesses),undefined);
 });
@@ -1434,6 +1458,13 @@ test("a prepared observation is local, single use and invalidated by a change to
   assert.match(first.text, /grooves/);
   assert.equal(checkStoryUpdate(first.prompt.story, first.text, plan, memory, view, [], [], [inspect]), null);
   const seen = rememberScene(memory, view, first.text, first.prompt.story);
+  plan.areas.find(a=>a.id==="inn")!.description="A window lamp hangs above a landing sign.";
+  const repeat=preparedObservation(plan,"inn",seen,inspect,"Ada",undefined,["a"])!;
+  assert.match(repeat.text,/again.*grooves/);
+  assert.equal(repeat.prompt.suggestions[0],"Read the landing sign");
+  assert.ok(!("fact" in repeat.prompt.story));
+  assert.equal(checkStoryUpdate(repeat.prompt.story,repeat.text,plan,seen,view,[],[],[inspect]),null);
+  assert.equal(preparedObservation(plan,"inn",seen,inspect,"Ada",undefined,["a","b"]),undefined);
   const ask = "Ask Mara who changes the panes";
   assert.equal(preparedObservation(plan,"inn",seen,ask,"Ada",undefined,["a","b"]),undefined);
   const answer = preparedObservation(plan,"inn",seen,ask,"Ada",undefined,["a"])!;

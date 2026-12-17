@@ -36,11 +36,15 @@ for ($i=0; $i -lt $briefs.Count; $i++) {
   $env:STORY_LEVEL = [string](2 + $i % 3)
   $env:STORY_PLAN_OUTPUT = 'D:\fixtures\release\{0:D3}.json' -f $i
   if (Test-Path $env:STORY_PLAN_OUTPUT) { continue }
-  node --env-file=../../.env --import tsx src/story-simulation-cli.ts --prepare-only *>> "$env:STORY_PLAN_OUTPUT.log"
+  $pass = 1
+  while (Test-Path "$env:STORY_PLAN_OUTPUT.$pass.log") { $pass++ }
+  node --env-file=../../.env --import tsx src/story-simulation-cli.ts --prepare-only *> "$env:STORY_PLAN_OUTPUT.$pass.log"
+  Add-Content D:\fixtures\release\attempts.txt "$(Get-Date -Format o) $pass $i $LASTEXITCODE"
   if ($LASTEXITCODE -eq 75) { throw 'Reconnect the provider before resuming preparation' }
   if ($LASTEXITCODE) { Write-Warning "Preparation failed for brief $i" }
 }
 $plans = @(Get-ChildItem D:\fixtures\release\*.json | Sort-Object Name)
+node --import tsx src/story-preparation-report.ts D:\fixtures\release
 if ($plans.Count -ne $briefs.Count) { throw 'Retry missing preparations before coverage' }
 $env:STORY_PLAN_INPUTS = $plans.FullName -join ';'
 node --env-file=../../.env --import tsx src/story-simulation-cli.ts --matrix --coverage --grade --seats --playable --restart --private > "$env:TEMP\coverage.jsonl"
@@ -69,6 +73,19 @@ the explanation supplied before feedback. Older logs are diagnostic only.
 For preparation, count every fresh brief once, including provider interruptions;
 report retries separately from first-attempt success. `prepared` records include
 repair counts and elapsed milliseconds. A missing terminal record is not success.
+The preparation report uses the entire brief list as its denominator. Check
+first-pass success (at least 95%), retries, duration groups, route connectivity,
+roster coverage and puzzle diversity separately from play quality. Connectivity
+does not establish that every prerequisite is obtainable; retain the blind
+rehearsals and inspect actual combat outcomes by party size and seed.
+
+Keep save/restore pairs together. Each restart checks hero ownership, HP, spell
+slots, persisted play and ordered seat-visible history. The report reconstructs
+each seat's speech digest and compares the matching checkpoint hashes. These
+checks detect inconsistent logs, not a forged transcript rewritten in full.
+Battle exchanges must match consciousness changes and subsequent public speech.
+An ending must match the last public passage. Audits include unsupported facts,
+participation, engagement and uncertainty, even when no defects are found.
 
 `--private` requests a private question outside puzzle and battle scenes; inspect
 `privateTurns` to confirm the actor actually chose one. `--restart` saves the

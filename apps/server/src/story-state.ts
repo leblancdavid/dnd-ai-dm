@@ -366,6 +366,39 @@ export function pendingDecision(memory:NarrativeMemory|undefined,witnesses:strin
   return {playerId:entry.playerId,question:`Your earlier action at ${entry.location} is unfinished: “${intent}.” How do you want to finish it, or do you withdraw it?`,
     suggestions:[withdrawal(entry,memory!.actions!)],suggestionChecks:[null]};
 }
+
+/** A later outcome can make an earlier request obsolete, but cannot supply
+ * consent or credit its owner with another hero's work. Ask before retiring it. */
+export function recoveryDecision(memory:NarrativeMemory|undefined,witnesses:string[],eligible:string[],
+  closing=false, recentIds:string[]=[]) {
+  if (!memory?.actions || !witnesses.length) return;
+  const shared=(a:Action)=>a.witnesses?.length===witnesses.length && witnesses.every(id=>a.witnesses!.includes(id));
+  const records=memory.actions;
+  const completed=records.filter(a=>recentIds.includes(a.actionId) && shared(a) &&
+    ["resolved","success"].includes(a.status) && a.evidence && !superseded(memory,a.evidence));
+  for (const entry of records) {
+    if (!canWithdraw(entry) || !eligible.includes(entry.playerId) || !witnesses.includes(entry.playerId) ||
+        recentIds.includes(entry.actionId)) continue;
+    const privateTask=!shared(entry);
+    if (privateTask && (!closing || !entry.witnesses?.includes(entry.playerId))) continue;
+    const remaining=entry.steps?.find(s=>!s.done)?.text ?? entry.intent;
+    const operation=(s:string)=>command(s).match(/^(?:help .{1,50}? (?:to )?)?(move|open|close|secure|lift|repair|lower|raise|clear|unlock|light|extinguish) (.+?) (?:to|from|away|into|onto|with|for|at) .+$/)
+      ?? command(s).match(/^(move|open|close|secure|lift|repair|lower|raise|clear|unlock|light|extinguish) (.+)$/);
+    const match=operation(remaining);
+    const related=!privateTask && match && completed.find(a=>{
+      const later=operation(a.intent);
+      if (!later || entry.location!==a.location || later[1]!==match[1]) return false;
+      const target=later[2];
+      return target.length>=3 && !/^(it|this|that|one|them|him|her)$/.test(target) &&
+        ` ${match[2]}`.endsWith(` ${target}`) && wordsIn(a.evidence!,target);
+    });
+    if (!closing && !related) continue;
+    const context=related && related.evidence!.length<=180 ? `${related.evidence} ` : "";
+    const task=privateTask ? "an earlier private action" : `“${remaining.slice(0,155)}”`;
+    return {playerId:entry.playerId,question:`${context}You still have ${task} open. Is anything left to do, or do you withdraw the unfinished request?`,
+      suggestions:[withdrawal(entry,records,privateTask)],suggestionChecks:[null]};
+  }
+}
 /** Only the originating seat may explicitly cancel its own unfinished action.
  * A departure leaves all other commitments open for the return visit. */
 export function withdrawIntent(memory: NarrativeMemory, playerId: string, text: string) {

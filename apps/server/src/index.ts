@@ -355,7 +355,7 @@ import { availableCover, benefitError, challengeId, heroStatus, saveBenefits } f
 import { beforeBattle,savePreparation } from "./story-readiness";
 import { bindCustody } from "./story-operations";
 import { checkStoryUpdate, consistencyError, puzzlePromptError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
-import { closingTurn, endingError, objectiveError, checkDisposition, decisionKey, emptyMemory, openAction, pendingBattlePuzzle, preparedEnding, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, victoryDecision, withdrawCheck } from "./story-state";
+import { closingTurn, endingError, objectiveError, checkDisposition, decisionKey, emptyMemory, openAction, pendingBattlePuzzle, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, victoryDecision, withdrawCheck } from "./story-state";
 import { preparedMove, preparedPassage, resumeOperation, writtenClue } from "./story-puzzles";
 import { achieved, branchEffects, combatChallenge, linkEffects, preparedObservation, record, retireOpposition } from "./story-director";
 import { objectivePassage } from "./story-intent";
@@ -2485,6 +2485,17 @@ async function runTurnChain(
       characterKnowledge = play.characterKnowledge;
       heldCue = undefined;
     } else if (rejectedEnding) {
+      const saved=getCampaignPlay(campaignId);
+      if (saved.plan?.length==="one-off" && !saved.session.decision && !restricted && !currentScene &&
+          !getCombat(campaignId)?.active && !campaignConclusion(saved)) {
+        const prompt=recoveryDecision(saved.narrative,view.witnesses,
+          party.flatMap(h=>h.playerId && heroStatus(h)==="standing" ? [h.playerId] : []),true);
+        if (prompt && openDecision(saved,prompt,players)) {
+          saveCampaignPlay(campaignId,saved);
+          broadcastState(campaignId);
+          return;
+        }
+      }
       broadcast(campaignId, { type: "error", message: "The proposed ending didn't meet the campaign requirements. The objective remains open." });
       return;
     }
@@ -2630,6 +2641,15 @@ async function runTurnChain(
         record(nextMemory, view, "objective", condition.condition, play.plan.mainStory.climax!.routes![condition.route].objective!.result);
       }
       linkEffects(play.plan,nextMemory,skillRound,storyUpdate);
+      if (play.plan.length==="one-off" && !restricted && !currentScene && !stagedScenes && !secretActions.length &&
+          !conclusion && !storyUpdate?.danger && skillRound && stagedDecision && !stagedDecision.playerId &&
+          !stagedDecision.responders && !stagedDecision.suggestionChecks?.some(Boolean)) {
+        const follow=recoveryDecision(nextMemory,view.witnesses,
+          party.flatMap(h=>h.playerId && heroStatus(h)==="standing" ? [h.playerId] : []),
+          !!nextMemory.finale,skillRound.actions.flatMap(a=>a.actionId ? [a.actionId] : []));
+        const copy={...play,session:{...play.session}};
+        if (follow && openDecision(copy,follow,players)) stagedDecision=follow;
+      }
       // The objective may have been witnessed on an earlier turn. Check the
       // same post-action snapshot that will be saved, including withdrawals.
       if (!conclusion && storyStages && recordStoryCheckpoint && closingTurn({

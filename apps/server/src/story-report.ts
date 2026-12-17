@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { followThrough } from "./story-intent";
+import { journalHash } from "./story-restart";
 
 const count = z.number().int().nonnegative();
 const score = z.number().int().min(1).max(5);
@@ -12,6 +13,7 @@ const summary = z.object({
 });
 const beat = z.object({beat:z.string(),live:z.literal(true),durationMs:count,validatedMs:count.nullable(),requests:count});
 const review = z.object({narration:score,coherence:score,npcConsistency:score,pacing:score,
+  participation:score.optional(),engagement:score.optional(),uncertainty:score.optional(),unsupportedFacts:z.array(z.string()).optional(),
   fairness:score,clarity:score,continuity:score,agency:score,spokenSolvability:score,
   payoff:score.optional(),intent:score.optional(),criticalContinuityErrors:z.array(z.string()).optional(),
   unpaidPromises:z.array(z.string()).optional(),spoilers:z.array(z.string()).optional()});
@@ -24,6 +26,8 @@ const trace=z.array(z.object({runId:z.uuid(),planHash:z.string().regex(/^[a-f0-9
   speech:z.object({content:line,privateTo:heard.optional(),publicQuestion:line.optional(),addressed:z.record(line,line)}).optional(),
   sessionEndMs:count.optional(),openIds:z.array(line).optional(),privateTo:heard.optional(),hintIndex:count.optional(),
   reconnected:heard.optional(),messages:count.optional(),
+  saving:z.uuid().optional(),restored:z.uuid().optional(),stateHash:line.optional(),
+  receipts:z.array(z.object({seat:line,digest:line})).optional(),
   startedMs:count.optional(),finishedMs:count.optional(),durationMs:count.optional(),requestTimes:z.array(count).optional(),
   requests:count.optional(),validatedMs:count.nullable().optional(),checks:z.array(z.object({seat:line,skill:line,success:z.boolean()})).optional(),
   freeze:z.object({index:count,heard,hinted:z.boolean(),seats:z.array(z.object({seat:line,heard}))}).optional(),
@@ -33,6 +37,8 @@ const trace=z.array(z.object({runId:z.uuid(),planHash:z.string().regex(/^[a-f0-9
   beat:line.optional(),text:line.optional(),submissions:z.array(z.object({id:line,seat:line,text:line,planned:z.boolean()})).optional(),
   outcomes:z.array(z.object({action:count,quote:line,status:line})).optional(),
   battle:line.optional(),rounds:count.optional(),combatSeed:count.optional(),
+  exchanges:heard.optional(),transitions:z.array(z.object({actor:line,target:line,before:count,after:count,reaction:z.boolean()})).optional(),
+  turns:z.union([count,z.array(z.object({hero:line,round:count,changes:z.array(line)}))]).optional(),
   contributions:z.array(z.object({hero:line,turns:count,hp:count})).optional(),
   ending:line.optional(),reachedEnding:z.boolean().optional(),quest:line.optional(),
   host:line.optional(),concession:line.optional(),
@@ -55,6 +61,10 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
   let decisions=0, battle="", ended=false, reviewed=false, elapsed=0, stopped=false;
   const publicLines:string[]=[];
   const bySeat=new Map(start.seats.map(id=>[id,[] as string[]]));
+  const delivered=new Map(start.seats.map(id=>[id,[] as string[]]));
+  const saves=new Set<string>();
+  let speechCount=0;
+  let expectedBattle:string[]=[];
   const hints=new Set<number>();
   let pending:typeof data[number]|undefined;
   let concession:string|undefined;
@@ -69,17 +79,29 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
         r.termination && i!==data.length-1 || ended && (r.beat || r.player || r.battle)) return;
     if (r.speech) {
       const s=r.speech;
+      if (expectedBattle.length && (s.privateTo || s.content!==expectedBattle.shift())) return;
       const audience=s.privateTo ?? start.seats;
       if (stopped || s.privateTo && s.publicQuestion || audience.some(id=>!bySeat.has(id)) ||
           Object.keys(s.addressed).some(id=>!audience.includes(id)) ||
           pending && (pending.text!==s.content || !same(pending.privateTo ?? [],s.privateTo ?? []))) return;
       pending=undefined;
+      speechCount++;
+      for (const id of audience) delivered.get(id)!.push(s.content);
       if (!s.privateTo) publicLines.push(s.content,...s.publicQuestion ? [s.publicQuestion] : []);
       for (const id of audience) bySeat.get(id)!.push(s.content,...s.addressed[id] ? [s.addressed[id]] : []);
     }
-    if (r.reconnected && (ended || stopped || !r.messages || !same(r.reconnected,start.seats))) return;
+    if (r.saving) {
+      if (ended || stopped || pending || !speechCount || !decisions || saves.has(r.saving) ||
+          !/^[a-f0-9]{64}$/.test(r.stateHash ?? "") || data[i+1]?.restored!==r.saving) return;
+      saves.add(r.saving);
+    }
+    if (r.reconnected || r.restored || r.receipts) {
+      if (!r.restored || data[i-1]?.saving!==r.restored || data[i-1].stateHash!==r.stateHash ||
+          r.messages!==speechCount || !same(r.reconnected,start.seats) || r.receipts?.length!==start.seats.length ||
+          start.seats.some((id,j)=>r.receipts![j].seat!==id || r.receipts![j].digest!==journalHash(delivered.get(id)))) return;
+    }
     if (r.sessionEndMs!==undefined) {
-      if (!ended || stopped || pending || r.sessionEndMs<elapsed || r.sessionEndMs!==run.performance.elapsedSessionMs ||
+      if (!ended || stopped || pending || expectedBattle.length || r.sessionEndMs<elapsed || r.sessionEndMs!==run.performance.elapsedSessionMs ||
           r.openIds?.length!==run.performance.openActions || run.withinBudget!==(r.sessionEndMs<=start.hours*3600000)) return;
       stopped=true;
     }
@@ -134,6 +156,13 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
       acting.clear();
     }
     if (r.battle) {
+      const turns=r.turns;
+      if (!Array.isArray(turns) || !turns.length || !r.transitions?.length || !r.exchanges ||
+          turns.some((t,j)=>t.round<(turns[j-1]?.round ?? 1) || t.round>r.rounds!) ||
+          r.contributions?.some(c=>turns.filter(t=>t.hero===c.hero).length!==c.turns) ||
+          r.transitions.some(t=>(t.before>0)===(t.after>0))) return;
+      expectedBattle=r.transitions.map(t=>`${t.reaction ? "As the reaction resolves" : `During ${t.actor}’s turn`}, ${t.target} ${t.after ? "regains consciousness" : "falls"}.`);
+      if (!same(r.exchanges,expectedBattle)) return;
       if (battle || !r.rounds || !r.seatId || !r.fight || data[i-1]?.player?.kind!=="fight" ||
           data[i-1].seatId!==r.seatId || submitted.get(r.seatId)!==r.fight ||
           r.combatSeed!==run.combatSeed || r.contributions?.length!==run.partySize ||
@@ -143,7 +172,9 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
       submitted.clear();
     }
     if (r.ending && !r.termination) {
-      if (ended || acting.size || !r.text || !r.reachedEnding || r.checkpoint?.stage!=="resolved" ||
+      const spoken=data[i+1]?.speech;
+      if (ended || pending || expectedBattle.length || acting.size || !r.text || !r.reachedEnding ||
+          spoken?.content!==r.text || spoken.privateTo || data[i+2]?.sessionEndMs===undefined || r.checkpoint?.stage!=="resolved" ||
           r.quest!==(r.ending==="partial" ? "failed" : r.ending) || !!r.checkpoint.partial!==(r.ending==="partial")) return;
       if (concession) {
         const command=r.ending==="partial" ? "End the quest with partial success" : r.ending==="failed" ?
@@ -325,7 +356,7 @@ export function storyReport(logs:string[]) {
   const durations = samples.map(s=>s.durationMs).sort((a,b)=>a-b);
   const n = durations.length;
   const ratio = (a:number,b:number) => b ? a/b : null;
-  const average = (key:Exclude<keyof z.infer<typeof review>,"criticalContinuityErrors"|"unpaidPromises"|"spoilers">) => {
+  const average = (key:Exclude<keyof z.infer<typeof review>,"criticalContinuityErrors"|"unpaidPromises"|"spoilers"|"unsupportedFacts">) => {
     const scores = reviews.flatMap(r=>r[key] ?? []);
     return ratio(scores.reduce((sum,r)=>sum+r,0),scores.length);
   };
@@ -353,7 +384,10 @@ export function storyReport(logs:string[]) {
     criticalContinuityErrors:reviews.flatMap(r=>r.criticalContinuityErrors ?? []).length,
     forgottenPromises:reviews.flatMap(r=>r.unpaidPromises ?? []).length,
     spoilers:reviews.flatMap(r=>r.spoilers ?? []).length,
-    incompleteAudits:reviews.filter(r=>!r.criticalContinuityErrors || !r.unpaidPromises || !r.spoilers).length,
+    unsupportedFacts:reviews.flatMap(r=>r.unsupportedFacts ?? []).length,
+    participation:average("participation"),engagement:average("engagement"),uncertainty:average("uncertainty"),
+    incompleteAudits:reviews.filter(r=>!r.criticalContinuityErrors || !r.unpaidPromises || !r.spoilers ||
+      !r.unsupportedFacts || !r.participation || !r.engagement || !r.uncertainty).length,
     unfinishedEndings:runs.filter(r=>r.reachedEnding && r.performance.openActions>0).length,
   };
   const checks = {
@@ -364,7 +398,8 @@ export function storyReport(logs:string[]) {
     validation:(metrics.validation ?? 0)>=.995 && !violations,
     routine:!actionErrors && (metrics.unresolvedRoutine ?? 1)<.01 && !missingActions && (metrics.fulfillment ?? 0)>=.8 && (metrics.refusal ?? 1)<.1,
     conclusions:!budgetErrors && (metrics.concluded ?? 0)>=.95 && (metrics.victories ?? 0)>=.5 && (metrics.simulatedWithinBudget ?? 0)>=.9 && !metrics.unfinishedEndings,
-    quality:!metrics.criticalContinuityErrors && !metrics.forgottenPromises &&
+    quality:!metrics.criticalContinuityErrors && !metrics.forgottenPromises && !metrics.unsupportedFacts &&
+       [metrics.engagement,metrics.participation,metrics.uncertainty].every(n=>n===null || n>=4) &&
        (metrics.narration ?? 0)>=4.5 && (metrics.coherence ?? 0)>=4.5 &&
       (metrics.npcConsistency ?? 0)>=4 && (metrics.pacing ?? 0)>=4 &&
        reviews.every(r=>r.agency>=4 && r.continuity>=4 && (r.payoff ?? 0)>=4 && (r.intent ?? 0)>=4),

@@ -6,6 +6,7 @@ import type { Scenario } from "@dnd/shared";
 const circuit = z.string().trim().regex(/^[a-z]{3,16}$/).describe("One concrete lowercase noun, not a position.");
 export const keyBankDraft = z.object({
   device:z.enum(["keys","sockets","echoes","crossing"]).optional(),
+  sources:z.enum(["workshop","testimony","survey","correspondence"]).optional(),
   reasoning:z.enum(["adjacency","elimination","testimony","sequence","matching","experiment","allocation","traces"]).optional(),
   areaId:z.string(), title:z.string(), target:circuit, other:circuit, third:circuit,
   purpose:z.string().trim().min(6).max(70).describe("Verb phrase after 'To', e.g. prime the harbor pump"),
@@ -65,6 +66,14 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>):Scenario["blue
   const {areaId,title,target,other,third,purpose,result,bypass,cost} = seed;
   const hash = createHash("sha256").update(JSON.stringify([areaId,title,target,other,third])).digest();
   const circuits = [target,other,third];
+  const sources=seed.sources ?? (seed.device==="crossing" ? "survey" : "workshop");
+  const [one,two]={
+    workshop:["plaque","logbook"],testimony:["deposition","witness statement"],
+    survey:["trail marker","field journal"],correspondence:["letter","reply"]
+  }[sources];
+  const writtenSources=[one,two];
+  const pair=`A ${one==="plaque" ? "brass plaque" : one} and a ${two}`;
+  const evidence=(a:string,b:string)=>`The ${one} says ${a}. The ${two} says ${b}. Both clues are available without a roll.`;
   const [a,b,c] = permutations[hash[0]%6];
   if (seed.device==="echoes") return echoPuzzle(seed,[a,b,c],!!(hash[1]%2));
   const excluded = hash[1]%2 ? 0 : 2;
@@ -73,7 +82,7 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>):Scenario["blue
   let plaque = `the ${circuits[a]} key is immediately to the left of the ${circuits[b]} key`;
   let book = `the ${circuits[c]} key is not on the ${positions[excluded]} end`;
   let compare = "Where can the pair fit, and which end does that leave for the remaining key?";
-  let deduction = `The adjacent pair leaves the ${circuits[c]} key at an end. The logbook rules out the ${positions[excluded]} end.`;
+  let deduction = `The adjacent pair leaves the ${circuits[c]} key at an end. The ${two} rules out the ${positions[excluded]} end.`;
   const [x,y,z] = [other,target,third];
   const end = positions[excluded];
   // All templates are checked against all six permutations. In particular,
@@ -89,9 +98,9 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>):Scenario["blue
     deduction = `Only ${y} and ${x} add up to three. The smaller load, ${y}, goes on the ${end}.`;
   } else if (seed.reasoning==="elimination") {
     const second = 2-excluded;
-    adjacent = order=>order[excluded]!==0 && order[1]!==2;
+    adjacent = order=>order[1]!==2;
     allowed = order=>order[second]===1;
-    plaque = `the ${end} key cannot serve ${y}, and the middle key cannot serve ${z}`;
+    plaque = `the middle key cannot serve ${z}`;
     book = `the ${positions[second]} key serves ${x}`;
     compare = "Cross off the assigned key first. Which of the remaining functions can fit in the middle?";
     deduction = `${x} occupies the ${positions[second]} end. The middle cannot serve ${z}, leaving only ${y} there.`;
@@ -139,13 +148,13 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>):Scenario["blue
   const answer = positions[order.indexOf(0)];
   if (seed.device==="crossing") {
     const trail=(s:string)=>s.replace(/\bkeys\b/g,"paths").replace(/\bkey\b/g,"path")
-      .replace(/\bserves?\b/g,"leads to").replaceAll("cannot leads to","cannot lead to");
-    const clues=`The plaque says ${trail(plaque)}. The logbook says ${trail(book)}. Both clues are available without a roll.`;
+      .replace(/\bserves\b/g,"leads to").replace(/\bserve\b/g,"lead to");
+    const clues=evidence(trail(plaque),trail(book));
     const step=`Follow the ${answer} path`;
-    return {areaId,title,clues,writtenSources:["plaque","logbook"],
-      setup:`Three paths wind through loose shale. A plaque and a logbook sit at the fork. Backup: ${bypass}. The price: ${cost}`,
+    return {areaId,title,clues,writtenSources,
+      setup:`Three paths wind through loose shale. ${pair} mark the fork. Backup: ${bypass}. The price: ${cost}`,
       solution:`${trail(deduction)} ${step}.`,fallback:`${bypass}. ${cost}`,
-      hints:{notice:"Compare the plaque with the logbook.",compare:trail(compare)},
+      hints:{notice:`Compare the ${one} with the ${two}.`,compare:trail(compare)},
       mechanics:{steps:[step],bypassCost:cost,
         orientation:`To ${purpose.replace(/[.!]$/,"")}, reach the ${target}. The left, middle and right paths lead to ${[...circuits].sort().join(", ")}, one each. Test the footing safely from here. Following a wrong path starts a slide that blocks all three. Only the backup remains then.`,
         rule:"Testing the shale is safe. Following a path commits the crossing.",
@@ -162,14 +171,14 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>):Scenario["blue
   }
   if (seed.device==="sockets") {
     const sockets = (text:string)=>text.replace(/\bkeys\b/g,"sockets").replace(/\bkey\b/g,"socket");
-    const clues = `The plaque says ${sockets(plaque)}. The logbook says ${sockets(book)}. Both clues are available without a roll.`;
+    const clues = evidence(sockets(plaque),sockets(book));
     const select = `Place the peg in the ${answer} socket`;
     const previews = ["blue","amber","green"] as const;
     const backup = (at:number)=>({at,action:bypass,effect:"bypass" as const,response:cost});
-    return {areaId,title,clues,writtenSources:["plaque","logbook"],fallback:`${bypass}. ${cost}`,
-      setup:`A brass plaque and a logbook flank a loose peg and a handle. Three sockets run left to right. Backup: ${bypass}. The price: ${cost}`,
+    return {areaId,title,clues,writtenSources,fallback:`${bypass}. ${cost}`,
+      setup:`${pair} flank a loose peg and a handle. Three sockets run left to right. Backup: ${bypass}. The price: ${cost}`,
       solution:`${sockets(deduction)} ${select}, then pull the handle.`,
-      hints:{notice:"Read both the brass plaque and the logbook.",compare:sockets(compare)},
+      hints:{notice:`Read both the ${one} and the ${two}.`,compare:sockets(compare)},
       mechanics:{socketBoard:{reset:"free",commit:"handle",previews:[...previews]},
         orientation:`To ${purpose.replace(/[.!]$/,"")}, find the ${target} socket. Left, middle and right serve ${[...circuits].sort().join(", ")}, one each. Place the peg to preview a light on the glass strip. Pull the handle to commit. A wrong choice gives a harmless demonstration. Lift the peg to reset.`,
         rule:"Resting the peg previews its channel’s color. A wrong commitment opens the demonstration for that channel and can be reset freely.",
@@ -184,14 +193,14 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>):Scenario["blue
         }),backup(0),{at:1,action:"Pull the handle",effect:"advance",response:result},
           {at:1,action:"Lift the peg",effect:"test",response:"The peg comes free. No socket is selected."},backup(1)]}};
   }
-  const setup = `A brass plaque and a logbook sit beside three spring keys. Each pushes the exposed pin beneath it. You can press a pin directly. Backup instructions read: “${bypass.replace(/[.!]$/,"")}. The price: ${cost}”`;
-  const orientation = `To ${purpose.replace(/[.!]$/,"")}, press the ${target} key. Left, middle and right serve ${[...circuits].sort().join(", ")}, one each in unknown order. Light tests are safe. A wrong press locks all keys and pins. Only the backup will work then. Read the plaque and logbook.`;
-  const clues = `The plaque says ${plaque}. The logbook says ${book}. Both clues are available without a roll.`;
+  const setup = `${pair} sit beside three spring keys. Each pushes the exposed pin beneath it. You can press a pin directly. Backup instructions read: “${bypass.replace(/[.!]$/,"")}. The price: ${cost}”`;
+  const orientation = `To ${purpose.replace(/[.!]$/,"")}, press the ${target} key. Left, middle and right serve ${[...circuits].sort().join(", ")}, one each in unknown order. Light tests are safe. A wrong press locks all keys and pins. Only the backup will work then. Read the ${one} and ${two}.`;
+  const clues = evidence(plaque,book);
   const step = `Press the ${answer} key`;
-  return {areaId,title,setup,clues,writtenSources:["plaque","logbook"],
+  return {areaId,title,setup,clues,writtenSources,
     solution:`${deduction} ${step}.`,
     fallback:`${bypass}. ${cost}`,
-    hints:{notice:"Check both the brass plaque and the logbook.",compare},
+    hints:{notice:`Check both the ${one} and the ${two}.`,compare},
     mechanics:{keyBank:{circuits:order.map(i=>circuits[i]),target,wrongPress:"lock",directPins:true},
       orientation,steps:[step],rule:"A full press engages one pin. Only the target circuit latches. A light test never engages a pin. A wrong full press locks all keys and pins until bypass.",
       misconception:"The order of the circuit names is not a wiring diagram.",
@@ -208,4 +217,22 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>):Scenario["blue
           attempt:`tests the ${position} key.`,response:`The ${position} spring gives a little. Its pin stays still.`})),
         {at:0,action:bypass,effect:"bypass",response:cost},
       ]}};
+}
+
+/** Keep the entire physical table fixed while trying a different deduction.
+ * Never apply to a custom device or an edited set of moves. */
+export function alternateEvidence(seed:z.infer<typeof keyBankDraft>, current:ReturnType<typeof compileKeyBank>) {
+  if (seed.device==="echoes") return;
+  const layout=(p:typeof current)=>JSON.stringify([p.areaId,p.title,p.setup,p.mechanics.orientation,
+    p.mechanics.steps,p.mechanics.keyBank?.circuits,p.mechanics.moves?.map(m=>[m.action,m.at,m.effect,m.response])]);
+  const original=compileKeyBank(seed);
+  if (layout(original)!==layout(current) || original.clues!==current.clues) return;
+  for (const reasoning of ["adjacency","testimony","sequence","traces","elimination"] as const) {
+    for (const [other,third] of [[seed.other,seed.third],[seed.third,seed.other]]) {
+      const next={...seed,reasoning,other,third};
+      const candidate=compileKeyBank(next);
+      if (layout(current)===layout(candidate) && current.clues!==candidate.clues &&
+          current.hints?.compare!==candidate.hints?.compare) return next;
+    }
+  }
 }

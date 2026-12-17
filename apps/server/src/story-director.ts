@@ -116,6 +116,33 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
       plan.preparation?.puzzles.some(p => p.areaId === areaId && p.mechanics?.moves?.some(m => command(m.action) === command(intent))) ||
       plan.preparation?.branches?.some(b => matches(intent,b.commands) || matches(intent,b.dispatch?.commands ?? [])) ||
       plan.mainStory.climax?.routes?.some(r => r.objective && objectiveCommand(intent,r.objective))) return;
+  // Rechecking a public, stable finding is not a fresh discovery or a new
+  // chance to roll. Prefer a visible, unexamined lead over the old question.
+  if (plan.length==="one-off" && !recall && ["inspect","read"].includes(kind) &&
+      known.some(e=>e.quote===finding) && !memory?.finale &&
+      !memory?.ledger?.some(e=>e.areaId===areaId && ["branch","combat"].includes(e.kind)) &&
+      !plan.preparation?.puzzles.some(p=>p.areaId===areaId) &&
+      !plan.mainStory.milestones.some(m=>m.skillChallenges?.some(c=>matches(intent,[c.trigger,...c.commands ?? []]))) &&
+      !memory?.world?.some(f=>f!==prerequisite && subjects.some(s=>words(f.subject).some(w=>words(s).includes(w)))) &&
+      !memory?.custody?.some(c=>subjects.some(s=>words(c.item).some(w=>words(s).includes(w)))) &&
+      !unverifiedEnding(finding)) {
+    const visible=` ${command(area.description)} `;
+    const lead=area.observations?.flatMap(o=>{
+      if (o.requires || !["inspect","read"].includes(o.kind ?? "inspect") || superseded(memory,o.finding) ||
+          known.some(e=>e.quote===o.finding)) return [];
+      const name=o.subjects.find(s=>visible.includes(` ${command(s)} `) &&
+        !memory?.world?.some(f=>words(f.subject).some(w=>words(s).includes(w))) &&
+        !memory?.custody?.some(c=>words(c.item).some(w=>words(s).includes(w))));
+      return name ? [`${o.kind==="read" ? "Read" : "Inspect"} the ${name}`] : [];
+    }).find(s=>s.length<=160 && !plan.mainStory.milestones.some(m=>
+      m.skillChallenges?.some(c=>matches(s,[c.trigger,...c.commands ?? []]))));
+    const text=`${actor} ${kind==="read" ? "reads" : "examines"} the ${subject} again. ${finding}`;
+    if (text.length<=400) return {text,prompt:{playerId:null,
+      question:lead ? `The ${subject} tells you nothing new. Do you ${lead[0].toLowerCase()+lead.slice(1)} or move on?` :
+        `What do you do with what you learned from the ${subject}?`,
+      suggestions:lead ? [lead,"Discuss the next step"] : ["Discuss the next step"],suggestionChecks:lead ? [null,null] : [null],
+      story:{outcomes:[{action:0,status:"resolved" as const,quote:text}]}}};
+  }
   if (!decisionKey(question) || unverifiedEnding([finding,question,...suggestions].join(" ")) || superseded(memory, finding) ||
       memory?.ledger?.some(e => e.areaId === areaId && ((!recall && e.quote === finding) || e.kind === "branch" || e.kind === "combat")) ||
       memory?.world?.some(f => f !== prerequisite && subjects.some(alias => command(`${f.subject} ${f.quote}`).includes(command(alias))))) return;
@@ -150,8 +177,16 @@ export function pairedObservations(plan:CampaignPlan,areaId:string,memory:Narrat
   const snapshot={...memory,actions:memory.actions?.filter(r=>!actions.some(a=>a.actionId===r.actionId &&
     a.playerId===r.playerId && r.status==="pending" && !r.check && !r.conflict && !r.evidence))};
   const [first,second]=actions.map((a,i)=>preparedObservation(plan,areaId,snapshot,a.text,names[i],undefined,audience));
-  if (!first || !second || !("fact" in first.prompt.story) || !("fact" in second.prompt.story) ||
-      first.prompt.story.fact===second.prompt.story.fact) return;
+  if (!first || !second || !("fact" in first.prompt.story) || !("fact" in second.prompt.story)) return;
+  if (first.prompt.story.fact===second.prompt.story.fact) {
+    const fact=first.prompt.story.fact;
+    if (!fact || !first.text.endsWith(fact) || !second.text.endsWith(fact) || names[0]===names[1] ||
+        command(actions[0].text)!==command(actions[1].text)) return;
+    const quote=`${names[0]} and ${names[1]} ${first.text.slice(names[0].length+1).replace(/^(examines|reads) /,(_,v:string)=>v.slice(0,-1)+" ")}`;
+    if (quote.length>400) return;
+    return {text:quote,prompt:{...first.prompt,story:{fact,outcomes:[0,1].map(action=>({
+      action,together:[0,1],status:"resolved" as const,quote}))}}};
+  }
   const outcomes=[first,second].map((v,action)=>({action,status:"resolved" as const,quote:v.text}));
   return {text:outcomes.map(o=>o.quote).join("\n\n"),prompt:{...second.prompt,story:{outcomes}}};
 }

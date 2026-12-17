@@ -42,12 +42,24 @@ export function controlVocabulary(puzzle:Puzzle) {
     if (move.effect === "bypass") continue;
     const label = command(move.action);
     const aliases = new Set([label]);
+    const trail=label.match(/^(follow|test) (left|middle|right) path$/);
+    if (trail && /\bfooting\b/.test(description)) {
+      for (const noun of ["path","trail"]) {
+        const target=`${trail[2]} ${noun}`;
+        if (trail[1]==="test") {
+          for (const prefix of ["test","test footing on","check footing on","probe"])
+            aliases.add(`${prefix} ${target}`);
+        } else for (const prefix of ["traverse","take","follow","walk along","cross on"])
+          aliases.add(`${prefix} ${target}`);
+      }
+    }
     const pitch=label.match(/^(ring|strike|test) (low|middle|high) (bell|gong)$/);
     if (pitch && /\bpitch\b/.test(description)) {
       if (pitch[1]==="test" && move.effect==="test" && !move.locksUntilBypass) {
         aliases.add(`${label} pitch`);
         aliases.add(`${label} as isolated pitch`);
       } else if (pitch[1]!=="test") {
+        aliases.add(`sound ${pitch[2]} ${pitch[3]}`);
         for (const role of move.at===0 ? ["opening","first"] : ["last","final"])
           aliases.add(`${label} as ${role} call`);
       }
@@ -134,6 +146,10 @@ export function unnamedControl(puzzle:Puzzle,intent:string,step=0) {
 
 function operation(intent: string, puzzle: Puzzle) {
   const controls = `${puzzle.setup} ${puzzle.mechanics?.orientation ?? ""}`;
+  const listen=intent.match(/^([^?;"“”.!]+?) (?:and |while )(?:listen|listening) (?:to|for) (?:its|the) (?:response|sound|note|pitch)[.!]?$/i);
+  if (listen && !interpret(listen[1]).clarify && puzzle.mechanics?.moves?.some(m=>
+      m.effect==="test" && !m.locksUntilBypass && command(m.action).startsWith("test ") &&
+      command(m.action)===command(listen[1]))) intent=listen[1];
   // A purpose is not a second operation. Only remove it when the spoken
   // instructions give that same goal. Never infer the control from the goal.
   if (!interpret(intent).clarify && !/[.!]\s*\S/.test(intent)) {

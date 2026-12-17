@@ -24,7 +24,7 @@ import { interactions } from "./story-operations";
 import { actionKey, objectiveCommand, objectivePassage, objectiveVerbs } from "./story-intent";
 import { mockScenario } from "./mock-scenario";
 import { publicAftermath } from "./one-off";
-import { compileKeyBank, keyBankDraft } from "./story-key-bank";
+import { alternateEvidence, compileKeyBank, keyBankDraft } from "./story-key-bank";
 import { generateWithChatGpt } from "./chatgpt-responses";
 import { npcNameCandidates } from "./npc-names";
 import { sceneClarityGuidance, storyLanguageGuidance } from "./story-language";
@@ -60,7 +60,8 @@ const mechanics = puzzle.shape.mechanics;
 const draftPuzzle = puzzle.extend({ mechanics: mechanics.omit({keyBank:true,socketBoard:true}).extend({
   proof: mechanics.shape.proof.unwrap().omit({evidence:true}),
 }) }).transform(p => ({...p,mechanics:{...p.mechanics,proof:{...p.mechanics.proof,evidence:p.clues}}}));
-const campaignDraft = (compact:boolean) => ScenarioSchema.extend({ blueprint: blueprint.extend({
+type DraftSeeds=Map<string,z.infer<typeof keyBankDraft>>;
+const campaignDraft = (compact:boolean,seeds:DraftSeeds) => ScenarioSchema.extend({ blueprint: blueprint.extend({
   mainStory: mainStory.extend({ climax: climax.extend({
     routes:z.array(route.extend({objective:route.shape.objective.unwrap().extend({condition:conditionId})})).min(1).max(4),
   }) }),
@@ -75,7 +76,11 @@ const campaignDraft = (compact:boolean) => ScenarioSchema.extend({ blueprint: bl
       followUps:z.array(followUp.extend({condition:conditionId.optional()})).max(10).optional(),
     })).max(16).optional(),
     partyGuidance: preparation.shape.partyGuidance.default("Invite each hero to contribute a different observation or approach. Give the next decision to a hero who has had less time to act."),
-    puzzles:z.array(compact ? z.union([keyBankDraft.transform(compileKeyBank),draftPuzzle]) : draftPuzzle).min(1).max(8),
+    puzzles:z.array(compact ? z.union([keyBankDraft.transform(seed=>{
+      const compiled=compileKeyBank(seed);
+      seeds.set(compiled.clues,seed);
+      return compiled;
+    }),draftPuzzle]) : draftPuzzle).min(1).max(8),
   }),
 }) });
 
@@ -92,11 +97,22 @@ const spokenDeduction = [
 
 // Keep the rest of the campaign fixed. Repair wording alone unless the
 // reviewer identified a design defect that changing the hints cannot fix.
-async function repairEvidence(draft: Scenario, feedback: string, language: string, chat: boolean): Promise<Scenario> {
+async function repairEvidence(draft: Scenario, feedback: string, language: string, chat: boolean, seeds:DraftSeeds): Promise<Scenario> {
   const puzzles = draft.blueprint.preparation.puzzles;
   const flagged=puzzles.flatMap((p,i)=>feedback.includes(`${p.title}:`) || feedback.includes(`puzzles[${i}].`) ? [i] : []);
   const indices=flagged.length ? flagged : puzzles.map((_,i)=>i);
   const selected=indices.map(i=>puzzles[i]);
+  if (selected.length===1 && /\b(trivial|obvious|too easy|excessive)\b/i.test(feedback)) {
+    const seed=seeds.get(selected[0].clues);
+    const next=seed && alternateEvidence(seed,selected[0]);
+    if (next) {
+      const revised=structuredClone(draft);
+      const replacement=compileKeyBank(next);
+      revised.blueprint.preparation.puzzles[indices[0]]=replacement;
+      seeds.delete(selected[0].clues);
+      return ScenarioSchema.parse(revised);
+    }
+  }
   const sourcePuzzle=puzzles.find(p=>feedback.startsWith(`Error: Repair spoken evidence: redesign ${p.title}: Each written source`));
   if (sourcePuzzle?.writtenSources && sourcePuzzle.mechanics.proof) {
     // Repair the binding, not the mechanism. The compiler owns the access
@@ -451,7 +467,8 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
   const { acts, ...minimums } = CAMPAIGN_SCOPE[input.length];
   const { oneOffHours } = input;
   const compact = input.length === "one-off";
-  const draftSchema = campaignDraft(compact);
+  const seeds:DraftSeeds=new Map();
+  const draftSchema = campaignDraft(compact,seeds);
   const { min, max } = input.partyRange;
   const actLevels = Array.from({ length: acts }, (_, index) =>
     `Act ${index + 1}: level ${campaignActLevel(input.levelRange, index, acts)}`);
@@ -537,7 +554,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
     `Player range: ${min}–${max}. Use ${min} players for monsterKeys and exactly these player sizes for partyVariants on every combat: ${Array.from({ length: max - min }, (_, index) => min + index + 1).join(", ") || "none"}.`,
     "Supply geography per area with entry, distances in feet, sight, elevation, objects, concealed features and hazards. Include NPC conversation, with knowledge limits and what starts a new exchange. Keep clauses short. Include preparation.invitations for different aptitudes (skill, background or class keywords). Give each a local opportunity, optional personal dilemma and later payoff; never assume a hero's past or emotions.",
     spokenDeduction,
-    compact ? "Build the cast, places, stakes and choices first. For each deduction use a different device. Supply ONLY areaId, title, target, other, third, purpose, result, bypass, cost, reasoning, device. For sound or chronology choose echoes (score and diary, ring the opening bell then strike the closing gong; wrong notes lock both). For a mechanism choose keys (wrong press locks keys and pins) or sockets (preview with a peg, lift to reset, pull handle to commit). For an outdoor fork within one area choose crossing with three destinations and sequence, adjacency, testimony or elimination. All except echoes use a plaque and logbook. Test taps are safe. Vary reasoning: adjacency, elimination, testimony, sequence, matching, experiment, allocation or traces. target, other, third are distinct lowercase thematic nouns. Purpose is a verb phrase. The table builds clues, moves, proof and hints. Do not give mappings or extra clues elsewhere. Let different heroes consult separate sources and compare accounts. Success prepares the way to battle. Backup is a direct alternative with an immediate cost, not a future promise. Only use full format if the brief requires a different interaction. All observations needed to map commands to results must be audible before commitment. No optional object may be required for a solution or proof." : "",
+    compact ? "Build the cast, places, stakes and choices first. For each deduction use a different device. Supply ONLY areaId, title, target, other, third, purpose, result, bypass, cost, reasoning, device, sources. For sound or chronology choose echoes (score and diary, ring the opening bell then strike the closing gong; wrong notes lock both). For a mechanism choose keys (wrong press locks keys and pins) or sockets (preview with a peg, lift to reset, pull handle to commit). For an outdoor fork within one area choose crossing with three destinations and sequence, adjacency, testimony or elimination. Except echoes, vary sources by setting: survey (trail marker and field journal), testimony (deposition and witness statement), correspondence (letter and reply), workshop (plaque and logbook). Test taps are safe. Vary reasoning: adjacency, elimination, testimony, sequence, matching, experiment, allocation or traces. target, other, third are distinct lowercase thematic nouns. Purpose is a verb phrase. The table builds clues, moves, proof and hints. Do not give mappings or extra clues elsewhere. Let different heroes consult separate sources and compare accounts. Success prepares the way to battle. Backup is a direct alternative with an immediate cost, not a future promise. Only use full format if the brief requires a different interaction. All observations needed to map commands to results must be audible before commitment. No optional object may be required for a solution or proof." : "",
     "Prepare 1–3 area.observations per area for common inspections of visible fixed landmarks. Each has short noun subjects (aliases), a ready-to-read finding showing a lasting physical detail and why it matters, a specific follow-up question and two safe no-roll suggestions. No hidden facts, puzzle solutions, hazards, travel or mechanical rewards. For variety choose from read, test (harmless), ask (established answer), collect (already offered narrative prop only) with exact commands. Ask and collect require requires = exact public prerequisite fact. Omit if unsafe.",
     "One exception: in the opening area include one unconditional ask observation marked publicIntroduction:true with no requires. Use the opening witness's first name as subject and three short commands like Ask Una about the horn or Ask Una what needs attention. Start finding with their name, a characteristic gesture, and a short spoken answer in quotation marks. Identify the urgent need and a reachable source of evidence. No secrets, transactions, promises or future events.",
     "Prepare arrivals per area: brief distinct cues for first, peaceful return, urgent return, setback, changed world. For conversations give voice, emotional reaction, what changesMind, and independent routine. For every objective write an observable explanation of how the choice works, benefit and risk, an exact short affirmative result sentence and an aftermath showing a named person, livelihood or relationship affected. Do not assume a hero's choice.",
@@ -611,7 +628,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
         : draftToRepair && routeIndex>=0
         ? await repairRoute(draftToRepair,routeIndex,feedback,useChatGpt)
         : draftToRepair && evidenceRepair()
-        ? await repairEvidence(draftToRepair,feedback,input.storyLanguage,useChatGpt)
+        ? await repairEvidence(draftToRepair,feedback,input.storyLanguage,useChatGpt,seeds)
         : useChatGpt
         ? await generateWithChatGpt(system, prompt, draftSchema, {
           schemaName:"campaign_plan", signal:AbortSignal.timeout(420_000),

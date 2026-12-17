@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { CampaignPlanSchema, RULESET, type Character } from "@dnd/shared";
 import { mockScenario } from "../src/mock-scenario";
-import { compileKeyBank, keyBankDraft } from "../src/story-key-bank";
+import { alternateEvidence, compileKeyBank, keyBankDraft } from "../src/story-key-bank";
 import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions } from "../src/story-memory";
 import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, unnamedControl, writtenClue } from "../src/story-puzzles";
 import { emptyMemory } from "../src/story-state";
@@ -13,6 +13,31 @@ const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third
   purpose:"fill the reservoir",result:"The water climbs to the brass rim.",
   bypass:"Use the spare tank",cost:"The last tank of clean water empties."};
 const positions = ["left","middle","right"];
+
+test("a fresh deduction preserves the preview, commitment, price and answer",()=>{
+  const input={...seed,device:"sockets",reasoning:"elimination"} as const;
+  const original=compileKeyBank(input);
+  const replacement=compileKeyBank(alternateEvidence(input,original)!);
+  assert.notEqual(replacement.clues,original.clues);
+  assert.deepEqual(replacement.mechanics.moves,original.mechanics.moves);
+  assert.equal(puzzlePlanError(replacement),null);
+  original.mechanics.moves![0].response="Someone changed the wiring.";
+  assert.equal(alternateEvidence(input,original),undefined);
+});
+
+test("a change of source keeps both audible clues independently accessible without moving the answer",()=>{
+  for (const device of ["keys","sockets","crossing"] as const) {
+    const baseline=compileKeyBank({...seed,device});
+    for (const sources of ["survey","correspondence","workshop","testimony"] as const) {
+      const puzzle=compileKeyBank({...seed,device,sources});
+      assert.equal(puzzlePlanError(puzzle),null);
+      assert.deepEqual(puzzle.mechanics.steps,baseline.mechanics.steps);
+      const clues=puzzle.writtenSources!.map(s=>writtenClue(puzzle,`Read the ${s}`,"Iris")!.finding);
+      assert.equal(new Set(clues).size,2);
+      for (const clue of clues) assert.ok(puzzle.clues.includes(clue));
+    }
+  }
+});
 
 test("an environmental crossing hides the route until chosen and binds evidence to the chosen path",()=>{
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
@@ -25,6 +50,8 @@ test("an environmental crossing hides the route until chosen and binds evidence 
   assert.ok(puzzlePromptError(plan,"inn",emptyMemory(),[],"Where next?",[step]));
   assert.equal(puzzlePromptError(plan,"inn",emptyMemory(),[],"Where next?",positions.map(p=>`Follow the ${p} path`)),undefined);
   const move=preparedMove(plan,"inn",step,new Set())!;
+  assert.deepEqual(preparedMove(plan,"inn",step.replace("Follow","Take").replace("path","trail"),new Set()),move);
+  assert.equal(preparedMove(plan,"inn","Probe the left trail",new Set())?.kind,"test");
   const text=preparedPassage(puzzle,move,"Iris")!;
   assert.ok(puzzleActionEvidence(puzzle,move,"Iris",text));
   assert.ok(!puzzleActionEvidence(puzzle,move,"Iris",`Iris follows another path. ${move.quote}`));
@@ -53,6 +80,8 @@ test("a musical exchange commits the first note, persists the second-stage lock 
     memory=JSON.parse(JSON.stringify(rememberScene(memory,view,quote,update,[],plan)));
   }
   const [first,last]=puzzle.mechanics.steps!;
+  assert.equal(move("Test the low bell and listen to its response.")?.kind,"test");
+  assert.equal(move("Test the low bell and then ring it."),undefined);
   assert.equal(move(last),undefined);
   const wrongFirst=puzzle.mechanics.moves!.find(m=>m.at===0 && m.locksUntilBypass &&
     puzzle.mechanics.moves!.some(n=>n.at===1 && n.response===m.response))!;

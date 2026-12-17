@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {randomUUID} from "node:crypto";
 import { storyReport } from "../src/story-report";
+import { journalHash } from "../src/story-restart";
 
 function adventure(durations:number[],unresolved:number) {
   return [
@@ -44,7 +45,7 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
     const rows=adventure([2400],0).split("\n").map(s=>JSON.parse(s));
     const run=rows[4];
     const hours=i%4+1,level=i%3+2;
-    Object.assign(rows[1].review,{criticalContinuityErrors:[],unpaidPromises:[],spoilers:[]});
+    Object.assign(rows[1].review,{criticalContinuityErrors:[],unpaidPromises:[],spoilers:[],unsupportedFacts:[],participation:4,engagement:5,uncertainty:4});
     Object.assign(run,{targetMinutes:hours*60,level});
     run.performance.elapsedSessionMs=4000;
     Object.assign(run,{planHash:i.toString(16).padStart(64,"0"),combatSeed:i,scenario:`Adventure ${i}`,
@@ -61,10 +62,10 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
     rows[0].text=rows[0].outcomes[0].quote="Ada opens the gate.";
     rows[0].submissions=[{id:"1",seat:"a",text:"Open the gate",planned:false}];
     Object.assign(rows[0],{startedMs:500,finishedMs:2900,requestTimes:[510],checks:[]});
-    rows.splice(1,0,{ending:"completed",quest:"completed",text:"The families return.",reachedEnding:true,
+    rows.splice(1,0,{speech:{content:rows[0].text,addressed:{}}},{ending:"completed",quest:"completed",text:"The families return.",reachedEnding:true,
       finale:{route:0,proof:{actionId:"1",playerId:"a",quote:rows[0].text}},
       checkpoint:{stage:"resolved",route:0,evidence:rows[0].text}},
-      {speech:{content:rows[0].text,addressed:{}}},{sessionEndMs:4000,openIds:[]});
+      {speech:{content:"The families return.",addressed:{}}},{sessionEndMs:4000,openIds:[]});
     Object.assign(run,{turns:2,playerDecisions:3});
     Object.assign(run.performance,{submissions:2,outcomesByStatus:{resolved:2}});
     rows.unshift({start:{hours,level,scenario:run.scenario,seats,heroes:seats,revision:"a".repeat(40),profile:run.profile,composition:run.composition,combatSeed:i}},
@@ -77,14 +78,20 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
         outcomes:[{action:0,status:"resolved",quote:"Ada presses right."}]},
       {speech:{content:"Ada presses right.",addressed:{}}},
       {turn:1,seatId:"a",player:{action:"Confront the guard",kind:"fight"}},
-      {battle:"victory",seatId:"a",fight:"Confront the guard",rounds:2,combatSeed:i,contributions:seats.map(hero=>({hero,turns:1,hp:10}))},
+      {battle:"victory",seatId:"a",fight:"Confront the guard",rounds:2,combatSeed:i,contributions:seats.map(hero=>({hero,turns:1,hp:10})),
+        turns:seats.map(hero=>({hero,round:1,changes:[]})),exchanges:["During a’s turn, Guard falls."],
+        transitions:[{actor:"a",target:"Guard",before:2,after:0,reaction:false}]},
+      {speech:{content:"During a’s turn, Guard falls.",addressed:{}}},
       {turn:2,seatId:"a",player:{action:"Open the gate",kind:"act"}});
     if (i===1) {
+      const saving=randomUUID();
       rows.splice(2,0,{turn:0,seatId:"b",player:{kind:"act",action:"Listen quietly"}},
         {beat:"aside",live:true,durationMs:20,validatedMs:20,requests:0,startedMs:0,finishedMs:20,
           requestTimes:[],checks:[],privateTo:["b"],submissions:[{id:"aside",seat:"b",text:"Listen quietly",planned:false}],
           text:"Ben hears rain.",outcomes:[{action:0,status:"resolved",quote:"Ben hears rain."}]},
-        {speech:{content:"Ben hears rain.",privateTo:["b"],addressed:{}}},{reconnected:seats,messages:3});
+        {speech:{content:"Ben hears rain.",privateTo:["b"],addressed:{}}},
+        {saving,stateHash:"b".repeat(64)},{restored:saving,stateHash:"b".repeat(64),reconnected:seats,messages:2,
+          receipts:[{seat:"a",digest:journalHash(heard)},{seat:"b",digest:journalHash([...heard,"Ben hears rain."])}]});
       const freeze=rows.find(r=>r.freeze).freeze;
       freeze.seats[1].heard=[...heard,"Ben hears rain."];
       rows.find(r=>r.seat==="b").heard=freeze.seats[1].heard;
@@ -108,6 +115,8 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
   });
   assert.equal(storyReport(logs).simulationPassed,true);
   assert.equal(storyReport(logs.map(log=>log.replace('"reconnected":','"ignored":'))).checks.coverage,false);
+  for(const [from,to] of [['"messages":2','"messages":300'],['"digest":"','"digest":"edited'],['"saving":','"missing":']])
+    assert.equal(storyReport(logs.map(log=>log.replace(from,to))).simulationPassed,false,to);
   assert.equal(storyReport([logs[0].replaceAll('"heard":["Two','"heard":["Unrelated'),...logs.slice(1)]).simulationPassed,false);
   for (const [from,to] of [['"resolved":2','"deferred":2'],['"status":"resolved"','"status":"blocked"'],
       ['"actionId":"1"','"actionId":"0"'],['"heard":["Two','"heard":["Different'],['"committed":true','"committed":false'],
@@ -117,6 +126,8 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
       ['"durationMs":2400','"durationMs":0'],['"requests":1','"requests":0'],
       ['"elapsedSessionMs":4000','"elapsedSessionMs":7200000'],['"routineActions":1','"routineActions":0'],
       ['"spoilers":[]','"spoilers":["turn 1"]'],
+      ['"unsupportedFacts":[]','"unsupportedFacts":["Undocumented rescue"]'],
+      ['"exchanges":','"removed":'],['"after":0','"after":2'],['"text":"The families return."','"text":"The world disappears."'],
       ['"battleWon":true','"battleWon":false'],['"status":0','"status":1']]) {
     assert.equal(storyReport([logs[0].replace(from,to),...logs.slice(1)]).simulationPassed,false,to);
   }
