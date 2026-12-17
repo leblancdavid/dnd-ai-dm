@@ -105,6 +105,32 @@ function fixture() {
   return { play, plan, progress: play.progress!, memory: play.narrative! };
 }
 
+test("shared physical targets keep the successful roll and the second attempt separate",()=>{
+  const {plan,memory}=fixture();
+  const party=[{name:"Ada",playerId:"a",hp:10},{name:"Ben",playerId:"b",hp:10}] as Character[];
+  const actors=[{name:"Ada",text:"Grab the sliding rope coil and secure it away from the edge."},
+    {name:"Ben",text:"Catch the sliding rope coil and secure it on the landing."}];
+  const first="Ada catches the sliding rope coil and secures it away from the edge, its fibers rasping against the stone.";
+  const second="Ben also reached for the rope coil; Ada secured it.";
+  const round={party:true,actions:actors.map(({text},i)=>({text,playerId:party[i].playerId!})),
+    results:[{playerId:"a",success:true,skill:"athletics",summary:"Ada succeeds"}]} as SkillCheckRound;
+  const validate=(line:string)=>{
+    const text=`${line}\n\n${second}`;
+    const update=expandEvidence({outcomes:[{action:0,status:"success",quote:1},{action:1,status:"blocked",quote:1}]},text,actors)!;
+    assert.deepEqual(update.outcomes?.map(o=>o.quote),[line,second]);
+    assert.equal(checkDisposition(round,update.outcomes),null);
+    assert.deepEqual(uncoveredActions(round.actions,party,text,update),[]);
+    return checkStoryUpdate(update,text,plan,memory,{areaId:"inn",location:"Inn",witnesses:["a","b"]},[],party,
+      actors.map(a=>a.text),["a","b"]);
+  };
+  assert.equal(validate(first),null);
+  assert.equal(validate(first.replace("catches","grabs")),null);
+  assert.equal(transfer(actors[0].text),undefined);
+  assert.ok(transfer("Grab the sliding rope coil from Ben"));
+  for (const invalid of [first.replace("and secures","and Ben secures"),first.replace("away from","at"),
+      first.replace("sliding","other"),first.replace("secures","examines")]) assert.ok(validate(invalid),invalid);
+});
+
 test("authored access is specific to the container, source, local check and method",()=>{
   const {plan}=fixture();
   const c=plan.mainStory.milestones[0].skillChallenges![0];

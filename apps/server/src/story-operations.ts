@@ -41,8 +41,29 @@ export function interactions(plan: CampaignPlan) {
   return result;
 }
 
+// Intercepting a moving object to secure it in place is not a pickup.
+// Keep source-qualified grabs, transfers and conditional requests separate.
+export function interception(text:string) {
+  const pair=text.match(/^((?:grab|catch) (?:the |a )?(?:sliding|rolling|falling|slipping|drifting|loose) [\p{L} -]+) and (secure it (?:away from|on|at|in|against) [\p{L} -]+[.!]?)$/iu);
+  if (pair && !/\b(?:from|to|with|by|for)\b/i.test(pair[1]) && !interpret(pair[1]).clarify &&
+      !interpret(pair[2].replace(/away from/i,"from")).clarify) return pair.slice(1);
+}
+
+export function witnessedInterception(text:string,actor:string,quote:string) {
+  const parts=interception(text);
+  if (!parts || thwarted(quote) || /[“”"]/.test(quote)) return;
+  const target=command(parts[0]).split(" ").slice(1).join(" ");
+  const placement=command(parts[1]).slice("secure ".length);
+  const lead=command(quote.split(/[,.;!?\n]/)[0]);
+  for (const [verb,finish] of [["catches","secures"],["grabs","secures"],["caught","secured"],["grabbed","secured"]]) {
+    if (lead===`${command(actor)} ${verb} ${target} and ${finish} ${placement}`) return target;
+  }
+}
+
 export function clauses(text:string) {
   const parsed = interpret(text);
+  const placement=interception(text);
+  if (placement) return placement;
   if (spokenQuestion(text) || carefulAccess(text) || parsed.condition || parsed.excluded || /[?;"“”]|[.!]\s*\S/.test(text)) return [text];
   // "Inspect the strip and open shutter" can describe two objects. Never
   // infer a second command from an adjective without an explicit determiner.
@@ -153,6 +174,7 @@ export function permissionFor(memory:NarrativeMemory|undefined,actor:string,text
 }
 
 export function transfer(text:string) {
+  if (interception(text)) return;
   const first = directRequest(promisedCollection(text)?.collection ?? clauses(text)[0]);
   if (interpret(first).clarify || /[.!]\s*\S/.test(first)) return;
   const recipientFirst = first.match(/^(?:I )?(?:hand|give|pass|lend|return|sell) ([\p{Lu}][\p{L}'’-]+(?: [\p{L}'’-]+)?) ((?:the|a|an|one of the|my) .+)$/iu);

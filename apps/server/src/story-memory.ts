@@ -9,7 +9,7 @@ import { actorMention, preparedSequence, subjectMatch, command, thwarted, checkS
 import { climaxArea, direct, localContacts, oppositionAt, record } from "./story-director";
 import { helpAndAsk, helpExchange } from "./story-intent";
 import { permissionFor, permissionRequest, promisedCollection, witnessedOffer } from "./story-operations";
-import { ambiguousCustody, clauses, conflict, narratedTransfer, nonPossessive, permitsTransfer, receivedFrom, reciprocal, transfer, transferEvidence } from "./story-operations";
+import { ambiguousCustody, clauses, conflict, interception, narratedTransfer, nonPossessive, permitsTransfer, receivedFrom, reciprocal, transfer, transferEvidence, witnessedInterception } from "./story-operations";
 
 const quote = z.string().trim().min(1).max(400);
 const index = z.number().int().min(0).max(15);
@@ -121,6 +121,15 @@ export function expandEvidence(note: z.infer<typeof decisionStorySchema>, draft:
     const actor = actors[entry.action];
     if (actor && !entry.together) {
       const supports = (line: string) => actorMention(line, actor.name) && subjectMatch(actor.text, line, entry.status);
+      // A second actor can mention the first actor's result. If both cite
+      // that paragraph, rebind only when each has a unique actor-led result.
+      if (reference!==undefined && references?.some(other=>other!==entry && !other.together &&
+          other.action!==entry.action && Number(other.quote)===reference)) {
+        const own=actors.map(a=>paragraphs.filter(line=>command(line).startsWith(`${command(a.name)} `) &&
+          actorMention(line,a.name) && subjectMatch(a.text,line)));
+        if (own.every(lines=>lines.length===1 && lines[0].length<=400) &&
+            new Set(own.flat()).size===actors.length) quote=own[entry.action][0];
+      }
       // A single long paragraph may contain several complete actor turns.
       // Partition only at an explicit change of actor, never inside dialogue
       // or at a qualifying sentence. Keep each result and its consequences.
@@ -313,6 +322,9 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
       .replace(/\bslips? ([^.,;!?]+?) into (?:his|her|their|a|the) (?:pocket|bag|pack)\b/gi,"pockets $1");
     for (const match of line.matchAll(/\b(pockets?|collects?|takes?|receives?|grabs?|keeps?|hands? over|hands?|gives?|owns?|transfers?|borrows?|passes|delivers?|accepts?|retrieves?|picks? up|sells?|lends?|buys?|returns?(?= [^.,;!?]+ to ))\s+/gi)) {
       const prefix = line.slice(0,match.index).trim();
+      if (match[1].toLowerCase()==="grabs" && command(prefix)===command(name) &&
+          intents.some((intent,i)=>actorIds[i]===playerId && witnessedInterception(intent,name,line) &&
+            update.outcomes?.some(o=>o.action===i && ["resolved","success"].includes(o.status) && o.quote.includes(line)))) continue;
       if (match[1]==="take" && intents.some((text,i)=>{
         const grant=permissionRequest(text);
         return grant && grant.recipient===command(name) && update.outcomes?.some(o=>o.action===i &&
@@ -593,6 +605,16 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
     if (hero && !puzzle && entry.status!=="partial" && helpAndAsk(intent)) {
       if (!helpExchange(intent,entry.quote,characterNarrationName(hero,party)))
         return "Begin with the hero helping with the requested task. Show the result, then the same hero asking the exact question and the speaker's quoted reply.";
+      continue;
+    }
+    // "Ada catches the crate and secures it on the cart" has one subject.
+    // Require both predicates, the exact object and the requested placement.
+    if (hero && !puzzle && interception(intent) && entry.status!=="partial") {
+      const target=witnessedInterception(intent,characterNarrationName(hero,party),entry.quote);
+      if (!target || hero.hp<=0 || hero.supplies?.contactMadness || !view.witnesses.includes(playerId) ||
+          memory?.custody?.some(c=>target===c.item || target.endsWith(` ${c.item}`)) ||
+          nonEvent(entry.quote) || !assertedEvidence(spoken,entry.quote))
+        return "Show the acting hero catching the free object and securing it at the requested location.";
       continue;
     }
     if (parts.length > 1 && !puzzle) {
