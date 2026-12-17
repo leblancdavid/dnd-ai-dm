@@ -64,6 +64,8 @@ export function controlVocabulary(puzzle:Puzzle) {
         aliases.add(`softly ${label}`);
       } else if (pitch[1]!=="test") {
         const instrument=`${pitch[2]} ${pitch[3]}`;
+        aliases.add(`${label} firmly`);
+        aliases.add(`firmly ${label}`);
         for (const noun of [instrument,`${instrument} note`]) {
           for (const verb of ["play","sound",pitch[1],"complete"]) {
             for (const mode of ["committed","full"]) aliases.add(`${verb} ${mode} ${noun}`);
@@ -78,8 +80,8 @@ export function controlVocabulary(puzzle:Puzzle) {
         }
       }
       // "High-pitched" describes the selected note, never its place in the tune.
-      for (const phrase of [...aliases])
-        aliases.add(phrase.replace(`${pitch[2]} ${pitch[3]}`,`${pitch[2]} pitched ${pitch[3]}`));
+      for (const phrase of [...aliases]) for (const descriptor of ["pitch","pitched"])
+        aliases.add(phrase.replace(`${pitch[2]} ${pitch[3]}`,`${pitch[2]} ${descriptor} ${pitch[3]}`));
     }
     const setting = label.match(/^(?:place peg in|test) (\w+) socket$/)?.[1];
     if (setting && hasPreview(puzzle) &&
@@ -340,7 +342,10 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
     (!restated[1] || restated[1]===selectorTerms(puzzle).destination || restated[1]==="signal") &&
     (!restated[4] || restated[4]===selectorTerms(puzzle).destination) &&
     /\bselector\b/i.test(`${puzzle.setup} ${puzzle.mechanics?.orientation}`);
-  if (label === "pull handle" && /\bchannel\b/i.test(puzzle.mechanics?.orientation ?? "")) {
+  if (label==="pull handle" && puzzle.mechanics?.socketBoard?.commit==="handle" &&
+      /^pull handle to commit (?:current|selected|active) (?:setting|selection|socket|position)$/.test(command(request)))
+    return !!socketPreview(puzzle,setting);
+  if (label === "pull handle" && (puzzle.mechanics?.socketBoard || /\bchannel\b/i.test(puzzle.mechanics?.orientation ?? ""))) {
     const commitSetting = command(request).match(/^pull handle to commit (left|middle|right) setting$/);
     if (commitSetting) return !!setting && active === commitSetting[1] &&
       puzzle.mechanics?.moves?.some(m => !m.at && m.action === setting && ["test","advance"].includes(m.effect) &&
@@ -382,7 +387,8 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
       puzzle.mechanics?.moves?.some(m => !m.at && m.action === setting &&
         ["test","advance"].includes(m.effect) && command(setting).endsWith(`${active} socket`)) === true &&
       freeReset(puzzle) && selected(action,`Move peg to ${shift[2]} socket`,puzzle);
-    const placement = command(request).match(/^(?:place|put|move|set|insert) peg (?:in|into|to) ([\p{L}\p{N}]+) socket(?: to preview (?:its |that )?channel(?: on ([\p{L} ]+))?)?$/u);
+    const placementRequest=puzzle.mechanics?.socketBoard ? command(request).replace(/ socket to preview (?:its |that )?(?:light|setting|colou?r|selection)$/," socket") : command(request);
+    const placement = placementRequest.match(/^(?:place|put|move|set|insert) peg (?:in|into|to) ([\p{L}\p{N}]+) socket(?: to preview (?:its |that )?channel(?: on ([\p{L} ]+))?)?$/u);
     if (placement?.[2] && !` ${command(`${puzzle.setup} ${puzzle.mechanics?.orientation}`)} `.includes(` ${placement[2]} `)) return false;
     if (placement && (label === `place peg in ${placement[1]} socket` || label === `test ${placement[1]} socket`) &&
         puzzle.mechanics?.moves?.some(m => m.action === action && (m.effect === "test" ||

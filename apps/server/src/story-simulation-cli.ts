@@ -262,6 +262,7 @@ const closingCommands = { abandoned: "Abandon the quest", failed: "End the quest
 const playerSchema = z.object({ objective: z.string(), action: z.string().trim().min(1).max(250),
   tactic:z.enum(["commit","conserve"]).nullish(),
   evidence: z.string(), kind: z.enum(["act","travel","fight","concede"]), destination: z.string().nullish() });
+const privateRequest=(text:string)=>/\b(?:privately|in private|whisper|in confidence|in secret)\b/i.test(text);
 async function introduceOpposition() {
   const climax = plan.mainStory.climax!;
   const encounter = plan.encounters[climax.encounterIndex];
@@ -538,8 +539,9 @@ async function* playtest(): AsyncGenerator<Beat> {
       continue;
     }
     const acts:Beat["acts"]=[[seat,player.action,""]];
-    const aside=privateTrial && player.kind==="act" && /^ask\b/i.test(player.action) &&
-      !firstWarning && !battleWon && !plan.preparation?.puzzles.some(p=>p.areaId===area.id);
+    const aside=partySize>1 && player.kind==="act" && (privateRequest(player.action) ||
+      privateTrial && /^ask\b/i.test(player.action) && !firstWarning && !battleWon &&
+      !plan.preparation?.puzzles.some(p=>p.areaId===area.id));
     const partner=eligible.find(j=>j!==seat);
     // Both seats get the same pre-submission history, never the other's draft.
     if (!aside && partner!==undefined && player.kind==="act" && i+1<limit && !battleWon &&
@@ -549,12 +551,12 @@ async function* playtest(): AsyncGenerator<Beat> {
         history:history.filter(m=>!m.privateTo || m.privateTo.includes(players[partner].id)).slice(-10).map(m=>m.content),
         privateConversation:undefined,
         yourEarlierGoals:[...objectives[partner]].slice(-4)});
-      const localSystem=system+" Another hero is also acting. Choose one local investigation or conversation (kind act).";
+      const localSystem=system+" Another hero is also acting. Choose one public local investigation or conversation (kind act).";
       const other=env.dmMode==="chatgpt"
         ? await generateWithChatGpt(localSystem,secondPrompt,playerSchema,{model:process.env.STORY_PLAYER_MODEL,
             schemaName:"player_choice",signal:AbortSignal.timeout(90000),lowReasoning:true})
         : (await generateObject({model:openai.chat(process.env.STORY_PLAYER_MODEL || env.model),system:localSystem,prompt:secondPrompt,schema:playerSchema})).object;
-      if (other.kind==="act") {
+      if (other.kind==="act" && !privateRequest(other.action)) {
         emit({turn:++i,hero:party[partner].name,seatId:players[partner].id,player:other});
         playerDecisions++;
         decisionsByKind.act++;
