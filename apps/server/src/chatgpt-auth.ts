@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { z } from "zod";
 import { env } from "./env";
@@ -44,7 +45,7 @@ const jwks = createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks.json`));
 const storageFile = path.join(process.env.LOCALAPPDATA || process.env.XDG_CONFIG_HOME ||
   path.join(homedir(), ".config"), "Lorekeeper", `chatgpt-${env.port}.json`);
 
-let store: Store | undefined;
+let unsavedHostId: string | undefined;
 let pending: {
   state: string;
   browser: string;
@@ -57,16 +58,14 @@ let pending: {
 let credentialUpdate: Promise<unknown> | undefined;
 
 function getStore(): Store {
-  if (store) return store;
   try {
-    store = storeSchema.parse(JSON.parse(readFileSync(storageFile, "utf8")));
+    return storeSchema.parse(JSON.parse(readFileSync(storageFile, "utf8")));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
       throw new Error("Could not read the local ChatGPT connection file.");
     }
-    store = { hostId: `urn:uuid:${randomUUID()}`, accounts: [] };
+    return { hostId: unsavedHostId ??= `urn:uuid:${randomUUID()}`, accounts: [] };
   }
-  return store;
 }
 
 function saveStore(next: Store) {
@@ -78,7 +77,7 @@ function saveStore(next: Store) {
   } finally {
     rmSync(temporary, { force: true });
   }
-  store = next;
+  unsavedHostId = undefined;
 }
 
 function saveAccount(account: Account, activeClientId = getStore().activeClientId) {
@@ -242,9 +241,51 @@ export async function finishChatGptSignIn(browser: string | undefined, query: UR
   }
 }
 
-class ChatGptSignInRequired extends Error {
+export class ChatGptSignInRequired extends Error {
   constructor() {
     super("Connect ChatGPT from the Lorekeeper host console before using the AI DM.");
+  }
+}
+
+// The host and autonomous workers share a rotating refresh token. Use an
+// empty SQLite file only for its process-scoped lock: a crashed worker
+// releases it automatically. Never store account data in the lock file.
+async function refreshAccount(clientId:string) {
+  const { DatabaseSync } = await import("node:sqlite");
+  const lock = new DatabaseSync(`${storageFile}.refresh.sqlite`);
+  try {
+    const deadline = Date.now() + 20_000;
+    for (;;) {
+      try {
+        lock.exec("BEGIN IMMEDIATE");
+        break;
+      } catch (error) {
+        if ((error as {errcode?:number}).errcode !== 5 || Date.now() >= deadline) throw error;
+        await delay(100);
+      }
+    }
+    const account = activeAccount();
+    if (account?.clientId !== clientId || !account.credentials || !hasPlan(account.credentials))
+      throw new ChatGptSignInRequired();
+    const current = account.credentials;
+    if (current.expiresAt > Date.now() + 60_000) return;
+    const unchanged = () => {
+      const latest = activeAccount();
+      return latest?.clientId === clientId && latest.credentials?.refreshToken === current.refreshToken ? latest : undefined;
+    };
+    try {
+      const tokens = await exchangeToken({
+        grant_type: "refresh_token", client_id: clientId, refresh_token: current.refreshToken,
+      });
+      const latest = unchanged();
+      if (latest) saveAccount({ ...latest, credentials: readCredentials(tokens, current) });
+    } catch (error) {
+      const latest = unchanged();
+      if (latest && error instanceof ChatGptSignInRequired) saveAccount({ ...latest, credentials: undefined });
+      throw error;
+    }
+  } finally {
+    lock.close();
   }
 }
 
@@ -256,20 +297,7 @@ export async function chatGptAccess() {
   if (current.expiresAt > Date.now() + 60_000) {
     return { token: current.accessToken, clientId: account.clientId, savedModel: account.dmModel ?? null };
   }
-  const work = (async () => {
-    try {
-      const tokens = await exchangeToken({
-        grant_type: "refresh_token",
-        client_id: account.clientId,
-        refresh_token: current.refreshToken,
-      });
-      const credentials = readCredentials(tokens, current);
-      saveAccount({ ...account, credentials });
-    } catch (error) {
-      if (error instanceof ChatGptSignInRequired) saveAccount({ ...account, credentials: undefined });
-      throw error;
-    }
-  })();
+  const work = refreshAccount(account.clientId);
   credentialUpdate = work;
   try {
     await work;
@@ -277,7 +305,7 @@ export async function chatGptAccess() {
     credentialUpdate = undefined;
   }
   const renewed = activeAccount();
-  if (!renewed?.credentials || !hasPlan(renewed.credentials)) throw new ChatGptSignInRequired();
+  if (renewed?.clientId !== account.clientId || !renewed.credentials || !hasPlan(renewed.credentials)) throw new ChatGptSignInRequired();
   return { token: renewed.credentials.accessToken, clientId: renewed.clientId, savedModel: renewed.dmModel ?? null };
 }
 

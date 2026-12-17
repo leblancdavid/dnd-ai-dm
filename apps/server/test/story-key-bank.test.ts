@@ -4,6 +4,7 @@ import { CampaignPlanSchema, CampaignPlaySchema, RULESET, type Character, type C
 import { applyProgressCommand } from "../src/campaign-progress";
 import { blockedStations, guardedExit, nextBattle } from "../src/story-route";
 import { mockScenario } from "../src/mock-scenario";
+import { rehearsalPuzzles } from "../src/scenario";
 import { alternateEvidence, compileKeyBank, keyBankDraft } from "../src/story-key-bank";
 import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions } from "../src/story-memory";
 import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, unnamedControl, writtenClue } from "../src/story-puzzles";
@@ -68,6 +69,28 @@ test("a partial tune cannot open a passage; a recorded battle exposes only the n
   for (const text of ["The guard reveals the reason for the attack.","If spared, the guard reveals the station."]) {
     fight.prep!.aftermath=text;
     assert.equal(blockedStations(plan,emptyMemory(),new Set([first,second])).has(third),false);
+  }
+});
+
+test("the private rehearsal shows the actual reset and pull results for every socket",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
+  for(const practice of [true,false]) {
+    const board=compileKeyBank({...seed,device:"sockets"},practice);
+    plan.preparation!.puzzles=[board];
+    const [review]=rehearsalPuzzles(plan);
+    const m=review.mechanics!;
+    assert.ok("positions" in m);
+    assert.equal(m.positions.length,3);
+    assert.equal(m.positions.filter(row=>row.pull.solved).length,1);
+    for(const row of m.positions) {
+      assert.equal(row.lift.selection,null);
+      assert.equal(row.lift.completedSteps,0);
+      assert.equal(row.pull.solved,row.place===board.mechanics.steps![0]);
+      assert.equal(row.pull.locked,!practice && !row.pull.solved);
+      assert.equal(row.pull.response===seed.result,row.pull.solved);
+    }
+    assert.equal(board.mechanics.moves?.length,7);
   }
 });
 
@@ -368,6 +391,15 @@ test("cautious source readings and a later named socket keep their actor and phy
   for (const intent of ["Read the logbook beside the tower.","Read the plaque while keeping clear of the crack and pull the handle."])
     assert.equal(writtenClue(puzzle,intent,"Ada"),undefined);
   const vague="Choose a socket for the peg";
+  assert.deepEqual(unnamedControl(puzzle,"Place the peg in a socket to preview the glass strip without pulling the handle."),unnamedControl(puzzle,vague));
+  for (const side of positions) {
+    const request=`Place the peg in the ${side} socket`;
+    const preview=preparedMove(plan,"inn",request,new Set())!;
+    assert.deepEqual(preparedMove(plan,"inn",`${request} and inspect the glass strip's light.`,new Set()),preview);
+    assert.equal(preparedMove(plan,"inn",`${request} and inspect the tower's light.`,new Set()),undefined);
+    assert.equal(preparedMove(plan,"inn",`${request} and inspect the glass strip's light if safe.`,new Set()),undefined);
+    assert.equal(preparedMove(plan,"inn",`${request} and inspect the glass strip's light and pull the handle.`,new Set()),undefined);
+  }
   const inspectFirst="Inspect the mechanism and place the peg in the left socket to preview the glass strip.";
   const inspected=preparedMove(plan,"inn",inspectFirst,new Set())!;
   assert.equal(inspected.moves?.length,1);
@@ -460,7 +492,7 @@ test("socket selections survive reload and a wrong demonstration cannot borrow t
 test("only committing a wrong preview locks a new board, including across seats and reloads",()=>{
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
   const draft=mockScenario(brief).blueprint;
-  const puzzle=compileKeyBank({...seed,device:"sockets",reasoning:"allocation"});
+  const puzzle=compileKeyBank({...seed,title:"The Water Peg",device:"sockets",reasoning:"allocation"});
   draft.preparation.puzzles[0]=puzzle;
   const plan=CampaignPlanSchema.parse({...draft,...brief,ruleset:RULESET});
   const right=puzzle.mechanics.steps![0];
@@ -479,7 +511,11 @@ test("only committing a wrong preview locks a new board, including across seats 
     };
     const replace=(side:string)=>`Lift the peg and place it in the ${side} socket to preview its light without pulling the handle.`;
     assert.equal(move(replace("right")),undefined);
+    const pull="Pull the handle with the peg in its current position.";
+    assert.equal(move(pull),undefined);
     assert.equal(play(wrong),false);
+    assert.deepEqual(move(pull),move("Pull the handle"));
+    assert.equal(move(pull)?.kind,"test");
     for (const side of positions) {
       assert.equal(play(replace(side)),false);
       assert.equal(socketPreview(puzzle,memory.mechanisms![0].setting)?.position,side);
@@ -503,6 +539,10 @@ test("only committing a wrong preview locks a new board, including across seats 
     assert.equal(play("Lift the peg"),false);
     assert.equal(retry(),"fresh");
     assert.equal(play(right),false);
+    assert.deepEqual(move(`Try to ${pull.toLowerCase()}`),move("Pull the handle"));
+    assert.deepEqual(move(`Pull the water board handle with the peg in the ${right.split(" ")[5]} socket.`),move("Pull the handle"));
+    assert.equal(move(`Pull the water board handle with the peg in the ${wrong.split(" ")[5]} socket.`),undefined);
+    assert.equal(move("Pull the other board handle with the peg in its current position."),undefined);
     assert.equal(retry(),"fresh");
     assert.equal(play("Lift the peg"),false);
     if (!combined) assert.equal(play(wrong),false);

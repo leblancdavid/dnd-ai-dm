@@ -176,7 +176,7 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>, practice=false
     const previews = ["blue","amber","green"] as const;
     const backup = (at:number)=>({at,action:bypass,effect:"bypass" as const,response:cost});
     return {areaId,title,clues,writtenSources,fallback:`${bypass}. ${cost}`,
-      setup:`${pair} flank a loose peg and a handle. Three sockets run left to right. Backup: ${bypass}. The price: ${cost}`,
+      setup:`${pair} flank a loose peg and a handle. Three sockets run left to right. The peg selects a socket. Pulling the handle activates it. Backup: ${bypass}. The price: ${cost}`,
       solution:`${sockets(deduction)} ${select}, then pull the handle.`,
       hints:{notice:`Read both the ${one} and the ${two}.`,compare:sockets(compare)},
       mechanics:{socketBoard:{reset:"free",commit:"handle",previews:[...previews],...(!practice && {wrongCommit:"lock" as const})},

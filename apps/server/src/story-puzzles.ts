@@ -197,6 +197,8 @@ export function unboundPreview(puzzle:Puzzle,setting:string,intent:string) {
  * Use the spoken ordering, never the move order (which can reveal the answer).
  * The new submission still has to resolve independently to one exact move. */
 export function unnamedControl(puzzle:Puzzle,intent:string,step=0) {
+  if (!step && puzzle.mechanics?.socketBoard && /^(?:place|put|insert|set) (?:the )?peg (?:in|into) (?:a|the) socket(?: to preview (?:the )?(?:glass strip|light))? without pulling (?:the )?handle[.!]?$/i.test(intent))
+    intent="Choose a socket for the peg";
   if (puzzle.mechanics?.socketBoard && /^(?:choose|select) (?:a |the )?socket and place (?:the )?peg to preview (?:its )?(?:setting|light)[.!]?$/i.test(intent))
     intent="Choose a socket for the peg";
   if (interpret(intent).clarify || /[.!]\s*\S/.test(intent)) return;
@@ -245,6 +247,12 @@ function listeningTest(intent:string,puzzle:Puzzle) {
 
 function operation(intent: string, puzzle: Puzzle) {
   intent=directRequest(intent);
+  if (puzzle.mechanics?.socketBoard) {
+    intent=intent.replace(/^physically (?=(?:place|put|move|insert) )/i,"")
+      .replace(/^try to (?=pull (?:the )?handle\b)/i,"");
+    if (/\bglass strip\b/i.test(puzzle.mechanics.orientation ?? ""))
+      intent=intent.replace(/^((?:place|put|move|insert|set) (?:the )?peg (?:in|into|to) (?:the )?(?:left|middle|right) socket) and (?:inspect|observe|watch|check|examine) (?:the )?glass strip['’]s (?:light|line|colou?r)[.!]?$/i,"$1");
+  }
   intent=listeningTest(intent,puzzle) ?? intent;
   if (/\bfirst and last calls\b/i.test(puzzle.mechanics?.orientation ?? "")) {
     intent=intent.replace(/^(?:try to|attempt to|continue trying to|(?:continue|complete) the attempt to) (?=(?:strike|ring|test) )/i,"")
@@ -330,6 +338,10 @@ function namedControl(text:string,puzzle:Puzzle) {
   if (!title || /[?;"“”]|[.!]\s*\S/.test(text) || interpret(text).clarify) return text;
   const request = command(text);
   if (title.endsWith(" shutter") && request === "pull shutter handle") return "pull handle";
+  if (puzzle.mechanics?.socketBoard && title.endsWith(" peg")) {
+    const board=title.slice(0,-4)+" board";
+    if (request.startsWith(`pull ${board} handle`)) return request.replace(`pull ${board} handle`,"pull handle");
+  }
   const prefix = `pull ${title} `;
   return request.startsWith(prefix) && /^(handle|lever)\b/.test(request.slice(prefix.length))
     ? `pull ${request.slice(prefix.length)}` : text;
@@ -434,7 +446,7 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
     (!restated[4] || restated[4]===selectorTerms(puzzle).destination) &&
     /\bselector\b/i.test(`${puzzle.setup} ${puzzle.mechanics?.orientation}`);
   if (label==="pull handle" && puzzle.mechanics?.socketBoard?.commit==="handle" &&
-      /^pull handle to commit (?:current|selected|active) (?:setting|selection|socket|position)$/.test(command(request)))
+      /^pull handle (?:to commit (?:current|selected|active) (?:setting|selection|socket|position)|with peg in (?:its )?current (?:socket|position))$/.test(command(request)))
     return !!socketPreview(puzzle,setting);
   if (label === "pull handle" && (puzzle.mechanics?.socketBoard || /\bchannel\b/i.test(puzzle.mechanics?.orientation ?? ""))) {
     const commitSetting = command(request).match(/^pull handle to commit (left|middle|right) setting$/);
@@ -1013,7 +1025,8 @@ export function resumeOperation(plan:CampaignPlan|null, memory:NarrativeMemory|u
     (_,verb:string) => ({placing:"place",pulling:"pull",turning:"turn",setting:"set",forcing:"force",moving:"move",trying:"try",pressing:"press",testing:"test"} as Record<string,string>)[verb.toLowerCase()]+" ");
   if (interpret(text).condition || /[?;"“”]|[.!]\s*\S/.test(text) &&
       !plan.preparation?.puzzles.some(p=>p.areaId===view.areaId && listeningTest(text,p))) return;
-  const move = (s:string) => preparedMove(plan,view.areaId ?? null,s,new Set(),memory.mechanisms);
+  const settled=new Set([...memory.mechanisms ?? [],...memory.puzzles].filter(m=>m.outcome).map(m=>m.index));
+  const move = (s:string) => preparedMove(plan,view.areaId ?? null,s,settled,memory.mechanisms);
   const current = move(text);
   const control=current || isControlRequest(plan,view.areaId,text);
   const snapshot=control && controlSnapshot(memory);

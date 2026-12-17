@@ -23,6 +23,7 @@ const hashes=new Set<string>(),rosters=new Set<string>(),patterns=new Set<string
 const durations=[1,2,3,4].map(hours=>({hours,scheduled:0,firstPass:0,prepared:0}));
 const failed:number[]=[],unreachable:number[]=[],missingRoster:number[]=[];
 const successfulMs:number[]=[],timedOut:number[]=[];
+const interruptedFirstPass:number[]=[];
 let attemptedFirstPass=0;
 for(let i=0;i<briefs.size;i++) {
   const group=durations[i%4];
@@ -33,6 +34,7 @@ for(let i=0;i<briefs.size;i++) {
   const success=runs && [...runs.entries()].find(([pass,status])=>{
     const log=readFileSync(join(dir,`${name}.json.${pass}.log`),"utf8");
     if (status!==0) {
+      if (pass===1 && (status===75 || log.includes("ChatGptSignInRequired [Error]"))) interruptedFirstPass.push(i);
       if (log.includes("Preparation reached the ten-minute limit")) timedOut.push(i);
       return false;
     }
@@ -66,6 +68,7 @@ for(let i=0;i<briefs.size;i++) {
     p.mechanics?.moves?.map(m=>[m.at,m.effect,!!m.locksUntilBypass,!!m.demonstration]),p.writtenSources]));
 }
 const firstPass=durations.reduce((n,g)=>n+g.firstPass,0);
+const completedFirstPass=attemptedFirstPass-interruptedFirstPass.length;
 successfulMs.sort((a,b)=>a-b);
 const middle=Math.floor(successfulMs.length/2);
 const medianMs=!successfulMs.length ? null : successfulMs.length%2 ? successfulMs[middle] :
@@ -73,6 +76,7 @@ const medianMs=!successfulMs.length ? null : successfulMs.length%2 ? successfulM
 const passed=hashes.size>=100 && firstPass>=briefs.size*.95 && !failed.length && !unreachable.length && !missingRoster.length;
 console.log(JSON.stringify({scheduled:briefs.size,attempted:attempts.size,firstPassRate:firstPass/briefs.size,
   observed:{attemptedFirstPass,firstPass,rate:attemptedFirstPass ? firstPass/attemptedFirstPass : null,
+    completedFirstPass,interruptedFirstPass,completedRate:completedFirstPass ? firstPass/completedFirstPass : null,
     measured:successfulMs.length,medianMs,overFiveMinutes:successfulMs.filter(ms=>ms>300_000).length,timedOut},
   retries:[...attempts.values()].reduce((n,r)=>n+r.size-Number(r.has(1)),0),distinctPlans:hashes.size,
   distinctBaseRosters:rosters.size,distinctPuzzleStructuresAndSources:patterns.size,durations,

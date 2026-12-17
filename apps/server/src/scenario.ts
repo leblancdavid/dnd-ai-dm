@@ -19,7 +19,7 @@ import {
 import { BESTIARY, MONSTER_KEYS, encounterBudget, isMonsterKey } from "@dnd/rules-engine";
 import { z } from "zod";
 import { env } from "./env";
-import { controlVocabulary, puzzlePlanError, writtenClue } from "./story-puzzles";
+import { controlVocabulary, locksBoard, preparedMove, puzzlePlanError, writtenClue } from "./story-puzzles";
 import { accessChallenge } from "./story-benefits";
 import { interactions } from "./story-operations";
 import { actionKey, nonEvent, objectiveCommand, objectivePassage, objectiveVerbs, witnessedResult } from "./story-intent";
@@ -591,6 +591,38 @@ export function usesSupportedMonsters(plan: CampaignPlan): boolean {
   });
 }
 
+// The stored moves are indexed by solution progress, not by physical state.
+// Give the private reviewer the consequences produced by the runtime instead.
+export function rehearsalPuzzles(plan:CampaignPlan) {
+  const puzzles=plan.preparation!.puzzles;
+  return puzzles.map((p,index)=>{
+    const m=p.mechanics;
+    if (!m?.socketBoard || !m.moves) return p;
+    const other=new Set(puzzles.map((_,i)=>i).filter(i=>i!==index));
+    const run=(intent:string,setting?:string,completedSteps=0)=>
+      preparedMove(plan,p.areaId,intent,other,[{index,setting,completedSteps}]);
+    const positions=["left","middle","right"].map(side=>{
+      const place=`Place the peg in the ${side} socket`;
+      const preview=run(place);
+      const setting=m.moves![preview?.moves?.[0] ?? -1]?.action;
+      const steps=preview?.steps?.length ?? 0;
+      const lift=run("Lift the peg",setting,steps);
+      const pull=run("Pull the handle",setting,steps);
+      if (!preview || !setting || !lift?.reset || !pull ||
+          (pull.kind==="solved")!==(setting===m.steps?.[0]) ||
+          (pull.kind!=="solved" && m.socketBoard?.wrongCommit==="lock" && !locksBoard(p,pull)))
+        throw new Error(`Repair spoken evidence: redesign ${p.title}: verify the ${side} socket preview, reset and handle outcome.`);
+      return {place,preview:preview.quote,lift:{response:lift.quote,selection:null,completedSteps:0},
+        pull:{response:pull.quote,solved:pull.kind==="solved",locked:locksBoard(p,pull)}};
+    });
+    if (run("Pull the handle"))
+      throw new Error(`Repair spoken evidence: redesign ${p.title}: a handle pull requires a selected socket.`);
+    const {moves,...mechanics}=m;
+    return {...p,mechanics:{...mechanics,whenEmpty:"Pull unavailable, including after a lift.",
+      positions,bypasses:moves.filter(move=>move.effect==="bypass")}};
+  });
+}
+
 async function generateLiveScenario(input: CampaignBrief, reportProgress?: ReportProgress, deadline?:AbortSignal) {
   const useChatGpt = env.dmMode === "chatgpt";
   const write=preparationWriter(useChatGpt,deadline);
@@ -882,8 +914,8 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
           cast:plan.npcs.map(({name,areaId,agenda})=>({name,areaId,agenda})),story:plan.mainStory,
           encounters:plan.encounters.map(({areaId,setup,monsterKeys,prep})=>({areaId,setup,monsterKeys,
             variants:prep?.partyVariants,trigger:prep?.trigger,aftermath:prep?.aftermath})),
-          puzzles,events:plan.preparation?.developments,branches:plan.preparation?.branches});
-        const controls="For a structured socketBoard, every placement stores the selected socket. A test preview does not advance the correct solution but the engine still permits lifting or pulling from that setting. A wrong pull uses wrongCommit (lock until paid bypass) or the authored demonstration. Check the actual consequences against these rules.";
+          puzzles:rehearsalPuzzles(plan),events:plan.preparation?.developments,branches:plan.preparation?.branches});
+        const controls="For socket boards, positions shows actual engine results. Lift and pull are alternative actions from that selection. Check these consequences against the spoken rules, story and paid bypass.";
         const audit=await write("adventure_rehearsal",`${instructions} ${aftermathScope} ${controls}`,prompt,schema,120_000);
         return audit.blockers;
       };

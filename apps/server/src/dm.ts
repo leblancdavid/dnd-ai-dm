@@ -47,7 +47,7 @@ import { canFinishByNote, decisionStorySchema, expandEvidence, outcomesSchema, r
 import { availableRoutes, openAction, pendingBattlePuzzle, pendingDecision, settledPuzzles, superseded, withdrawIntent } from "./story-state";
 import {beforeBattle,preparation,preparationClarification} from "./story-readiness";
 import { actorMention, objectivePassage, command, followThrough, introductionQuestion, introExchange, subjectMatch, thwarted, matchesAction, objectiveCommand, interpret, witnessedResult, spokenQuestion, resemblesObjective, words } from "./story-intent";
-import { bypassDecision, inspectControls, inspectPreview, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, relatedRecollection, selectorTerms, socketFinding, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
+import { bypassDecision, inspectControls, inspectPreview, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, relatedRecollection, selectorTerms, socketFinding, socketPreview, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
 import { climaxArea, heardPuzzleFacts, localContacts, pairedObservations, preparedObservation, puzzleLead, questionLead } from "./story-director";
 import { unavailableStations } from "./story-route";
@@ -604,21 +604,30 @@ export async function runDmTurn(args: SkillActions & {
             outcomes:[{action:0,status:"resolved",quote:inspection}]}});
         if (result.ok || !args.resetDraft?.()) return {text:inspection,toolEvents:[],promptRejected:!result.ok};
       }
-      const clue = !access && controls.length === 1 && writtenClue(controls[0],solo.text,characterNarrationName(hero,context.party));
-      if (clue && !args.memory?.scenes.some(s => s.location === local?.name && s.danger) &&
+      // A room can contain independent stations. Resolve a named, freely
+      // readable source only if it identifies one station in this room.
+      const readings=access ? [] : args.plan?.preparation?.puzzles.flatMap((p,index)=>{
+        if (p.areaId!==local?.id || controls.length>1 && !p.writtenSources) return [];
+        const clue=writtenClue(p,solo.text,characterNarrationName(hero,context.party));
+        return clue ? [{clue,index,p}] : [];
+      }) ?? [];
+      const reading=readings.length===1 && !unavailable.has(readings[0].index) ? readings[0] : undefined;
+      const clue=reading?.clue;
+      if (reading && clue && !args.memory?.scenes.some(s => s.location === local?.name && s.danger) &&
           !args.memory?.actions?.some(a => a.conflict && openAction(a)) &&
           !args.memory?.world?.some(f => [clue.target,clue.second].some(s=>s &&
             (words(s).some(w=>words(f.subject).includes(w)) || ` ${command(clue.finding)} `.includes(` ${command(f.subject)} `)))) &&
           !superseded(args.memory,clue.finding)) {
-        const index = args.plan!.preparation!.puzzles.indexOf(controls[0]);
+        const {index,p}=reading;
+        const device=args.memory?.mechanisms?.find(m=>m.index===index);
         const next = leadFor(index,clue.finding);
-        const orientation = controls[0].mechanics?.orientation;
+        const orientation = p.mechanics?.orientation;
         const passage = orientation && !history.some(m=>m.role==="assistant" && !m.privateTo && m.content.includes(orientation))
-          && !physical?.locked && !lockedKeys(controls[0],physical?.setting) ? `${orientation}\n\n${clue.quote}` : clue.quote;
+          && !device?.locked && !lockedKeys(p,device?.setting) && !superseded(args.memory,orientation) ? `${orientation}\n\n${clue.quote}` : clue.quote;
         onEvent({type:"text",value:passage});
         const answer = await ask.execute({playerId:null,
           question:next ? `${next.lead} Do you follow that lead or examine the controls?` :
-            `What does that tell you about ${controls[0].title}, and what do you still need to check?`,
+            `What does that tell you about ${p.title}, and what do you still need to check?`,
           suggestions:[next?.suggestion ?? "Compare the clues","Examine the controls"],suggestionChecks:[null,null],
           story:{puzzle:{index,kind:"clue",quote:clue.finding},outcomes:[{action:0,status:"resolved",quote:clue.quote}]}});
         if (answer.ok || !args.resetDraft?.()) return {text:passage,toolEvents:[],promptRejected:!answer.ok};
@@ -741,7 +750,12 @@ export async function runDmTurn(args: SkillActions & {
       }
       const passage = preparedPassage(puzzle,test,actor);
       if (passage && !lockedKeys(puzzle,boundMove.action) && subjectMatch(solo.text,passage)) {
-        onEvent({type:"text",value:passage});
+        const orient=mechanic.socketBoard && !test.reset && test.moves?.length===1 &&
+          socketPreview(puzzle,boundMove.action) && !args.memory?.mechanisms?.some(m=>m.index===test.index) &&
+          !history.some(m=>m.role==="assistant" && !m.privateTo && m.content.includes(mechanic.orientation!)) &&
+          !superseded(args.memory,mechanic.orientation);
+        const narration=orient ? `${mechanic.orientation}\n\n${passage}` : passage;
+        onEvent({type:"text",value:narration});
         const solved = test.kind === "solved" || test.kind==="bypassed";
         const onward = solved && args.plan && local && args.battleWon === false &&
           pendingBattlePuzzle(args.plan,settled) === puzzle &&
@@ -777,7 +791,7 @@ export async function runDmTurn(args: SkillActions & {
             socket ? ["Pull the handle","Lift the peg"] : selector ? ["Pull the signal lever","Inspect the selector"] :
             ["Compare the result with the clues","Inspect the controls"],suggestionChecks:[null,null],
           story:{puzzle:test,outcomes:[{action:0,status:"resolved",quote:passage}]}});
-        if (result.ok || !args.resetDraft?.()) return {text:passage,toolEvents:[],promptRejected:!result.ok};
+        if (result.ok || !args.resetDraft?.()) return {text:narration,toolEvents:[],promptRejected:!result.ok};
       }
     }
     const lockedSequence=test?.kind==="test" && test.moves && test.moves.length>1 && finalMove?.locksUntilBypass &&

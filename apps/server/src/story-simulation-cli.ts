@@ -6,7 +6,7 @@ import { z } from "zod";
 import { generateObject } from "ai";
 import { openai } from "@ai-sdk/openai";
 import { generateWithChatGpt } from "./chatgpt-responses";
-import { chatGptStatus } from "./chatgpt-auth";
+import { ChatGptSignInRequired, chatGptStatus } from "./chatgpt-auth";
 import { CampaignPlanSchema, CampaignPlaySchema, campaignConclusion, campaignStoryStages, NewCampaignSchema, RULESET, ScenarioSchema, type CampaignPlay, type ChatMessage, type CombatState,
   STORY_STAGE_PERCENT, encounterMonsters, type Player, type RequestDecisionInput, type SkillCheckRound } from "@dnd/shared";
 import { benchmarkParty } from "./combat-benchmark-party";
@@ -44,10 +44,11 @@ const benchmark = process.argv.includes("--benchmark");
 const transcript: object[] = [];
 if (grade && !live) throw new Error("--grade requires --live.");
 if (live && env.mock) throw new Error("Set DM_MODE=chatgpt or configure an OpenAI model before using --live.");
-if (live && env.dmMode==="chatgpt" && !chatGptStatus().connected) {
+function disconnected():never {
   console.error(JSON.stringify({interrupted:"provider-disconnected",resume:"Reconnect ChatGPT in the Lorekeeper host console."}));
   process.exit(75);
 }
+if (live && env.dmMode==="chatgpt" && !chatGptStatus().connected) disconnected();
 const size = z.coerce.number().int().min(1).max(8);
 const partySize = autonomous ? size.parse(process.env.STORY_PARTY_SIZE ?? 2) : 2;
 const sizes = matrix || prepareOnly ? (process.env.STORY_PARTY_SIZES ?? String(partySize)).split(",").map(n => size.parse(n)) : [partySize];
@@ -74,7 +75,10 @@ const generated = replay !== undefined ? z.object({scenario:ScenarioSchema,plan:
   autonomous && generate ? await generateScenario(NewCampaignSchema.parse({
   scenarioPrompt: process.env.STORY_SEED ?? "A village under a glass mountain must negotiate the cost of restoring daylight.",
   length: "one-off", oneOffHours: hours, partyRange, levelRange: { min:level, max:level },
-})) : undefined;
+})).catch(error=>{
+  if (error instanceof ChatGptSignInRequired) disconnected();
+  throw error;
+}) : undefined;
 if (generated && replay === undefined && process.env.STORY_PLAN_OUTPUT)
   writeFileSync(process.env.STORY_PLAN_OUTPUT, JSON.stringify(generated), {flag:"wx",mode:0o600});
 if (prepareOnly) {

@@ -198,6 +198,26 @@ test("a prepared inspection and eligible post-battle command open validated deci
   plan.preparation!.puzzles=[tune];
   const [first,last]=tune.mechanics.steps!;
   const pitch=first.split(" ")[2];
+  const board=compileKeyBank({areaId:view.areaId,title:"The Water Peg",device:"sockets",sources:"correspondence",
+    target:"water",other:"wind",third:"fire",purpose:"open the sluice",result:"The sluice opens.",
+    bypass:"Cut the chain",cost:"The chain falls into the stream."});
+  plan.preparation!.puzzles=[tune,board];
+  for (const text of ["Read the letter","Place the peg in the middle socket and inspect the glass strip's light."]) {
+    actions[0].text=text;
+    draft="";
+    memory=emptyMemory();
+    const response=await runDmTurn({context,history:[],plan,tools,memory,localCheck:true,skillActions:actions,
+      preparedTest:preparedMove(plan,view.areaId,text,new Set(),memory.mechanisms),
+      progress:{currentAreaId:view.areaId,quests:[],revision:3,areas:[],paths:[],elapsedMinutes:10,exploration:[]},
+      onRequest:()=>assert.fail(`Unexpected provider request: ${text}`),
+      onEvent:e=>{if(e.type==="text") draft+=e.value;}});
+    assert.equal(response.promptRejected,false,text);
+    assert.ok(response.text.includes(board.mechanics.orientation!));
+    assert.ok(!response.text.includes(tune.mechanics.orientation!));
+    assert.equal(memory.puzzles[0].index,1);
+  }
+  memory=emptyMemory();
+  plan.preparation!.puzzles=[tune];
   let previous="";
   const musicTools=buildTools(context,(input,_,update)=>{
     assert.notEqual(decisionKey(input.question),previous);
@@ -1127,6 +1147,12 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   const chooseModel = (model: string | null, accountId = clientId) => app.inject({
     method: "PATCH", url: modelUrl, headers: local, payload: { clientId: accountId, model },
   });
+  const worker=await import(new URL("../src/chatgpt-auth.ts?worker",import.meta.url).href);
+  const hostAuth=await import("../src/chatgpt-auth");
+  assert.notEqual(worker.chatGptAccess,hostAuth.chatGptAccess);
+  const access=await Promise.all([worker.chatGptAccess(),hostAuth.chatGptAccess()]);
+  assert.equal(refreshes,1);
+  assert.ok(access.every(a=>a.token==="test-access"));
   const options = await app.inject({ url: modelUrl, headers: local });
   assert.equal(options.statusCode, 200, options.body);
   assert.deepEqual(options.json().models, [
