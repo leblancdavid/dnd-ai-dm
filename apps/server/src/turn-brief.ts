@@ -4,7 +4,7 @@ import {
 } from "@dnd/shared";
 import { atWillInvocationSpells, bookRituals, characterSpells, hasEyesOfTheRuneKeeper } from "@dnd/rules-engine";
 import { z } from "zod";
-import { recallScene, viewpoint } from "./story-memory";
+import { openingContacts, priorReadings, recallScene, viewpoint } from "./story-memory";
 import type { StoryUpdate } from "./story-memory";
 import { availableRoutes, openAction, pendingBattlePuzzle, pendingRelease, settledPuzzles, superseded, unverifiedEnding } from "./story-state";
 import { climaxArea, direct, directorBrief, localContacts, puzzleLead, puzzleReturn } from "./story-director";
@@ -409,6 +409,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   });
   const entities = interactions(plan).filter(e => e.area === view.areaId);
   const contacts = localContacts(plan,memory,view,submissions);
+  const bystanders=openingContacts(plan,memory,view,submissions);
   const operations = actions.map(a => {
     const parts = clauses(a.text);
     const request=command(directRequest(a.text));
@@ -438,14 +439,11 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
       location: scene?.location ?? area?.name,
       completedStations:stations?.length ? {receipts:stations,
         direction:"These results stand. Keep controls and sources at their recorded locations. Do not invent a repair, new control or missing clue. A repeat operation is blocked; explain the existing result."} : undefined,
-      priorReadings:memory?.puzzles.flatMap(p=>{
-        const station=plan.preparation?.puzzles[p.index];
-        if (!area || station?.areaId!==area.id || !visible(p.witnesses) ||
-            !station.writtenSources?.some(source=>` ${command(submissions)} `.includes(` ${command(source)} `))) return [];
-        return p.clues.filter(line=>!superseded(memory,line));
-      }).slice(0,3),
+      priorReadings:priorReadings(plan,memory,view,submissions).slice(0,3).map(r=>r.quote),
       changedOpportunity:checkAgain?.length ? {actions:checkAgain,
         direction:"The original incident has already played out. Do not restart it or repeat its check. Address the present task from what is visible now. Do not mention earlier actions or explain how the situation changed."} : undefined,
+      bystanders:bystanders.length ? {seen:bystanders.map(w=>w.quote),
+        guidance:"These witnesses are here. They can report what they saw or admit uncertainty. A shared job title does not establish a distant NPC's identity or knowledge."} : undefined,
       contactsHere: contacts.length ? {people:contacts.map(c => c.name),
         guidance:"Use their prepared roles. Resolve a direct search here. A blocked handoff does not make the recipient absent. Do not send the party back to the person who sent them."} : undefined,
       proposedOnly: operations.some(o => o.target || o.ordered || o.requestedTransfer) ? operations : undefined,

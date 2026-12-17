@@ -20,7 +20,7 @@ import { mockScenario } from "./mock-scenario";
 import { generateScenario } from "./scenario";
 import { commitsChoice, preparedMove, preparedPassage, resumeOperation, writtenClue } from "./story-puzzles";
 import { branchEffects, climaxArea, combatChallenge, record, retireOpposition } from "./story-director";
-import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
+import { checkStoryUpdate, puzzlePromptError, rememberOpening, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
 import { advanceDevelopments, blockAfterDeath, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, objectiveError, openAction, pendingBattlePuzzle, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, trackActions, victoryDecision, victoryInstruction, withdrawIntent, witnessTravel } from "./story-state";
 import { buildTools, resolveSkillCheck, type ToolContext } from "./tools";
 import { simulateBattle } from "./combat-simulation";
@@ -254,6 +254,7 @@ const beats: Beat[] = [
     question: "How do you help the displaced workers?", forbidden: /mill (?:is |stands )?unharmed|Ada [^.!?]{0,90}(?:mooring line|(?:untied|promised) boat|with the boat)/i },
 ];
 let memory = emptyMemory();
+if (generated) rememberOpening(plan,memory,`${scenario.openingScene}\n${scenario.openingHook}`,viewpoint(plan,plan.openingAreaId,party).witnesses);
 play.narrative = memory;
 let previous = "";
 let previousScene = "";

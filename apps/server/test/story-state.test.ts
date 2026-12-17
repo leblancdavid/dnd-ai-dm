@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { CampaignPlanSchema, CampaignPlaySchema, campaignConclusion, RULESET, type CampaignPlay, type SkillCheckRound } from "@dnd/shared";
 import { mockScenario } from "../src/mock-scenario";
-import { checkStoryUpdate, decisionStorySchema, expandEvidence, recallScene, rememberScene, uncoveredActions } from "../src/story-memory";
+import { checkStoryUpdate, decisionStorySchema, expandEvidence, openingContacts, recallScene, rememberOpening, rememberScene, uncoveredActions } from "../src/story-memory";
 import { achieved, applyFollowUps, branchEffects, combatChallenge, directorBrief, preparedObservation, puzzleLead, puzzleReturn } from "../src/story-director";
 import { arrivalBrief, obstacleDecision, sceneBlueprint, scenePacket, witnessedCast } from "../src/turn-brief";
 import { activePlayMs, oneOffDirection, restoredClock, setPlayClock } from "../src/one-off";
@@ -2812,6 +2812,71 @@ test("only an explicit joint departure on the travelled leg moves a witness and 
   const unrecorded=setup();
   unrecorded.progress.travelledPaths=[];
   assert.deepEqual(witnessTravel(unrecorded.play,unrecorded.before,witnesses),[]);
+});
+
+test("a visible bystander survives reload without summoning a distant specialist or following the party",()=>{
+  const {plan,memory,play,progress}=fixture();
+  plan.npcs[0].role="Harbor pilot";
+  plan.npcs[0].areaId="marsh";
+  const view={areaId:"inn",location:"Drowned Lantern",witnesses:["a","b"]};
+  const quote="A pilot beside the hearth holds a cup.";
+  const ask="Ask the nearby pilot about the crossing.";
+  rememberOpening(plan,memory,`The wind drops.\n\n**The story begins**\n\n${quote}`,view.witnesses);
+  const saved=CampaignPlaySchema.parse(play).narrative!;
+  assert.deepEqual(openingContacts(plan,saved,view,ask).map(w=>w.quote),[quote]);
+  assert.deepEqual(openingContacts(plan,saved,{...view,witnesses:["a","c"]},ask),[]);
+  assert.deepEqual(openingContacts(plan,saved,{...view,areaId:"marsh"},ask),[]);
+  assert.equal(saved.relationships,undefined);
+  const check=(line:string)=>checkStoryUpdate({},line,plan,saved,view,[],[],[ask]);
+  assert.match(check("No pilot is in sight.")!,/opening showed/);
+  assert.equal(check("The pilot shakes her head. “I don't know.”"),null);
+  const gone=rememberScene(saved,view,"The pilot leaves through the side door.",{},[],plan);
+  assert.deepEqual(openingContacts(plan,gone,view,ask),[]);
+  const before={...progress};
+  progress.currentAreaId="marsh";
+  advanceDevelopments(play,before);
+  assert.deepEqual(openingContacts(plan,memory,view,ask),[]);
+});
+
+test("a station's witnessed source is distinct from an unconfirmed entry in it",()=>{
+  const {plan,memory}=fixture();
+  const station=plan.preparation!.puzzles[0];
+  station.writtenSources=["plaque","journal"];
+  const view={areaId:station.areaId,location:"Workshop",witnesses:["a"]};
+  memory.puzzles=[{index:0,witnesses:["a"],clues:["Ada reads the journal. It names the northern outlet."],attempts:[],outcome:"solved"}];
+  const check=(line:string,witnesses=["a"])=>checkStoryUpdate({},line,plan,memory,{...view,witnesses},[0],[],["Inspect the plaque and journal."]);
+  const denial="Ada finds no confirmed journal among the station materials.";
+  assert.match(check(denial)!,/already read/);
+  assert.equal(check("Ada finds no confirmed journal entry about flooding."),null);
+  assert.equal(check(denial,["a","b"]),null);
+  assert.equal(check(denial.replace("journal","plaque")),null);
+});
+
+test("route-specific developments need the actual station result, not just a completed entry",()=>{
+  for (const outcome of ["solved","bypassed",undefined] as const) {
+    const {plan,play,progress,memory}=fixture();
+    plan.preparation!.puzzles[0].mechanics!.bypassCost="The cable snaps with a sharp report.";
+    const common={areaId:"inn",trigger:"puzzle" as const,puzzle:0};
+    plan.preparation!.developments=[
+      {...common,subject:"lookout",npc:0,change:"The lookout turns after a sharp report."},
+      {...common,subject:"bridge",change:"The bridge lowers.",puzzleOutcome:"either"},
+      {...common,subject:"cable",change:"The cable winds neatly.",puzzleOutcome:"solved"},
+      {...common,subject:"alarm",change:"An alarm rings.",puzzleOutcome:"bypassed"},
+    ];
+    const areaId=plan.preparation!.puzzles[0].areaId;
+    if (!progress.visitedAreaIds.includes(areaId)) progress.visitedAreaIds.push(areaId);
+    progress.exploration.push({kind:"puzzle",index:0,areaId,text:"The crossing opens."});
+    if (outcome) memory.mechanisms=[{index:0,outcome,progress:"The crossing opens."}];
+    const saved=CampaignPlaySchema.parse(play);
+    advanceDevelopments(saved,progress);
+    advanceDevelopments(saved,progress);
+    const after=saved.narrative!;
+    assert.deepEqual(after.developments?.map(d=>d.index),outcome==="solved" ? [1,2] : outcome ? [0,1,3] : [1]);
+    assert.equal(!!after.relationships?.some(r=>r.npc===0),outcome==="bypassed");
+    assert.equal(!!after.world?.some(f=>f.quote.includes("sharp report")),outcome==="bypassed");
+    plan.preparation!.developments[2].trigger="departure";
+    assert.equal(CampaignPlanSchema.safeParse(plan).success,false);
+  }
 });
 
 test("background changes trigger once, expire routes, and stay private until observed", () => {

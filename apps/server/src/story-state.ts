@@ -509,6 +509,18 @@ export function witnessTravel(play:CampaignPlay,before:CampaignProgress,witnesse
   return lines;
 }
 
+// Older plans sometimes name a specific cause without an outcome tag. Only
+// disambiguate when the whole causal phrase occurs in exactly one result.
+function legacyCause(plan:CampaignPlan,index:number,change:string) {
+  const cause=change.match(/\b(?:after|upon|because of) (?:hearing |seeing )?(?:a |an |the )?([\p{L} -]+)[.!]$/iu)?.[1];
+  const mechanics=plan.preparation?.puzzles[index]?.mechanics;
+  if (!cause || !mechanics || cause.trim().split(/\s+/).length<2) return;
+  const matches=(line:string)=>` ${command(line)} `.includes(` ${command(cause)} `);
+  const bypass=matches(mechanics.bypassCost);
+  const solve=mechanics.moves?.some(m=>m.effect==="advance" && matches(m.response)) ?? false;
+  if (solve!==bypass) return solve ? "solved" : "bypassed";
+}
+
 /** Run inside the save transaction. A prompt, roll or chat message never ticks a clock. */
 export function advanceDevelopments(play: CampaignPlay, before?: CampaignProgress) {
   const events = play.plan?.preparation?.developments;
@@ -516,6 +528,7 @@ export function advanceDevelopments(play: CampaignPlay, before?: CampaignProgres
   const progress = play.progress;
   const minute = progress.elapsedMinutes + (progress.activityMinutes ?? 0);
   const moved = before.currentAreaId !== progress.currentAreaId;
+  if (moved && play.narrative) delete play.narrative.openingWitnesses;
   if (moved && play.plan.length==="one-off" && before.currentAreaId && progress.currentAreaId &&
       !play.session.partyScenes?.length && progress.travelledPaths.some(p=>
         p.from===before.currentAreaId && p.to===progress.currentAreaId || p.to===before.currentAreaId && p.from===progress.currentAreaId))
@@ -529,7 +542,8 @@ export function advanceDevelopments(play: CampaignPlay, before?: CampaignProgres
   if (play.narrative) applyFollowUps(play.plan, play.narrative, progress.currentAreaId);
   if (!events?.length) return;
   const puzzles = settledPuzzles(play.narrative, progress);
-  events.forEach(({ trigger, areaId, minutes, puzzle, preventedByPuzzle, subject, change }, index) => {
+  const plan=play.plan;
+  events.forEach(({ trigger, areaId, minutes, puzzle, puzzleOutcome, preventedByPuzzle, subject, change }, index) => {
     // A joint trip cannot also happen offstage, e.g. on a different exit.
     if (play.plan?.length==="one-off" && trigger==="departure" && events[index].npc!==undefined && departureTrip(change)) return;
     if (play.narrative?.developments?.some((event) => event.index === index) ||
@@ -539,6 +553,14 @@ export function advanceDevelopments(play: CampaignPlay, before?: CampaignProgres
       : trigger === "return" ? moved && progress.currentAreaId === areaId && before.visitedAreaIds.includes(areaId)
       : puzzle !== undefined && puzzles.has(puzzle);
     if (!due) return;
+    if (trigger==="puzzle" && puzzle!==undefined) {
+      const required=puzzleOutcome ?? legacyCause(plan,puzzle,change);
+      if (required && required!=="either") {
+        const outcomes=[...play.narrative?.mechanisms ?? [],...play.narrative?.puzzles ?? []]
+          .filter(p=>p.index===puzzle && p.outcome);
+        if (!outcomes.length || outcomes.some(p=>p.outcome!==required)) return;
+      }
+    }
     const memory = play.narrative ??= emptyMemory();
     (memory.developments ??= []).push({ index, minute, shown: false });
     currentFact(memory, subject, change, []);

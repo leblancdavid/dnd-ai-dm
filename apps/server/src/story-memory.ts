@@ -213,6 +213,25 @@ export function viewpoint(plan: CampaignPlan | null, areaId: string | null, part
   };
 }
 type View = { location: string; witnesses: string[]; areaId?: string | null };
+// A visible role in the opening need not be the named specialist assigned
+// elsewhere. Keep the actual sighting, not an inferred identity or expertise.
+export function rememberOpening(plan:CampaignPlan,memory:NarrativeMemory,scene:string,witnesses:string[]) {
+  if (plan.length!=="one-off" || !witnesses.length) return;
+  const roles=new Set(plan.npcs.filter(n=>n.areaId!==plan.openingAreaId)
+    .flatMap(n=>words(n.role)));
+  const seen=scene.split(/(?<=[.!?])\s+|\n+/).flatMap(quote=>{
+    const role=quote.match(/^(?:a|an|the) ([\p{L}-]+) (?:near|beside|by|at|behind|inside|in front of) [\p{L} ’'-]+ (?:sets|holds|puts|watches|waits|speaks|asks|nods|waves|stands|sits)\b/iu)?.[1].toLowerCase();
+    if (!role || role.length>80 || !roles.has(role) || quote.length>400 || /\b(?:if|leaves|departs|vanishes|disappears|exits)\b/i.test(quote)) return [];
+    return [{role,quote,witnesses}];
+  });
+  if (seen.length) memory.openingWitnesses=seen.slice(0,8);
+}
+
+export function openingContacts(plan:CampaignPlan,memory:NarrativeMemory|undefined,view:View,intent:string) {
+  if (view.areaId!==plan.openingAreaId || !view.witnesses.length) return [];
+  return memory?.openingWitnesses?.filter(w=>view.witnesses.every(id=>w.witnesses.includes(id)) &&
+    !superseded(memory,w.quote) && new RegExp(`\\b(?:ask|question|approach|speak to|talk to|find|look for) (?:the )?(?:nearby )?${w.role}\\b`,"i").test(intent)) ?? [];
+}
 type Scene = NarrativeMemory["scenes"][number];
 type Puzzle = NarrativeMemory["puzzles"][number];
 
@@ -544,11 +563,30 @@ export function puzzlePromptError(plan:CampaignPlan|null|undefined,area:string|n
   }
 }
 
+export function priorReadings(plan:CampaignPlan,memory:NarrativeMemory|undefined,view:View,intent:string) {
+  if (!view.areaId || !view.witnesses.length) return [];
+  const request=` ${command(intent)} `;
+  return memory?.puzzles.flatMap(p=>{
+    const station=plan.preparation?.puzzles[p.index];
+    if (!station || station.areaId!==view.areaId || !view.witnesses.every(id=>p.witnesses.includes(id))) return [];
+    return p.clues.flatMap(quote=>{
+      if (superseded(memory,quote)) return [];
+      const sources=station.writtenSources?.map(command).filter(s=>s && request.includes(` ${s} `) &&
+        ` ${command(quote)} `.includes(` ${s} `));
+      return sources?.length ? [{sources,quote}] : [];
+    });
+  }) ?? [];
+}
+
 export function checkStoryUpdate(update: StoryUpdate, text: string, plan: CampaignPlan | null,
   memory: NarrativeMemory | undefined, view: View, resolved: number[], party: Character[] = [], intents: string[] = [],
   actorIds: (string | undefined)[] = [], proof?:InspectionProof) {
   const { callback, puzzle } = update;
   const spoken = storyNarration(text).join(" ");
+  if (plan && intents.length) for (const {sources} of priorReadings(plan,memory,view,intents.join(" "))) {
+    if (sources.some(source=>new RegExp(`\\b(?:no (?:confirmed|recorded|established) ${source}(?:[.,;!]| (?:among|at|here|in|is)\\b)|${source} (?:has |was )?never (?:been )?(?:seen|read|confirmed|recorded)\\b)`,"i").test(spoken)))
+      return "The witnesses already read this source. Distinguish what it said from what it did not establish.";
+  }
   const pending=update.outcomes?.filter(o=>o.status==="pending-effect");
   if (plan?.length==="one-off" && pending?.length) {
     const move=puzzle?.kind==="bypassed" && puzzle.moves?.length===1 &&
@@ -604,6 +642,10 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
             (update.developments?.some(e=>e.index===i) || memory?.developments?.some(e=>e.index===i && e.shown)) && arrival(d.change,npc.name)))
         return "That speaker has no recorded arrival here. Use a local witness, or establish and record a plausible arrival before dialogue.";
     }
+  }
+  if (plan) for (const {role} of openingContacts(plan,memory,view,intents.join(" "))) {
+    if (new RegExp(`\\b(?:no (?:nearby )?${role} (?:is |was )?(?:here|visible|present|in sight|nearby)|(?:nearby )?${role} is (?:absent|not here|nowhere to be found|not in sight))\\b`,"i").test(spoken))
+      return `The opening showed a ${role} here. Answer from that witness's local observations or let them say they don't know. Do not import a distant person's identity or knowledge.`;
   }
   if (plan && intents.length) for (const contact of localContacts(plan,memory,view,intents.join(" "))) {
     const line = command(spoken);
@@ -1002,6 +1044,10 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
         !sameGroup(item.witnesses, view.witnesses))] : callbacks,
     puzzles,
   };
+  if (next.openingWitnesses && plan && view.areaId===plan.openingAreaId) {
+    next.openingWitnesses=next.openingWitnesses.filter(({role})=>
+      !new RegExp(`(?:^|[.!?] )the (?:nearby )?${role} (?:leaves|departs|exits|walks away|disappears)\\b`,"i").test(text));
+  }
   if (answered) next.actions=memory!.actions!.map(a=>a===answered.request
     ? {...a,status:"resolved",fulfilledBy:answered.answer} : a);
   if (plan && update.outcomes && update.outcomes.length>1) {

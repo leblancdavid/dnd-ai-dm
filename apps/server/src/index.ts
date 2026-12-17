@@ -370,7 +370,7 @@ import { inspectionProof } from "./story-round";
 import { blockAfterDeath, liveVictory, pendingRelease, releaseDecision, victoryInstruction, witnessTravel } from "./story-state";
 import { beforeBattle,savePreparation } from "./story-readiness";
 import { bindCustody } from "./story-operations";
-import { checkStoryUpdate, consistencyError, puzzlePromptError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
+import { checkStoryUpdate, consistencyError, puzzlePromptError, rememberOpening, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
 import { closingTurn, endingError, objectiveError, checkDisposition, decisionKey, emptyMemory, openAction, pendingBattlePuzzle, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, victoryDecision, withdrawCheck } from "./story-state";
 import { preparedMove, preparedPassage, resumeOperation, writtenClue } from "./story-puzzles";
 import { achieved, branchEffects, combatChallenge, linkEffects, preparedObservation, record, retireOpposition } from "./story-director";
@@ -3648,6 +3648,9 @@ function openSession(campaignId: string, play: CampaignPlay, pendingOpening: str
     return character ? [character] : [];
   });
   const content = openingWithParty(pendingOpening, party);
+  const scene=pendingOpening.split("**Opening scene**")[1]?.trim();
+  if (play.plan && scene && play.session.number===1)
+    rememberOpening(play.plan,play.narrative ??= emptyMemory(),scene,viewpoint(play.plan,play.plan.openingAreaId,party).witnesses);
   const opening = dmMessage(campaignId, content, storyNarration(content));
   const playback = waitForNarration(opening, play);
   if (playback) {

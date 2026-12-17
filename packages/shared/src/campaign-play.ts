@@ -183,6 +183,7 @@ const preparation = z.object({
   developments: z.array(z.object({
     areaId: key, subject: key, change: z.string().trim().min(1).max(400),
     trigger: z.enum(["elapsed", "departure", "puzzle", "return"]),
+    puzzleOutcome: z.enum(["solved","bypassed","either"]).optional(),
     minutes: z.number().int().min(1).max(525600).optional(),
     puzzle: z.number().int().min(0).max(7).optional(),
     preventedByPuzzle: z.number().int().min(0).max(7).optional(),
@@ -307,6 +308,7 @@ export const CampaignPlanSchema = CampaignBlueprintSchema.extend({
   for (const [i, event] of events.entries()) {
     if (!areaIds.has(event.areaId) || (event.trigger === "elapsed" && !event.minutes) ||
         (event.trigger === "puzzle" && event.puzzle === undefined) ||
+        (event.trigger !== "puzzle" && event.puzzleOutcome !== undefined) ||
         [event.puzzle, event.preventedByPuzzle].some((n) => n !== undefined && !plan.preparation?.puzzles[n]) ||
         (event.npc !== undefined && !plan.npcs[event.npc])) {
       issue(["preparation", "developments", i], "Use a known area, NPC and puzzle, and supply the trigger's minutes or puzzle index.");
@@ -1512,6 +1514,7 @@ const narrativeMemory = z.object({
     areaId:key.optional(),
     availability:z.enum(["dead","absent","present"]).optional(),
   })).optional(),
+  openingWitnesses: z.array(z.object({role:key.regex(/^[\p{L}-]+$/u),quote:memoryLine,witnesses:z.array(z.string())})).max(8).optional(),
   developments: z.array(z.object({ index: entryIndex, minute: z.number().int().nonnegative(), shown: z.boolean() })).max(8).optional(),
   pronunciations: z.array(z.object({ name: key, sounds: key })).max(48).optional(),
   defeatedEncounters: z.array(entryIndex).max(16).optional(),
