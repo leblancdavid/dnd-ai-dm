@@ -1311,6 +1311,39 @@ test("only an expressly shared question can share the reply citation",()=>{
   assert.equal(expandEvidence(note,quote,actors)?.outcomes?.[0].together,undefined);
 });
 
+test("asking volunteers to give their names does not transfer property",()=>{
+  const {plan,memory}=fixture();
+  const request="Ask the volunteers to tend the fires and give their names for the captain's list.";
+  const quote="Ada asks the volunteers to tend the fires and give their names for the captain's list. Two agree.";
+  const view={areaId:"inn",location:"Inn",witnesses:["a"]};
+  const check=(line:string)=>checkStoryUpdate({outcomes:[{action:0,status:"resolved",quote:line}]},line,plan,memory,
+    view,[],[{name:"Ada",playerId:"a",hp:10}] as Character[],[request],["a"]);
+  assert.deepEqual(clauses(request),[request]);
+  assert.equal(transfer("Give their names for the captain's list."),undefined);
+  assert.equal(check(quote),null);
+  assert.ok(check(`${quote} Ada gives the captain the lantern.`));
+  assert.equal(clauses(request.replace("their names","the register")).length,2);
+  assert.ok(transfer("Give the name tags to the captain."));
+});
+
+test("assistance uses the full authored check description even with shorthand commands",()=>{
+  const {plan}=fixture();
+  Object.assign(plan.npcs[0],{name:"Nia Reed",areaId:"inn"});
+  const task=plan.mainStory.milestones[0].skillChallenges![0];
+  Object.assign(task,{areaId:"inn",commands:["Steady the crate"],trigger:"Nia struggles to settle the crate.",
+    setback:"The crate falls and the glass breaks.",check:{skill:"athletics",dc:10,reason:"Settle the heavy glass crate safely."}});
+  const text="Help Nia settle the heavy glass crate.";
+  const challenge=challengeId(plan,"inn",text,task.check);
+  assert.equal(challenge,"check:0:0");
+  for (const other of [text.replace("glass","red"),text.replace("Nia","Tess"),text.replace("."," if safe.")])
+    assert.equal(challengeId(plan,"inn",other,task.check),null);
+  const round={actions:[{playerId:"a",text}],results:[{playerId:"a",skill:"athletics",success:false,challengeId:challenge,summary:"Failed"}]} as SkillCheckRound;
+  const outcome=recordedOutcomes(plan,"inn",round,["Ada"])!.outcomes[0];
+  assert.equal(outcome.status,"failure");
+  assert.ok(outcome.quote.includes(task.setback));
+  assert.ok(benefitError(plan,"inn",round,[{...outcome,quote:"Ada cannot settle the crate."}]));
+});
+
 test("embedded questions discuss operations without performing them", () => {
   for (const text of ["Ask Rowan how to brace the snowbank and open the gate under his control.",
     "Promise Adela we'll help and ask what she knows about safely opening the railway gate."]) {

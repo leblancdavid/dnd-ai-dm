@@ -10,8 +10,8 @@ import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions } 
 import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, unnamedControl, writtenClue } from "../src/story-puzzles";
 import { emptyMemory, recoveryDecision, trackActions, withdrawIntent } from "../src/story-state";
 import { heardPuzzleFacts, preparedObservation } from "../src/story-director";
-import { arrivalBrief } from "../src/turn-brief";
-import { commitsChoice, inspectControls, lockedDecision, noteClarification } from "../src/story-puzzles";
+import { arrivalBrief, obstacleDecision } from "../src/turn-brief";
+import { commitsChoice, inspectControls, lockedDecision, noteClarification, socketClarification } from "../src/story-puzzles";
 
 const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third:"drain",
   purpose:"fill the reservoir",result:"The water climbs to the brass rim.",
@@ -144,6 +144,14 @@ test("a partial tune cannot open a passage; a recorded battle exposes only the n
   assert.equal(guardedExit(plan,from,to,emptyMemory()),true);
   assert.equal(guardedExit(plan,to,from,emptyMemory()),false);
   assert.equal(guardedExit(plan,from,to,restored),false);
+  const view={areaId:from,location:"Gate",witnesses:["a","b"]};
+  const guide=(state:typeof memory,done:Set<number>,quote:string)=>obstacleDecision(plan,state,view,done,
+    "Ask the guard for passage.",{action:0,status:"denied",quote});
+  const refusal='The guard answers, "I cannot let you through."';
+  assert.match(guide(emptyMemory(),settled,refusal)!.question,/confront.*prepare.*step back/);
+  assert.equal(guide(restored,settled,refusal),undefined);
+  assert.equal(guide(emptyMemory(),new Set([first]),refusal),undefined);
+  assert.equal(guide(emptyMemory(),settled,"The guard declines a drink."),undefined);
   fight.prep!.aftermath=`The gate opens into ${destination}.`;
   assert.equal(guardedExit(plan,from,to,emptyMemory()),true);
   for (const text of ["The passage opens if the guard agrees.","The gate opens to a side courtyard."]) {
@@ -663,6 +671,25 @@ test("a paid fallback after a wrong closing note preserves the full price and th
     assert.equal(rememberScene(memory,view,quote,update,[],plan).mechanisms![0].cost,cost);
     assert.equal(preparedMove(plan,"inn",`${action} and accept The frame splinters.`,new Set(),memory.mechanisms),undefined);
   }
+});
+
+test("a proposed mapping is not an instruction to choose or move the peg",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
+  const puzzle=compileKeyBank({...seed,device:"sockets"});
+  plan.preparation!.puzzles=[puzzle,compileKeyBank({...seed,device:"echoes"})];
+  const intent="Place the vent in the right socket and the intake in the middle socket.";
+  const answer=socketClarification(puzzle,intent,"Ada")!;
+  const party=[{name:"Ada",hp:10,playerId:"a"}] as Character[];
+  const view={areaId:"inn",location:"Inn",witnesses:["a"]};
+  const update={outcomes:[{action:0,status:"blocked" as const,quote:answer.quote}]};
+  assert.equal(preparedMove(plan,"inn",intent,new Set()),undefined);
+  assert.equal(checkStoryUpdate(update,answer.quote,plan,emptyMemory(),view,[],party,[intent],["a"]),null);
+  assert.deepEqual(uncoveredActions([{playerId:"a",text:intent}],party,answer.quote,update),[]);
+  assert.equal(puzzlePromptError(plan,"inn",emptyMemory(),[],answer.question,answer.suggestions),undefined);
+  assert.doesNotMatch(answer.quote,/middle|right|left|correct/);
+  for (const request of [intent.replace("vent","other"),intent.replace("vent","peg"),intent.replace("."," and pull the handle.")])
+    assert.equal(socketClarification(puzzle,request,"Ada"),undefined);
 });
 
 test("a shared opening does not imply a paid bypass or a pending effect",()=>{

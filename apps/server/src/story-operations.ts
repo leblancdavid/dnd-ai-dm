@@ -73,6 +73,10 @@ export function clauses(text:string) {
     return [concurrent[1],`${verb} ${concurrent[3]}`];
   }
   if (spokenQuestion(text) || carefulAccess(text) || parsed.condition || parsed.excluded || /[?;"“”]|[.!]\s*\S/.test(text)) return [text];
+  // The people being asked supply their names. This is still one request,
+  // not a separate instruction for the speaker to hand over an object.
+  if (/^(?:i )?ask [\p{L} ’'-]+ to [\p{L} ’'-]+ and give (?:their|his|her) names?(?: for [\p{L} ’'-]+)?[.!]?$/iu.test(text) &&
+      !/\b(?:then|and .+ and|for .+ and)\b/i.test(text)) return [text];
   // "Inspect the strip and open shutter" can describe two objects. Never
   // infer a second command from an adjective without an explicit determiner.
   if (/^(inspect|examine|study|check)$/.test(parsed.verb) &&
@@ -103,6 +107,7 @@ function custodyLabel(memory:NarrativeMemory | undefined,item:string) {
 }
 
 export function nonPossessive(verb:string,object:string) {
+  if (/^gives?$/.test(verb) && /^(?:their|his|her|my|our|your) names?(?: for [\p{L} ]+)?$/u.test(object)) return true;
   if (/^keeps?$/.test(verb) && /^clear(?: of\b.*)?$/.test(object)) return true;
   return /^keeps?$/.test(verb) && /^(?:(?:forcing|trying|moving|working|walking|going|looking|pulling|pushing|watching|asking|searching|attempting)\b|(?:his|her|their|my|our) balance\b|.+ (?:closed|open|intact|safe|quiet|still)$)/.test(object) ||
     /^takes?$/.test(verb) && /^(?:closer look|deep breath|slow breath|careful look|leave of|(?:quiet |brief |short )?moment)\b/.test(object);

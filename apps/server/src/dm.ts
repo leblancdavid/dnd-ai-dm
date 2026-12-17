@@ -47,7 +47,7 @@ import { canFinishByNote, decisionStorySchema, expandEvidence, outcomesSchema, r
 import { availableRoutes, openAction, pendingBattlePuzzle, pendingDecision, settledPuzzles, superseded, withdrawIntent } from "./story-state";
 import {beforeBattle,preparation,preparationClarification} from "./story-readiness";
 import { actorMention, objectivePassage, command, followThrough, introductionQuestion, introExchange, subjectMatch, thwarted, matchesAction, objectiveCommand, interpret, witnessedResult, spokenQuestion, resemblesObjective, words } from "./story-intent";
-import { bypassDecision, inspectControls, inspectPreview, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, relatedRecollection, selectorTerms, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
+import { bypassDecision, inspectControls, inspectPreview, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, relatedRecollection, selectorTerms, socketClarification, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
 import { climaxArea, heardPuzzleFacts, localContacts, pairedObservations, preparedObservation, puzzleLead, questionLead, witnessedReplies } from "./story-director";
 import { unavailableStations } from "./story-route";
@@ -554,7 +554,15 @@ export async function runDmTurn(args: SkillActions & {
         return price && !controls.some(other=>other!==p && other.mechanics?.moves?.some(move=>
           command(solo.text).startsWith(command(move.action)))) ? [price] : [];
       }) : [];
-      const blocked = prices.length===1 ? prices[0] : controlIndex>=0 && audience.includes(solo.playerId) &&
+      const corrections=audience.includes(solo.playerId) && !args.memory?.scenes.some(s=>s.location===local?.name && s.danger) &&
+        !args.memory?.actions?.some(a=>a.conflict && openAction(a)) ? controls.flatMap(p=>{
+          const index=args.plan!.preparation!.puzzles.indexOf(p);
+          const saved=args.memory?.mechanisms?.find(m=>m.index===index);
+          if (saved?.locked || saved && !audience.every(id=>saved.witnesses?.includes(id))) return [];
+          const clarification=socketClarification(p,solo.text,characterNarrationName(hero,context.party));
+          return clarification ? [clarification] : [];
+        }) : [];
+      const blocked = prices.length===1 ? prices[0] : corrections.length===1 ? corrections[0] : controlIndex>=0 && audience.includes(solo.playerId) &&
         (!physical || audience.every(id=>physical.witnesses?.includes(id))) &&
         (lockedDecision(controls[0],solo.text,characterNarrationName(hero,context.party),physical?.setting,physical?.locked) ??
           bypassDecision(controls[0],solo.text,characterNarrationName(hero,context.party),physical?.completedSteps) ??
@@ -563,7 +571,7 @@ export async function runDmTurn(args: SkillActions & {
       if (blocked) {
         const {quote,question,suggestions} = blocked;
         onEvent({type:"text",value:quote});
-        const answer = await ask.execute({playerId:solo.playerId,question,suggestions,suggestionChecks:[null,null],
+        const answer = await ask.execute({playerId:solo.playerId,question,suggestions,suggestionChecks:suggestions.map(()=>null),
           story:{outcomes:[{action:0,status:"blocked",quote}]}});
         if (answer.ok || !args.resetDraft?.()) return {text:quote,toolEvents:[],promptRejected:!answer.ok};
       }

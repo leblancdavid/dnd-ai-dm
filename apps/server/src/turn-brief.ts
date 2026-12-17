@@ -11,7 +11,7 @@ import { climaxArea, direct, directorBrief, localContacts, puzzleLead, puzzleRet
 import { command, directRequest, inspectionKey, interpret, objectiveCommand } from "./story-intent";
 import { challengeArea } from "./story-benefits";
 import { writtenClue } from "./story-puzzles";
-import { blockedStations } from "./story-route";
+import { blockedStations, guardedApproach } from "./story-route";
 import { clauses, interactions, transfer } from "./story-operations";
 import { oneOffDirection } from "./one-off";
 
@@ -76,9 +76,16 @@ export function obstacleDecision(plan:CampaignPlan, memory:NarrativeMemory|undef
   view:ReturnType<typeof viewpoint>, settled:Set<number>, intent:string, outcome:NonNullable<StoryUpdate["outcomes"]>[number]) {
   const climax = plan.mainStory.climax;
   const battle = climax?.requiredBattle;
-  if (!battle || !view.areaId || view.areaId !== climaxArea(plan) || !view.witnesses.length ||
+  if (!view.areaId || !view.witnesses.length ||
       memory?.finale || !["resolved","denied","blocked","success"].includes(outcome.status) ||
       !/^(ask|discuss|negotiate|offer|propose|prepare|persuade|talk|tell|speak|inspect|examine)$/.test(interpret(intent).verb)) return;
+  if (guardedApproach(plan,view.areaId,memory,settled)) {
+    const refusal=/\b(?:won['’]t|can['’]t|will not|cannot|refuses? to) (?:let (?:you|the party) (?:through|pass|by)|allow passage|stand aside)\b/i;
+    if (!refusal.test(outcome.quote) || !/\b(?:guard|watcher|sentry|soldier|patrol|keeper)s?\b/i.test(outcome.quote)) return;
+    return {question:"The way ahead is still guarded. Do you confront the opposition, prepare here or step back?",
+      suggestions:["Confront the opposition","Look for cover","Step back"],suggestionChecks:[null,null,null]};
+  }
+  if (!battle || view.areaId!==climaxArea(plan)) return;
   const visible = (entry:{witnesses?:string[]}) => view.witnesses.every(id => entry.witnesses?.includes(id));
   const prior = memory?.actions?.filter(a => a.location === view.location && visible(a) &&
     a.evidence && !openAction(a) && !superseded(memory,a.evidence)) ?? [];
@@ -302,6 +309,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   const priorArea = memory?.scenes.find(s => visible(s.witnesses))?.location;
   const pressure = battleWon === false && atClimax && !prerequisite
     ? plan.mainStory.climax?.requiredBattle : undefined;
+  const guard=area && guardedApproach(plan,area.id,memory,new Set(resolved));
   const settledHere = resolved.some(i => plan.preparation?.puzzles[i]?.areaId === view.areaId);
   const stations=direction && witnessedStations(plan,memory,view.witnesses);
   // Supply the authored finding for a descriptive request without treating
@@ -357,6 +365,8 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
       visibleFindingsIfExamined: findings?.length ? findings : undefined,
       availableLead: source && {lead:source.lead,suggestion:source.suggestion, direction:"After answering, offer this source if still unread or unheard. Never give its answer before the party consults it."},
       transition: priorArea && priorArea !== view.location ? `Bridge from ${priorArea} to ${view.location} with one physical landmark. Account for belongings and unfinished work.` : undefined,
+      guardedApproach:guard && {objective:guard.objective,trigger:guard.prep?.trigger,
+        direction:"This is a guarded crossing before the climax. Negotiation can reveal motives or improve preparations. Do not promise passage for an invented errand, pledge or check. If refused, offer confrontation, preparation or retreat. Wait for the party to act."},
       pressure: pressure && { opposition: pressure.opposition, escalation: escalated ? "Already happened. Keep its effects." : pressure.escalation,
         priorRefusal:refusal && {proposal:refusal.intent,answer:refusal.evidence},
         decision:plan.mainStory.climax?.decision, leverage:pressure.leverage,

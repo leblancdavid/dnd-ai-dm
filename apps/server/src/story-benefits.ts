@@ -89,14 +89,18 @@ export function authoredCheck(plan:CampaignPlan,area:string,text:string) {
 function assisting(plan:CampaignPlan,area:string,text:string,c:Challenge) {
   const request=directRequest(text);
   if (interpret(request).clarify || !/^[\p{L} -]+[.!]?$/u.test(request)) return false;
-  const match=command(request).match(/^help (\p{L}+(?: \p{L}+)?) (steady|brace|lift|hold|secure|repair) ([\p{L} ]+)$/u);
+  const match=command(request).match(/^help (\p{L}+(?: \p{L}+)?) (steady|brace|lift|hold|secure|repair|settle) ([\p{L} ]+)$/u);
   if (!match || !` ${command(c.trigger)} `.includes(` ${match[1]} `)) return false;
   const [,name,verb,item]=match;
   if (plan.npcs.filter(n=>n.areaId===area && (command(n.name)===name || command(n.name).startsWith(`${name} `))).length!==1) return false;
+  // The authored reason can supply a fuller object or verb than the short
+  // command. Require that exact task, plus the same target in the trigger.
+  const noun=item.split(" ").at(-1)!;
+  if (command(c.check.reason).replace(/ safely$/,"")===`${verb} ${item}` &&
+      command(c.trigger).split(" ").includes(noun) && c.commands?.some(label=>command(label).split(" ").includes(noun))) return true;
   return !!c.commands?.some(label=>{
     const task=command(label);
     if (task===`${verb} ${item}`) return true;
-    const noun=item.split(" ").at(-1)!;
     if (task!==`${verb} ${noun}`) return false;
     const objects=plan.areas.find(a=>a.id===area)?.geography?.objects.split(/[,;.!]/)
       .map(s=>command(s).replace(/^and /,"")).filter(s=>s.split(" ").includes(noun));

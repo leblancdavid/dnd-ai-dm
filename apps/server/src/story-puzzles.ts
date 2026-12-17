@@ -133,6 +133,22 @@ export function controlVocabulary(puzzle:Puzzle) {
   return map;
 }
 
+/** Circuit names can sound like loose pieces. Explain the actual control
+ * without confirming the proposed mapping or choosing a socket. */
+export function socketClarification(puzzle:Puzzle,intent:string,actor:string) {
+  const board=puzzle.mechanics?.socketBoard;
+  const labels=circuits(puzzle);
+  const target=puzzle.mechanics?.orientation?.match(/\bfind the ([\p{L} -]+) socket\./iu)?.[1];
+  if (!board || board.commit!=="handle" || !labels || !target || !labels.includes(target) ||
+      !/^(?:put|place|insert) [\p{L} -]+[.!]?$/iu.test(intent.trim())) return;
+  const parts=command(intent).replace(/^(?:put|place|insert) /,"").split(" and ");
+  if (parts.length!==2 || !parts.every(part=>labels.some(label=>sides.some(side=>
+      part===`${command(label)} in ${side} socket` || part===`${command(label)} into ${side} socket`)))) return;
+  return {quote:`${actor} finds just one peg. The names ${labels.slice(0,-1).join(", ")} and ${labels.at(-1)} describe what the sockets control, not pieces to put in them. The peg stays where it is.`,
+    question:`Which socket would you like to preview with the peg as you look for the ${target} socket: left, middle or right?`,
+    suggestions:["Place the peg in the left socket","Place the peg in the middle socket","Place the peg in the right socket"]};
+}
+
 /** A proposed tune is not permission to choose which calls to perform.
  * Explain the available controls without evaluating the proposed order. */
 export function noteClarification(puzzle:Puzzle,intent:string,actor:string) {

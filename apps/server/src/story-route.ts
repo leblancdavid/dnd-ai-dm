@@ -37,7 +37,7 @@ export function earlierBattles(plan:CampaignPlan) {
 
 // A guarded path can be identified without guessing which way the party
 // meant to go only when it leads to one adjacent downstream route location.
-export function guardedExit(plan:CampaignPlan,from:string,to:string,memory?:NarrativeMemory) {
+function exitGuard(plan:CampaignPlan,from:string,to:string,memory?:NarrativeMemory) {
   const route=plan.oneOffRoute ?? [];
   for (const [position,beat] of route.entries()) {
     if (beat.kind!=="combat" || memory?.defeatedEncounters?.includes(beat.index)) continue;
@@ -48,9 +48,20 @@ export function guardedExit(plan:CampaignPlan,from:string,to:string,memory?:Narr
     if (!opening || opening[1] && opening[1].toLowerCase()!==plan.areas.find(a=>a.id===to)?.name.toLowerCase().replace(/^the /,"")) continue;
     const next=route.slice(position+1).map(b=>b.kind==="puzzle" ? plan.preparation?.puzzles[b.index]?.areaId :
       plan.encounters[b.index]?.areaId).find(id=>id && id!==from);
-    if (next===to) return true;
+    if (next===to) return beat.index;
   }
-  return false;
+}
+
+export function guardedExit(plan:CampaignPlan,from:string,to:string,memory?:NarrativeMemory) {
+  return exitGuard(plan,from,to,memory)!==undefined;
+}
+
+export function guardedApproach(plan:CampaignPlan,area:string,memory:NarrativeMemory|undefined,settled:Set<number>) {
+  const pending=nextBattle(plan,memory,settled);
+  if (pending===undefined || plan.encounters[pending]?.areaId!==area) return;
+  const path=plan.routes.find(r=>(r.from===area || r.to===area) &&
+    exitGuard(plan,area,r.from===area ? r.to : r.from,memory)===pending);
+  if (path) return plan.encounters[pending];
 }
 
 // The immediately preceding station supplies the handoff. Earlier independent
