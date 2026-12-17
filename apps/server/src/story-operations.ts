@@ -380,6 +380,7 @@ export function recordTransfer(memory:NarrativeMemory, actor:string, text:string
   memory.custody = [{item,mode,holder,previous,owner,witnesses,quote,objectId:prior?.objectId,quantity},
     ...(prior && remainder > 0 ? [{...prior,quantity:remainder}] : []),
     ...memory.custody?.filter(c => c !== prior && c !== merge) ?? []];
+  return event;
 }
 
 // Match incompatible operations on a shared target before either can commit.

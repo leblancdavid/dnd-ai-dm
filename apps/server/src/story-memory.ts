@@ -213,7 +213,9 @@ const recent = (lines: string[], line: string | undefined, limit: number) =>
 export function consistencyError(update: StoryUpdate, spoken: string, plan: CampaignPlan | null,
   memory: NarrativeMemory | undefined, intents: string[], party: Character[], actorIds: (string | undefined)[] = [], view?:View) {
   const mentions = (line: string, subject: string) => ` ${command(line)} `.includes(` ${command(subject)} `);
-  const sentences = spoken.split(/(?<=[.!?])\s+/);
+  // A closing quotation can end the previous actor's paragraph. Keep the
+  // next actor's physical result attached to its own citation.
+  const sentences = spoken.split(/(?<=[.!?][”"]?)\s+/);
   const claims = [spoken,update.fact,update.goal,update.danger,update.deduction,update.callback?.quote,
     update.milestone?.quote,update.journal?.text,update.puzzle?.quote,
     ...update.knowledge?.map(f=>f.fact) ?? [],
@@ -894,6 +896,16 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
   for (const { subject, quote } of update.world ?? []) currentFact(next, subject, quote, view.witnesses);
   for (const entry of update.npcs ?? []) {
     const name = plan?.npcs[entry.npc]?.name;
+    // An optional note about an already-local speaker can cite their whole
+    // reply. It is not a departure, nor a change in anyone's availability.
+    if (name && view.areaId && plan?.npcs[entry.npc]?.areaId===view.areaId &&
+        (entry.facet==="location" || entry.facet==="availability") &&
+        !next.relationships?.some(r=>r.npc===entry.npc && (r.facet==="location" || r.facet==="availability"))) {
+      const narration=entry.quote.replace(/“[^”]*”|"[^"]*"/g," ");
+      const line=command(narration);
+      if (entry.quote!==narration && [command(name),words(name)[0]].some(n=>line.startsWith(n+" ") &&
+          /^(?:says|answers|replies|whispers|lowers (?:his|her|their) voice(?: over [\p{L} ]+)?)$/u.test(line.slice(n.length+1)))) continue;
+    }
     const areaId = entry.facet==="location" && name && arrival(entry.quote,name) ? view.areaId ?? undefined : undefined;
     const availability=entry.facet!=="availability" ? undefined : /\b(dead|deceased|dies|died)\b/i.test(entry.quote) ? "dead" as const :
       /\b(absent|departed|unavailable|gone|left)\b/i.test(entry.quote) ? "absent" as const :

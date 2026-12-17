@@ -125,6 +125,33 @@ export function pendingBattlePuzzle(plan:CampaignPlan, settled:Set<number>) {
   if (!settled.has(index)) return puzzles[index];
 }
 
+/** Route explanations describe options, not transport. Only constrain a
+ * concrete handover of an object physically examined at a unique other site. */
+function remoteHandoff(plan:CampaignPlan,memory:NarrativeMemory|undefined,label:string) {
+  if (plan.length!=="one-off" || !memory?.actions?.length) return;
+  const item=command(label).match(/^(?:return|deliver|give|hand over|bring) ([\p{L} -]+?)(?: to .+)?$/u)?.[1];
+  if (!item || /^(?:it|them|this|that|him|her)$/.test(item)) return;
+  const sites=plan.areas.filter(a=>wordsIn(a.geography?.objects ?? "",item));
+  const site=sites[0];
+  if (sites.length!==1 || site.id===climaxArea(plan)) return;
+  const seen=memory.actions.find(a=>a.location===site.name && a.witnesses?.includes(a.playerId) &&
+    ["resolved","success"].includes(a.status) && a.evidence && !superseded(memory,a.evidence) &&
+    /^(?:inspect|examine|search|check|study|look at) /.test(command(a.intent)) &&
+    wordsIn(command(a.intent).split(/ (?:for|from|about|near|beside|on) /)[0],item) && wordsIn(a.evidence,item));
+  if (!seen) return;
+  const named=(name:string)=>name===item || name.endsWith(` ${item}`);
+  const held=memory.custody?.filter(c=>named(c.item));
+  if (held?.length===1 && held[0].mode==="possession" && memory.actions.some(a=>
+      a.location===site.name && a.evidence===held[0].quote && ["resolved","success"].includes(a.status) &&
+      a.witnesses?.includes(a.playerId) && held[0].witnesses.includes(a.playerId))) return;
+  const destination=plan.areas.find(a=>a.id===climaxArea(plan));
+  if (destination && memory.actions.some(a=>a.location===destination.name && a.witnesses?.includes(a.playerId) &&
+      ["resolved","success"].includes(a.status) && a.evidence && !superseded(memory,a.evidence) &&
+      !/[“”"]/.test(a.evidence) && a.evidence.split(/(?<=[.!?])\s+/).some(line=>
+        ["arrives here","is delivered here","rolls into view"].some(verb=>command(line)===`${item} ${verb}`)))) return;
+  return item;
+}
+
 export function availableRoutes(plan: CampaignPlan, memory: NarrativeMemory | undefined, stages: (StoryStage | null)[],
   progress: Pick<CampaignProgress, "exploration">) {
   const puzzles = settledPuzzles(memory, progress);
@@ -142,6 +169,7 @@ export function availableRoutes(plan: CampaignPlan, memory: NarrativeMemory | un
   const ready=readyRoute(plan,memory);
   return routes?.filter(({ discovery, puzzle, blockedByEvent, objective },index) =>
     (!required.some(p=>p.route===index) || ready===index) &&
+    !remoteHandoff(plan,memory,objective?.commands[0] ?? "") &&
     !objective?.commands.some(label=>memory?.world?.some(f=>{
       const target = command(f.subject).replace(/ (?:state|condition)$/,"");
       const state=f.condition ?? physicalCondition(f.subject,f.quote);
@@ -166,6 +194,13 @@ export function victoryDecision(plan:CampaignPlan, memory:NarrativeMemory|undefi
       memory?.finale || stages.length !== plan.mainStory.milestones.length || stages.at(-1) !== "climax" ||
       stages.slice(0,-1).some(s => s !== "resolved")) return;
   const routes = availableRoutes(plan,memory,stages,progress);
+  if (routes?.length===1 && routes[0].objective?.explanation &&
+      routes[0].discovery===undefined && routes[0].puzzle===undefined && !superseded(memory,routes[0].objective.explanation) &&
+      !unverifiedEnding(routes[0].objective.explanation) &&
+      plan.mainStory.climax.routes?.some(r=>remoteHandoff(plan,memory,r.objective?.commands[0] ?? ""))) {
+    return {playerId:null,question:`${routes[0].objective.explanation} Do you take this approach or explore another option?`,
+      suggestions:[routes[0].objective.commands[0],"Ask about other approaches"],suggestionChecks:[null,null]};
+  }
   if (routes?.length===1 && readyRoute(plan,memory)!==undefined && routes[0].objective?.explanation &&
       !superseded(memory,routes[0].objective.explanation)) {
     const objective=routes[0].objective;
@@ -228,6 +263,10 @@ export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, sta
   const source = narrative.actions?.find(a => a.actionId === finale.proof!.actionId);
   const objective = plan.mainStory.climax.routes?.[finale.route]?.objective;
   const epilogue = publicAftermath(plan,finale.route)?.text;
+  if (epilogue && plan.mainStory.climax.routes?.some(r=>{
+    const item=remoteHandoff(plan,narrative,r.objective?.commands[0] ?? "");
+    return item && wordsIn(epilogue,item);
+  })) return;
   if (narrative.relationships?.some(r=>["availability","location"].includes(r.facet) &&
       epilogue && plan.npcs[r.npc] && wordsIn(epilogue,plan.npcs[r.npc].name.split(" ")[0]))) return;
   if (!objective || !epilogue || !source?.witnesses?.includes(source.playerId) ||
@@ -511,8 +550,34 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
     }) : undefined;
     const receipt = actors && round.actions.some((other,j) => reciprocal(other.text,text,actors[j],actor) &&
       outcomes?.some(o => o.action === j && ["resolved","success"].includes(o.status)));
-    if (!receipt && actor && result && !previous?.steps?.[0]?.done && (resolved || steps?.[0].done))
-      recordTransfer(memory,actor,text,result.quote,witnesses ?? []);
+    if (!receipt && actor && result && !previous?.steps?.[0]?.done && (resolved || steps?.[0].done)) {
+      const pickup=recordTransfer(memory,actor,text,result.quote,witnesses ?? []);
+      // A short confirmation can omit the landmark. Reconcile only after
+      // the validated custody receipt independently names that exact source.
+      if (pickup && !simulated && resolved && !contested.has(i) && witnesses?.includes(playerId) &&
+          pickup.holder===command(actor) && pickup.request.mode==="possession" && pickup.moved===1 &&
+          pickup.observed.from && /^(?:beside|behind|under|near|inside|beneath) /.test(pickup.observed.from) &&
+          ["take","collect","pick up"].some(verb=>command(text)===`${verb} ${pickup.item}`) && parts.length===1) {
+        const snapshot=controlSnapshot(memory);
+        const candidates=records.filter(r=>{
+          if (r.status!=="deferred" || r.conflict || r.check || r.steps?.some(s=>s.done) ||
+              r.playerId!==playerId || r.location!==location || r.controlSnapshot!==snapshot ||
+              r.witnesses?.length!==witnesses.length || !witnesses.every(id=>r.witnesses!.includes(id)) ||
+              round.actions.some(a=>a.actionId===r.actionId)) return false;
+          const request=command(r.intent).replace(/^(?:take|collect|pick up) /,"").replace(/ before (?:heading onward|leaving|moving on)$/,"");
+          return /^(?:take|collect|pick up) /.test(command(r.intent)) && request===`${pickup.item} from ${pickup.observed.from}`;
+        });
+        if (candidates.length===1) {
+          const prior=candidates[0];
+          for (const scene of memory.scenes) if (scene.location===location && scene.witnesses.length===witnesses.length &&
+              witnesses.every(id=>scene.witnesses.includes(id)))
+            scene.deferred=scene.deferred?.filter(line=>line!==prior.evidence);
+          prior.status="resolved";
+          prior.evidence=result.quote;
+          prior.steps?.forEach(s=>s.done=true);
+        }
+      }
+    }
     // A later, independently validated submission can finish the next step.
     // Keep its own receipt (including any cost), and never replay the prefix.
     if (resolved && actor && result && !simulated && witnesses?.includes(playerId) && parts.length===1 &&

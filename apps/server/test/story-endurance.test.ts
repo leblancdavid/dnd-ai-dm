@@ -81,7 +81,10 @@ test("live victory narration sees the earned consequence and shared receipts wit
   memory.finale={route:0,condition:objective.condition,proof};
   memory.actions=[{...proof,location:"Tower",status:"resolved",evidence:proof.quote}];
   memory.ledger=[{kind:"discovery",subject:"cause",quote:"The mason was paid to lie.",witnesses:["a"]},
+    {kind:"combat",subject:"battle",quote:"The sentries fall back.",witnesses},
     {kind:"choice",subject:"boat",quote:"Ben chose to tow the ferry.",witnesses}];
+  memory.custody=[{item:"spare lamp",mode:"possession",holder:"ada",quote:"Ada takes the lamp.",witnesses},
+    {item:"sealed note",mode:"possession",holder:"ben",quote:"Ben takes the note.",witnesses:["b"]}];
   memory.mechanisms=[{index:0,progress:"The door opens.",outcome:"bypassed",cost:"The windows shatter.",witnesses}];
   objective.aftermath="The unbroken windows shine at sunset.";
   plan.mainStory.climax!.routes![1].consequence="The crowd celebrates the other choice.";
@@ -89,7 +92,9 @@ test("live victory narration sees the earned consequence and shared receipts wit
   assert.equal(JSON.parse(packet()!).consequence,route.consequence);
   assert.match(packet()!,/windows shatter/);
   assert.match(packet()!,/tow the ferry/);
-  assert.doesNotMatch(packet()!,/mason|unbroken|other choice/);
+  assert.match(packet()!,/sentries fall back/);
+  assert.deepEqual(JSON.parse(packet()!).custody,[{item:"spare lamp",mode:"possession",holder:"ada"}]);
+  assert.doesNotMatch(packet()!,/mason|unbroken|other choice|sealed note/);
   memory.actions[0].witnesses=["a"];
   assert.equal(packet(),undefined);
   memory.actions[0].witnesses=witnesses;

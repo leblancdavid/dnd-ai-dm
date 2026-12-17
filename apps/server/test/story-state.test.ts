@@ -1309,6 +1309,22 @@ test("embedded questions discuss operations without performing them", () => {
   assert.equal(check(`${answer} Ada catches the sliding crate.`),null);
 });
 
+test("a private speech citation cannot move a local witness or publish their reply",()=>{
+  const {plan,memory}=fixture();
+  const view={location:"Inn",areaId:"inn",witnesses:["a"]};
+  const quote='Mara lowers her voice. “The driver left at dawn.”';
+  for (const facet of ["location","availability"] as const) {
+    const next=rememberScene(memory,view,quote,{npcs:[{npc:0,facet,quote}]},[],plan);
+    assert.equal(next.relationships?.length ?? 0,0);
+    const shared={...view,witnesses:["a","b"]};
+    assert.equal(checkStoryUpdate({},'Mara says, “Good morning.”',plan,next,shared,[]),null);
+    assert.doesNotMatch(JSON.stringify(recallScene(next,shared)),/driver left/);
+  }
+  const leaves='Mara says goodbye and leaves for the coast.';
+  const gone=rememberScene(memory,view,leaves,{npcs:[{npc:0,facet:"location",quote:leaves}]},[],plan);
+  assert.match(checkStoryUpdate({},'Mara says, “Good morning.”',plan,gone,view,[])!,/arrival/);
+});
+
 test("a blocked delivery cannot erase a local contact; recorded departures supersede initial placement", () => {
   const {plan,memory} = fixture();
   const view = {location:"Inn",areaId:"inn",witnesses:["a"]};
@@ -1593,6 +1609,21 @@ test("a successful inspection can rule out a cause without excusing failure",()=
   assert.equal(checkSetback("Inspect the turbine","Ada cannot inspect the turbine. It does not explain the noise."),true);
 });
 
+test("a witness's missing information does not negate another hero's physical success",()=>{
+  const {plan,memory}=fixture();
+  const view={location:"Inn",areaId:"inn",witnesses:["a","b"]};
+  const party=[{name:"Ada",hp:10,playerId:"a"},{name:"Ben",hp:10,playerId:"b"}] as Character[];
+  const task="Help Mara set the heavy crate upright beside the counter.";
+  const ask="Ask Mara what happened.";
+  const answer='Ben asks Mara what happened. Mara says, “Someone moved the lights.”';
+  const help='Ada helps Mara set the heavy crate upright beside the counter; it settles with a thump. Mara says, “I never saw who took the lamps.”';
+  const outcomes=[{action:0,status:"resolved" as const,quote:answer},{action:1,status:"success" as const,quote:help}];
+  assert.equal(checkStoryUpdate({outcomes},`${answer}\n\n${help}`,plan,memory,view,[],party,[ask,task],["b","a"]),null);
+  assert.equal(checkSetback(task,help.replace("it settles","the floor gives way")),true);
+  assert.equal(checkSetback(task,help.replace("I never saw who took the lamps","It never settled")),true);
+  assert.equal(checkSetback(task,help.replace("Mara says","The crate snaps. Mara says")),true);
+});
+
 test("simultaneous observations persist both discoveries without lending prerequisites",()=>{
   const {plan,memory}=fixture();
   const area=plan.areas.find(a=>a.id==="inn")!;
@@ -1613,6 +1644,28 @@ test("simultaneous observations persist both discoveries without lending prerequ
   assert.equal(checkStoryUpdate(joint.prompt.story,joint.text,plan,memory,view,[],[],actions.map(()=>actions[0].text)),null);
   area.observations!.find(o=>o.kind==="read")!.requires=area.observations![0].finding;
   assert.equal(pairedObservations(plan,area.id,memory,actions,["Ada","Ben"],view.witnesses),undefined);
+});
+
+test("only a witnessed pickup from the requested landmark settles one earlier collection",()=>{
+  const run=(source:string,seat="a",audience=["a","b"],count=1)=>{
+    const memory=emptyMemory();
+    for(let i=0;i<count;i++) {
+      const action={actionId:`pending-${i}`,playerId:"a",text:"Take the spare lantern from beside the shutter before heading onward."};
+      trackActions(memory,"Hall",{actions:[action],party:true,results:[]},[{action:0,status:"deferred",quote:"The lantern rests beside the shutter."}],
+        undefined,false,false,["a","b"],["Ada"]);
+    }
+    const actor=seat==="a" ? "Ada" : "Ben";
+    const pickup={actionId:"now",playerId:seat,text:"Collect the spare lantern."};
+    trackActions(memory,"Hall",{actions:[pickup],party:true,results:[]},[{action:0,status:"resolved",
+      quote:`${actor} takes the spare lantern from beside the ${source}.`}],undefined,false,false,audience,[actor]);
+    assert.equal(memory.custody?.length,1);
+    return memory.actions!.filter(a=>a.status==="deferred").length;
+  };
+  assert.equal(run("shutter"),0);
+  assert.equal(run("workbench"),1);
+  assert.equal(run("shutter","b"),1);
+  assert.equal(run("shutter","a",["a"]),1);
+  assert.equal(run("shutter","a",["b","a"],2),2);
 });
 
 test("a qualified landmark resumes only its owner's matching compound request",()=>{
@@ -2146,6 +2199,36 @@ test("qualified investigation binds only a matching target, difficulty and area,
   assert.equal(benefitError(plan,"inn",round,outcomes),undefined);
   saveBenefits(plan,memory,"inn",round,["a"],outcomes);
   assert.equal(availableCover(memory,"bell",["a"])?.id,id);
+});
+
+test("an objective description cannot relocate an inspected object or substitute for delivery",()=>{
+  const {plan,memory,progress,play}=fixture();
+  progress.currentAreaId="bell";
+  const area=plan.areas.find(a=>a.id==="inn")!;
+  area.geography={entry:"Hall",distances:"Ten feet",elevation:"Flat",sight:"Clear",concealed:"None",hazards:"None",objects:"Bench, table, and brass trunk."};
+  const route=plan.mainStory.climax!.routes![0];
+  const objective=route.objective!;
+  objective.commands=["Return the trunk","Deliver the trunk"];
+  objective.explanation="The trunk stands nearby. Return it to the porter.";
+  objective.result="The porter receives the trunk.";
+  const stages=plan.mainStory.milestones.map(()=>"climax" as const);
+  const shared={playerId:"a",status:"resolved" as const,witnesses:["a","b"]};
+  memory.actions=[{...shared,actionId:"seen",location:area.name,intent:"Inspect the brass trunk for damage.",
+    evidence:"Ada examines the brass trunk. Its lock is intact."}];
+  const available=()=>availableRoutes(plan,memory,stages,progress)?.includes(route);
+  assert.equal(available(),false);
+  const round={party:true,results:[],actions:[{playerId:"a",actionId:"handoff",text:objective.commands[0]}]};
+  assert.ok(objectiveError(play,"bell",stages,true,round,
+    [{action:0,status:"resolved",quote:`Ada returns the trunk. ${objective.result}`}],["Ada"]));
+  memory.actions.unshift({...shared,actionId:"ask",location:plan.areas.find(a=>a.id==="bell")!.name,
+    intent:"Ask the porter to send the trunk.",evidence:'Ada asks the porter. The porter says, "The trunk arrives here."'});
+  assert.equal(available(),false);
+  memory.actions[0].evidence="Ada waits at the door. The trunk arrives here.";
+  assert.equal(available(),true);
+  memory.actions.shift();
+  trackActions(memory,area.name,{party:true,results:[],actions:[{actionId:"carry",playerId:"a",text:"Take the brass trunk."}]},
+    [{action:0,status:"resolved",quote:"Ada takes the brass trunk."}],undefined,false,false,shared.witnesses,["Ada"]);
+  assert.equal(available(),true);
 });
 
 test("victory retires only the witnessed opponent; saved physical blocks still constrain equivalent choices",()=>{

@@ -345,6 +345,16 @@ export const thwarted = (line: string) =>
 export function checkSetback(intent:string, quote:string) {
   if (!thwarted(quote)) return false;
   if (helpExchange(intent,quote)) return false;
+  // A witness can report a gap in their knowledge after a successful
+  // physical task. Keep the rest of the dialogue and every narrated setback.
+  if (/^(?:help|assist|steady|brace|lift|secure|repair|catch|hold|set)$/.test(interpret(intent).verb) &&
+      !/\b(?:ask|tell|explain|learn|find out|persuade|convince|question|negotiate)\b/i.test(intent)) {
+    const narration=quote.replace(/“[^”]*”|"[^"]*"/g," ");
+    const result=quote.replace(/“[^”]*”|"[^"]*"/g,line=>line.replace(
+      /\b(?:I|we) (?:never (?:saw|heard|knew|learned)|(?:didn['’]t|did not) (?:see|hear|know|learn))\b/gi,""));
+    if (result!==quote && !thwarted(result) && !nonEvent(narration) && subjectMatch(intent,narration) &&
+        /\b(?:settles?|steadies|holds?|catches|secures|lifts|repairs|braces|stands upright)\b/i.test(narration)) return false;
+  }
   // A separate continuing environmental observation is not another attempt.
   if (/^(?:trace|inspect|examine|study|investigate|check)$/.test(interpret(intent).verb)) {
     // A successful observation can rule out an explanation. Do not excuse

@@ -214,6 +214,9 @@ export function publicPayoff(plan:CampaignPlan,areaId:string,memory:NarrativeMem
   return JSON.stringify({
     route:finale.route,result:objective.result,consequence:route.consequence,decision:proof.quote,
     costs:memory.mechanisms?.flatMap(m=>m.cost && shared(m.witnesses) ? [m.cost] : []),
+    custody:memory.custody?.filter(c=>shared(c.witnesses))
+      .map(({item,holder,mode,quantity})=>({item,holder,mode,quantity})),
+    battles:ledger.filter(e=>e.kind==="combat").map(e=>e.quote),
     commitments:memory.commitments?.filter(c=>shared(c.witnesses) && !superseded(memory,c.quote))
       .map(({phase,quote})=>({phase,quote})),
     relationships:memory.relationships?.filter(r=>shared(r.witnesses) && !superseded(memory,r.quote))
@@ -225,7 +228,7 @@ export function publicPayoff(plan:CampaignPlan,areaId:string,memory:NarrativeMem
       const action=earlier.find(a=>a.status==="success" || ledger.some(e=>e.quote===a.evidence)) ?? earlier[0];
       return action ? [{hero:h.name,evidence:action.evidence}] : [];
     }),
-    direction:"Use only public events and this route's direct consequences. Show who gained and who paid, and how one earlier choice changes a familiar routine. Keep unproven causes, accusations and motives unresolved. No offstage discoveries, testimony, apologies or fulfillment of promises without evidence. End on a concrete image.",
+    direction:"Use only public events and this route's direct consequences. Respect current custody over earlier descriptions. Keep defeated opponents out of control; do not assume their survival or death. Show who gained and who paid, and how one earlier choice changes a familiar routine. Keep unproven causes, accusations and motives unresolved. No offstage discoveries, testimony, apologies or fulfillment of promises without evidence. End on a concrete image.",
   });
 }
 
