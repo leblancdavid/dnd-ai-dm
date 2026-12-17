@@ -42,7 +42,7 @@ export function rollOutcome(events: ToolEvent[]): string[] {
     }
     if (damageText) return [[damageText, data.downed === true && "Target went down"].filter(Boolean).join(" · ")];
     if (typeof check?.success === "boolean" && typeof check.total === "number") {
-      const label = name === "ability_check" ? "Check" : record(data.save) ? "Saving throw" : "Check";
+      const label = name === "tool_check" ? "Tool check" : name !== "ability_check" && record(data.save) ? "Saving throw" : "Check";
       return [`${label} ${check.success ? "succeeded" : "failed"} · Rolled ${check.total}`];
     }
     return [];
@@ -110,8 +110,9 @@ export function toolDice({ name, input, result }: ToolEvent): DiceResult[] {
   if (!data.attackAlreadyRolled) add("Attack", attack?.attack ?? attack, attackOutcome(attack));
   add("Damage", attack?.damage);
   const skill = record(input)?.skill;
-  const checkLabel = typeof skill === "string" && Object.hasOwn(SKILL_LABELS, skill)
-    ? `${SKILL_LABELS[skill as Skill]} check` : "Check";
+  const tool = name === "tool_check" ? record(input)?.tool : undefined;
+  const checkLabel = typeof tool === "string" ? `${tool} check` :
+    typeof skill === "string" && Object.hasOwn(SKILL_LABELS, skill) ? `${SKILL_LABELS[skill as Skill]} check` : "Check";
   add(checkLabel, data.check);
   add("Opposed check", data.opposition);
   add("Save", data.save);

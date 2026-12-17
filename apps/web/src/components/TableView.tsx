@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ABILITY_LABELS,
   CAMPAIGN_DIFFICULTIES,
   CampaignDifficultySchema,
   DEFAULT_CAMPAIGN_DIFFICULTY,
@@ -1290,7 +1291,8 @@ export default function TableView({ session, onLeave }: Props) {
   const previousRecap = campaignSession.recaps?.find(({ number }) => number === campaignSession.number - 1);
   const recapKey = `${campaignSession.storyRun}:${previousRecap?.number}`;
   const skillCheck = decision?.skillCheck;
-  const skillLabel = skillCheck && SKILL_LABELS[skillCheck.skill];
+  const skillLabel = skillCheck && (skillCheck.tool
+    ? `${ABILITY_LABELS[skillCheck.ability]} (${skillCheck.tool})` : SKILL_LABELS[skillCheck.skill]);
   const transcriptContext = `${campaignSession.storyRun}:${decision?.id ?? combat?.turn?.id ?? "story"}`;
   const drawerView = transcriptDrawer?.context === transcriptContext ? transcriptDrawer.view : null;
   // Return to the latest entry when a new prompt or turn starts.
@@ -1784,11 +1786,21 @@ export default function TableView({ session, onLeave }: Props) {
                 const { id, playerId } = hero;
                 const own = playerId === state.me.id;
                 if (!own && (!isDm || !playerId || state.onlinePlayerIds.includes(playerId))) return null;
-                return <button key={id} type="button" className="primary-button" disabled={combatInputDisabled}
-                 onClick={() => void runControl(async () => {
-                   const { rollMessage } = await api.rollInitiative(session.token, combatTurn(combat).id, id);
-                   if (own) presentRoll(rollMessage);
-                 })}>
+                 const fighter = combat.combatants.find(actor => actor.id === id);
+                 const held = fighter?.pendingInitiative;
+                 const roll = (spend?: boolean) => void runControl(async () => {
+                    const { rollMessage } = await api.rollInitiative(session.token, combatTurn(combat).id, id, spend);
+                    if (own) presentRoll(rollMessage);
+                  });
+                 if (held && own) return <div key={id} className="decision-actions">
+                   <span>Initiative: {held.total}</span>
+                   <button type="button" className="ghost-button" disabled={combatInputDisabled} onClick={() => roll(false)}>Keep roll</button>
+                   <button type="button" className="primary-button" disabled={combatInputDisabled} onClick={() => roll(true)}>
+                     Add Bardic Inspiration (d{fighter?.inspiration?.sides})
+                   </button>
+                 </div>;
+                 return <button key={id} type="button" className="primary-button" disabled={combatInputDisabled}
+                  onClick={() => roll()}>
                   <DieIcon sides={20} className="roll-die-icon" />
                    {own ? "Roll initiative" : `Roll for ${characterLabel(hero)} (offline)`}
                 </button>;
@@ -1818,7 +1830,16 @@ export default function TableView({ session, onLeave }: Props) {
             onDismiss={dismissActionPrompt} dismissLabel="Close prompt">
             <div className="skill-roll-prompt">
               <p>{decision.question}</p>
-              <div className="skill-roll-actions">
+               {skillCheck.pendingRoll ? <div className="skill-roll-actions">
+                 <span className="skill-roll-preview">d20 {skillCheck.pendingRoll.natural} · Total {skillCheck.pendingRoll.total}</span>
+                 {([false, true] as const).filter(spend => !spend || skillCheck.pendingRoll?.sides).map(spend =>
+                   <button key={String(spend)} type="button" className={spend ? "primary-button" : "ghost-button"}
+                     disabled={busy || connection !== "live"} onClick={() => void runControl(async () => {
+                       startStory();
+                       const { rollMessage } = await api.answerDecision(session.token, decision.id, { kind: "finish-skill-roll", spend });
+                       presentRoll(rollMessage);
+                     })}>{spend ? `Add Bardic Inspiration (d${skillCheck.pendingRoll?.sides})` : "Keep roll"}</button>)}
+               </div> : <div className="skill-roll-actions">
                 <span className="skill-roll-preview">
                   d20 {signed(skillCheck.modifier)}
                   {skillCheck.advantage && !skillCheck.disadvantage && " · Advantage"}
@@ -1832,7 +1853,7 @@ export default function TableView({ session, onLeave }: Props) {
                   })}>
                   {busy ? "Rolling…" : `Roll ${skillLabel}`}
                 </button>
-              </div>
+               </div>}
             </div>
           </PromptDialog>
         )}

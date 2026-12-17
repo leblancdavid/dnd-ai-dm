@@ -1,4 +1,4 @@
-import { campaignProgress, type Campaign, type CampaignDifficulty, type Character, type CombatState, type Player } from "@dnd/shared";
+import { campaignProgress, characterSupplies, type Campaign, type CampaignDifficulty, type Character, type CombatState, type Player } from "@dnd/shared";
 import { clearContactMadness, combatOutcome, damageHero, reconcileSpellConditions, relieveHeroExhaustion, samePartyScene, savingThrowModifier, syncHeroVitality, updateGrapples } from "@dnd/rules-engine";
 import { getCampaignPlay, getCharacterById, getCharacters, getCombat, inTransaction, saveCampaignPlay, saveCombat as dbSaveCombat, touchCampaign, updateCampaignSummary, updateCharacter } from "./db";
 import { encounterHeroWards, resolveExplorationCast, resolveExplorationConcentration, resolveExplorationPrayer, resolveExplorationRevival, resolveThoughtProbe } from "./exploration-spells";
@@ -10,7 +10,8 @@ import { hasGlibness, resolveInfluenceAction } from "./influence-spells";
 import { resolveEnvironmentAction } from "./environment-spells";
 import { resolveSceneMagicAction } from "./scene-magic";
 import { resolveSummonJournal, syncSummonJournal } from "./summon-journal";
-import { carryInspiration, carryWildShape, deployFamiliars, deployJournalSummons, expireExplorationWildShape, settleStoppedTime } from "@dnd/rules-engine";
+import { carryInspiration, carryWildShape, deployFamiliars, deployJournalSummons, expireExplorationWildShape,
+  explorationFamiliarDeliveryError, inspirationAtMinute, inspirationDie, settleStoppedTime, spendClassUse } from "@dnd/rules-engine";
 import { magicJarEffect, resolvePlanarAction } from "./planar-spells";
 import { abilityModifier, antimagicAt, applyTimedEffect, CLASS_PRESETS, grantTemporaryHp, healHero, pendingCombatReaction,
   rollExpression, SPELLS, spellcastingModifier, spellHealingRoll, spellTemporaryHpExpression } from "@dnd/rules-engine";
@@ -66,6 +67,32 @@ export function createToolContext(
     campaignMinute() {
       const progress = campaignProgress(getCampaignPlay(campaign.id));
       return progress.elapsedMinutes + (progress.activityMinutes ?? 0);
+    },
+    grantExplorationInspiration(bardId, targetId) {
+      return inTransaction(() => {
+        const bard = getCharacterById(bardId);
+        const target = getCharacterById(targetId);
+        const play = getCampaignPlay(campaign.id);
+        const progress = campaignProgress(play);
+        const minute = progress.elapsedMinutes + (progress.activityMinutes ?? 0);
+        if (getCombat(campaign.id)?.active || bard?.campaignId !== campaign.id || bard.supplies?.contactMadness ||
+          bard.supplies?.carriedWildShape || bard.supplies?.permanentForm || target?.campaignId !== campaign.id ||
+          target.id === bard.id || target.hp <= 0 || !samePartyScene(bard, target, play.session.partyScenes) ||
+          inspirationAtMinute(target, minute)) {
+          return { ok: false as const, error: "Choose another conscious ally in the bard’s scene who has no Bardic Inspiration die." };
+        }
+        const spent = spendClassUse(bard, "inspiration");
+        if (!spent) return { ok: false as const, error: "The bard cannot spend a Bardic Inspiration use." };
+        const sides = inspirationDie(bard.level);
+        const supplies = characterSupplies(target);
+        const inspired = { ...target, supplies: { ...supplies, revision: supplies.revision + 1,
+          carriedInspiration: { sides, rounds: 100, minute } } };
+        updateCharacter(spent);
+        updateCharacter(inspired);
+        currentParty = currentParty.map(hero => hero.id === spent.id ? spent : hero.id === inspired.id ? inspired : hero);
+        touchCampaign(campaign.id);
+        return { ok: true as const, sides };
+      });
     },
     hasExplorationJump(heroId) {
       const progress = campaignProgress(getCampaignPlay(campaign.id));
@@ -306,6 +333,10 @@ export function createToolContext(
         if (result.ok && result.save.success) saveCampaignPlay(campaign.id, { ...play, progress: result.progress });
         return result;
       });
+    },
+    validateExplorationFamiliar(caster, spell, delivery) {
+      const progress = campaignProgress(getCampaignPlay(campaign.id));
+      return explorationFamiliarDeliveryError(progress.spellCompanions, caster.id, spell, delivery);
     },
     castExplorationSpell(caster, spell, cast, slotLevel, rng, metamagic) {
       return inTransaction(() => {

@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { characterSupplies, SKILL_LABELS, type Character, type Metamagic } from "@dnd/shared";
-import { atWillInvocationSpells, bookRituals, canCastAsRitual, canCastInForm, characterSpells, characterWeapon, combatSpellSlotLevels, EXPLORATION_CANTRIP_EFFECTS, hasPactChain, mysticArcanumStatus, SCENE_MAGIC_SPELLS,
-    canUseExplorationMetamagic, distantExplorationRange, hasEyesOfTheRuneKeeper, hasVoiceOfTheChainMaster, isSubtleCastingUnnoticeable,
-    LINEAGES, METAMAGIC, remainingSlots, spellSlotCapacity, supportsExplorationMetamagic,
+import { characterSupplies, SKILL_LABELS, ToolProficiencySchema, type Character, type Metamagic } from "@dnd/shared";
+import { atWillInvocationSpells, bookRituals, canCastAsRitual, canCastInForm, characterSpells, characterTraining, characterWeapon, combatSpellSlotLevels, EXPLORATION_CANTRIP_EFFECTS, hasPactChain, mysticArcanumStatus, SCENE_MAGIC_SPELLS,
+    canUseExplorationMetamagic, distantExplorationRange, familiarCanDeliverInExploration, hasEyesOfTheRuneKeeper, hasVoiceOfTheChainMaster, isSubtleCastingUnnoticeable,
+    inspirationUses, LINEAGES, METAMAGIC, remainingSlots, spellSlotCapacity, supportsExplorationMetamagic,
     type ExplorationCantripEffect } from "@dnd/rules-engine";
 import { SpellHelp } from "./RuleHelp";
 import ConstructionSpellFields, { constructionDraft } from "./ConstructionSpellFields";
@@ -51,6 +51,11 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
     });
   const selected = spellOptions.find(({ value }) => value === action);
   const readingRunes = action === "eyes_of_the_rune_keeper";
+  const inspiring = action === "bardic-inspiration";
+  const usingTool = action === "use-tool";
+  const toolTraining = characterTraining(character).tools;
+  const canInspire = character.className === "bard" && character.hp > 0 && !character.supplies?.carriedWildShape &&
+    !character.supplies?.permanentForm && (character.supplies?.inspirationSpent ?? 0) < inspirationUses(character);
   const contactingFamiliar = action === "familiar-contact";
   const [familiarMode, setFamiliarMode] = useState("senses");
   const familiarVoice = hasVoiceOfTheChainMaster(character);
@@ -66,6 +71,9 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
   const metamagic = selectedSpell && chosenMetamagic && metamagicOptions.includes(chosenMetamagic) &&
     canUseExplorationMetamagic(character, selectedSpell, chosenMetamagic) ? chosenMetamagic : undefined;
   const distantRange = metamagic === "distant" && selectedSpell ? distantExplorationRange(selectedSpell) : undefined;
+  const canUseFamiliar = selectedSpell && distantRange === undefined && !selected?.atWill &&
+    familiarCanDeliverInExploration(selectedSpell) &&
+    (character.className === "wizard" || spellOptions.some(({ spell }) => spell.key === "find_familiar"));
   const explorationSpell = selectedSpell?.explorationEffects ? selectedSpell : undefined;
   const effects = explorationSpell?.explorationEffects ?? [];
   const effectKey = effects.length === 1 ? effects[0] : effect;
@@ -80,8 +88,18 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
         const form = new FormData(event.currentTarget);
          const selection = form.get("action");
          if (disabled || typeof selection !== "string" || !selection) return;
-         const distance = distantRange === undefined ? "" : ` The farthest target is ${form.get("distant-feet")} feet from me.`;
-         if (readingRunes && detail.trim()) {
+          const distance = distantRange === undefined ? "" : ` The farthest target is ${form.get("distant-feet")} feet from me.`;
+          const familiarFeet = form.get("delivery-familiar-feet");
+          const continuousTouch = selectedSpell?.key === "identify" || selectedSpell?.key === "mending";
+          const familiarDelivery = familiarFeet ? ` My familiar touches the target${continuousTouch ?
+            " throughout the casting" : ""} and is ${familiarFeet} feet from me on this plane.` : "";
+           if (usingTool && detail.trim()) {
+             const tool = ToolProficiencySchema.safeParse(form.get("exploration-tool"));
+             const task = detail.trim();
+             if (tool.success) onChoose(`I use ${tool.data} to ${task}${/[.!?]$/.test(task) ? "" : "."}`);
+           } else if (inspiring && canInspire && detail.trim()) {
+            onChoose(`I give ${detail.trim()} Bardic Inspiration. They are ${form.get("inspiration-feet")} feet away and can hear me.`);
+          } else if (readingRunes && detail.trim()) {
            onChoose(`I use Eyes of the Rune Keeper to read the writing on ${detail.trim()}.`);
          } else if (contactingFamiliar) {
            const feet = form.get("familiar-feet");
@@ -132,7 +150,6 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
              travelDraft(selected.spell.key, form),
              influenceDraft(selected.spell.key, form),
              environmentDraft(selected.spell.key, form),
-             form.get("jump-familiar-distance") && `My familiar touches the recipient and is ${form.get("jump-familiar-distance")} feet from me on this plane.`,
               sceneMagicDraft(selected.spell.key, form),
               summonDraft(selected.spell.key, form),
              planarDraft(selected.spell.key, form),
@@ -140,7 +157,7 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
              explorationDetails.component && `I have ${explorationDetails.component}.`,
           ].filter(Boolean).join(" ");
            const option = metamagic ? ` with ${METAMAGIC[metamagic].name}` : "";
-            onChoose(`I cast ${selected.spell.name}${option} ${method}: ${detail.trim()}.${distance}${details ? ` ${details}` : ""}`);
+             onChoose(`I cast ${selected.spell.name}${option} ${method}: ${detail.trim()}.${distance}${familiarDelivery}${details ? ` ${details}` : ""}`);
         } else if (sceneMagic && selected && detail.trim()) {
           const revival = selected.spell.revival;
           const questions = form.get("corpse-questions");
@@ -152,7 +169,7 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
         } else if (!explorationDetails && !explorationSpell && !sceneMagic) onChoose(selection);
         else if (explorationSpell && selectedEffect && detail.trim()) {
            const option = metamagic ? ` with ${METAMAGIC[metamagic].name}` : "";
-           onChoose(`I cast ${explorationSpell.name}${option} to ${selectedEffect.label.toLowerCase()}: ${detail.trim()}.${distance}`);
+            onChoose(`I cast ${explorationSpell.name}${option} to ${selectedEffect.label.toLowerCase()}: ${detail.trim()}.${distance}${familiarDelivery}`);
         }
       }}>
         <label className="field">
@@ -168,7 +185,9 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
              setWaterMode("create");
           }}>
               <option value="">Choose a spell, skill, or weapon…</option>
-              <option value="exploration_jump">Jump across a gap or up to a ledge</option>
+               <option value="exploration_jump">Jump across a gap or up to a ledge</option>
+               {canInspire && <option value="bardic-inspiration">Give an ally Bardic Inspiration</option>}
+               {character.hp > 0 && !character.supplies?.carriedWildShape && <option value="use-tool">Use an exploration tool</option>}
               {(character.className === "wizard" || spellOptions.some(({ spell }) => spell.key === "find_familiar")) &&
                 <option value="familiar-contact">Contact my familiar</option>}
              {hasEyesOfTheRuneKeeper(character) && <option value="eyes_of_the_rune_keeper">
@@ -203,7 +222,28 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
           <span>Visible writing to read</span>
           <input disabled={disabled} value={detail} maxLength={160} required onChange={event => setDetail(event.target.value)} />
         </label>}
-        {contactingFamiliar && <>
+         {usingTool && <>
+           <label className="field">Tool
+             <select name="exploration-tool" defaultValue={toolTraining[0] ?? ""} required disabled={disabled}>
+               <option value="">Choose a tool</option>
+               {ToolProficiencySchema.options.map(tool => <option key={tool} value={tool}>
+                 {tool}{toolTraining.includes(tool) ? " · proficient" : ""}
+               </option>)}
+             </select>
+           </label>
+           <label className="field">What do you use it to do?
+             <input value={detail} maxLength={160} required disabled={disabled} onChange={event => setDetail(event.target.value)} />
+           </label>
+         </>}
+         {inspiring && <>
+           <label className="field">Ally who can hear you
+             <input value={detail} maxLength={160} required disabled={disabled} onChange={event => setDetail(event.target.value)} />
+           </label>
+           <label className="field">Distance to the ally (feet)
+             <input name="inspiration-feet" type="number" min={0} max={60} required disabled={disabled} />
+           </label>
+         </>}
+         {contactingFamiliar && <>
           <label className="field">Familiar contact
             <select value={familiarMode} disabled={disabled} onChange={event => setFamiliarMode(event.target.value)}>
               <option value="senses">Use its sight and hearing</option>
@@ -218,10 +258,10 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
             <input value={detail} maxLength={160} required disabled={disabled} onChange={event => setDetail(event.target.value)} />
           </label>}
         </>}
-         {selectedSpell?.key === "jump" && <label className="field">
-           <span>Familiar delivery (optional): feet from you to your familiar as it touches the recipient</span>
-           <input name="jump-familiar-distance" type="number" min={0} max={100} disabled={disabled}
-             placeholder="Leave blank to touch the recipient yourself" />
+          {canUseFamiliar && <label className="field">
+            <span>Familiar delivery (optional): distance to your familiar while it touches the target</span>
+            <input name="delivery-familiar-feet" type="number" min={0} max={100} disabled={disabled}
+              placeholder="Leave blank to touch the target yourself" />
          </label>}
          {jumping && <>
           <label className="field">Jump type
@@ -421,7 +461,7 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
         </>}
         <button className="ghost-button" type="submit"
           disabled={disabled || !action || Boolean(explorationSpell && (!selectedEffect || !detail.trim())) ||
-             Boolean((explorationDetails || sceneMagic || readingRunes) && !detail.trim())}>Draft action</button>
+             Boolean((explorationDetails || sceneMagic || readingRunes || usingTool) && !detail.trim())}>Draft action</button>
       </form>
     </details>
   );

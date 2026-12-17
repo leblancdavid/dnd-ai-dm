@@ -104,7 +104,7 @@ import { influenceError, validInfluenceState } from "./influence-spells";
 import { enduringEnchantment } from "./scene-enchantments";
 import { validSceneMagic } from "./scene-magic";
 import { validControlCondition, validDanceSave, pendingEndSave, pendingGreaseSave, pendingInitialSave, pendingMonsterSave, pendingFallFocus, pendingHazardSave, pendingPlayerBurst, mysticArcanumStatus, spellSaveDC } from "@dnd/rules-engine";
-import { SummonedCombatantSchema } from "@dnd/shared";
+import { StoredCheckRollSchema, SummonedCombatantSchema } from "@dnd/shared";
 import { summonProfileOptions, turnsHostile, undeadSummon } from "@dnd/rules-engine";
 import { TimeStopSchema } from "@dnd/shared";
 import { wallPanelMax } from "@dnd/rules-engine";
@@ -316,6 +316,7 @@ const ArchiveSchema = z.object({
       life: LifeStateSchema.optional(),
       initiative: z.number().int(),
       awaitingInitiative: z.literal(true).optional(),
+      pendingInitiative: StoredCheckRollSchema.optional(),
       conditions: z.array(z.string()),
       zoneId: id.optional(),
       withdrawn: z.boolean().optional(),
@@ -451,7 +452,10 @@ function hasValidLinks(archive: Archive): boolean {
   if (combat?.combatants.some((fighter) => fighter.awaitingInitiative &&
     (!combat.active || combat.round !== 1 || !combat.turn || combat.turn.pendingAttack ||
       combat.pendingReaction || combat.pendingShield || fighter.kind !== "pc" || fighter.withdrawn ||
-      !fighter.playerId || fighter.playerId !== charactersById.get(fighter.id)?.playerId))) return false;
+       !fighter.playerId || fighter.playerId !== charactersById.get(fighter.id)?.playerId))) return false;
+  if (combat?.combatants.some(fighter => fighter.pendingInitiative && (!fighter.awaitingInitiative ||
+    !fighter.inspiration || fighter.inspiration.expiresRound <= combat.round || fighter.initiative !== 0 ||
+    fighter.pendingInitiative.effectiveFace !== undefined || fighter.pendingInitiative.rolledTotal !== undefined))) return false;
   if (combat?.travel) {
     const scenes = archive.play?.session.partyScenes?.slice(1);
     if (!combat.active || !combat.turn || new Set(combat.travel.map(({ characterId }) => characterId)).size !== combat.travel.length ||

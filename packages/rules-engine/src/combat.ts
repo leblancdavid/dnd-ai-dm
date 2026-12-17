@@ -264,13 +264,25 @@ function beginInitiative(state: CombatState, rng: Rng): CombatState {
     ? beginTurn(next, next.turnIndex, next.round, rng) : next;
 }
 
-export function submitInitiative(state: CombatState, character: Character, rng: Rng = defaultRng) {
+export function submitInitiative(state: CombatState, character: Character, rng: Rng = defaultRng,
+  inspirationChoice?: "offer" | "spend" | "pass",
+) {
   const fighter = state.combatants.find(({ id }) => id === character.id);
   if (!state.active || !fighter?.awaitingInitiative) return null;
-  const roll = rollHeroInitiative(character, rng, hasTimedCombatEffect(fighter, "foresight"), fighter);
+  const held = fighter.pendingInitiative;
+  const die = fighter.inspiration && fighter.inspiration.expiresRound > state.round ? fighter.inspiration : undefined;
+  if ((held && inspirationChoice === "offer") || (inspirationChoice === "spend" && (!held || !die))) return null;
+  const rolled = held ?? rollHeroInitiative(character, rng, hasTimedCombatEffect(fighter, "foresight"), fighter);
+  if (inspirationChoice === "offer" && die) {
+    return { roll: rolled, pending: true as const, state: { ...state, combatants: state.combatants.map(entry =>
+      entry.id === fighter.id ? { ...entry, pendingInitiative: rolled } : entry) } };
+  }
+  const inspiration = inspirationChoice === "spend" && die ? rollDice(1, die.sides, 0, rng) : undefined;
+  const roll = inspiration ? { ...rolled, modifier: rolled.modifier + inspiration.total, total: rolled.total + inspiration.total } : rolled;
   const next = { ...state, combatants: state.combatants.map((entry) => entry.id === fighter.id
-    ? { ...entry, initiative: roll.total, awaitingInitiative: undefined } : entry) };
-  return { roll, state: awaitingInitiative(next) ? next : beginInitiative(next, rng) };
+    ? { ...entry, initiative: roll.total, awaitingInitiative: undefined, pendingInitiative: undefined,
+      ...(inspiration && { inspiration: undefined }) } : entry) };
+  return { roll, inspiration, pending: false as const, state: awaitingInitiative(next) ? next : beginInitiative(next, rng) };
 }
 
 export function validateEncounterSurprise(

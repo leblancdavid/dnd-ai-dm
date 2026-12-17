@@ -24,7 +24,8 @@ import { STARTING_LOADOUTS } from "./starting-loadouts";
 export { STARTING_LOADOUTS };
 import { HealingPotionTierSchema, ItemInventorySchema } from "./item-inventory";
 import type { NarrationClip } from "./narration";
-import { FavoredCreatureSchema, RangerTerrainSchema, SkillSchema, type Skill } from "./skills";
+import { ABILITIES, AbilitySchema, FavoredCreatureSchema, RangerTerrainSchema, SkillSchema, ToolProficiencySchema,
+  type Ability, type Skill, type StoredCheckRoll } from "./skills";
 
 export * from "./campaign-play";
 export * from "./character-names";
@@ -38,10 +39,6 @@ export * from "./skills";
 /* ------------------------------------------------------------------ */
 /* Abilities & skills                                                  */
 /* ------------------------------------------------------------------ */
-
-export const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"] as const;
-export type Ability = (typeof ABILITIES)[number];
-export const AbilitySchema = z.enum([...ABILITIES] as [Ability, ...Ability[]]);
 
 export type AbilityScores = Record<Ability, number>;
 
@@ -313,12 +310,6 @@ export type LifeState = z.infer<typeof LifeStateSchema>;
 
 export const LanguageSchema = z.enum(["Common", "Dwarvish", "Elvish", "Giant", "Gnomish", "Goblin", "Halfling", "Orc",
   "Abyssal", "Celestial", "Draconic", "Deep Speech", "Infernal", "Primordial", "Sylvan", "Undercommon"]);
-export const ToolProficiencySchema = z.enum(["Alchemist’s supplies", "Brewer’s supplies", "Calligrapher’s supplies",
-  "Carpenter’s tools", "Cartographer’s tools", "Cobbler’s tools", "Cook’s utensils", "Glassblower’s tools",
-  "Jeweler’s tools", "Leatherworker’s tools", "Mason’s tools", "Painter’s supplies", "Potter’s tools", "Smith’s tools",
-  "Tinker’s tools", "Weaver’s tools", "Woodcarver’s tools", "Disguise kit", "Forgery kit", "Herbalism kit",
-  "Navigator’s tools", "Poisoner’s kit", "Thieves’ tools", "Dice set", "Playing card set", "Bagpipes", "Drum",
-  "Dulcimer", "Flute", "Lute", "Lyre", "Horn", "Pan flute", "Shawm", "Viol", "Land vehicles", "Water vehicles"]);
 export const BackgroundSchema = z.object({
   name: z.enum(["Acolyte", "Custom"]),
   skills: z.tuple([SkillSchema, SkillSchema]),
@@ -635,6 +626,7 @@ const sustainedTarget = z.string().min(1).max(200);
 export const SustainedSpellInputSchema = z.object({
   spell: SustainedSpellKeySchema,
   step: z.enum(["cast", "use", "dismiss", "release-blade", "evoke-blade"]),
+  metamagic: z.literal("extended").optional().describe("Extended Spell is available on the initial cast of Gust of Wind."),
   targetId: sustainedTarget.optional(),
   zoneId: lightZoneId.optional(),
   slotLevel: z.number().int().min(1).max(9).optional(),
@@ -1585,6 +1577,7 @@ export interface Combatant {
   ac: number;
   initiative: number;
   awaitingInitiative?: true;
+  pendingInitiative?: StoredCheckRoll;
   conditions: string[];
   zoneId?: string;
   /** Remains in the combat log and roster, but no longer participates in the encounter. */

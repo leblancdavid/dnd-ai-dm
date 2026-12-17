@@ -123,6 +123,8 @@ import {
   supportsCombatSpell,
   validateSpellGroupTargets,
   touchSpellFamiliars,
+  partySide,
+  automaticallyFailsCombatSave,
   weaponAttacksPerAction,
   type Spell,
   validAreaPlacement, validWallZones, wallHeatChoices,
@@ -676,7 +678,9 @@ export default function CombatActionsPanel({
     ? heightenedChoice?.id : undefined;
   const heightenedTargetId = heightenedCandidates.length === 1 ? heightenedCandidates[0].id
     : heightenedCandidates.find(candidate => candidate.id === heightenedId)?.id;
-  const heightenedNeedsSave = metamagic === "heightened" && spell?.key === "enlarge_reduce" && actor && target?.kind === actor.kind;
+   const heightenedNeedsSave = metamagic === "heightened" && actor && target && (
+     spell?.key === "enlarge_reduce" && target.kind === actor.kind ||
+     spell?.key === "light" && (partySide(target) === partySide(actor) || automaticallyFailsCombatSave(target, "dex")));
   const heightenedIncomplete = (chooseHeightenedTarget && !heightenedTargetId) || heightenedNeedsSave;
   const groupError = groupSpell
      ? validateSpellGroupTargets(combat, character, groupSpell, slotLevel ?? groupSpell.level, groupTargets, origin?.id, undefined, familiar)
@@ -1753,7 +1757,7 @@ export default function CombatActionsPanel({
               {heightenedCandidates.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
             </select>
           </label>}
-          {heightenedNeedsSave && <p className="small">Heightened Spell requires a target that saves against Enlarge/Reduce.</p>}
+           {heightenedNeedsSave && <p className="small">Heightened Spell requires a target that makes a saving throw against {spell?.name}.</p>}
          {projectile && projectile.remaining > 0 && <label className="small">
            {!projectile.automatic && <input type="checkbox" checked={Boolean(thrown)}
              onChange={(event) => setThrowHand(event.target.checked ? hand : undefined)} />}

@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+export const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"] as const;
+export type Ability = (typeof ABILITIES)[number];
+export const AbilitySchema = z.enum(ABILITIES);
+
 export const SKILLS = [
   "acrobatics",
   "animalHandling",
@@ -47,3 +51,42 @@ export const SkillCheckSchema = z.object({
   disadvantage: z.boolean().optional(),
 });
 export type SkillCheck = z.infer<typeof SkillCheckSchema>;
+
+export const ToolProficiencySchema = z.enum(["Alchemist’s supplies", "Brewer’s supplies", "Calligrapher’s supplies",
+  "Carpenter’s tools", "Cartographer’s tools", "Cobbler’s tools", "Cook’s utensils", "Glassblower’s tools",
+  "Jeweler’s tools", "Leatherworker’s tools", "Mason’s tools", "Painter’s supplies", "Potter’s tools", "Smith’s tools",
+  "Tinker’s tools", "Weaver’s tools", "Woodcarver’s tools", "Disguise kit", "Forgery kit", "Herbalism kit",
+  "Navigator’s tools", "Poisoner’s kit", "Thieves’ tools", "Dice set", "Playing card set", "Bagpipes", "Drum",
+  "Dulcimer", "Flute", "Lute", "Lyre", "Horn", "Pan flute", "Shawm", "Viol", "Land vehicles", "Water vehicles"]);
+
+export const ToolCheckSchema = z.object({
+  tool: ToolProficiencySchema,
+  ability: AbilitySchema,
+  dc: z.number().int().min(1).max(30),
+  reason: z.string().trim().min(1).max(200),
+  available: z.literal(true).describe("The DM confirmed the hero can use this tool in the scene."),
+  advantage: z.boolean().optional(),
+  disadvantage: z.boolean().optional(),
+  relatedTerrain: RangerTerrainSchema.optional().describe("Only for Intelligence or Wisdom checks related to the terrain."),
+});
+export type ToolCheck = z.infer<typeof ToolCheckSchema>;
+export type ExplorationCheck = SkillCheck | ToolCheck;
+
+const d20Face = z.number().int().min(1).max(20);
+export const StoredCheckRollSchema = z.object({
+  natural: d20Face,
+  discarded: d20Face.nullable(),
+  effectiveFace: d20Face.optional(),
+  modifier: z.number().int().min(-100).max(100),
+  total: z.number().int().min(-100).max(120),
+  rolledTotal: z.number().int().min(-100).max(120).optional(),
+  mode: z.enum(["normal", "advantage", "disadvantage"]),
+}).refine(roll => {
+  const { natural, discarded, effectiveFace, modifier, total, rolledTotal, mode } = roll;
+  return (mode === "normal" ? discarded === null : discarded !== null &&
+    (mode === "advantage" ? natural >= discarded : natural <= discarded)) &&
+    (effectiveFace === undefined || effectiveFace > natural) &&
+    (rolledTotal ?? total) === (effectiveFace ?? natural) + modifier &&
+    (rolledTotal === undefined || rolledTotal < total);
+}, "The saved check must match the rolled faces and modifiers.");
+export type StoredCheckRoll = z.infer<typeof StoredCheckRollSchema>;

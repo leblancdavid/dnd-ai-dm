@@ -1,6 +1,6 @@
 import {
   SummoningSpellSchema, type Character, type Combatant, type CombatConcentration, type CombatState, type ExplorationSpellEffect,
-   type SpellCompanion, type SummonCast, type SummonMember, type SummoningSpell,
+   type ExplorationFamiliarDelivery, type SpellCompanion, type SummonCast, type SummonMember, type SummoningSpell,
 } from "@dnd/shared";
 import { animatedObjectCost, animatedObjectStats } from "./animated-objects";
 import { BESTIARY, familiarShapes, isMonsterKey, type Monster } from "./bestiary";
@@ -215,8 +215,31 @@ export function validFamiliarOrder(actor: Combatant, order: NonNullable<NonNulla
 
 const familiarTouchSpells = new Set([
   "darkvision", "invisibility", "light", "longstrider", "mage_armor", "magic_weapon",
-  "protection_from_evil_and_good", "shocking_grasp", "spider_climb",
+  "protection_from_evil_and_good", "shocking_grasp", "spider_climb", "guidance", "resistance", "spare_the_dying",
 ]);
+
+const explorationFamiliarTouchSpells = new Set([
+  "arcane_lock", "arcanists_magic_aura", "continual_flame", "gentle_repose", "identify",
+  "illusory_script", "jump", "mage_armor", "mending", "rope_trick",
+]);
+
+export function familiarCanDeliverInExploration(spell: Spell) {
+  return spell.range === "touch" && explorationFamiliarTouchSpells.has(spell.key);
+}
+
+export function explorationFamiliarDeliveryError(
+  companions: readonly SpellCompanion[] | undefined, casterId: string, spell: Spell, delivery: ExplorationFamiliarDelivery,
+) {
+  if (!familiarCanDeliverInExploration(spell)) return `${spell.name} does not support familiar delivery in exploration.`;
+  if (!companions?.some(entry => entry.kind === "familiar" && entry.status === "present" && entry.casterId === casterId) ||
+    !delivery.samePlane || !delivery.touchingTarget || !Number.isInteger(delivery.distanceFeet) ||
+    delivery.distanceFeet < 0 || delivery.distanceFeet > 100) {
+    return "Confirm your present familiar is within 100 feet on the same plane and touching the target.";
+  }
+  if ((spell.key === "identify" || spell.key === "mending") && !delivery.throughoutCasting) {
+    return `Confirm that the familiar touches the target throughout ${spell.name}.`;
+  }
+}
 
 export function familiarCanDeliver(spell: Spell) {
   return spell.range === "touch" && familiarTouchSpells.has(spell.key);

@@ -3,7 +3,8 @@ import { AlternateFamiliarShapeSchema, SUMMONING_SPELLS, SummonCastSchema, Summo
 import { GearKeySchema } from "./equipment";
 import { EncounterPresetSchema } from "./encounter-layout";
 import { TrackedItemStackSchema } from "./item-inventory";
-import { SkillCheckSchema, SkillSchema, type Skill } from "./skills";
+import { SkillCheckSchema, SkillSchema, StoredCheckRollSchema, ToolCheckSchema, ToolProficiencySchema,
+  type Skill, type ToolCheck } from "./skills";
 
 export const RULESET = "srd-5.1";
 
@@ -481,6 +482,7 @@ export const OpeningDecisionSchema = RequestDecisionSchema.pick({ question: true
 
 export const AnswerDecisionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("roll") }),
+  z.object({ kind: z.literal("finish-skill-roll"), spend: z.boolean() }),
   z.object({ kind: z.literal("suggestion"), index: z.number().int().min(0).max(3), secret: z.boolean().optional() }),
   z.object({ kind: z.literal("custom"), content: z.string().trim().min(1).max(2000), secret: z.boolean().optional() }),
   z.object({ kind: z.literal("pass") }),
@@ -505,8 +507,9 @@ const SkillCheckRoundSchema = z.object({
     text: z.string().min(1).max(2000),
     plannedCheck: PlannedSkillCheckSchema.nullable().optional(),
   })).min(1),
-  results: z.array(z.object({ playerId: key, skill: SkillSchema, summary: z.string(), success: z.boolean().optional(),
-    challengeId: key.nullable().optional() })),
+  results: z.array(z.object({ playerId: key, skill: SkillSchema.optional(), tool: ToolProficiencySchema.optional(),
+    summary: z.string(), success: z.boolean().optional(), challengeId: key.nullable().optional() })
+    .refine(result => Boolean(result.skill) !== Boolean(result.tool), "Record either a skill or a tool.")),
   party: z.boolean(),
   followers: z.array(DecisionFollowSchema).optional(),
 });
@@ -520,10 +523,17 @@ const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: tru
   automatic: z.literal(true).optional(),
   targeted: z.literal(true).optional(),
   timer: DecisionTimerSchema.optional(),
-  skillCheck: z.object({
-    check: SkillCheckSchema,
-    characterId: key,
-    round: SkillCheckRoundSchema,
+   skillCheck: z.object({
+     check: ToolCheckSchema.or(SkillCheckSchema),
+     characterId: key,
+     round: SkillCheckRoundSchema,
+     pendingRoll: z.object({
+       roll: StoredCheckRollSchema,
+       dc: z.number().int().min(1).max(30),
+       proficient: z.boolean(),
+       glibness: z.boolean(),
+       sides: z.union([z.literal(6), z.literal(8), z.literal(10), z.literal(12)]),
+     }).optional(),
   }).optional(),
   partyPlayerIds: z.array(key).default([]),
   rotation: z.object({
@@ -599,7 +609,9 @@ export type PlayerDecisionView = {
   automatic?: true;
   scene?: string;
   timer?: z.infer<typeof DecisionTimerSchema> & { serverTime: number };
-  skillCheck?: { skill: Skill; modifier: number; advantage?: boolean; disadvantage?: boolean };
+  skillCheck?: ({ skill: Skill; tool?: never; ability?: never } | { tool: ToolCheck["tool"]; ability: ToolCheck["ability"]; skill?: never }) & {
+    modifier: number; advantage?: boolean; disadvantage?: boolean;
+    pendingRoll?: { natural: number; total: number; sides?: number } };
 };
 
 export const EncounterAftermathSchema = z.object({
@@ -1131,6 +1143,14 @@ export const SceneMagicSchema = z.discriminatedUnion("spell", [
 ]);
 export type SceneMagic = z.infer<typeof SceneMagicSchema>;
 
+export const ExplorationFamiliarDeliverySchema = z.object({
+  distanceFeet: z.number().int().min(0).max(100),
+  samePlane: z.literal(true),
+  touchingTarget: z.literal(true),
+  throughoutCasting: z.literal(true).optional(),
+}).describe("The caster's present familiar is within 100 feet on the same plane and can touch the spell target. For Identify and Mending, confirm continuous contact throughout casting.");
+export type ExplorationFamiliarDelivery = z.infer<typeof ExplorationFamiliarDeliverySchema>;
+
 export const ExplorationSpellCastSchema = z.object({
    distantFeet: z.number().int().min(0).max(10000).optional().describe("For Distant Spell, the farthest target's confirmed distance from the caster in feet."),
   target: spellTarget.describe("Public name of the scene target, object, creature, or intended task."),
@@ -1159,7 +1179,7 @@ export const ExplorationSpellCastSchema = z.object({
     z.object({ mode: z.enum(["create", "destroy"]), gallons: z.number().positive().max(90) }),
     z.object({ mode: z.enum(["rain", "clear-fog"]) }),
   ]).optional().describe("For Create or Destroy Water only; name the open container or affected area as target."),
-  thoughtFocus: thoughtFocus.optional().describe("Detect Thoughts only: read surface thoughts or search for thinking creatures."),
+   thoughtFocus: thoughtFocus.optional().describe("Detect Thoughts only: read surface thoughts or search for thinking creatures."),
   sceneConfirmed: z.literal(true).optional().describe("The DM confirmed this scene target and requested effect are eligible."),
   effectId: key.optional().describe("A journal spell for Dispel Magic, an Arcane Lock for Knock, or a Geas or completed Modify Memory for Remove Curse or Greater Restoration."),
   sense: ClairvoyanceSenseSchema.optional().describe("Initial sense for Clairvoyance only."),
@@ -1167,6 +1187,7 @@ export const ExplorationSpellCastSchema = z.object({
    familiarJump: z.object({
      distanceFeet: z.number().int().min(0).max(100), samePlane: z.literal(true), touchingRecipient: z.literal(true),
    }).optional().describe("For Jump only: confirm the caster's present familiar is on the same plane, this many feet from the caster, and can touch the recipient."),
+   familiarDelivery: ExplorationFamiliarDeliverySchema.optional(),
   construction: ConstructionSpellSchema.optional().describe("Spell-specific details for construction, illusion, and ward spells."),
   travel: TravelSpellSchema.optional().describe("Travel spell details. Lists contain actual hero IDs; companionIds excludes the caster."),
   influence: InfluenceSpellSchema.optional().describe("Image, disguise, enchantment, aura, or instruction details. Confirm eligible creature types, senses, understanding, range, and geometry; record fighting where it grants save advantage."),

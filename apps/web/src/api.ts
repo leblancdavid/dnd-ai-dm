@@ -431,9 +431,9 @@ export const api = {
       token,
     ),
 
-  rollInitiative: (token: string, encounterId: string, characterId: string) =>
-    request<{ ok: boolean; turn: TurnInfo; rollMessage: Pick<ChatMessage, "id" | "toolEvents"> }>(
-      "/api/table/combat/initiative", { method: "POST", body: JSON.stringify({ encounterId, characterId }) }, token,
+  rollInitiative: (token: string, encounterId: string, characterId: string, spendInspiration?: boolean) =>
+    request<{ ok: boolean; turn: TurnInfo } & RollFeedback>(
+      "/api/table/combat/initiative", { method: "POST", body: JSON.stringify({ encounterId, characterId, spendInspiration }) }, token,
     ),
 
   combatTravel: (token: string, input: CombatTravelInput) =>

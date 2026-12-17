@@ -27,15 +27,16 @@ export function validMetamagic(hero: Pick<Character, "className" | "level" | "su
 const distantSpells = new Set<SpellKey>([
   "acid_splash", "chill_touch", "dancing_lights", "fire_bolt", "light", "minor_illusion", "poison_spray", "ray_of_frost", "shocking_grasp",
   "blindness_deafness", "darkness", "darkvision", "enlarge_reduce", "fog_cloud", "hold_person", "invisibility",
-  "mage_armor", "magic_missile", "scorching_ray", "shatter", "sleep", "spider_climb", "web",
+  "mage_armor", "magic_missile", "scorching_ray", "shatter", "sleep", "spider_climb", "true_strike", "web",
 ]);
 const carefulSpells = new Set<SpellKey>(["burning_hands", "thunderwave", "shatter"]);
 const heightenedSpells = new Set<SpellKey>([
-  ...carefulSpells, "acid_splash", "poison_spray", "blindness_deafness", "hold_person", "enlarge_reduce",
+  ...carefulSpells, "acid_splash", "poison_spray", "blindness_deafness", "hold_person", "enlarge_reduce", "light",
 ]);
 const extendedSpells = new Set<SpellKey>([
   "blindness_deafness", "blur", "dancing_lights", "darkness", "darkvision", "enlarge_reduce", "expeditious_retreat", "false_life",
-  "fog_cloud", "hold_person", "invisibility", "light", "mage_armor", "minor_illusion", "mirror_image", "see_invisibility", "spider_climb", "web",
+  "fog_cloud", "gust_of_wind", "hold_person", "invisibility", "light", "mage_armor", "minor_illusion", "mirror_image",
+  "see_invisibility", "sleep", "spider_climb", "web",
 ]);
 
 export function carefulSpellLimit(character: Pick<Character, "abilities">) {
@@ -48,7 +49,7 @@ const subtleMaterials: Partial<Record<SpellKey, boolean>> = {
   enlarge_reduce: true, expeditious_retreat: false, false_life: true, fog_cloud: false, hold_person: true, invisibility: true,
   mage_armor: true, magic_missile: false, mirror_image: false, misty_step: false, scorching_ray: false,
   see_invisibility: true, shatter: true, sleep: true, thunderwave: false, web: true,
-  dancing_lights: true, light: true, minor_illusion: true,
+  dancing_lights: true, light: true, minor_illusion: true, true_strike: false,
 };
 
 const extendedExploration = new Set<SpellKey>([
@@ -61,7 +62,8 @@ const distantExploration = new Set<SpellKey>([
 const subtleExploration: Partial<Record<SpellKey, boolean>> = {
   alter_self: false, charm_person: false, comprehend_languages: true, detect_magic: false, detect_thoughts: true,
   disguise_self: false, enhance_ability: true, false_life: subtleMaterials.false_life, jump: true, knock: false,
-  levitate: true, mage_armor: subtleMaterials.mage_armor, silent_image: true, suggestion: true,
+  levitate: true, mage_armor: subtleMaterials.mage_armor, mage_hand: false, mending: true, prestidigitation: false,
+  silent_image: true, suggestion: true,
 };
 
 export function canEmpowerSpell(hero: Character, spell: SpellKey, option?: Metamagic, slotLevel = 0) {
@@ -117,7 +119,8 @@ export function metamagicCost(option: Metamagic, slotLevel: number) {
 }
 
 export function metamagicSpell(spell: Spell, option: Metamagic, slotLevel = spell.level): Spell | undefined {
-  if (option === "empowered" || spell.level > 2 || !supportsCombatSpell(spell)) return;
+  const sustainedExtension = spell.key === "gust_of_wind" && option === "extended";
+  if (option === "empowered" || spell.level > 2 || (!sustainedExtension && !supportsCombatSpell(spell))) return;
   if (option === "twinned") {
     if (!twinnedSpells.has(spell.key) || spellTargetCount(spell, 1, slotLevel) !== 1) return;
     return { ...spell, group: { kind: "selected", count: 2 }, extraTargetsOnUpcast: undefined, twinned: true };
@@ -134,7 +137,8 @@ export function metamagicSpell(spell: Spell, option: Metamagic, slotLevel = spel
       ...(spell.concentration && { concentration: { ...spell.concentration, rounds: extendedRounds(spell.concentration.rounds, option) } }),
       ...(spell.areaEffect && { areaEffect: { ...spell.areaEffect, rounds: extendedRounds(spell.areaEffect.rounds, option) } }),
       ...(spell.temporaryHp && { temporaryHp: { ...spell.temporaryHp, rounds: extendedRounds(spell.temporaryHp.rounds, option) } }),
-      ...(spell.condition?.rounds !== undefined && { condition: { ...spell.condition, rounds: extendedRounds(spell.condition.rounds, option) } }),
+       ...(spell.condition?.rounds !== undefined && { condition: { ...spell.condition, rounds: extendedRounds(spell.condition.rounds, option) } }),
+       ...(spell.hpPool && { hpPool: { ...spell.hpPool, rounds: extendedRounds(spell.hpPool.rounds, option) } }),
     };
   }
   const range = spellRangeFeet(spell);

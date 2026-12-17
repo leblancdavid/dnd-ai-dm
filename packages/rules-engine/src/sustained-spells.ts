@@ -1,5 +1,5 @@
 import type { Ability, Character, Combatant, CombatConcentration, CombatState, SpellArea, SustainedSpellInput, SustainedSpellKey } from "@dnd/shared";
-import { SUSTAINED_CONCENTRATION_KEYS } from "@dnd/shared";
+import { characterSupplies, SUSTAINED_CONCENTRATION_KEYS } from "@dnd/shared";
 import {
   applySpellCondition, auraOfProtectionBonus, canTakeCombatAction, clearMockery, combatArmorClass,
   combatAttackMode, combatSavingThrow, combatSaveMode, combatTurn, conditionCriticalOnHit, consumeAttackAdvantages, consumeTrueStrike,
@@ -17,6 +17,7 @@ import {
   spellDamageRoll, spellSaveDC, spendMysticArcanum, spendSpellSlot,
 } from "./spells";
 import { revealCombatant } from "./stealth";
+import { canUseMetamagic, METAMAGIC } from "./sorcery";
 
 type ConcentratingKey = (typeof SUSTAINED_CONCENTRATION_KEYS)[number];
 const controlled = new Set<string>(SUSTAINED_CONCENTRATION_KEYS);
@@ -136,8 +137,11 @@ export function resolveSustainedSpell(state: CombatState, caster: Character, inp
     return fail("The caster cannot act right now.");
   }
   const { spell: key, step } = input;
-  const spell = SPELLS[key];
   const casting = step === "cast";
+  const baseSpell = SPELLS[key];
+  const modifiedSpell = casting && input.metamagic ? canUseMetamagic(caster, baseSpell, input.metamagic) : undefined;
+  if (input.metamagic && (key !== "gust_of_wind" || !modifiedSpell)) return fail("Extended Spell requires an eligible Gust of Wind cast.");
+  const spell = modifiedSpell ?? baseSpell;
   const active = activeSustainedSpell(state, actor);
   const blink = hasTimedCombatEffect(actor, "blink");
   if ((casting && (!characterSpells(caster).some((candidate) => candidate.key === key) || actor.rage || !canCastInForm(caster, actor.wildShape, spell) ||
@@ -175,10 +179,14 @@ export function resolveSustainedSpell(state: CombatState, caster: Character, inp
   const dc = spellSaveDC(caster, spell);
   if (dc === null) return fail("This spell needs a spell save DC.");
 
-  const summary = `${caster.name} ${casting ? "casts" : "uses"} ${spell.name}.`;
+  const summary = `${caster.name} ${casting ? "casts" : "uses"} ${spell.name}${modifiedSpell ? " with Extended Spell" : ""}.`;
+  const supplied = spent?.character;
+  const supplies = supplied && modifiedSpell ? characterSupplies(supplied) : undefined;
+  const updatedCaster = supplied && supplies ? { ...supplied, supplies: { ...supplies, revision: supplies.revision + 1,
+    sorceryPointsSpent: (supplies.sorceryPointsSpent ?? 0) + METAMAGIC.extended.cost } } : supplied;
   const original = casting ? revealCombatant(breakInvisibility(actor)) : actor;
   const finish = (next: CombatState, log = "", detail?: Record<string, unknown>) => ({ ok: true as const,
-    state: updateGrapples(reconcileSpellConditions(next)), caster: spent?.character, summary: log ? `${summary} ${log}` : summary, detail });
+    state: updateGrapples(reconcileSpellConditions(next)), caster: updatedCaster, summary: log ? `${summary} ${log}` : summary, detail });
   let next: CombatState = { ...state, turn: budget.turn };
   if (key === "blink") {
     const effects = (original.timedEffects ?? []).filter(({ spell }) => spell !== key);

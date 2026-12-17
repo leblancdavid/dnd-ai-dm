@@ -53,7 +53,8 @@ export function playerCombat(combat: CombatState | null, heroId?: string | null)
     combatants: combat.combatants.map((fighter) => {
        if (partySide(fighter)) {
         const grapple = fighter.grapple;
-        return grapple && "escapeDc" in grapple ? { ...fighter, grapple: { ...grapple, escapeDc: 0 } } : fighter;
+        return { ...fighter, ...(grapple && "escapeDc" in grapple && { grapple: { ...grapple, escapeDc: 0 } }),
+          pendingInitiative: fighter.id === heroId ? fighter.pendingInitiative : undefined };
       }
       const stats = monsterStats(fighter);
       if (fighter.hiding && (!heroId || fighter.hiding.from.includes(heroId))) {

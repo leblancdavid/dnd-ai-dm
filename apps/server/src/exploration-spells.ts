@@ -1,5 +1,5 @@
 import { atWillInvocationSpells, bookRituals, canCastInForm, canUseExplorationMetamagic, distantExplorationTargetError,
-  extendedMinutes, METAMAGIC } from "@dnd/rules-engine";
+  explorationFamiliarDeliveryError, extendedMinutes, METAMAGIC } from "@dnd/rules-engine";
 import { campaignProgress, characterSupplies, isExplorationSpellActive, type CampaignPlay, type CampaignProgress, type Character,
    type ConstructionSpell, type ExplorationSpellCast, type ExplorationSpellEffect, type Metamagic } from "@dnd/shared";
 import { abilityModifier, canCastAsRitual, characterSpells, hasHalflingLuck, maxSpellLevelFor, mysticArcanumStatus, protectionAuraFor, resolvePrayerOfHealing, reviveCreature, rollDie, samePartyScene, savingThrow, savingThrowModifier, spellInterruptionCheck, spellSaveDC, spendMysticArcanum, spendSpellSlot, SCENE_MAGIC_SPELLS, SPELLS, withRevivalPenalty, type RevivalDetails, type Rng, type Spell } from "@dnd/rules-engine";
@@ -72,6 +72,13 @@ export function resolveExplorationCast(play: CampaignPlay, caster: Character, sp
   }
   const sceneRemedy = SCENE_MAGIC_SPELLS.has(spell.key);
   const atWill = !cast.ritual && atWillInvocationSpells(caster).some(({ key }) => key === spell.key);
+  if (cast.familiarDelivery) {
+    if ((atWill && spell.key === "mage_armor") || metamagic === "distant" || cast.familiarJump || !cast.sceneConfirmed) {
+      return { ok: false as const, error: "Familiar delivery needs a confirmed touch cast and cannot be combined with Distant Spell." };
+    }
+    const error = explorationFamiliarDeliveryError(campaignProgress(play).spellCompanions, caster.id, spell, cast.familiarDelivery);
+    if (error) return { ok: false as const, error };
+  }
   if (cast.familiarJump && (spell.key !== "jump" || metamagic === "distant" || cast.ritual ||
     !cast.familiarJump.samePlane || !cast.familiarJump.touchingRecipient ||
     !Number.isInteger(cast.familiarJump.distanceFeet) || cast.familiarJump.distanceFeet < 0 || cast.familiarJump.distanceFeet > 100 ||

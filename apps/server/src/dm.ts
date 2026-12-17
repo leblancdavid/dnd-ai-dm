@@ -14,6 +14,8 @@ import {
   fixSentenceSpacing,
   plannedPartySize,
   storyNarrationParts,
+  ToolProficiencySchema,
+  TRACKED_ITEMS,
   type AnswerDecisionInput,
   type CampaignPlan,
   type CampaignPlay,
@@ -31,6 +33,7 @@ import {
   type StoryLanguage,
   type StoryStage,
   type ToolEvent,
+  type ToolCheck,
 } from "@dnd/shared";
 import { rollDice, type combatOutcome } from "@dnd/rules-engine";
 import { env } from "./env";
@@ -173,7 +176,7 @@ export async function runDmTurn(args: SkillActions & {
     !routine ? "consequence" : "investigation";
   if (routine) {
     for (const name of Object.keys(offeredTools))
-      if (!["ask_player","request_skill_check"].includes(name)) delete offeredTools[name];
+      if (!["ask_player","request_skill_check","request_tool_check"].includes(name)) delete offeredTools[name];
     if (solo && /^offer to help\b/i.test(solo.text)) delete offeredTools.request_skill_check;
   }
   if (args.plan && local && args.skillActions?.length && !args.recordedChecks?.length && !context.combat?.active) {
@@ -1253,7 +1256,7 @@ export async function runDmTurn(args: SkillActions & {
         if (part.toolName === "record_outcomes" || part.toolName === "consult_scene" || part.toolName === "assess_encounter" || part.toolName === "record_quest_update" ||
           part.toolName === "record_story_checkpoint" || part.toolName === "record_character_knowledge") break;
         // Player prompts are delivered through the viewer's decision state.
-        if (part.toolName === "ask_player" || part.toolName === "request_skill_check") {
+        if (part.toolName === "ask_player" || part.toolName === "request_skill_check" || part.toolName === "request_tool_check") {
           if (part.toolName === "ask_player") submittedPrompt = part.args ?? part.input;
           if (part.toolCallId) promptCalls.add(part.toolCallId);
           break;
@@ -1288,7 +1291,7 @@ export async function runDmTurn(args: SkillActions & {
           if (part.toolCallId) pending.delete(part.toolCallId);
           break;
         }
-        if (part.toolName === "ask_player" || part.toolName === "request_skill_check" ||
+        if (part.toolName === "ask_player" || part.toolName === "request_skill_check" || part.toolName === "request_tool_check" ||
           (part.toolCallId && promptCalls.delete(part.toolCallId))) {
           if (value && typeof value === "object" && "ok" in value && value.ok === true) {
             promptRejected = false;
@@ -1849,11 +1852,31 @@ async function mockTurn(args: SkillActions & {
   let text = opening ? `${opening}\n\n` : "";
   if (text) onEvent({ type: "text", value: text });
 
-  const { request_skill_check: requestCheck } = args.tools as {
+  const { request_skill_check: requestCheck, request_tool_check: requestTool } = args.tools as {
     request_skill_check?: {
       execute: (input: { characterId: string; skill: Skill; dc: number; reason: string }) => Promise<{ ok: boolean }>;
     };
+    request_tool_check?: { execute: (input: ToolCheck & { characterId: string }) => Promise<{ ok: boolean }> };
   };
+  if (requestTool) {
+    const normalizeTool = (name: string) => name.toLowerCase().replaceAll("’", "'");
+    for (const action of args.skillActions ?? []) {
+      if (action.plannedCheck !== undefined || args.recordedChecks?.some(({ playerId }) => playerId === action.playerId)) continue;
+      const declared = /^I use (.+?) to (.+)$/is.exec(action.text);
+      const hero = context.party.find(({ id }) => id === action.characterId);
+      if (!declared || !hero) continue;
+      const tool = ToolProficiencySchema.options.find(name => normalizeTool(name) === normalizeTool(declared[1]));
+      const owned = tool && hero.supplies?.inventory?.some(({ item }) => {
+        const tracked = TRACKED_ITEMS.get(item);
+        return tracked && normalizeTool(tracked.name) === normalizeTool(tool);
+      });
+      if (tool && owned) {
+        const result = await requestTool.execute({ characterId: hero.id, tool, ability: "dex", dc: 15, available: true,
+          reason: declared[2].slice(0, 200) });
+        if (result.ok) return { text: text.trimEnd(), toolEvents: [] };
+      }
+    }
+  }
   if (requestCheck) {
     for (const action of args.skillActions ?? []) {
       if (action.plannedCheck === null) continue;

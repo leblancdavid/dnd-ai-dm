@@ -558,9 +558,10 @@ function castingSchema(schema: z.ZodObject, known: Set<string>) {
 
 /** A successful start_combat ends the model turn. Initiative tools are only needed on later turns. */
 export function turnTools(tools: Record<string, unknown>, inCombat: boolean, party: Character[], progress?: Progress) {
-  if (inCombat) return tools;
+  if (inCombat) return Object.fromEntries(Object.entries(tools).filter(([name]) => name !== "inspire_in_exploration"));
   const available = Object.fromEntries(Object.entries(tools).filter(([name]) => !combatOnly.has(name)));
   if (!party.some(hasEyesOfTheRuneKeeper)) delete available.eyes_of_the_rune_keeper;
+  if (!party.some(hero => hero.className === "bard")) delete available.inspire_in_exploration;
   if (!party.some(hero => hero.className === "ranger" && hero.supplies?.favoredTerrains?.length)) delete available.natural_explorer;
   if (!party.some(hero => hero.className === "ranger" && hero.level >= 3)) delete available.primeval_awareness;
   const cast = available.cast_spell;

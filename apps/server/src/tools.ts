@@ -57,7 +57,7 @@ import {
   type Metamagic,
   RangerTerrainSchema,
   SkillCheckSchema,
-  ToolProficiencySchema,
+  ToolCheckSchema,
   type Ability,
   type Campaign,
   type CampaignDifficulty,
@@ -74,6 +74,8 @@ import {
   type ReadyPreparation,
   type RequestDecisionInput,
   type SkillCheck,
+  type ExplorationCheck,
+  type ToolCheck,
 } from "@dnd/shared";
 import {
   BESTIARY,
@@ -328,6 +330,7 @@ import type { resolveSummonJournal } from "./summon-journal";
 import type { resolvePlanarAction } from "./planar-spells";
 import type { resolveRecoveryAction } from "./recovery-spells";
 import type { HeroMissilesCast } from "@dnd/shared";
+import { applyCheckFloor } from "@dnd/rules-engine";
 import { canReact, counterspellSlots, magicMissileProtection, offerAttackReaction, offerCounterspellPrompt,
    offerMissileShield, resolveSpellRays, validRepellingBeams, type D20Result } from "@dnd/rules-engine";
 import { combatDamageOffer, heroAttackReaction } from "./combat-reactions";
@@ -346,6 +349,8 @@ export interface ToolContext {
   readonly rng?: Rng;
    castExplorationSpell?(caster: Character, spell: Spell, cast: ExplorationSpellCast, slotLevel?: number, rng?: Rng,
      metamagic?: Metamagic): ReturnType<typeof resolveExplorationCast>;
+  validateExplorationFamiliar?(caster: Character, spell: Spell, delivery: NonNullable<ExplorationSpellCast["familiarDelivery"]>): string | undefined;
+  grantExplorationInspiration?(bardId: string, targetId: string): { ok: true; sides: number } | { ok: false; error: string };
   heroWards?(): NonNullable<Parameters<typeof startCombat>[0]["heroWards"]>;
   stealthWardBonus?(hero: Character): number;
   glibness?(hero: Character): boolean;
@@ -435,8 +440,9 @@ const ExplorationCantripSchema = z.object({
    distantFeet: ExplorationSpellCastSchema.shape.distantFeet,
    carriedPounds: z.number().nonnegative().optional()
     .describe("Required for Mage Hand: total weight in pounds the hand would carry, or 0 if it carries nothing."),
-  breakInches: z.number().positive().optional()
-    .describe("Required for Mending: the longest dimension of the single break or tear, in inches."),
+   breakInches: z.number().positive().optional()
+     .describe("Required for Mending: the longest dimension of the single break or tear, in inches."),
+  familiarDelivery: ExplorationSpellCastSchema.shape.familiarDelivery,
 });
 
 export function resolveSkillCheck(
@@ -459,19 +465,61 @@ export function resolveSkillCheck(
      (skill === "stealth" && !transformed && Boolean(character.supplies?.equipment?.armor) &&
        armorImposesStealthDisadvantage(character, combatant)), combat);
   const glibCheck = glibness && SKILL_ABILITY[skill] === "cha";
-  const check = abilityCheck({ modifier, dc, mode, minimumTotal: indomitableMight(character, SKILL_ABILITY[skill], combatant),
-    minimumFace: glibCheck ? 15 :
-    reliableTalentMinimum(character, skill, input.historySubject),
-    lucky: hasHalflingLuck(character.lineage) });
-  const natural = check.effectiveFace !== undefined ? ` (${glibCheck ? "Glibness" : "Reliable Talent"}: ${check.effectiveFace})`
-    : check.criticalSuccess || check.criticalFailure ? ` (natural ${check.natural})` : "";
+   const roll = abilityCheck({ modifier, dc, mode, minimumTotal: indomitableMight(character, SKILL_ABILITY[skill], combatant),
+     minimumFace: glibCheck ? 15 :
+     reliableTalentMinimum(character, skill, input.historySubject),
+     lucky: hasHalflingLuck(character.lineage) });
+   return finishSkillRoll(character, input, roll, dc, lore || character.skills.includes(skill), glibCheck);
+}
+
+export function finishSkillRoll(
+  character: Character, input: ExplorationCheck, roll: D20Result, dc: number,
+  proficient: boolean, glibCheck: boolean, inspiration?: Roll,
+) {
+  const bonus = inspiration?.total ?? 0;
+  const modifier = roll.modifier + bonus;
+  const criticalSuccess = roll.natural === 20;
+  const criticalFailure = roll.rolledTotal === undefined && (roll.effectiveFace ?? roll.natural) === 1;
+  const revised = inspiration ? applyCheckFloor({ ...roll, modifier, total: (roll.rolledTotal ?? roll.total) + bonus,
+    rolledTotal: undefined }, roll.rolledTotal === undefined ? undefined : roll.total) : roll;
+  const check = { ...revised, dc, criticalSuccess, criticalFailure, success: criticalSuccess || (!criticalFailure && revised.total >= dc) };
+   const natural = check.effectiveFace !== undefined ? ` (${glibCheck ? "Glibness" : "Reliable Talent"}: ${check.effectiveFace})`
+     : check.criticalSuccess || check.criticalFailure ? ` (natural ${check.natural})` : "";
+  const bonusNote = inspiration ? ` (includes ${bonus} Bardic Inspiration)` : "";
+  const label = "tool" in input ? `${ABILITY_LABELS[input.ability]} (${input.tool})` : SKILL_LABELS[input.skill];
   return {
     ok: true,
-    summary: `${character.name} — ${SKILL_LABELS[skill]} check for "${reason}": d20 ${check.natural}${natural}${formatModifier(modifier)} = ${check.rolledTotal !== undefined ? `${check.rolledTotal} → Indomitable Might: ` : ""}${check.total} vs DC ${dc} — ${check.success ? "SUCCESS" : "FAILURE"}`,
-    check,
-    modifier,
-    proficient: lore || character.skills.includes(skill),
-  };
+    summary: `${character.name} — ${label} check for "${input.reason}": d20 ${check.natural}${natural}${formatModifier(modifier)}${bonusNote} = ${check.rolledTotal !== undefined ? `${check.rolledTotal} → Indomitable Might: ` : ""}${check.total} vs DC ${dc} — ${check.success ? "SUCCESS" : "FAILURE"}`,
+     check,
+     modifier,
+     proficient,
+     ...(inspiration && { inspiration }),
+   };
+}
+
+export function toolCheckOptions(hero: Character, input: ToolCheck, options: {
+  foresight?: boolean; enhanced?: boolean; glibness?: boolean;
+} = {}) {
+  const { tool, ability, advantage, disadvantage, relatedTerrain } = input;
+  const proficient = characterTraining(hero).tools.includes(tool);
+  const expert = tool === "Thieves’ tools" && hero.className === "rogue" && hero.supplies?.thievesExpertise;
+  const naturalExplorer = (ability === "int" || ability === "wis") && favorsTerrain(hero, relatedTerrain);
+  const modifier = abilityModifier(hero.abilities[ability]) - (hero.supplies?.resurrectionPenalty ?? 0) +
+    (proficient ? hero.proficiencyBonus * (expert || naturalExplorer ? 2 : 1) : untrainedCheckBonus(hero, ability));
+  const mode = combatCheckMode(null, ability, advantage || options.enhanced || options.foresight,
+    disadvantage || Boolean(hero.supplies?.exhaustion) || loadDisadvantage(encumbrancePenalty(hero) === 20, ability));
+  const glibness = ability === "cha" && Boolean(options.glibness);
+  const minimumFace = glibness ? 15 : proficient && hero.className === "rogue" && hero.level >= 11 ? 10 : undefined;
+  return { modifier, mode, proficient, glibness, minimumFace };
+}
+
+export function resolveToolCheck(hero: Character, input: ToolCheck, difficulty?: CampaignDifficulty,
+  options?: Parameters<typeof toolCheckOptions>[2], rng?: Rng) {
+  const { proficient, glibness, ...profile } = toolCheckOptions(hero, input, options);
+  const dc = heroDifficultyClass(input.dc, difficulty);
+  const roll = abilityCheck({ ...profile, dc, minimumTotal: indomitableMight(hero, input.ability),
+    lucky: hasHalflingLuck(hero.lineage), rng });
+  return finishSkillRoll(hero, input, roll, dc, proficient, glibness);
 }
 
 /* ------------------------------------------------------------------ */
@@ -499,6 +547,7 @@ export function buildTools(
     freePlayCasterIds?: readonly string[];
     stageScenes?: (scenes: PartyScenes) => string | null;
     stageSkillCheck?: (characterId: string, check: SkillCheck, changedCircumstances?: string) => string | null;
+    stageToolCheck?: (characterId: string, check: ToolCheck, changedCircumstances?: string) => string | null;
      weaponAttack?: { reckless?: boolean; opportunity?: boolean; interactive?: boolean; damageId?: string; smiteSlot?: number; offhand?: true; thrown?: true; frenzy?: true; volleyZoneId?: string; whirlwind?: true; hordeBreaker?: true;
        stunningStrike?: true; monkStrike?: MonkStrike; readied?: true; retaliation?: true; giantKiller?: true; missile?: ReturnType<typeof characterWeapon>;
       openHand?: OpenHandTechnique; quiveringPalm?: true;
@@ -676,6 +725,24 @@ export function buildTools(
   };
 
   return {
+    inspire_in_exploration: tool({
+      description: "Give a Bardic Inspiration die for a declared exploration action. Confirm the recipient can hear the bard and is within 60 feet before calling.",
+      inputSchema: z.object({
+        casterId: z.string().optional().describe("The bard who declared the action, if resolving a party turn."),
+        targetId: z.string().min(1),
+        distanceFeet: z.number().min(0).max(60),
+        canHear: z.literal(true),
+      }),
+      execute: async ({ casterId, targetId, distanceFeet, canHear }) => {
+        const bard = casterId === ctx.actingCharacter?.id ? ctx.actingCharacter : checkCharacter(casterId);
+        if (!bard || ctx.combat?.active || !ctx.grantExplorationInspiration ||
+          (options?.freePlayCasterIds && !options.freePlayCasterIds.includes(bard.id)) ||
+          !canHear || distanceFeet < 0 || distanceFeet > 60) return fail("Choose the bard and confirm an ally who can hear them within 60 feet.");
+        const result = ctx.grantExplorationInspiration(bard.id, targetId);
+        return result.ok ? ok(`${bard.name} gives ${findCharacter(targetId)?.name ?? "their ally"} a d${result.sides} Bardic Inspiration die for up to 10 minutes.`,
+          { targetId, sides: result.sides }) : fail(result.error);
+      },
+    }),
     ...(options?.stageSkillCheck && {
       request_skill_check: tool({
         description: "Pause a submitted exploration action and prompt its player to roll before narrating an uncertain, consequential outcome. The reason is player-facing: describe the attempted action based on what this hero knows, without naming what the roll could uncover. Call this tool by itself and wait for the roll.",
@@ -765,33 +832,34 @@ export function buildTools(
       },
     }),
 
-    tool_check: tool({
-      description: "Resolve an exploration ability check using a tool available in the scene. Confirm access first. Do not also roll a skill.",
-      inputSchema: z.object({
-        characterId: z.string().optional(), tool: ToolProficiencySchema, ability: AbilityEnum,
-        dc: z.number().int().min(1).max(30), reason: z.string().trim().min(1).max(200),
-        available: z.literal(true), advantage: z.boolean().optional(), disadvantage: z.boolean().optional(),
-        relatedTerrain: RangerTerrainSchema.optional().describe("Only for Intelligence or Wisdom checks related to the terrain."),
+    ...(options?.stageToolCheck && {
+      request_tool_check: tool({
+        description: "Pause a submitted exploration action for a player tool check. Confirm access, choose the ability and base DC, and wait for the player’s roll. Do not also roll a skill.",
+        inputSchema: ToolCheckSchema.extend({
+          characterId: z.string().min(1),
+          changedCircumstances: z.string().trim().min(1).max(300).optional()
+            .describe("Explain the specific change if this replaces an offered skill check or a no-roll ruling."),
+        }),
+        execute: async ({ characterId, changedCircumstances, ...check }) => {
+          if (ctx.combat?.active) return fail("Use the combat controls during initiative.");
+          const error = options.stageToolCheck!(characterId, check, changedCircumstances);
+          return error ? fail(error) : ok("The table is waiting for the player’s tool check.");
+        },
       }),
-      execute: async ({ characterId, tool, ability, dc: baseDc, reason, advantage, disadvantage, relatedTerrain }) => {
-        const hero = checkCharacter(characterId);
+    }),
+    tool_check: tool({
+      description: "Resolve an exploration tool check immediately only when no player check can be requested. Confirm tool access first.",
+      inputSchema: ToolCheckSchema.extend({ characterId: z.string().optional() }),
+      execute: async ({ characterId, ...check }) => {
+        if (options?.stageToolCheck) return fail("Use request_tool_check so the player can roll.");
+        const hero = characterId === ctx.actingCharacter?.id ? ctx.actingCharacter : checkCharacter(characterId);
          if (ctx.combat?.active || !hero?.hp || hero.supplies?.contactMadness) return fail("Choose a conscious hero outside combat.");
          if (hero.supplies?.carriedWildShape) return fail("Revert from Wild Shape before using tools.");
-        const proficient = characterTraining(hero).tools.includes(tool);
-        const expert = tool === "Thieves’ tools" && hero.className === "rogue" && hero.supplies?.thievesExpertise;
-        const naturalExplorer = (ability === "int" || ability === "wis") && favorsTerrain(hero, relatedTerrain);
-        const modifier = abilityModifier(hero.abilities[ability]) - (hero.supplies?.resurrectionPenalty ?? 0) +
-          (proficient ? hero.proficiencyBonus * (expert || naturalExplorer ? 2 : 1) : untrainedCheckBonus(hero, ability));
-        const favored = advantage || ctx.enhancement?.(hero, ability) ||
-          ctx.heroWards?.().some(({ heroId, spell }) => heroId === hero.id && spell === "foresight");
-        const mode = combatCheckMode(null, ability, favored, disadvantage || Boolean(hero.supplies?.exhaustion) || loadDisadvantage(encumbrancePenalty(hero) === 20, ability));
-        const minimumFace = ability === "cha" && ctx.glibness?.(hero) ? 15 :
-          proficient && hero.className === "rogue" && hero.level >= 11 ? 10 : undefined;
-        const dc = heroDifficultyClass(baseDc, ctx.difficulty);
-        const check = abilityCheck({ modifier, dc, mode, minimumFace, minimumTotal: indomitableMight(hero, ability),
-          lucky: hasHalflingLuck(hero.lineage), rng: ctx.rng });
-        return ok(`${hero.name} — ${ABILITY_LABELS[ability]} (${tool}) for ${reason}: ${check.total} vs DC ${dc} — ${check.success ? "SUCCESS" : "FAILURE"}`,
-          { check, modifier, proficient });
+        return resolveToolCheck(hero, check, ctx.difficulty, {
+          foresight: ctx.heroWards?.().some(({ heroId, spell }) => heroId === hero.id && spell === "foresight"),
+          enhanced: ctx.enhancement?.(hero, check.ability),
+          glibness: ctx.glibness?.(hero),
+        }, ctx.rng);
       },
     }),
 
@@ -1962,7 +2030,8 @@ export function buildTools(
         if (!result.ok) return fail(result.error);
         if (result.caster) ctx.saveCharacter(result.caster);
         ctx.saveCombat(result.state);
-        return ok(result.summary, { spell: input.spell, targetId: input.targetId, ...result.detail });
+         return ok(result.summary, { spell: input.spell, targetId: input.targetId, ...result.detail,
+           ...(input.metamagic && { metamagic: input.metamagic, sorceryPointsSpent: METAMAGIC[input.metamagic].cost }) });
       },
     }),
     cast_spell: combatTool({
@@ -2218,7 +2287,7 @@ export function buildTools(
                : metamagic === "extended" ? " Extended Spell doubles its duration."
               : metamagic === "subtle" ? isSubtleCastingUnnoticeable(spell, metamagic)
                 ? " Subtle Spell makes the casting imperceptible." : " Subtle Spell removes verbal and somatic components; material components still apply." : "";
-             const delivery = explorationSpell.familiarJump ? " through their familiar" : "";
+              const delivery = explorationSpell.familiarJump || explorationSpell.familiarDelivery ? " through their familiar" : "";
              return ok(`${character.name} casts ${spell.name}${delivery}${timing}.${magicNote}${details ? ` ${details}` : ""}`, {
             spell: spell.key, target: cast.suppressedLock?.target ?? explorationSpell.target, slotLevel: cast.slotLevel, ritual: Boolean(explorationSpell.ritual),
               castingMinutes: cast.castingMinutes, completedMinute: cast.completedMinute, effect: cast.effect, rule: spell.description,
@@ -2251,12 +2320,17 @@ export function buildTools(
           if (!explorationCantrip || !spell.explorationEffects.includes(explorationCantrip.effect)) {
             return fail(`Choose one supported effect for ${spell.name}: ${spell.explorationEffects.join(", ")}.`);
           }
-           const { effect, detail, carriedPounds, breakInches, distantFeet } = explorationCantrip;
+            const { effect, detail, carriedPounds, breakInches, distantFeet, familiarDelivery } = explorationCantrip;
            if (metamagic && !canUseExplorationMetamagic(character, spell, metamagic)) {
              return fail("Choose a learned Metamagic option you can afford for this exploration cantrip.");
            }
-           const rangeError = distantExplorationTargetError(spell, metamagic, distantFeet);
-           if (rangeError) return fail(rangeError);
+            const rangeError = distantExplorationTargetError(spell, metamagic, distantFeet);
+            if (rangeError) return fail(rangeError);
+            if (familiarDelivery) {
+              if (!ctx.validateExplorationFamiliar || metamagic === "distant") return fail("Familiar delivery needs a campaign touch cast without Distant Spell.");
+              const error = ctx.validateExplorationFamiliar(character, spell, familiarDelivery);
+              if (error) return fail(error);
+            }
           if (spellKey === "mage_hand") {
             if (carriedPounds === undefined) return fail("Specify the weight Mage Hand would carry, or 0 if it carries nothing.");
             if (carriedPounds > 10) return fail("Mage Hand cannot carry more than 10 pounds.");
@@ -2265,20 +2339,25 @@ export function buildTools(
             if (breakInches === undefined) return fail("Specify the longest dimension of the break or tear in inches.");
             if (breakInches > 12) return fail("Mending cannot repair a break or tear longer than 1 foot.");
           } else if (breakInches !== undefined) return fail("Break dimensions are only used for Mending.");
-           const { label, rule } = EXPLORATION_CANTRIP_EFFECTS[effect];
-           if (metamagic === "distant") {
-             const supplies = characterSupplies(character);
-             const cost = METAMAGIC.distant.cost;
-             const range = `${distantExplorationRange(spell)} feet`;
-             ctx.saveCharacter({ ...character, supplies: { ...supplies, revision: supplies.revision + 1,
-               sorceryPointsSpent: (supplies.sorceryPointsSpent ?? 0) + cost } });
-             return ok(`${character.name} casts ${spell.name} with Distant Spell (${range}): ${label.toLowerCase()} (${detail}).`, {
-               spell: spellKey, ...explorationCantrip, rule: spellKey === "mending"
-                 ? "Spend 1 uninterrupted minute mending one break or tear no more than 1 foot long." : rule,
+            const { label, rule: baseRule } = EXPLORATION_CANTRIP_EFFECTS[effect];
+            const rule = familiarDelivery && spellKey === "mending"
+              ? "The familiar touches the object throughout the uninterrupted 1-minute cast. Repair one break or tear no more than 1 foot long without restoring lost magic or creature HP."
+              : baseRule;
+            if (metamagic) {
+              const supplies = characterSupplies(character);
+              const cost = METAMAGIC[metamagic].cost;
+              const range = metamagic === "distant" ? `${distantExplorationRange(spell)} feet` : spell.range;
+              const note = metamagic === "distant" ? ` (${range})`
+                : isSubtleCastingUnnoticeable(spell, metamagic) ? " (imperceptible casting)" : " (material components still apply)";
+              ctx.saveCharacter({ ...character, supplies: { ...supplies, revision: supplies.revision + 1,
+                sorceryPointsSpent: (supplies.sorceryPointsSpent ?? 0) + cost } });
+              return ok(`${character.name} casts ${spell.name}${familiarDelivery ? " through their familiar" : ""} with ${METAMAGIC[metamagic].name}${note}: ${label.toLowerCase()} (${detail}).`, {
+                spell: spellKey, ...explorationCantrip, rule: spellKey === "mending" && metamagic === "distant"
+                  ? "Spend 1 uninterrupted minute mending one break or tear no more than 1 foot long." : rule,
                range, castingTime: spell.castingTime, metamagic, sorceryPointsSpent: cost,
              });
            }
-          return ok(`${character.name} casts ${spell.name}: ${label.toLowerCase()} (${detail}).`,
+           return ok(`${character.name} casts ${spell.name}${familiarDelivery ? " through their familiar" : ""}: ${label.toLowerCase()} (${detail}).`,
             { spell: spellKey, ...explorationCantrip, rule, range: spell.range, castingTime: spell.castingTime });
         }
         if (spell.temporaryHp && !combat) return fail(`${spell.name}'s temporary hit points are tracked during combat only.`);
@@ -2560,9 +2639,12 @@ export function buildTools(
             if (!recipient || !selected || !canLocateCombatant(combat, spellcaster, recipient)) {
               return fail("Choose one creature you can locate among the spell's targets for Heightened Spell.");
             }
-            if (spell.key === "enlarge_reduce" && recipient.kind === spellcaster.kind) {
-              return fail("Heightened Spell requires a target that saves against Enlarge/Reduce.");
-            }
+             if (spell.key === "enlarge_reduce" && recipient.kind === spellcaster.kind) {
+               return fail("Heightened Spell requires a target that saves against Enlarge/Reduce.");
+             }
+             if (spell.key === "light" && (partySide(recipient) === partySide(spellcaster) || automaticallyFailsCombatSave(recipient, "dex"))) {
+               return fail("Heightened Light requires an enemy that can attempt its Dexterity save.");
+             }
           } else if (heightenedTargetId) return fail("Choose a target for Heightened Spell only when using that option.");
           if (combat && spentTurn) {
             const applied = metamagic ? { spell: spellKey, option: metamagic, ...(heightened && { heightenedTargetId: heightened }),
@@ -2783,7 +2865,8 @@ export function buildTools(
              const save = partySide(bearer) !== partySide(source) && !automaticallyFailsCombatSave(bearer, "dex") ? combatSavingThrow(combat, bearer, {
               ability: "dex",
              modifier: targetSaveModifier(target, "dex") + encounterCoverBonus(combat, familiar ?? source, bearer) + auraOfProtectionBonus(combat, bearer),
-              dc, mode: damageSaveMode(bearer, "dex", undefined, true, false, familiar ?? source, combat), rng: ctx.rng, lucky: hasHalflingLuck(bearer.lineage),
+               dc, mode: damageSaveMode(bearer, "dex", undefined, true, heightenedSave(combat, source.id, bearer.id, spell.key),
+                 familiar ?? source, combat), rng: ctx.rng, lucky: hasHalflingLuck(bearer.lineage),
           }) : null;
           const effect = holdingFlame ? { produceFlameExpiresRound: expiresRound }
             : { lightSpell: save?.success ? undefined : { targetId: target, expiresRound } };

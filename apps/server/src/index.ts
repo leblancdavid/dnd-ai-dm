@@ -105,6 +105,8 @@ import {
   type RequestDecisionInput,
   type SessionResponse,
   type SkillCheckRound,
+  type ExplorationCheck,
+  type ToolCheck,
   type CombatReactionInput,
   type TableEvent,
   type TableState,
@@ -192,6 +194,7 @@ import {
   formatModifier,
   heroDifficultyClass,
   inspirationDie,
+  inspirationAtMinute,
   inspirationTargets,
   layOnHands,
   layOnHandsTargets,
@@ -384,7 +387,7 @@ import { passWithoutTraceBonus } from "./travel-spells";
 import { hasGlibness } from "./influence-spells";
 import { activeEnhancement } from "./recovery-spells";
 import { keepsPhysicalResult } from "./environment-spells";
-import { buildTools, resolveSkillCheck } from "./tools";
+import { buildTools, finishSkillRoll, resolveSkillCheck, resolveToolCheck, toolCheckOptions } from "./tools";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const REACTION_PENDING = "Resolve the pending combat prompt first.";
@@ -741,6 +744,29 @@ function broadcastPlayerRoll(message: ChatMessage): void {
 function rosterIds(players: Player[]) {
   return players.filter((p) => p.role === "player" && p.characterId).map((p) => p.id);
 }
+function explorationRollOptions(play: CampaignPlay, hero: Character, ability: ToolCheck["ability"]) {
+  return {
+    foresight: encounterHeroWards(play).some(({ heroId, spell }) => heroId === hero.id && spell === "foresight"),
+    enhanced: activeEnhancement(campaignProgress(play), hero, ability),
+    glibness: hasGlibness(play, hero.id),
+  };
+}
+
+function explorationCheckPreview(play: CampaignPlay, hero: Character, check: ExplorationCheck) {
+  if ("tool" in check) {
+    const { modifier, mode } = toolCheckOptions(hero, check, explorationRollOptions(play, hero, check.ability));
+    return { tool: check.tool, ability: check.ability, modifier, advantage: mode === "advantage", disadvantage: mode === "disadvantage" };
+  }
+  return {
+    skill: check.skill,
+    modifier: skillCheckModifier(hero, check.skill, undefined, check.historySubject, check.withDragon, check.relatedTerrain) +
+      (check.skill === "stealth" ? passWithoutTraceBonus(play, hero, getCharacters(hero.campaignId)) : 0),
+    advantage: check.advantage || favoredEnemyAdvantage(hero, check),
+    disadvantage: check.disadvantage || (check.skill === "stealth" &&
+      Boolean(hero.supplies?.equipment?.armor) && armorImposesStealthDisadvantage(hero)),
+  };
+}
+
 function playView(play: CampaignPlay, viewerId: string, role: Player["role"], roster?: Player[]): CampaignPlayView {
   if (role === "dm" && !roster) {
     const host = getPlayerById(viewerId);
@@ -764,6 +790,7 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"], ro
     role === "dm" || canChooseSuggestion(decision, index, viewerId) ? [{ text, index }] : []) : [];
   const pendingCheck = canSeeQuestion ? decision?.skillCheck : undefined;
   const checkingHero = pendingCheck && getCharacterById(pendingCheck.characterId);
+  const checkPreview = checkingHero && pendingCheck ? explorationCheckPreview(play, checkingHero, pendingCheck.check) : undefined;
   const storyNames: NonNullable<CampaignPlayView["progress"]["storyNames"]> = [];
   if (!hideOpening) {
     for (const { kind, index, text } of progress.exploration) {
@@ -815,14 +842,15 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"], ro
         },
         automatic: decision.automatic,
         scene: canSeeQuestion ? decision.scene : undefined,
-        skillCheck: pendingCheck && checkingHero ? {
-          skill: pendingCheck.check.skill,
-           modifier: skillCheckModifier(checkingHero, pendingCheck.check.skill, undefined, pendingCheck.check.historySubject,
-             pendingCheck.check.withDragon, pendingCheck.check.relatedTerrain) +
-            (pendingCheck.check.skill === "stealth" ? passWithoutTraceBonus(play, checkingHero, getCharacters(checkingHero.campaignId)) : 0),
-           advantage: pendingCheck.check.advantage || favoredEnemyAdvantage(checkingHero, pendingCheck.check),
-          disadvantage: pendingCheck.check.disadvantage || (pendingCheck.check.skill === "stealth" &&
-            Boolean(checkingHero.supplies?.equipment?.armor) && armorImposesStealthDisadvantage(checkingHero)),
+         skillCheck: pendingCheck && checkingHero && checkPreview ? {
+           ...checkPreview,
+           ...(pendingCheck.pendingRoll && { pendingRoll: {
+             natural: pendingCheck.pendingRoll.roll.natural,
+             total: pendingCheck.pendingRoll.roll.total,
+             ...(checkingHero.playerId === viewerId &&
+               inspirationAtMinute(checkingHero, progress.elapsedMinutes + (progress.activityMinutes ?? 0))?.sides === pendingCheck.pendingRoll.sides &&
+               { sides: pendingCheck.pendingRoll.sides }),
+           } }),
         } : undefined,
         timer: canSeeQuestion && decision.timer ? { ...decision.timer, serverTime: Date.now() } : undefined,
       } : null,
@@ -912,11 +940,12 @@ function dmMessage(campaignId: string, content: string, narration: string[] = []
   };
 }
 
-function commitPlayUpdate(campaignId: string, play: CampaignPlay, log: ChatMessage | ChatMessage[], character?: Character, round?: SkillCheckRound) {
+function commitPlayUpdate(campaignId: string, play: CampaignPlay, log: ChatMessage | ChatMessage[], updates?: Character | Character[], round?: SkillCheckRound) {
   if (play.session.status === "active" && !play.session.playClock) setPlayClock(play,true);
   const messages = Array.isArray(log) ? log : [log];
+  const characters = Array.isArray(updates) ? updates : updates ? [updates] : [];
   inTransaction(() => {
-    if (character) updateCharacter(character);
+    for (const character of characters) updateCharacter(character);
     saveCampaignPlay(campaignId, play);
     for (const message of messages) insertStoryMessage(message);
     const turn = pendingStoryTurn(campaignId);
@@ -932,7 +961,7 @@ function commitPlayUpdate(campaignId: string, play: CampaignPlay, log: ChatMessa
   const roster = getPlayers(campaignId);
   broadcast(campaignId, ({ playerId, role }) => ({ type: "campaign-play", play: playView(play, playerId, role, roster) }));
   for (const message of messages) broadcastMessage(message);
-  if (character) broadcastState(campaignId);
+  if (characters.length) broadcastState(campaignId);
 }
 
 type RecentSceneChoices = NonNullable<CampaignPlay["recentSceneChoices"]>[number];
@@ -1885,7 +1914,8 @@ function recoverStoryTurn(campaignId: string) {
       trackActions(play.narrative ??= emptyMemory(), view.location, turn.round, undefined, undefined, true, false, turn.privateTo);
       for (const roll of turn.round.results) {
         const hero = heroes.find(h => h.playerId === roll.playerId);
-        if (hero && roll.success !== undefined) lines.push(`${hero.name} ${roll.success ? "succeeded" : "failed"} at ${SKILL_LABELS[roll.skill]}.`);
+        const label = roll.tool ?? (roll.skill && SKILL_LABELS[roll.skill]);
+        if (hero && label && roll.success !== undefined) lines.push(`${hero.name} ${roll.success ? "succeeded" : "failed"} at ${label}.`);
       }
       const pending = turn.round.actions.find(a => a.plannedCheck && !turn.round!.results.some(r => r.playerId === a.playerId) &&
         !play.narrative?.actions?.some(entry => entry.actionId === a.actionId && !openAction(entry)) &&
@@ -2250,6 +2280,32 @@ async function runTurnChain(
       const player = players.find(({ id }) => id === action.playerId);
       return player?.characterId ? [{ ...action, characterId: player.characterId, name: player.name }] : [];
     });
+    const stageExplorationCheck = (characterId: string, check: ExplorationCheck, changedCircumstances?: string) => {
+      if (!skillRound || stagedDecision || stagedSkillCheck) return "A prompt is already queued.";
+      const character = party.find(({ id }) => id === characterId);
+      const action = skillActions?.find(entry => entry.characterId === characterId);
+      if (!character || character.hp <= 0 || !action) return "Choose a conscious hero with a submitted action in this round.";
+      if ("tool" in check && character.supplies?.carriedWildShape) return "Revert from Wild Shape before using tools.";
+      if (alreadyDone(action)) return "This action is already complete.";
+      if (action.plannedCheck === null && !changedCircumstances) {
+        return "This choice was planned without a skill roll. Resolve it directly unless a specific change makes success uncertain and consequential.";
+      }
+      if (action.plannedCheck && !changedCircumstances &&
+        ("tool" in check || check.skill !== action.plannedCheck.skill || check.dc !== action.plannedCheck.dc)) {
+        return "Use the planned skill and base DC unless a specific change affects the ruling.";
+      }
+      if (skillRound.results.some(result => result.playerId === action.playerId &&
+        (result.tool || "tool" in check || result.skill === check.skill))) {
+        return "This hero already rolled for the submitted action. Use the recorded result.";
+      }
+      if ("skill" in check && !changedCircumstances && action.plannedCheck) {
+        const { historySubject, withDragon, relatedTerrain, enemySubject } = action.plannedCheck;
+        check = { ...check, ...(historySubject && { historySubject }), ...(withDragon && { withDragon }),
+          ...(relatedTerrain && { relatedTerrain }), ...(enemySubject && { enemySubject }) };
+      }
+      stagedSkillCheck = { characterId, check, round: skillRound };
+      return null;
+    };
     const move = skillActions?.length === 1 && !skillActions[0].plannedCheck && !alreadyDone(skillActions[0])
       ? preparedMove(play.plan, view.areaId, skillActions[0].text, unavailableStations(play.plan,play.narrative,settledPuzzles(play.narrative, progress)), play.narrative?.mechanisms)
       : undefined;
@@ -2421,31 +2477,9 @@ async function runTurnChain(
           ? [climax.monsterKeys, ...(climax.prep?.partyVariants ?? []).map(({ monsterKeys }) => monsterKeys)] : undefined,
         redirectDisruptiveActions: play.session.disruptiveActions === "redirect" && Boolean(decisionScope),
         ...(decisionScope === "party" && { freePlayCasterIds: skillActions?.map(({ characterId }) => characterId) ?? [] }),
-        ...(skillRound && !before?.active && {
-          stageSkillCheck: (characterId, check, changedCircumstances) => {
-            if (stagedDecision || stagedSkillCheck) return "A prompt is already queued.";
-            const character = party.find(({ id }) => id === characterId);
-            const action = skillActions?.find((entry) => entry.characterId === characterId);
-            if (!character || character.hp <= 0 || !action) return "Choose a conscious hero with a submitted action in this round.";
-            if (alreadyDone(action)) return "This action is already complete.";
-            if (action.plannedCheck === null && !changedCircumstances) {
-              return "This choice was planned without a skill roll. Resolve it directly unless a specific change makes success uncertain and consequential.";
-            }
-            if (action.plannedCheck && !changedCircumstances &&
-              (check.skill !== action.plannedCheck.skill || check.dc !== action.plannedCheck.dc)) {
-              return "Use the planned skill and base DC unless a specific change affects the ruling.";
-            }
-            if (skillRound.results.some(({ playerId, skill }) => playerId === action.playerId && skill === check.skill)) {
-              return "This hero already rolled this skill for the submitted action. Use the recorded result.";
-            }
-            const historySubject = !changedCircumstances && action.plannedCheck?.historySubject;
-             const withDragon = !changedCircumstances && action.plannedCheck?.withDragon;
-             const relatedTerrain = !changedCircumstances && action.plannedCheck?.relatedTerrain;
-             const enemySubject = !changedCircumstances && action.plannedCheck?.enemySubject;
-             stagedSkillCheck = { characterId, check: { ...check, ...(historySubject && { historySubject }), ...(withDragon && { withDragon }),
-               ...(relatedTerrain && { relatedTerrain }), ...(enemySubject && { enemySubject }) }, round: skillRound };
-            return null;
-          },
+         ...(skillRound && !before?.active && {
+           stageSkillCheck: stageExplorationCheck,
+           stageToolCheck: stageExplorationCheck,
         }),
         stageScenes: (scenes) => {
           if (!validSceneRoster(scenes, players)) return "Assign each player with a character to exactly one scene.";
@@ -2482,7 +2516,8 @@ async function runTurnChain(
         sceneChoiceContext(play, progress.currentAreaId, currentScene, players),
         skillRound ? [
           "A submitted action with a non-null plannedCheck calls for request_skill_check using that skill and base DC before you narrate its outcome or ask for the next decision, unless a result is already recorded or the situation materially changed. Resolve a null plannedCheck directly. If a planned no-roll choice now genuinely needs a skill check, explain the specific change in the tool's changedCircumstances field. For an action without a plan, use a matching prepared challenge or judge it against the current evidence, resistance, and hazards. Request a roll if the attempt is possible, the outcome is uncertain, and success and failure would meaningfully differ.",
-          "For a consequential uncertain skill action, call request_skill_check by itself before narrating whether the action succeeds. This pauses the turn for that hero to roll. Do not call ask_player as a substitute for a roll.",
+           "For a consequential uncertain skill action, call request_skill_check by itself before narrating whether the action succeeds. This pauses the turn for that hero to roll. Do not call ask_player as a substitute for a roll.",
+           "When a submitted action requires a tool check, confirm the tool is available in the scene and call request_tool_check by itself. Do not also request a skill check for the same task.",
           "Use only the submitted characters below for these checks. A single check can cover related parts of one hero's action. For simultaneous independent searches, request each outstanding Perception check in turn before revealing their shared outcome or moving the scene forward, even if the first roll succeeds. Use recorded checks as final; do not repeat them or replay outcomes already narrated. In the outcome, show what each lookout noticed or how the helper aided the search.",
           roundBrief(skillActions ?? [], skillRound.results, party, play.narrative),
         ].join("\n") : "",
@@ -2785,7 +2820,8 @@ async function runTurnChain(
         current.session.decision!.skillCheck = stagedSkillCheck;
         checkPlay = current;
         const reason = /[.!?]$/.test(check.reason) ? check.reason : `${check.reason}.`;
-        checkAnnouncement = `${characterNarrationName(hero, party)}, roll for ${SKILL_LABELS[check.skill]}: ${reason}`;
+         const label = "tool" in check ? check.tool : SKILL_LABELS[check.skill];
+         checkAnnouncement = `${characterNarrationName(hero, party)}, roll for ${label}: ${reason}`;
       }
     }
     if (finalResult.text || finalResult.toolEvents.length > 0 || checkAnnouncement) {
@@ -3958,7 +3994,8 @@ function decisionAnswerText(decision: PlayerDecision, input: AnswerDecisionInput
     case "custom": return input.content;
     case "pass": return "I pass the spotlight.";
     case "nothing": return "I choose to do nothing.";
-    case "roll": return;
+    case "roll":
+    case "finish-skill-roll": return;
   }
 }
 
@@ -4028,36 +4065,67 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
     return reply.code(409).send({ error: "Time ran out before this answer arrived." });
   }
   if (decision.skillCheck) {
-    if (input.kind !== "roll") return reply.code(400).send({ error: "This prompt requires a skill roll." });
-    const { characterId, check, round } = decision.skillCheck;
+    const { characterId, check, round, pendingRoll } = decision.skillCheck;
+    if (pendingRoll && input.kind !== "finish-skill-roll" && !hostPass) {
+      return reply.code(409).send({ error: "Choose whether to use Bardic Inspiration on the saved roll." });
+    }
+    if (!pendingRoll && input.kind !== "roll") {
+      return reply.code(input.kind === "finish-skill-roll" ? 409 : 400).send({ error: "Roll the requested skill check first." });
+    }
     const hero = getCharacterById(characterId);
     if (!hero || hero.playerId !== playerId || hero.hp <= 0 || hero.supplies?.contactMadness) {
       return reply.code(409).send({ error: "This hero is no longer able to roll. Ask the host to withdraw the check." });
     }
-     const foresight = encounterHeroWards(play).some(({ heroId, spell }) => heroId === hero.id && spell === "foresight");
-     const stealthWard = check.skill === "stealth" ? passWithoutTraceBonus(play, hero, getCharacters(campaignId)) : 0;
-      const enhanced = activeEnhancement(campaignProgress(play), hero, SKILL_ABILITY[check.skill]);
+    const toolCheck = "tool" in check ? check : undefined;
+    const skillCheck = "skill" in check ? check : undefined;
+    if (toolCheck && !pendingRoll && hero.supplies?.carriedWildShape) {
+      return reply.code(409).send({ error: "Revert from Wild Shape before using tools." });
+    }
+    const ability = "tool" in check ? check.ability : SKILL_ABILITY[check.skill];
+    const rollOptions = explorationRollOptions(play, hero, ability);
     const submission = round.actions.find(a => a.playerId === playerId);
     const audience=play.session.partyScenes?.find(group=>group.playerIds.includes(playerId))?.playerIds;
     const patient=play.plan?.length==="one-off" && submission &&
-      check.skill==="medicine" && check.dc===10 && (!play.session.partyScenes?.length || audience)
+      skillCheck?.skill==="medicine" && check.dc===10 && (!play.session.partyScenes?.length || audience)
       ? stabilizationTarget(getCharacters(campaignId),{...submission,characterId},audience) : undefined;
-    const result = resolveSkillCheck(hero, check, patient ? undefined : play.session.difficulty, null, foresight, stealthWard, hasGlibness(play, hero.id), enhanced);
-    const stabilized=recordedStabilization(patient,check,result.check.success);
+    const progress = campaignProgress(play);
+    const die = inspirationAtMinute(hero, progress.elapsedMinutes + (progress.activityMinutes ?? 0));
+    const spend = input.kind === "finish-skill-roll" && input.spend && !hostPass;
+    if (spend && (!die || die.sides !== pendingRoll?.sides)) {
+      return reply.code(409).send({ error: "That Bardic Inspiration die is no longer available. Keep the saved roll to continue." });
+    }
+    const inspiration = spend && die ? rollDice(1, die.sides) : undefined;
+    const result = pendingRoll
+      ? finishSkillRoll(hero, check, pendingRoll.roll, pendingRoll.dc, pendingRoll.proficient, pendingRoll.glibness, inspiration)
+      : "tool" in check ? resolveToolCheck(hero, check, play.session.difficulty, rollOptions)
+        : resolveSkillCheck(hero, check, patient ? undefined : play.session.difficulty, null, rollOptions.foresight,
+          check.skill === "stealth" ? passWithoutTraceBonus(play, hero, getCharacters(campaignId)) : 0, rollOptions.glibness, rollOptions.enhanced);
+    if (!pendingRoll && die) {
+      decision.skillCheck.pendingRoll = { roll: result.check, dc: result.check.dc, proficient: result.proficient,
+        glibness: rollOptions.glibness && ability === "cha", sides: die.sides };
+      decision.id = newId();
+      commitPlayUpdate(campaignId, play, []);
+      return reply.code(202).send(playView(play, auth.player.id, auth.player.role));
+    }
+    const stabilized = skillCheck ? recordedStabilization(patient, skillCheck, result.check.success) : undefined;
     const { summary } = result;
-    const message = dmMessage(campaignId, `${hero.name} rolls ${SKILL_LABELS[check.skill]}.`);
+    const label = "tool" in check ? `${ABILITY_LABELS[check.ability]} (${check.tool})` : SKILL_LABELS[check.skill];
+    const message = dmMessage(campaignId, `${hero.name} rolls ${label}.`);
     message.playerRollBy = hero.name;
-    message.toolEvents.push({ name: "ability_check", input: { characterId, ...check }, result });
+    message.toolEvents.push({ name: toolCheck ? "tool_check" : "ability_check", input: { characterId, ...check }, result });
     message.privateTo = audience;
     const area = viewpoint(play.plan,campaignProgress(play).currentAreaId,[],play.session.partyScenes?.[0]).areaId;
-    const continued = { ...round, results: [...round.results, { playerId, skill: check.skill, summary, success: result.check.success,
-      challengeId: play.plan && area && submission ? challengeId(play.plan,area,submission.text,check) : null }] };
+    const continued = { ...round, results: [...round.results, { playerId,
+      ...("tool" in check ? { tool: check.tool } : { skill: check.skill }), summary, success: result.check.success,
+      challengeId: skillCheck && play.plan && area && submission ? challengeId(play.plan,area,submission.text,skillCheck) : null }] };
     if (round.actions.some(({ actionId }) => actionId)) {
       const location = viewpoint(play.plan, campaignProgress(play).currentAreaId, [], play.session.partyScenes?.[0]).location;
       trackActions(play.narrative ??= emptyMemory(), location, continued, undefined);
     }
     play.session.decision = null;
-    commitPlayUpdate(campaignId, play, message, stabilized, continued);
+    const supplies = inspiration ? characterSupplies(hero) : undefined;
+    const spentHero = supplies ? { ...hero, supplies: { ...supplies, revision: supplies.revision + 1, carriedInspiration: undefined } } : undefined;
+    commitPlayUpdate(campaignId, play, message, [...(stabilized ? [stabilized] : []), ...(spentHero ? [spentHero] : [])], continued);
     broadcastPlayerRoll(message);
     void runTurnChain(
       campaignId,
@@ -4070,7 +4138,7 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
       rollMessage: { id: message.id, toolEvents: message.toolEvents },
     });
   }
-  if (input.kind === "roll") return reply.code(400).send({ error: "No skill roll was requested." });
+  if (input.kind === "roll" || input.kind === "finish-skill-roll") return reply.code(400).send({ error: "No skill roll was requested." });
   if (decision.answers.some((answer) => answer.playerId === playerId)) {
     return reply.code(409).send({ error: "This player has already answered." });
   }
@@ -5075,7 +5143,8 @@ app.post("/api/table/combat/initiative", async (request, reply) => {
   const blocked = playBlocked(campaign.id, false, true);
   if (blocked) return reply.code(409).send({ error: blocked });
   if (resolving.has(campaign.id)) return reply.code(409).send({ error: "Wait for the combat opening to finish." });
-  const input = z.object({ encounterId: z.string().min(1), characterId: z.string().min(1) }).parse(request.body);
+  const input = z.object({ encounterId: z.string().min(1), characterId: z.string().min(1),
+    spendInspiration: z.boolean().optional() }).parse(request.body);
   const combat = getCombat(campaign.id);
   if (!combat || !awaitingInitiative(combat) || combatTurn(combat).id !== input.encounterId) {
     return reply.code(409).send({ error: "There are no initiative rolls pending for that encounter." });
@@ -5088,13 +5157,24 @@ app.post("/api/table/combat/initiative", async (request, reply) => {
   if (character.playerId !== player.id && !hostRoll) {
     return reply.code(403).send({ error: "Only the hero’s player can roll initiative while they are connected." });
   }
-  const result = submitInitiative(combat, character);
+  if (hostRoll && input.spendInspiration) return reply.code(403).send({ error: "Only the die's owner may spend Bardic Inspiration." });
+  const fighter = combat.combatants.find(entry => entry.id === character.id);
+  if (input.spendInspiration !== undefined && !fighter?.pendingInitiative) {
+    return reply.code(409).send({ error: "Roll initiative before choosing Bardic Inspiration." });
+  }
+  const choice = hostRoll ? "pass" : input.spendInspiration === undefined ? "offer" : input.spendInspiration ? "spend" : "pass";
+  const result = submitInitiative(combat, character, undefined, choice);
   if (!result) return reply.code(409).send({ error: "That hero does not have an initiative roll pending." });
   const { roll, state } = result;
+  if (result.pending) {
+    persistCombat(campaign.id, state);
+    broadcastState(campaign.id);
+    return { ok: true, turn: computeTurn(campaign.id) };
+  }
   const message = dmMessage(campaign.id, `${character.name} rolls **${roll.total}** for initiative.`);
   message.privateTo = getCampaignPlay(campaign.id).session.partyScenes?.[0]?.playerIds;
   message.playerRollBy = character.name;
-  message.toolEvents = [{ name: "initiative", input: { characterId: character.id }, result: { roll } }];
+  message.toolEvents = [{ name: "initiative", input: { characterId: character.id }, result: { roll, inspiration: result.inspiration } }];
   const order = awaitingInitiative(state) ? null : dmMessage(campaign.id,
     `**Initiative order:** ${state.combatants.filter(hasInitiative)
       .map(({ name, surprised }) => `${name}${surprised ? " (surprised)" : ""}`).join(", ")}.`);
