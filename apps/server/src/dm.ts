@@ -567,12 +567,15 @@ export async function runDmTurn(args: SkillActions & {
           if (answer.ok || !args.resetDraft?.()) return {text:quote,toolEvents:[],promptRejected:!answer.ok};
         }
       }
-      if (controlIndex >= 0 && args.plan && local && /^(?:compare|review|recall) (?:the )?clues(?: again)?[.!]?$/i.test(solo.text.trim()) &&
+      const compareResult=/^compare (?:the )?result with (?:the )?clues[.!]?$/i.test(solo.text.trim());
+      if (controlIndex >= 0 && args.plan && local && (compareResult || /^(?:compare|review|recall) (?:the )?clues(?: again)?[.!]?$/i.test(solo.text.trim())) &&
           !args.memory?.scenes.some(s => s.location === local.name && s.danger) &&
           !args.memory?.actions?.some(a => a.conflict && openAction(a))) {
         const facts = heardPuzzleFacts(args.plan,controlIndex,args.memory,{areaId:local.id,location:local.name,witnesses:audience},history);
-        const quote = `${characterNarrationName(hero,context.party)} reviews the clues. ${facts.join(" ")}`;
-        if (facts.length >= 2 && quote.length <= 400) {
+        const result=compareResult && physical?.progress && physical.witnesses && audience.every(id=>physical.witnesses!.includes(id)) &&
+          !superseded(args.memory,physical.progress) && physical.progress;
+        const quote = `${characterNarrationName(hero,context.party)} ${result ? `compares the result with the clues. ${result}` : "reviews the clues."} ${facts.join(" ")}`;
+        if ((!compareResult || result) && facts.length >= 2 && quote.length <= 400) {
           const lead = leadFor(controlIndex,quote);
           onEvent({type:"text",value:quote});
           const result = await ask.execute({playerId:null,question:lead ?

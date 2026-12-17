@@ -101,6 +101,8 @@ test("a musical exchange commits the first note, persists the second-stage lock 
     memory=JSON.parse(JSON.stringify(rememberScene(memory,view,quote,update,[],plan)));
   }
   const [first,last]=puzzle.mechanics.steps!;
+  assert.deepEqual(move("Test the low bell safely."),move("Test the low bell"));
+  assert.equal(move("Ring the middle gong."),undefined);
   assert.deepEqual(move('Say "test low bell."'),move("Test the low bell"));
   assert.equal(move('Say "ring low bell."'),undefined);
   assert.equal(writtenClue(puzzle,"Read the diary beside the instruments.","Iris")?.target,"diary");
@@ -126,6 +128,8 @@ test("a musical exchange commits the first note, persists the second-stage lock 
   assert.deepEqual(move(`Play a committed ${instrument} note.`),move(first));
   assert.deepEqual(move(`Complete the committed ${instrument} note.`),move(first));
   play(`Play a committed ${instrument} note.`,true);
+  assert.deepEqual(move("Ring the middle gong."),move("Strike the middle gong."));
+  assert.equal(move("Ring the middle gong if safe."),undefined);
   assert.equal(memory.mechanisms?.[0].completedSteps,1);
   play("Test the high gong",false);
   assert.equal(memory.mechanisms?.[0].setting,first);
@@ -419,6 +423,9 @@ test("inspection immediately after a solve recalls the witnessed result without 
   assert.equal(checkStoryUpdate(observed.prompt.story,observed.text,plan,memory,view,[0],
     [{name:"Ada",hp:10,playerId:"a"}] as Character[],["Inspect the result"],["a"]),null);
   assert.equal(inspect(["a","c"]),undefined);
+  memory.mechanisms![0].progress=`A preview shines. ${seed.result}`;
+  memory.scenes[0].recent=[seed.result];
+  assert.equal(inspect(view.witnesses)?.text,observed.text);
   memory.scenes[0].recent.push("A different incident has just occurred.");
   assert.equal(inspect(view.witnesses),undefined);
 });

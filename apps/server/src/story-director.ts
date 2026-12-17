@@ -33,9 +33,10 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
   if (!lift && !survey && interpret(intent).clarify) return;
   const subject = command(intent).match(/^(?:inspect|examine|study|look at|check|read|recall|remember|revisit|test|collect|take|ask) (.+)$/)?.[1];
   const area = plan.areas.find(a => a.id === areaId);
+  const recallResult=plan.length==="one-off" && /^(?:inspect|examine|check|look at) result$/.test(command(intent));
   if (!area || memory?.scenes.some(s => s.location === area.name && s.danger) ||
       memory?.actions?.some(a => a.actionId !== actionId && a.location === area.name && openAction(a)) ||
-      memory?.developments?.some(d => plan.preparation?.developments?.[d.index]?.areaId === areaId && !d.shown)) return;
+      !recallResult && memory?.developments?.some(d => plan.preparation?.developments?.[d.index]?.areaId === areaId && !d.shown)) return;
   // Legacy geography can contain a complete, explicit reveal. Only the
   // matching operation can disclose it; leave reading or taking it for later.
   if (lift) {
@@ -60,14 +61,19 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
   const shared = (e: { witnesses: string[] }) => audience.length && audience.every(id => e.witnesses.includes(id));
   // The post-solve suggestion refers to the just-witnessed result, not a
   // fresh investigation or another operation of the mechanism.
-  if (plan.length==="one-off" && /^(?:inspect|examine|check|look at) result$/.test(command(intent))) {
+  if (recallResult) {
     const scene=memory?.scenes.find(shared);
     const last=scene?.location===area.name && scene.recent.at(-1);
-    const matches=memory?.mechanisms?.filter(m=>m.outcome==="solved" && m.progress &&
-      m.witnesses && shared({witnesses:m.witnesses}) && last && last.includes(m.progress) &&
-      plan.preparation?.puzzles[m.index]?.areaId===areaId && !superseded(memory,m.progress));
+    const matches=memory?.mechanisms?.flatMap(m=>{
+      const puzzle=plan.preparation?.puzzles[m.index];
+      if (m.outcome!=="solved" || !m.progress || !m.witnesses || !shared({witnesses:m.witnesses}) ||
+          !last || puzzle?.areaId!==areaId || superseded(memory,m.progress)) return [];
+      const effect=puzzle.mechanics?.proof?.result;
+      const result=effect && m.progress.endsWith(effect) ? effect : m.progress;
+      return last.includes(result) ? [result] : [];
+    });
     if (matches?.length!==1) return;
-    const result=matches[0].progress!;
+    const result=matches[0];
     const text=`${actor} examines the result and confirms what changed. ${result}`;
     if (text.length>400 || unverifiedEnding(text)) return;
     return {text,prompt:{playerId:null,question:`How do you use that result at ${area.name}, or where do you go next?`,

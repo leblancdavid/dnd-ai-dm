@@ -191,3 +191,17 @@ export function stabilizationTarget(party:Character[],action:SkillCheckRound["ac
 export function recordedStabilization(target:Character|undefined,check:{skill:string;dc:number},success:boolean) {
   if (target && check.skill==="medicine" && check.dc===10 && success) return stabilizeHero(target) ?? undefined;
 }
+
+/** A public victory can leave an urgent choice for the surviving heroes. */
+export function rescueDecision(party:Character[],witnesses:string[]) {
+  const present=party.filter(h=>h.playerId && witnesses.includes(h.playerId));
+  const dying=present.filter(h=>heroStatus(h)==="dying");
+  const responders=present.flatMap(h=>heroStatus(h)==="standing" ? [h.playerId!] : []);
+  if (!dying.length || !responders.length) return;
+  const targets=dying.filter(h=>present.filter(other=>other.name.toLowerCase()===h.name.toLowerCase()).length===1 &&
+    /^[\p{L} ’'-]{1,70}$/u.test(h.name)).slice(0,3);
+  const names=dying.map(h=>h.name).join(" and ");
+  return {playerId:null,responders,question:`${names} ${dying.length===1 ? "is" : "are"} still dying. What do you do?`,
+    suggestions:[...targets.map(h=>`Stabilize ${h.name}`),"Call for help"],
+    suggestionChecks:[...targets.map(h=>({skill:"medicine" as const,dc:10,reason:`Stabilize ${h.name}`})),null]};
+}

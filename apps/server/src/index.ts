@@ -351,7 +351,7 @@ import { resolveCombatRuling, suggestCombatRuling } from "./combat-ruling";
 import { runDmTurn, type CombatAftermath, type PartyDecisionResponse } from "./dm";
 import { arrivalBrief, obstacleDecision, roundBrief } from "./turn-brief";
 import { activePlayMs, setPlayClock } from "./one-off";
-import { availableCover, benefitError, challengeId, heroStatus, saveBenefits, stabilizationTarget, recordedStabilization } from "./story-benefits";
+import { availableCover, benefitError, challengeId, heroStatus, saveBenefits, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
 import { beforeBattle,savePreparation } from "./story-readiness";
 import { bindCustody } from "./story-operations";
 import { checkStoryUpdate, consistencyError, puzzlePromptError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
@@ -2657,7 +2657,9 @@ async function runTurnChain(
           actions:skillRound?.actions.length ?? 0,danger:storyUpdate?.danger,next:nextMemory,
           earnedQuote:condition?.proof?.quote,text:finalResult.text,
           hadPendingFinale:!!play.narrative?.finale?.proof && !!play.narrative.actions?.some(openAction)})) {
-        const closing = preparedEnding({...play,narrative:nextMemory},updatedProgress ?? progress,storyStages,battleWon,view.witnesses);
+        const rescue=nextMemory.finale && play.plan.length==="one-off" && rescueDecision(party,view.witnesses);
+        if (rescue && openDecision({...play,session:{...play.session}},rescue,players)) stagedDecision=rescue;
+        const closing = !rescue && preparedEnding({...play,narrative:nextMemory},updatedProgress ?? progress,storyStages,battleWon,view.witnesses);
         if (closing && recordStoryCheckpoint(closing.index,"resolved","completed",closing.route,closing.evidence,nextMemory).ok) {
           finalResult.text += `\n\n${closing.epilogue}`;
           narration = storyNarration(finalResult.text);

@@ -25,7 +25,7 @@ import { closingTurn } from "./story-state";
 import { encounterLayout, isMonsterKey } from "@dnd/rules-engine";
 import { adjacentExits, arrivalBrief, obstacleDecision, roundBrief } from "./turn-brief";
 import { followThrough, objectiveCommand, repeatedState } from "./story-intent";
-import { authoredCheck, availableCover, benefitError, challengeId, heroStatus, preparedBenefits, saveBenefits, stabilizationTarget, recordedStabilization } from "./story-benefits";
+import { authoredCheck, availableCover, benefitError, challengeId, heroStatus, preparedBenefits, saveBenefits, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
 import {beforeBattle,savePreparation} from "./story-readiness";
 import { bindCustody } from "./story-operations";
 import { journalHash, restartStory } from "./story-restart";
@@ -890,7 +890,16 @@ for await (const beat of playtest()) {
     savePreparation(plan,memory,view.areaId,view.witnesses,round,actorNames,update.outcomes);
   if (accepted && autonomous && !privateTo && !update.danger && memory.finale && !endingError({ ...play, narrative: memory }, play.progress!,
     campaignStoryStages(plan,play.progress), "completed", memory.finale.route, memory.finale.proof?.quote ?? text, battleWon,
-    {staged:round,outcomes:update.outcomes})) { ending = "completed"; reachedEnding = true; }
+    {staged:round,outcomes:update.outcomes})) {
+    const rescue=rescueDecision(party,view.witnesses);
+    if (rescue) {
+      pendingPrompt=rescue;
+      handoff=question=rescue.question;
+      publicQuestion=[question,...rescue.suggestions].join(" ");
+      addressed.clear();
+      for (const id of rescue.responders) addressed.set(id,publicQuestion);
+    } else { ending = "completed"; reachedEnding = true; }
+  }
   play.narrative = memory;
   if (accepted) {
     const restored = CampaignPlaySchema.parse(JSON.parse(JSON.stringify(play)));

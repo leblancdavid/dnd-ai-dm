@@ -61,9 +61,12 @@ export function controlVocabulary(puzzle:Puzzle) {
         aliases.add(`${label} pitch`);
         aliases.add(`${label} as isolated pitch`);
         aliases.add(`${label} softly`);
+        aliases.add(`${label} safely`);
         aliases.add(`softly ${label}`);
       } else if (pitch[1]!=="test") {
         const instrument=`${pitch[2]} ${pitch[3]}`;
+        if (pitch[3]==="gong" && pitch[1]==="strike" && /\bstrike gong\b/.test(description))
+          aliases.add(`ring ${instrument}`);
         aliases.add(`${label} firmly`);
         aliases.add(`firmly ${label}`);
         for (const noun of [instrument,`${instrument} note`]) {

@@ -65,7 +65,7 @@ test("direct first aid stages one Medicine roll and only its success stabilizes 
   const {runDmTurn}=await import("../src/dm");
   const {buildTools}=await import("../src/tools");
   const {benchmarkParty}=await import("../src/combat-benchmark-party");
-  const {stabilizationTarget,recordedStabilization,heroStatus}=await import("../src/story-benefits");
+  const {stabilizationTarget,recordedStabilization,heroStatus,rescueDecision}=await import("../src/story-benefits");
   const scenario=mockScenario(brief);
   const plan=CampaignPlanSchema.parse({...scenario.blueprint,...brief,ruleset:RULESET});
   const [medic,ally]=benchmarkParty(2,3,["fighter","rogue"]);
@@ -77,6 +77,11 @@ test("direct first aid stages one Medicine roll and only its success stabilizes 
     campaign:{...brief,id:medic.campaignId,joinCode:"LOCAL",summary:scenario.quest,createdAt:medic.createdAt,updatedAt:medic.createdAt},
     saveCharacter:()=>assert.fail(),saveCombat:()=>assert.fail(),appendSummary:()=>assert.fail()};
   const action={playerId:medic.playerId!,characterId:medic.id,text:"Try to stabilize Ada again."};
+  const audience=players.map(p=>p.id);
+  const rescue=rescueDecision(party,audience)!;
+  assert.deepEqual(rescue.responders,[medic.playerId]);
+  assert.equal(rescue.suggestions[0],"Stabilize Ada");
+  assert.equal(rescueDecision(party,[action.playerId]),undefined);
   const checks:{skill:string;dc:number}[]=[];
   const tools=buildTools(context,()=>assert.fail(),true,{stageSkillCheck(id,check){
     assert.equal(id,medic.id);
@@ -94,6 +99,7 @@ test("direct first aid stages one Medicine roll and only its success stabilizes 
   assert.equal(recordedStabilization(target,{skill:"perception",dc:10},true),undefined);
   const saved=JSON.parse(JSON.stringify(recordedStabilization(target,checks[0],true)));
   assert.equal(heroStatus(saved),"stable");
+  assert.equal(rescueDecision([medic,saved],audience),undefined);
   assert.equal(saved.hp,0);
   assert.equal(stabilizationTarget([medic,saved],action),undefined);
 });
