@@ -224,7 +224,7 @@ test("no deduction family gives away a fixed answer position",()=>{
 test("socket selections survive reload and a wrong demonstration cannot borrow the winning response",()=>{
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
   const draft=mockScenario(brief).blueprint;
-  const puzzle=compileKeyBank({...seed,device:"sockets",reasoning:"allocation"});
+  const puzzle=compileKeyBank({...seed,device:"sockets",reasoning:"allocation"},true);
   puzzle.mechanics.rule="Lift the peg to start over. The handle runs the selected circuit.";
   assert.equal(puzzlePlanError(puzzle),null);
   draft.preparation.puzzles[0]=puzzle;
@@ -258,6 +258,38 @@ test("socket selections survive reload and a wrong demonstration cannot borrow t
   assert.equal(play(commit).quote,seed.result);
   assert.equal(memory.mechanisms![0].setting,right);
   assert.ok(checkStoryUpdate({},"Ada sees the green line fade as the peg is removed.",plan,memory,view,[0]));
+});
+
+test("only committing a wrong preview locks a new board, including across seats and reloads",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const draft=mockScenario(brief).blueprint;
+  const puzzle=compileKeyBank({...seed,device:"sockets",reasoning:"allocation"});
+  draft.preparation.puzzles[0]=puzzle;
+  const plan=CampaignPlanSchema.parse({...draft,...brief,ruleset:RULESET});
+  const right=puzzle.mechanics.steps![0];
+  const wrong=`Place the peg in the ${positions.find(s=>!right.includes(s))} socket`;
+  for (const combined of [true,false]) {
+    let memory=emptyMemory();
+    const move=(s:string)=>preparedMove(plan,"inn",s,new Set(),memory.mechanisms);
+    const play=(s:string)=>{
+      const event=move(s)!;
+      const text=preparedPassage(puzzle,event,"Ada")!;
+      const update={puzzle:event,outcomes:[{action:0,status:"resolved" as const,quote:text}]};
+      const view={location:"Inn",areaId:"inn",witnesses:["a"]};
+      assert.equal(checkStoryUpdate(update,text,plan,memory,view,[],[{name:"Ada",hp:10,playerId:"a"}] as Character[],[s],["a"]),null);
+      memory=JSON.parse(JSON.stringify(rememberScene(memory,view,text,update,[],plan)));
+      return commitsChoice(puzzle,event);
+    };
+    assert.equal(play(wrong),false);
+    assert.equal(play("Lift the peg"),false);
+    if (!combined) assert.equal(play(wrong),false);
+    assert.equal(play(combined ? `${wrong} and pull the handle` : "Pull the handle"),true);
+    assert.equal(memory.mechanisms![0].locked,true);
+    assert.equal(move("Lift the peg"),undefined);
+    assert.equal(move(right),undefined);
+    const backup=lockedDecision(puzzle,"Pull the handle","Ben",undefined,true)!;
+    assert.equal(move(backup.suggestions[0])?.kind,"bypassed");
+  }
 });
 
 test("compiled banks survive rewritten instructions and a different audience after a wrong pin",()=>{

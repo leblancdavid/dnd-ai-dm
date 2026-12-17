@@ -135,6 +135,7 @@ const puzzle = z.object({
       wrongPress:z.literal("lock"), directPins:z.literal(true),
     }).optional(),
     socketBoard:z.object({reset:z.literal("free"),commit:z.literal("handle"),
+      wrongCommit:z.literal("lock").optional(),
       previews:z.array(z.enum(["blue","amber","green"])).length(3)}).optional(),
     proof: z.object({
       evidence: detail, condition: detail, result: z.string().trim().min(3).max(180),

@@ -6,7 +6,7 @@ import { checkStoryUpdate, decisionStorySchema, expandEvidence, recallScene, rem
 import { achieved, applyFollowUps, branchEffects, combatChallenge, directorBrief, preparedObservation, puzzleLead, puzzleReturn } from "../src/story-director";
 import { arrivalBrief, obstacleDecision, sceneBlueprint } from "../src/turn-brief";
 import { activePlayMs, oneOffDirection, restoredClock, setPlayClock } from "../src/one-off";
-import { finaleRehearsal } from "../src/scenario";
+import { dependencyPassages, finaleRehearsal } from "../src/scenario";
 import { inspectControls, inspectPreview, witnessClue } from "../src/story-puzzles";
 import { causalResult, checkSetback, followThrough, helpExchange, inspectionResult, matchesAction, repeatedState } from "../src/story-intent";
 import { objectiveError, preparedEnding, superseded, victoryDecision } from "../src/story-state";
@@ -21,6 +21,20 @@ import { pairedObservations, retireOpposition } from "../src/story-director";
 import { objectivePassage } from "../src/story-intent";
 import {beforeBattle,preparation,readyRoute,savePreparation} from "../src/story-readiness";
 import {pendingDecision,recoveryDecision} from "../src/story-state";
+
+test("a rehearsal can repair named passages without rewriting the cast, controls or outcomes",()=>{
+  const draft=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}});
+  const before=structuredClone(draft);
+  const repair=dependencyPassages(draft,["areas[0].scene.consequence: Conflicting retreat.",
+    "story.endings[0]: Missing lasting loss."])!;
+  const lines=["The workers retreat to the gate.","Later, the workers eat outside the closed hall."];
+  const updated=repair.apply(lines);
+  assert.deepEqual(before,draft);
+  before.blueprint.areas[0].scene!.consequence=lines[0];
+  before.blueprint.mainStory.endings[0]=lines[1];
+  assert.deepEqual(updated,before);
+  assert.equal(dependencyPassages(draft,["story.endings[0]: edit","story.climax.routes[0].objective.commands: replace"]),undefined);
+});
 
 test("a witnessed change prompts the earlier owner without transferring credit or leaking private work",()=>{
   const memory=emptyMemory();

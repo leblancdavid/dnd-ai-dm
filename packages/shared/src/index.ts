@@ -2292,7 +2292,7 @@ export interface SessionResponse {
 
 export const CAMPAIGN_CREATION_STREAM = "application/x-ndjson";
 
-export type CampaignCreationStage = "drafting" | "retrying" | "checking" | "saving";
+export type CampaignCreationStage = "drafting" | "retrying" | "checking" | "endings" | "rehearsing" | "saving";
 
 export type CampaignCreationEvent =
   | { type: "progress"; stage: CampaignCreationStage }

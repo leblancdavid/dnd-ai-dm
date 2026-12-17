@@ -47,7 +47,7 @@ import { canFinishByNote, decisionStorySchema, expandEvidence, outcomesSchema, r
 import { availableRoutes, openAction, pendingBattlePuzzle, pendingDecision, settledPuzzles, superseded, withdrawIntent } from "./story-state";
 import {beforeBattle,preparation,preparationClarification} from "./story-readiness";
 import { actorMention, objectivePassage, command, followThrough, introductionQuestion, introExchange, subjectMatch, thwarted, matchesAction, objectiveCommand, interpret, witnessedResult, spokenQuestion, resemblesObjective, words } from "./story-intent";
-import { bypassDecision, inspectControls, inspectPreview, lockedDecision, lockedKeys, missingSetting, noteClarification, preparedPassage, relatedRecollection, selectorTerms, socketFinding, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
+import { bypassDecision, inspectControls, inspectPreview, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, preparedPassage, relatedRecollection, selectorTerms, socketFinding, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
 import { climaxArea, heardPuzzleFacts, localContacts, pairedObservations, preparedObservation, puzzleLead, questionLead } from "./story-director";
 
@@ -713,16 +713,18 @@ export async function runDmTurn(args: SkillActions & {
           pendingBattlePuzzle(args.plan,settled) === puzzle &&
           args.plan.areas.find(a => a.id === climaxArea(args.plan!) && a.id !== local.id && a.name.length <= 120 &&
             adjacentExits(args.plan!,local.id).some(exit => exit.name === a.name));
-        const socket = !solved && /^place peg in \w+ socket$/i.test(boundMove.action) &&
-          mechanic.moves?.some(m => m.at === 1 && /^pull handle$/i.test(m.action)) &&
-          mechanic.moves.some(m => m.at === 1 && /^lift peg$/i.test(m.action));
+        const lock=locksBoard(puzzle,test);
+        const backup=lock && lockedDecision(puzzle,"Pull the handle",actor,undefined,true);
+        const socket = !solved && !lock && /^(?:place peg in|test) \w+ socket$/.test(command(boundMove.action)) &&
+          mechanic.moves?.some(m => m.at === 1 && command(m.action)==="pull handle") &&
+          mechanic.moves.some(m => m.at === 1 && command(m.action)==="lift peg");
         const selector = !solved && /^select \w+$/i.test(boundMove.action) && /\bsignal lever\b/i.test(puzzle.setup+" "+mechanic.orientation);
         const next = !solved && !test.reset ? leadFor(test.index,passage) : undefined;
         const notice = (test.kind === "test" || test.kind === "progress") && !test.reset &&
           !args.memory?.puzzles.some(p => p.index === test.index && p.clues.length &&
             (args.scene?.playerIds ?? [solo.playerId]).every(id => p.witnesses.includes(id))) &&
           puzzle.hints?.notice;
-        const result = await ask.execute({playerId:null,question:onward ?
+        const result = await ask.execute({playerId:null,question:backup ? backup.question : onward ?
           `Do you head to ${onward.name} now or stay to inspect the result?` :
           test.kind==="bypassed" ? `How do you proceed after using the backup at ${puzzle.title}?` :
           solved ? `What do you do now that ${puzzle.title} has responded?` :
@@ -733,7 +735,7 @@ export async function runDmTurn(args: SkillActions & {
           selector ? "Do you pull the signal lever or change the selection first?" :
           test.reset ? "Which setting do you want to try next?" :
           "How does that result compare with the clues?",
-          suggestions:onward ? [`Travel to ${onward.name}`,"Inspect the result"] :
+          suggestions:backup ? backup.suggestions : onward ? [`Travel to ${onward.name}`,"Inspect the result"] :
             solved ? ["Inspect the result","Discuss the next step"] :
             next ? [next.suggestion,selector ? "Pull the signal lever" : socket ? "Pull the handle" : "Try another setting"] :
             socket ? ["Pull the handle","Lift the peg"] : selector ? ["Pull the signal lever","Inspect the selector"] :

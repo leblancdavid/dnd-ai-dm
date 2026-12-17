@@ -503,7 +503,9 @@ function demonstration(puzzle:Puzzle,intent:string,start:number) {
     selected(m.action,parts[1],puzzle,preview.action) ? [i] : []);
   if (handles.length !== 1) return;
   const position = command(preview.action).split(" ")[1];
-  const response = preview.demonstration ?? (/\bwrong commitment opens the demonstration for that channel\b/i.test(rule ?? "")
+  const response = puzzle.mechanics?.socketBoard?.wrongCommit==="lock"
+    ? `The ${position} channel clicks shut. The peg and handle lock. Only the backup remains.`
+    : preview.demonstration ?? (/\bwrong commitment opens the demonstration for that channel\b/i.test(rule ?? "")
     ? `The ${position} channel opens for a demonstration. You can reset it freely.` : undefined);
   if (!response) return;
   const quote = `${preview.response} ${response}`;
@@ -994,7 +996,7 @@ export function puzzlePlanError(puzzle: Puzzle, young = false) {
       !moves.some(m=>m.at===1 && m.effect==="test" && command(m.action)==="lift peg") ||
       sides.some((side,i)=>!moves.some(m=>!m.at && m.response.replace(/^An /,"A ")===`A ${board.previews[i]} line appears while the peg rests there.` &&
         (m.effect==="advance" && command(m.action)===`place peg in ${side} socket` ||
-         m.effect==="test" && m.demonstration && command(m.action)===`test ${side} socket`)))))
+         m.effect==="test" && (board.wrongCommit ? !m.demonstration : !!m.demonstration) && command(m.action)===`test ${side} socket`)))))
     return "The socket previews, demonstrations, reset, handle and final proof must agree.";
   if (bank) {
     const side = bankSide(puzzle);
@@ -1207,9 +1209,16 @@ export function lockedKeys(puzzle:Puzzle, setting?:string) {
       /^press (left|middle|right) key$/.test(command(setting)));
 }
 
+/** Only a validated wrong pull locks a board, never placing or lifting the peg. */
+export function locksBoard(puzzle:Puzzle,event:Event) {
+  const m=puzzle.mechanics;
+  return m?.socketBoard?.wrongCommit==="lock" && event.kind==="test" &&
+    command(m.moves?.[event.moves?.at(-1) ?? -1]?.action ?? "")==="pull handle";
+}
+
 // The first irreversible step can precede the solution by several turns.
 export function commitsChoice(puzzle:Puzzle,event:Event) {
-  if (event.kind==="solved" || event.kind==="bypassed") return true;
+  if (event.kind==="solved" || event.kind==="bypassed" || locksBoard(puzzle,event)) return true;
   const moves=puzzle.mechanics?.moves ?? [];
   return !!event.moves?.some(i=>{
     const m=moves[i];

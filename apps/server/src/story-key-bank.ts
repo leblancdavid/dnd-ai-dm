@@ -62,7 +62,7 @@ function echoPuzzle(seed:z.infer<typeof keyBankDraft>,order:number[],reverse:boo
       proof:{evidence:clues,condition:`Sound the ${first} bell then the ${last} gong.`,requirements:[[last],["gong"]],result}}};
 }
 
-export function compileKeyBank(seed:z.infer<typeof keyBankDraft>):Scenario["blueprint"]["preparation"]["puzzles"][number] {
+export function compileKeyBank(seed:z.infer<typeof keyBankDraft>, practice=false):Scenario["blueprint"]["preparation"]["puzzles"][number] {
   const {areaId,title,target,other,third,purpose,result,bypass,cost} = seed;
   const hash = createHash("sha256").update(JSON.stringify([areaId,title,target,other,third])).digest();
   const circuits = [target,other,third];
@@ -179,9 +179,10 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>):Scenario["blue
       setup:`${pair} flank a loose peg and a handle. Three sockets run left to right. Backup: ${bypass}. The price: ${cost}`,
       solution:`${sockets(deduction)} ${select}, then pull the handle.`,
       hints:{notice:`Read both the ${one} and the ${two}.`,compare:sockets(compare)},
-      mechanics:{socketBoard:{reset:"free",commit:"handle",previews:[...previews]},
-        orientation:`To ${purpose.replace(/[.!]$/,"")}, find the ${target} socket. Left, middle and right serve ${[...circuits].sort().join(", ")}, one each. Place the peg to preview a light on the glass strip. Pull the handle to commit. A wrong choice gives a harmless demonstration. Lift the peg to reset.`,
-        rule:"Resting the peg previews its channel’s color. A wrong commitment opens the demonstration for that channel and can be reset freely.",
+      mechanics:{socketBoard:{reset:"free",commit:"handle",previews:[...previews],...(!practice && {wrongCommit:"lock" as const})},
+        orientation:`To ${purpose.replace(/[.!]$/,"")}, find the ${target} socket. Left, middle and right serve ${[...circuits].sort().join(", ")}, one each. Place the peg to preview a light on the glass strip. Lift to reset. Pull the handle to commit. ${practice ? "Wrong pulls allow free retries." : "A wrong pull locks the board until bypass."}`,
+        rule:practice ? "Resting the peg previews its channel’s color. A wrong commitment opens the demonstration for that channel and can be reset freely." :
+          "The light identifies only the position. Lift the peg freely before pulling. A wrong pull locks the peg and handle until bypass.",
         misconception:"The colors distinguish positions, not their functions.",partialFeedback:"Lift the peg to clear the selection.",
         steps:[select,"Pull the handle"],distinguishingTest:sockets(compare),alternative:`Move the peg to the ${answer} socket, then pull the handle.`,
         bypassCost:cost,proof:{evidence:clues,condition:`Pull the handle with the peg in the ${answer} socket.`,requirements:[["handle"],["pull"]],result},
@@ -189,7 +190,7 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>):Scenario["blue
           const response=`${previews[i]==="amber" ? "An" : "A"} ${previews[i]} line appears while the peg rests there.`;
           return side===answer ? {at:0,action:select,effect:"advance" as const,response} :
             {at:0,action:`Test the ${side} socket`,effect:"test" as const,response,
-              demonstration:`The ${side} channel clicks through a practice cycle. Lift the peg to reset it freely.`};
+               ...(practice && {demonstration:`The ${side} channel clicks through a practice cycle. Lift the peg to reset it freely.`})};
         }),backup(0),{at:1,action:"Pull the handle",effect:"advance",response:result},
           {at:1,action:"Lift the peg",effect:"test",response:"The peg comes free. No socket is selected."},backup(1)]}};
   }

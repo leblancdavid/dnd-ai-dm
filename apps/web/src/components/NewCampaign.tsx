@@ -42,8 +42,18 @@ const CREATION_PROGRESS = {
   drafting: { percent: 15, message: "Writing the opening scene and full campaign plan…" },
   retrying: { percent: 85, message: "Rewriting the draft so it meets the campaign requirements…" },
   checking: { percent: 85, message: "Checking the campaign plan and encounter rosters…" },
+  endings: { percent: 87, message: "Preparing consequences and endings…" },
+  rehearsing: { percent: 90, message: "Testing the spoken clues and checking each route to the finale…" },
   saving: { percent: 95, message: "Saving your campaign and setting up the host seat…" },
 } satisfies Record<CampaignCreationStage | "starting", { percent: number; message: string }>;
+
+const ONE_OFF_PROGRESS:Partial<Record<keyof typeof CREATION_PROGRESS,string>> = {
+  starting:"Sending your adventure brief…",
+  drafting:"Writing the opening, characters and locations. This can take a few minutes.",
+  checking:"Checking the adventure and balancing encounters for your party…",
+  retrying:"Revising the adventure after a playability check…",
+  saving:"Saving your adventure and preparing the table…",
+};
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -400,7 +410,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
           {progress && (
             <div className="campaign-creation-progress">
               <div className="campaign-creation-status">
-                <span role="status">{progress.message}</span>
+                <span role="status">{length==="one-off" && stage ? ONE_OFF_PROGRESS[stage] ?? progress.message : progress.message}</span>
                 <span aria-hidden="true">~{percent}%</span>
               </div>
               <progress max={100} value={percent} aria-label="Estimated campaign creation progress" />

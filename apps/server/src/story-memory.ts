@@ -3,7 +3,7 @@ import { NpcFacetSchema, RecordQuestUpdateSchema, StoryStageSchema, storyNarrati
   type PartyScenes, type SkillCheckRound } from "@dnd/shared";
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { currentFact, keyOf, meaningfulOutcome, openAction, superseded } from "./story-state";
-import { isControlRequest, lockedKeys, puzzleActionEvidence, puzzleTransition, socketPreview } from "./story-puzzles";
+import { isControlRequest, lockedKeys, locksBoard, puzzleActionEvidence, puzzleTransition, socketPreview } from "./story-puzzles";
 import {preparationClarification} from "./story-readiness";
 import { actorMention, preparedSequence, subjectMatch, command, thwarted, checkSetback, causalResult, matchesAction, objectiveCommand, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence, introductionQuestion, introExchange, executesUnconfirmed, nonEvent } from "./story-intent";
 import { climaxArea, direct, localContacts, oppositionAt, record } from "./story-director";
@@ -890,7 +890,7 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
         ? undefined : event.kind==="solved" && /^pull (?:signal )?(?:handle|lever)$/.test(command(lastMove?.action ?? "")) &&
           /^(?:(?:place peg in|test) \w+ socket|select \w+)$/.test(command(beforeHandle ?? "")) ? beforeHandle :
           event.kind === "test" && lastMove?.effect === "advance" ? prior?.setting : lastMove?.action ?? prior?.setting;
-      const locked = event.kind==="test" && apparatus && lockedKeys(apparatus,setting);
+      const locked = event.kind==="test" && apparatus && (lockedKeys(apparatus,setting) || locksBoard(apparatus,event));
       next.mechanisms = [{ index: event.index, progress: event.quote, setting, witnesses:view.witnesses,
         ...(locked && {locked:true}),
         completedSteps: event.reset ? 0 : done + (event.steps?.length ?? 0),

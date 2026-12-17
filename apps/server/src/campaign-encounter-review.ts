@@ -103,7 +103,7 @@ function groupKeys(keys: readonly string[]): MonsterGroup[] {
   return groups;
 }
 
-async function weakerRosterOptions(scenario: Scenario, original: MonsterGroup[], oneOffClimax: boolean) {
+async function weakerRosterOptions(scenario: Scenario, original: MonsterGroup[], oneOffClimax: boolean, deadline?:AbortSignal) {
   const bestiary: Readonly<Record<MonsterKey, Monster>> = BESTIARY;
   const highestXp = Math.max(...original.map(({ kind }) => BESTIARY[kind].xp));
   const totalXp = original.reduce((total, { kind, count }) => total + BESTIARY[kind].xp * count, 0);
@@ -116,6 +116,7 @@ async function weakerRosterOptions(scenario: Scenario, original: MonsterGroup[],
   for (const kind of candidates.slice(0, 6)) {
     for (let count = 1; count <= 6 && BESTIARY[kind].xp * count < totalXp; count++) {
       await setImmediate();
+      deadline?.throwIfAborted();
       let result: RosterReview;
       try {
         result = reviewEncounterRoster(scenario, [{ kind, count }], { oneOffClimax });
@@ -136,11 +137,11 @@ async function weakerRosterOptions(scenario: Scenario, original: MonsterGroup[],
 }
 
 /** Review prepared opposition before campaign creation, when no actual character sheets exist yet. */
-export async function reviewCampaignEncounters(plan: CampaignPlan): Promise<CampaignPlan> {
+export type RosterCache=Map<string,{reviewed:RosterReview;alternatives:string[][]}>;
+export async function reviewCampaignEncounters(plan: CampaignPlan, deadline?:AbortSignal, cache:RosterCache=new Map()): Promise<CampaignPlan> {
   const { partyRange, levelRange } = plan;
   if (!partyRange || !levelRange) return plan;
   const acts = plan.mainStory.milestones.length;
-  const cache = new Map<string, { reviewed: RosterReview; alternatives: string[][] }>();
   const encounters = [...plan.encounters];
   const issues: string[] = [];
   const replacements: CampaignRosterReplacement[] = [];
@@ -154,6 +155,7 @@ export async function reviewCampaignEncounters(plan: CampaignPlan): Promise<Camp
       if (!cached) {
         // Let the server handle other requests between roster checks.
         await setImmediate();
+        deadline?.throwIfAborted();
         const scenario = {
           party: benchmarkParty(players, level, BENCHMARK_PARTY),
           layout: preparationLayout,
@@ -161,7 +163,7 @@ export async function reviewCampaignEncounters(plan: CampaignPlan): Promise<Camp
         const groups = groupKeys(keys);
         const reviewed = reviewEncounterRoster(scenario, groups, { oneOffClimax });
         const alternatives = reviewed.monsters === null && reviewed.issue === "unsafe"
-          ? await weakerRosterOptions(scenario, groups, oneOffClimax)
+          ? await weakerRosterOptions(scenario, groups, oneOffClimax,deadline)
           : [];
         cached = { reviewed, alternatives };
         cache.set(cacheKey, cached);
