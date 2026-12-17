@@ -289,6 +289,11 @@ export function followThrough(text: string) {
   // Declining a distraction is not a condition on the action that follows.
   const request = text.replace(/^(?:(?:i|we) )?(?:ignore|leave aside|set aside) [^.!?;,]+?\s+and\s+/i, "");
   const action = interpret(request);
+  // A document search names entries, not two physical targets.
+  if (!action.condition && !action.excluded &&
+      /^(?:I )?(?:inspect|read|study|examine|check|search) [\p{L} ’'-]*\b(?:ledger|record|register|list|tally|manifest|journal|diary|logbook|map|report|inventory|catalogue|catalog)\b[\p{L} ’'-]* for [\p{L} ’'-]+ and (?:its|their|the|a|an) [\p{L} ’'-]+[.!]?$/iu.test(request) &&
+      !/\b(?:and|then|or)\b.*\b(?:and|then|or)\b/i.test(request))
+    return "Search the one written source for both topics. Name the hero and source, and report what it says or omits about each. A completed lookup is resolved even if an entry is absent. The hero is not physically inspecting the things written about.";
   if (!action.excluded && !action.condition && !/[?;"“”]|[.!]\s*\S/.test(request) &&
       /^(?:inspect|read|study|examine|check) [\p{L} ’'-]+ and [\p{L} ’'-]+$/u.test(command(request)) &&
       !/\band (?:take|open|move|turn|use|pull|lift|push|release|press|give|remove|close|break|carry|ask|tell|leave|go|help|secure|set|put|place|attack|cast|try|activate|commit)\b/i.test(request))

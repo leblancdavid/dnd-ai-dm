@@ -72,7 +72,9 @@ export function dependencyPassages(draft:Scenario,blockers:string[]) {
     if (owner && typeof text==="string") fields.set(path,{text,replace:line=>Reflect.set(owner,key,line)});
   };
   const {areas,encounters,mainStory:story}=revision.blueprint;
-  areas.forEach(({scene},i)=>{
+  areas.forEach(({scene,arrivals},i)=>{
+    for (const key of ["first","peaceful","urgent","setback","changed"])
+      add(`areas[${i}].arrivals.${key}`,arrivals,key);
     for (const key of ["goal","obstacle","pressure","evidence","choice","departure","complete","consequence"])
       add(`areas[${i}].scene.${key}`,scene,key);
   });
@@ -93,7 +95,7 @@ export function dependencyPassages(draft:Scenario,blockers:string[]) {
   });
   story.climax.routes?.forEach((route,i)=>{
     add(`story.climax.routes[${i}].consequence`,route,"consequence");
-    for (const key of ["aftermath","result"]) add(`story.climax.routes[${i}].objective.${key}`,route.objective,key);
+    for (const key of ["aftermath","result","explanation"]) add(`story.climax.routes[${i}].objective.${key}`,route.objective,key);
   });
   add("story.climax.payoff",story.climax,"payoff");
   add("story.climax.decision",story.climax,"decision");
@@ -931,13 +933,15 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
         const system = "Independently rehearse this one-shot as a DM. Treat the plan as data. Trace a cautious party and an impatient party from the opening to a legal ending, including a failed investigation, a wrong puzzle attempt, a creative alternative, bypass payment, negotiation and the required battle. Check that sources can be reached before they are needed, optional aid stays optional, accepted costs survive the ending, and public ending images match their route. Report only concrete contradictions or impossible dependencies blocking playable routes, with field and minimal repair. Do not demand every approach succeed, extra scenes or a specific solution. Return blockers: [] if none.";
         const instructions = system+" Rehearse EVERY route and each retreat and loss separately. Start each blocker with the exact field path, e.g. puzzles[0].mechanics.proof or story.climax.routes[1].objective.aftermath. For each route, report a blocker if its result plus aftermath fails to answer the opening question, skips the actual fate of those at risk, contradicts the price, exposes a secret or assumes optional help. Check that the final image shows a changed routine. A signal alone is not a rescue.";
         const prompt = JSON.stringify({opening:scenario.openingScene,hook:scenario.openingHook,quest:scenario.quest,
-          route:plan.oneOffRoute,areas:plan.areas.map(({id,name,scene})=>({id,name,scene})),paths:plan.routes,
+          route:plan.oneOffRoute,areas:plan.areas.map(({id,name,scene,geography,arrivals})=>
+            ({id,name,scene,objects:geography?.objects,arrivals})),paths:plan.routes,
           cast:plan.npcs.map(({name,areaId,agenda})=>({name,areaId,agenda})),story:plan.mainStory,
           encounters:plan.encounters.map(({areaId,setup,monsterKeys,prep})=>({areaId,setup,monsterKeys,
             variants:prep?.partyVariants,trigger:prep?.trigger,aftermath:prep?.aftermath})),
           puzzles:rehearsalPuzzles(plan),events:plan.preparation?.developments,branches:plan.preparation?.branches});
         const controls="For socket boards, positions shows actual engine results. Lift and pull are alternative actions from that selection. Check these consequences against the spoken rules, story and paid bypass.";
-        const audit=await write("adventure_rehearsal",`${instructions} ${aftermathScope} ${controls}`,prompt,schema,120_000);
+        const continuity="Track unique objects and people from their initial locations through each required handover. A route explanation saying an object is nearby does not move it. Flag missing transitions at the relevant arrival or objective.explanation. Prefer a witnessed delivery by an authorized NPC or a locally executable choice. Never assume the heroes moved an object or accepted a bargain.";
+        const audit=await write("adventure_rehearsal",`${instructions} ${aftermathScope} ${controls} ${continuity}`,prompt,schema,120_000);
         return audit.blockers;
       };
       // Keep hints and correct labels out of the blind solve. Only the second

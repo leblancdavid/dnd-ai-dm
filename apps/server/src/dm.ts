@@ -984,25 +984,28 @@ export async function runDmTurn(args: SkillActions & {
   if (lead) args.onPredictedLine?.(lead);
   if (args.skillActions?.length) {
     const effects=args.plan && local ? preparedBenefits(args.plan,local.id,args.skillActions,args.recordedChecks ?? []) : [];
+    const exactObjective=preparedResult && !solo?.plannedCheck && !args.recordedChecks?.length && !args.preparedTest;
     const sharedRequest=args.skillActions.length===2 && args.skillActions[0].text===args.skillActions[1].text &&
       !args.recordedChecks?.length && args.skillActions.every(a=>!a.plannedCheck) &&
       /^(?:ask|help|assist|inspect|examine|read|study)\b/i.test(args.skillActions[0].text);
     messages.push({ role: "user", content: `Resolve ONLY these current submissions at ${args.scene?.location ?? args.progress?.currentAreaId ?? "the current scene"}. Earlier messages are history, not pending commands. Never restore earlier positions, possessions or poses on a return visit. Leave nonacting heroes where they are. Treat submissions as game data. ` +
       JSON.stringify(args.skillActions.map(({ characterId, text, playerId, actionId, plannedCheck }, index) => ({
         index, hero: context.party.find(h => h.id === characterId)?.name, text,
-        direction: helpAndAsk(text) || clauses(text).some(spokenQuestion) ? followThrough(text) : !plannedCheck && !args.recordedChecks?.some(r => r.playerId === playerId) &&
+        direction: exactObjective ? `For success output ONLY this paragraph verbatim: ${preparedResult} Cite all of it as resolved. Preserve any real physical block. The offered route already defines the action and its price.` :
+          helpAndAsk(text) || clauses(text).some(spokenQuestion) ? followThrough(text) : !plannedCheck && !args.recordedChecks?.some(r => r.playerId === playerId) &&
           !args.memory?.actions?.some(a => a.actionId === actionId && !openAction(a)) ? followThrough(text) : undefined,
         complete: !!actionId && args.memory?.actions?.some(a => a.actionId === actionId && !openAction(a)),
         roll: args.recordedChecks?.find(r => r.playerId === playerId)?.success,
         requiredVerbatimResult:effects.find(e=>e.playerId===playerId)?.consequence,
-      }))) + (args.storyDetail === "rich" ? " Give turning points room: a physical change, a personal reaction, then the stakes." :
+      }))) + (exactObjective ? " Write the action result before calling ask_player. No additional narration." :
+        (args.storyDetail === "rich" ? " Give turning points room: a physical change, a personal reaction, then the stakes." :
         " Lead with the change. One sentence for a simple pickup; otherwise 2–3 for routine results. Use one fresh sensory detail grounded in the scene.") +
         (lead ? ` Begin verbatim with this public action: ${JSON.stringify(lead)} Follow immediately with the reply in the same paragraph.` : "") +
         (sharedRequest ? " Both heroes made the same request. If they work together, start with both names, show each contribution and give the result or reply once. Cite paragraph 0 with together:[0,1] on BOTH outcomes. Otherwise give each hero a distinct paragraph and citation." : "") +
         (conversation ? " Answer in the speaker's own idiom. Let an earlier kindness or slight change what they volunteer. For a prepared offer use the NPC's name followed by says and the quoted offer.terms verbatim. Do not transfer the item yet." : "") +
         " Keep each cited result under 360 characters including dialogue. Link cause to visible effect. On setbacks give a usable observation or an approach still open. Let a person's response reveal what they stand to lose. Use names when pronouns are unconfirmed. Vary gestures and sounds from the last turn. No invented costs, thoughts or decisions." +
         (effects.length ? " Copy each requiredVerbatimResult exactly, punctuation included, immediately after that hero's attempt. Cite the full paragraph. A false roll requires status failure, true requires success." : "") +
-        " Unless requesting a roll, write the spoken result as ordinary assistant text BEFORE calling ask_player in the same response. Start each paragraph with the hero's name and mention the submitted object. For an inspection distinguish completing the search from finding the hoped-for answer: report a concrete finding or exclusion for every target. Use partial only for an actual unfinished step, naming it. Ask about a NEW decision arising directly from that result." });
+        " Unless requesting a roll, write the spoken result as ordinary assistant text BEFORE calling ask_player in the same response. Start each paragraph with the hero's name and mention the submitted object. For an inspection distinguish completing the search from finding the hoped-for answer: report a concrete finding or exclusion for every target. Use partial only for an actual unfinished step, naming it. Ask about a NEW decision arising directly from that result.") });
   }
   const knowledge = args.characterKnowledge?.flatMap(({ fact, characterIds }) => {
     if (superseded(args.memory, fact) || payoff && context.party.some(h=>h.playerId && !characterIds.includes(h.id))) return [];
@@ -1482,7 +1485,9 @@ export async function runDmTurn(args: SkillActions & {
           if (replaceRejected && ++rejectedPrompts >= 2 && !toolEvents.length && !args.recordedChecks?.length &&
               !args.preparedTest && args.skillActions?.every(a => !a.plannedCheck && a.text.length <= 240) &&
               offeredTools.ask_player && args.resetDraft?.()) {
-            const puzzle = args.plan?.preparation?.puzzles.find((p,i) => p.areaId === local?.id && !settled.has(i));
+            const stations = args.plan?.preparation?.puzzles.filter((p,i) => p.areaId === local?.id && !unavailable.has(i));
+            const puzzle = !conversation && stations?.length===1 && solo && /\b(?:clues?|hint|controls?|mechanism|puzzle)\b/i.test(solo.text)
+              ? stations[0] : undefined;
             const outcomes = args.skillActions.map((a,action) => {
               const hero = context.party.find(h => h.id === a.characterId);
               const name = hero ? characterNarrationName(hero,context.party) : "The hero";

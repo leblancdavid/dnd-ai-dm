@@ -334,9 +334,9 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
       custody: memory?.custody?.filter(c => visible(c.witnesses))
         .sort((a,b) => Number(command(submissions).includes(b.item))-Number(command(submissions).includes(a.item))).slice(0,8)
         .map(({item,holder,mode,owner,quantity}) => ({item,holder,mode,owner,quantity})),
-      alreadyDiscussed: topics?.length && /^(ask|speak|talk|offer|tell|negotiate|discuss)$/.test(interpret(submissions).verb)
+      alreadyDiscussed: topics?.length && /^(ask|speak|talk|offer|tell|negotiate|discuss|give|return|deliver|hand|pass|bring)$/.test(interpret(submissions).verb)
         ? {topics, followUp:pressure ? "Honor existing concessions. A fixed limit stays fixed. Do not repeat gestures or invite another version of the same request." :
-          "Build on the last answer. If nothing changed, identify who can help or what evidence would change their mind. A belief may be wrong."} : undefined,
+          "Honor the specific answer already given. Do not ask again for settled consent or extend it to another offer. An agreement does not move an object. If nothing changed, identify who can help or what evidence would change their mind."} : undefined,
       visibleFindingsIfExamined: findings?.length ? findings : undefined,
       availableLead: source && {lead:source.lead,suggestion:source.suggestion, direction:"After answering, offer this source if still unread or unheard. Never give its answer before the party consults it."},
       transition: priorArea && priorArea !== view.location ? `Bridge from ${priorArea} to ${view.location} with one physical landmark. Account for belongings and unfinished work.` : undefined,

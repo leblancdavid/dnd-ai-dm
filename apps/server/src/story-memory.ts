@@ -55,7 +55,8 @@ const reference = z.union([index, quote]).describe("Use the zero-based spoken pa
 const cited = <T extends z.ZodRawShape>(schema: z.ZodObject<T>) => schema.extend({ quote: reference });
 export const decisionStorySchema = storyUpdateSchema.extend({
   puzzle: cited(storyUpdateSchema.shape.puzzle.unwrap()).optional(),
-  fact: reference.optional(), goal: reference.nullable().optional(), danger: reference.nullable().optional(),
+  fact: reference.optional(), goal: reference.nullable().optional(),
+  danger: reference.nullable().optional().describe("Cite only the active threat. For an opponent, quote one sentence naming the foe and action, separate from dialogue, cover and other hazards. Preserve physical hazards independently in world."),
   deduction: reference.optional(),
   callback: cited(storyUpdateSchema.shape.callback.unwrap()).optional(),
   milestone: cited(storyUpdateSchema.shape.milestone.unwrap()).optional(),
@@ -370,6 +371,12 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
     const promised=promisedCollection(intent);
     if (promised) return interpret(promised.collection);
     const parsed = interpret(intent);
+    // A joint task may have its own conjunction ("help gather and sort").
+    // Only the initial pickup can authorize custody, never the help clause.
+    const parts=clauses(intent);
+    if (parts.length===2 && /^help\b/i.test(parts[1]) && transfer(parts[0])?.mode==="possession" &&
+        !parsed.condition && !parsed.excluded && !/[?;"“”]|\b(?:or|then)\b/i.test(parts[1]))
+      return interpret(parts[0]);
     const pair = intent.match(/^([^.!?;]+?)\s+and\s+(?:then\s+)?(?:ask|tell|thank|explain|brace|secure|use|inspect|examine|light|open|close|carry|help|place|set|tie|attach|fit|repair)\s+(.+)$/i);
     return pair && !parsed.condition && !parsed.excluded && !/[?;"“”]|\b(?:and|then)\b/i.test(pair[2])
       ? interpret(pair[1]) : parsed;

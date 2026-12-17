@@ -35,7 +35,8 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
   const area = plan.areas.find(a => a.id === areaId);
   const recallResult=plan.length==="one-off" && /^(?:inspect|examine|check|look at) result$/.test(command(intent));
   if (!area || memory?.scenes.some(s => s.location === area.name && s.danger) ||
-      memory?.actions?.some(a => a.actionId !== actionId && a.location === area.name && openAction(a)) ||
+      memory?.actions?.some(a => a.actionId !== actionId && a.location === area.name && openAction(a) &&
+        (!recallResult || a.status!=="deferred" || a.conflict || a.check)) ||
       !recallResult && memory?.developments?.some(d => plan.preparation?.developments?.[d.index]?.areaId === areaId && !d.shown)) return;
   // Legacy geography can contain a complete, explicit reveal. Only the
   // matching operation can disclose it; leave reading or taking it for later.
@@ -66,8 +67,10 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
     const last=scene?.location===area.name && scene.recent.at(-1);
     const matches=memory?.mechanisms?.flatMap(m=>{
       const puzzle=plan.preparation?.puzzles[m.index];
-      if (m.outcome!=="solved" || !m.progress || !m.witnesses || !shared({witnesses:m.witnesses}) ||
+      if (!m.outcome || !m.progress || !m.witnesses || !shared({witnesses:m.witnesses}) ||
           !last || puzzle?.areaId!==areaId || superseded(memory,m.progress)) return [];
+      if (m.outcome==="bypassed")
+        return m.cost && m.cost===m.progress && last.includes(m.cost) ? [m.cost] : [];
       const effect=puzzle.mechanics?.proof?.result;
       const result=effect && m.progress.endsWith(effect) ? effect : m.progress;
       return last.includes(result) ? [result] : [];

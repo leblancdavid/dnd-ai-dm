@@ -238,7 +238,7 @@ function listeningTest(intent:string,puzzle:Puzzle) {
     .replace(/^say [“"]test[”"] with (?:the )?(low|middle|high) pitch and (?:the )?(bell|gong)[.!]?$/i,"test $1 $2 to listen safely");
   const target=intent.match(/^say [“"]test (?:the )?((?:low|middle|high)[ -](?:bell|gong))[.!]?[”"](?: to listen safely)?[.!]?$/i)?.[1]
     ?? intent.match(/^(?:carry out|do|perform|complete|continue) (?:the )?((?:low|middle|high)[ -](?:bell|gong)) test[.!]?$/i)?.[1]
-    ?? intent.match(/^test (?:the )?((?:low|middle|high)[ -](?:bell|gong)) (?:to listen safely|without committing a note)[.!]?$/i)?.[1];
+    ?? intent.match(/^test (?:the )?((?:low|middle|high)[ -](?:bell|gong)) (?:aloud|to listen safely|without committing a note)[.!]?$/i)?.[1];
   if (!target) return;
   const label=`test ${target.toLowerCase().replace("-"," ")}`;
   const matches=puzzle.mechanics?.moves?.filter(m=>command(m.action)===label);
@@ -249,6 +249,7 @@ function operation(intent: string, puzzle: Puzzle) {
   intent=directRequest(intent);
   if (puzzle.mechanics?.socketBoard) {
     intent=intent.replace(/^physically (?=(?:place|put|move|insert) )/i,"")
+      .replace(/^((?:place|put|move|insert|set) (?:the )?peg (?:in|into|to) (?:the )?(?:left|middle|right) socket) and preview (?:the |its )?light(?: on the glass[ -]strip)?[.!]?$/i,"$1")
       .replace(/^try to (?=pull (?:the )?handle\b)/i,"");
     if (/\bglass strip\b/i.test(puzzle.mechanics.orientation ?? ""))
       intent=intent.replace(/^((?:place|put|move|insert|set) (?:the )?peg (?:in|into|to) (?:the )?(?:left|middle|right) socket)(?:,? then| and(?: then)?) (?:inspect|observe|watch|check|examine|read|look at) (?:the |its )?(?:glass[ -]strip(?:['’]s)? (?:preview|light|line|colou?r)|preview(?: on the glass[ -]strip)?)[.!]?$/i,"$1");
@@ -1096,6 +1097,9 @@ export function resumeOperation(plan:CampaignPlan|null, memory:NarrativeMemory|u
         command(a.intent).replace(/ (?:identified|indicated) by (?:two |both )?(?:instructions|clues|records)$/,"")===command(text));
       if (same?.length===1) return true;
     }
+    if (!control && a.status==="deferred" && a.controlSnapshot===controlSnapshot(memory) &&
+        text===a.intent && /^(?:thank|greet) [\p{L} ’'-]+ and (?:ask|check) (?:whether|when|where|who|what|how) [\p{L} ’'-]+[.!]?$/iu.test(text) &&
+        !/\b(?:and|then|or)\b.*\b(?:and|then|or)\b/i.test(text)) return true;
     return (text !== action.text || a.status === "deferred" && !!a.witnesses) &&
       command(text) === command(a.intent) && !interpret(a.intent).clarify;
   });

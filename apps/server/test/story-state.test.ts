@@ -48,6 +48,11 @@ test("only fully tested roster substitutions inside the original cast get narrow
 
 test("a rehearsal can repair named passages without rewriting the cast, controls or outcomes",()=>{
   const draft=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}});
+  const handoff=dependencyPassages(draft,["story.climax.routes[0].objective.explanation: The equipment is elsewhere."])!;
+  const fixed=handoff.apply(["Use the winch here to lower the line into the water."]);
+  const original=draft.blueprint.mainStory.climax.routes![0].objective!;
+  assert.deepEqual(fixed.blueprint.mainStory.climax.routes![0].objective,
+    {...original,explanation:"Use the winch here to lower the line into the water."});
   const fallback=dependencyPassages(draft,["story.milestones[0].clue.fallback: Optional guide.",
     "branches[0].success: Avoid assuming the guide accompanies the party."])!;
   const repaired=fallback.apply(["The same directions are carved on the post.","The guide points out the trail."]);
@@ -67,6 +72,13 @@ test("a rehearsal can repair named passages without rewriting the cast, controls
   assert.equal(dependencyPassages(draft,["branches[0].followUps[0].condition: change route"]),undefined);
   assert.deepEqual(updated,before);
   assert.equal(dependencyPassages(draft,["story.endings[0]: edit","story.climax.routes[0].objective.commands: replace"]),undefined);
+});
+
+test("a search for two record entries differs from inspecting two objects or taking one",()=>{
+  for (const source of ["the dock ledger","the yard's copy of the tally"])
+    assert.match(followThrough(`Check ${source} for the cart and its owner.`)!,/one written source/);
+  assert.match(followThrough("Check the cart and its harness.")!,/both targets/);
+  assert.doesNotMatch(followThrough("Check the register for the cart and take the seal.") ?? "",/one written source/);
 });
 
 test("repeated deferrals give the owner a way out, never a substitute decision from another seat",()=>{
@@ -1229,6 +1241,13 @@ test("objective proof requires the cause as well as the result, including paraph
   const collect = (intent:string) => checkStoryUpdate({world:[{subject:"Lamps",quote:lamps}],
     outcomes:[{action:0,quote:lamps,status:"resolved"}]},lamps,plan,memory,view,[],party,[intent],["a"]);
   assert.equal(collect("Take the lamps and ask Runa to point out the houses."),null);
+  const sort="Take a clean basket and help the gardener gather and sort fruit.";
+  const help=(intent:string,quote="Ada takes a clean basket. Ada helps the gardener gather and sort fruit.")=>
+    checkStoryUpdate({outcomes:[{action:0,quote,status:"success"}]},quote,plan,memory,view,[],party,[intent],["a"]);
+  assert.equal(help(sort),null);
+  assert.ok(help(sort.replace("basket","sack")));
+  assert.ok(help(sort.replace("basket","basket if permitted")));
+  assert.ok(help(sort,"Ada takes a clean basket. Ada helps the gardener gather and sort fruit. Ada pockets the ring."));
   assert.ok(collect("Offer to carry Runa’s finished lamps."));
   const offer = "Ada offers to carry the lamps. Runa nods and sets two aside.";
   assert.equal(checkStoryUpdate({outcomes:[{action:0,quote:offer,status:"resolved"}]},offer,

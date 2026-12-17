@@ -284,6 +284,7 @@ test("a musical exchange commits the first note, persists the second-stage lock 
   assert.equal(move("Play a committed bell note."),undefined);
   assert.equal(move("Play the high or low bell note."),undefined);
   assert.equal(move("Test the low bell and listen to its response.")?.kind,"test");
+  assert.deepEqual(move("Test the middle bell aloud."),move("Test the middle bell."));
   assert.equal(move("Test the low-pitched bell and listen to its response.")?.kind,"test");
   const pitched=(s:string)=>s.replace(/ (bell|gong)$/,"-pitched $1");
   const pitch=(s:string)=>pitched(s).replace("-pitched","-pitch");
@@ -422,7 +423,7 @@ test("cautious source readings and a later named socket keep their actor and phy
     const request=`Place the peg in the ${side} socket`;
     const preview=preparedMove(plan,"inn",request,new Set())!;
     for (const readout of ["and inspect the glass strip's light","and inspect the glass-strip preview",
-      "then check its preview","and look at the preview on the glass strip"]) {
+      "then check its preview","and preview the light","and look at the preview on the glass strip"]) {
       const move=preparedMove(plan,"inn",`${request} ${readout}.`,new Set());
       assert.deepEqual(move,preview);
       assert.equal(commitsChoice(puzzle,move!),false);
@@ -652,6 +653,14 @@ test("inspection immediately after a solve recalls the witnessed result without 
   assert.equal(inspect(view.witnesses)?.text,observed.text);
   memory.scenes[0].recent.push("A different incident has just occurred.");
   assert.equal(inspect(view.witnesses),undefined);
+  const paid=preparedMove(plan,"inn",`${seed.bypass} and accept ${seed.cost}`,new Set())!;
+  const receipt=rememberScene(emptyMemory(),view,preparedPassage(puzzle,paid,"Ben")!,{puzzle:paid},[],plan);
+  receipt.actions=[{actionId:"prior",playerId:"b",intent:"Read the note",status:"deferred",location:view.location,witnesses:view.witnesses}];
+  const recall=preparedObservation(plan,"inn",receipt,"Inspect the result","Ada","new",view.witnesses)!;
+  assert.ok(recall.text.includes(seed.cost));
+  assert.ok(!recall.text.includes(seed.result));
+  assert.equal(checkStoryUpdate(recall.prompt.story,recall.text,plan,receipt,view,[0],
+    [{name:"Ada",hp:10,playerId:"a"}] as Character[],["Inspect the result"],["a"]),null);
 });
 
 test("shuffling positions keeps testimony about truth distinct from the right-hand position",()=>{

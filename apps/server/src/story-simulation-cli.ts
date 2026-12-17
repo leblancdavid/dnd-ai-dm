@@ -98,11 +98,21 @@ if (matrix) {
   const configurations=sizes.flatMap(count=>seeds.flatMap(seed=>compositions.flatMap(roster=>
     profilesList.map(personality=>({count,seed,roster,personality})))));
   const balanced=process.argv.includes("--coverage");
-  for (const [i,input] of plans.entries()) for (const {count,seed,roster,personality} of
-      balanced ? [configurations[i%configurations.length]] : configurations) {
+  // Validate the selected matrix before paying for the first live turn.
+  // Never silently substitute a different party or skip an incompatible plan.
+  const schedule=plans.flatMap((input,i)=>{
+    const source=input ? CampaignPlanSchema.parse(JSON.parse(input).plan) : undefined;
+    const selected=balanced ? [configurations[i%configurations.length]] : configurations;
+    const range=source?.partyRange;
+    return selected.map(config=>{
+      if (range && (config.count<range.min || config.count>range.max))
+        throw new Error(`Plan ${i+1} supports ${range.min}–${range.max} players, but the matrix selected ${config.count}. Set STORY_PARTY_SIZES or run incompatible plans separately.`);
+      return {input,source,...config};
+    });
+  });
+  for (const {input,source,count,seed,roster,personality} of schedule) {
     const started = Date.now();
     const status=spawnSync("git",["status","--porcelain"],{encoding:"utf8"});
-    const source=input ? CampaignPlanSchema.parse(JSON.parse(input).plan) : undefined;
     const run = {runId:randomUUID(),profile:personality,seed,composition:roster,partySize:count,
       hours:source?.oneOffHours ?? 1,level:source?.levelRange?.min ?? level,
       planHash:source ? createHash("sha256").update(JSON.stringify(source)).digest("hex") : undefined,
