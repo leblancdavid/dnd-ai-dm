@@ -3,7 +3,7 @@ import { AnimatedObjectSchema, InsectProfileSchema, SummonCastSchema, type Chara
   type CombatState, type SummoningSpell } from "@dnd/shared";
 import {
   characterSpells, combatSpellSlotLevels, combatTurn, currentCombatant, isSummoningSpell,
-  partySide, SPELLS, summonCount, summonProfileOptions,
+  encounterEffectDistance, familiarCanTurnInvisible, familiarShapes, hasPactChain, monsterStats, partySide, SPELLS, summonCount, summonProfileOptions,
 } from "@dnd/rules-engine";
 
 export default function SummonCombatPanel({ character, combat, disabled, onAction }: {
@@ -21,9 +21,10 @@ export default function SummonCombatPanel({ character, combat, disabled, onActio
   const [mobility, setMobility] = useState("walk");
   const [position, setPosition] = useState("");
   const [confirmed, setConfirmed] = useState(false);
-  const [orderSpell, setOrderSpell] = useState<SummoningSpell>();
+  const [orderSpell, setOrderSpell] = useState<SummoningSpell | "find_familiar">();
   const [memberId, setMember] = useState("");
   const [directive, setDirective] = useState("defend");
+  const [shapeChoice, setShape] = useState("true-form");
   const [targetChoice, setTarget] = useState("");
   const turn = combatTurn(combat);
   const caster = currentCombatant(combat);
@@ -42,7 +43,21 @@ export default function SummonCombatPanel({ character, combat, disabled, onActio
   const selectedGroup = groups.includes(orderSpell!) ? orderSpell : groups[0];
   const members = owned.filter(({ summoned }) => summoned?.spell === selectedGroup);
   const selectedMember = members.find(({ id }) => id === memberId);
-  const enemies = combat.combatants.filter((actor) => !partySide(actor) && actor.hp > 0 && !actor.withdrawn);
+  const familiar = selectedGroup === "find_familiar" ? members[0] : undefined;
+  const chain = Boolean(familiar && hasPactChain(character));
+   const shapes = familiarShapes(familiar?.monsterKind);
+   const canVanish = familiarCanTurnInvisible(familiar?.monsterKind);
+   const canScare = familiar?.monsterKind === "quasit" && !familiar.summoned?.familiarScareSpent && zones.length > 0;
+   const shape = shapes.find(option => option === shapeChoice) ?? "true-form";
+   const availableOrders = ["defend", ...(zones.length ? ["move", ...(familiar ? ["help"] : [])] : []),
+     ...(!familiar ? ["attack"] : []), ...(chain ? ["chain-melee"] : []),
+     ...(chain && familiar && monsterStats(familiar)?.rangedAttack ? ["chain-ranged"] : []), ...(shapes.length ? ["shapechange"] : []),
+     ...(canVanish ? ["invisibility"] : []), ...(canScare ? ["scare"] : [])];
+   const orderKind = availableOrders.includes(directive) ? directive : "defend";
+  const strikes = orderKind === "chain-melee" || orderKind === "chain-ranged";
+   const needsTarget = orderKind === "attack" || orderKind === "help" || orderKind === "scare" || strikes;
+   const enemies = combat.combatants.filter(actor => !partySide(actor) && actor.hp > 0 && !actor.withdrawn &&
+     (orderKind !== "scare" || (familiar && (encounterEffectDistance(combat, familiar, actor) ?? Infinity) <= 20)));
   const targetId = enemies.find(({ id }) => id === targetChoice)?.id ?? enemies[0]?.id;
   const selectedZone = zones.find(({ id }) => id === targetChoice)?.id ?? zones[0]?.id;
   const ordersDisabled = disabled || Boolean(turn.pendingAttack);
@@ -114,21 +129,44 @@ export default function SummonCombatPanel({ character, combat, disabled, onActio
       </select></label>
       <label className="field"><span>Apply order to</span><select value={selectedMember?.id ?? ""} disabled={disabled} onChange={(event) => setMember(event.target.value)}>
         <option value="">All selected spell's creatures</option>
-        {members.map(({ id, name, hp, maxHp }) => <option key={id} value={id}>{name} ({hp}/{maxHp} HP)</option>)}
+         {members.map(({ id, name, hp, maxHp, summoned }) => <option key={id} value={id}>
+           {name} ({hp}/{maxHp} HP{summoned?.familiarShape ? `, ${summoned.familiarShape} form` : ""})
+         </option>)}
       </select></label>
-      <label className="field"><span>Order</span><select value={directive} disabled={disabled} onChange={(event) => setDirective(event.target.value)}>
-        <option value="defend">Defend</option><option value="attack">Attack</option>{zones.length > 0 && <option value="move">Move</option>}
-      </select></label>
-      {directive === "attack" && <label className="field"><span>Attack target</span><select value={targetId ?? ""} disabled={disabled}
-        onChange={(event) => setTarget(event.target.value)}>{enemies.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}</select></label>}
-      {directive === "move" && <label className="field"><span>Destination</span><select value={selectedZone ?? ""} disabled={disabled}
-        onChange={(event) => setTarget(event.target.value)}>{zones.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}</select></label>}
-      <button type="button" className="ghost-button" disabled={ordersDisabled || (directive === "attack" && !targetId)} onClick={() => {
-        if (directive === "attack" && !targetId || directive === "move" && !selectedZone) return;
-        onAction({ kind: "order-summons", turnId: turn.id, memberIds: selectedMember ? [selectedMember.id] : members.map(({ id }) => id),
-          order: directive === "attack" ? { kind: "attack", targetId: targetId! } :
-            directive === "move" ? { kind: "move", zoneId: selectedZone! } : { kind: "defend" } });
-      }}>Issue order</button>
+       <label className="field"><span>{familiar ? "Familiar action" : "Order"}</span><select value={orderKind} disabled={disabled} onChange={(event) => setDirective(event.target.value)}>
+         <option value="defend">Defend (Dodge)</option>
+         {!familiar && <option value="attack">Attack</option>}
+         {zones.length > 0 && <option value="move">Move</option>}
+         {familiar && zones.length > 0 && <option value="help">Help against an enemy</option>}
+         {chain && <option value="chain-melee">Trade an attack for familiar melee attack</option>}
+          {chain && familiar && monsterStats(familiar)?.rangedAttack && <option value="chain-ranged">Trade an attack for familiar ranged attack</option>}
+          {shapes.length > 0 && <option value="shapechange">Change shape on its turn</option>}
+          {canVanish && <option value="invisibility">Turn invisible on its turn</option>}
+          {canScare && <option value="scare">Scare an enemy within 20 feet (once per day)</option>}
+        </select></label>
+        {orderKind === "shapechange" && <label className="field"><span>Shape</span><select value={shape} disabled={disabled}
+          onChange={(event) => setShape(event.target.value)}>
+          <option value="true-form">True form</option>
+          {shapes.map(option => <option key={option} value={option}>{option}</option>)}
+        </select></label>}
+       {needsTarget && <label className="field"><span>Enemy</span><select value={targetId ?? ""} disabled={disabled}
+         onChange={(event) => setTarget(event.target.value)}>{enemies.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}</select></label>}
+       {orderKind === "move" && <label className="field"><span>Destination</span><select value={selectedZone ?? ""} disabled={disabled}
+         onChange={(event) => setTarget(event.target.value)}>{zones.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}</select></label>}
+       <button type="button" className="ghost-button" disabled={ordersDisabled || (needsTarget && !targetId) ||
+         (strikes && Boolean(familiar?.reactionSpent))} onClick={() => {
+         if ((needsTarget && !targetId) || (orderKind === "move" && !selectedZone)) return;
+         if (strikes && familiar && targetId) {
+           onAction({ kind: "chain-familiar-attack", turnId: turn.id, familiarId: familiar.id, targetId,
+             ranged: orderKind === "chain-ranged" ? true : undefined });
+           return;
+         }
+         onAction({ kind: "order-summons", turnId: turn.id, memberIds: selectedMember ? [selectedMember.id] : members.map(({ id }) => id),
+            order: orderKind === "attack" || orderKind === "help" || orderKind === "scare" ? { kind: orderKind, targetId: targetId! } :
+              orderKind === "move" ? { kind: "move", zoneId: selectedZone! } :
+              orderKind === "shapechange" ? { kind: "shapechange", shape } :
+              orderKind === "invisibility" ? { kind: "invisibility" } : { kind: "defend" } });
+       }}>{strikes ? "Make familiar attack" : "Issue order"}</button>
       {selectedGroup === "giant_insect" && selectedMember && <button type="button" className="ghost-button" disabled={ordersDisabled}
         onClick={() => onAction({ kind: "dismiss-insect", turnId: turn.id, memberId: selectedMember.id })}>Return insect to normal size (action)</button>}
     </>}

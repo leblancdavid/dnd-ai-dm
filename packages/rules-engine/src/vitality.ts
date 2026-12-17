@@ -1,6 +1,6 @@
 import { characterSupplies, type Character, type Combatant, type LifeState, type Lineage } from "@dnd/shared";
 import { defaultRng, rollD20, rollDie, type D20Result, type Rng, type RollMode } from "./dice";
-import { monsterStats } from "./bestiary";
+import { BESTIARY, monsterStats, wildShapeStats } from "./bestiary";
 import { reliableTalentMinimum, skillCheckModifier, type SkilledCharacter } from "./skills";
 import { hasHalflingLuck } from "./lineages";
 
@@ -54,6 +54,19 @@ export function damageHero<T extends Vitality>(target: T, amount: number, critic
       fiendHp: pool > damage ? pool - damage : undefined } };
     return damage > pool ? damageHero(reduced, damage - pool, critical) : reduced;
   }
+  const shape = !target.kind ? target.supplies?.carriedWildShape : undefined;
+  if (shape) {
+    const supplies = characterSupplies(target);
+    const hp = shape.hp - damage;
+    const threshold = wildShapeStats({ wildShape: shape })?.relentless ?? 0;
+    if (hp <= 0 && !supplies.wildShapeRelentlessSpent && damage <= threshold) {
+      return { ...target, supplies: { ...supplies, revision: supplies.revision + 1,
+        wildShapeRelentlessSpent: true, carriedWildShape: { ...shape, hp: 1 } } };
+    }
+    const updated = { ...target, supplies: { ...supplies, revision: supplies.revision + 1,
+      carriedWildShape: hp > 0 ? { ...shape, hp } : undefined } };
+    return hp >= 0 ? updated : damageHero(updated, -hp, critical);
+  }
   const remaining = target.hp - damage;
   if (remaining > 0) return { ...target, hp: remaining };
   if (-remaining >= target.maxHp) return { ...target, hp: 0, life: { status: "dead" } };
@@ -79,12 +92,17 @@ export function syncHeroVitality(character: Character, actor: Combatant): Charac
   const lostTranquility = supplies.tranquility && !actor.timedEffects?.some((effect) => effect.tranquility);
   const attempts = actor.relentlessRageAttempts ?? 0;
   const triedRage = character.className === "barbarian" && character.level >= 11 && attempts > (supplies.relentlessRageAttempts ?? 0);
+  const spentRelentless = actor.wildShapeRelentlessSpent && !supplies.wildShapeRelentlessSpent;
   const fatigueChanged = actor.exhaustion !== supplies.exhaustion;
+  const pactChanged = actor.pactWeapon !== supplies.conjuredPactWeapon?.weapon ||
+    actor.pactWeaponTwoHanded !== supplies.conjuredPactWeapon?.twoHanded;
   const maxHp = Math.max(1, character.maxHp + (supplies.exhaustionHpLoss ?? 0) - (actor.exhaustionHpLoss ?? 0));
-  const withForm = formChanged || supplies.fiendHp !== fiendHp || lostTranquility || triedRage || fatigueChanged
+  const withForm = formChanged || supplies.fiendHp !== fiendHp || lostTranquility || triedRage || spentRelentless || fatigueChanged || pactChanged
     ? { ...character, maxHp, supplies: { ...supplies, revision: supplies.revision + 1, permanentForm, fiendHp,
-      ...(fatigueChanged && { exhaustion: actor.exhaustion, exhaustionHpLoss: actor.exhaustionHpLoss }),
-      ...(triedRage && { relentlessRageAttempts: attempts }),
+       ...(fatigueChanged && { exhaustion: actor.exhaustion, exhaustionHpLoss: actor.exhaustionHpLoss }),
+       ...(pactChanged && { conjuredPactWeapon: actor.pactWeapon ? { weapon: actor.pactWeapon, twoHanded: actor.pactWeaponTwoHanded } : undefined }),
+       ...(triedRage && { relentlessRageAttempts: attempts }),
+       ...(spentRelentless && { wildShapeRelentlessSpent: true as const }),
       ...(lostTranquility && { tranquility: undefined }) } } : character;
   if (actor.wildShape) {
     const hp = Math.min(maxHp, actor.wildShape.normalHp);
@@ -105,6 +123,13 @@ export function healingBlocked(target: Pick<Vitality, "timedEffects" | "repeatin
 
 export function healHero<T extends Vitality>(target: T, amount: number): T {
   if (lifeAtZero(target)?.status === "dead" || healingBlocked(target)) return target;
+  const shape = !target.kind ? target.supplies?.carriedWildShape : undefined;
+  if (shape) {
+    const hp = Math.min(BESTIARY[shape.form].hp, shape.hp + Math.max(0, Math.floor(amount)));
+    if (hp === shape.hp) return target;
+    const supplies = characterSupplies(target);
+    return { ...target, supplies: { ...supplies, revision: supplies.revision + 1, carriedWildShape: { ...shape, hp } } };
+  }
   const hp = Math.min(target.maxHp, target.hp + Math.max(0, Math.floor(amount)));
   return hp > 0 ? { ...target, hp, life: undefined } : target;
 }

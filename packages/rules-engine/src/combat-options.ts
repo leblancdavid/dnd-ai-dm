@@ -6,12 +6,15 @@ import {
   canTakeCombatAction,
   combatTargetBlocker,
   combatTurn,
+  currentCombatant,
+  isCombatTarget,
   pendingCombatReaction,
   rangedAttackThreatened,
   spendCombatAction,
   spendWeaponAttack,
 } from "./combat";
 import { encounterEffectDistance, underwaterDisadvantage, weaponDistanceLimit } from "./encounter-layout";
+import { huntersPrey } from "./martial";
 import { canCastInForm, characterSpells, mysticArcanumStatus, spellRangeFeet, spellSlotCapacity, spellUsesZones, supportsCombatSpell, type Spell } from "./spells";
 
 export function combatSpellSlotLevels(character: Character, spell: Spell): number[] {
@@ -22,6 +25,22 @@ export function combatSpellSlotLevels(character: Character, spell: Spell): numbe
     const level = index + 1;
     return level >= spell.level && maximum > (character.slotsUsed[index] ?? 0) ? [level] : [];
   });
+}
+
+export function hordeBreakerTargets(state: CombatState, hero: Character, attacker: Combatant) {
+  const turn = combatTurn(state);
+  const trigger = turn.hordeBreaker;
+  const first = state.combatants.find(actor => actor.id === trigger?.targetId);
+  if (!state.active || !state.layout || !trigger || !first || turn.hordeBreakerSpent || turn.slowed || turn.control ||
+    currentCombatant(state)?.id !== attacker.id || huntersPrey(hero) !== "horde_breaker" ||
+    !canTakeCombatAction(attacker)) return [];
+  const weapon = characterWeapon(hero, attacker, false, trigger.offhand, trigger.thrown);
+  const grip = / \((?:one|two)-handed\)$/;
+  if (weapon.name.replace(grip, "") !== trigger.weaponName.replace(grip, "")) return [];
+  return state.combatants.filter(actor => actor.id !== first.id && actor.id !== attacker.id && isCombatTarget(actor) &&
+    (encounterEffectDistance(state, first, actor) ?? Infinity) <= 5 &&
+    (encounterEffectDistance(state, attacker, actor) ?? Infinity) <= weaponDistanceLimit(state, attacker, weapon) &&
+    !combatTargetBlocker(state, attacker, actor));
 }
 
 /** The same target and turn checks used to submit a weapon attack or single-target spell. */

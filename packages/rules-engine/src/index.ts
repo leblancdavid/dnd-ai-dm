@@ -18,7 +18,8 @@ export * from "./combat-options";
 export * from "./vitality";
 export * from "./exhaustion";
 export * from "./supplies";
-export { INVOCATIONS, invocationLimit, validInvocations } from "./invocations";
+export { atWillInvocationSpells, hasEyesOfTheRuneKeeper, hasRepellingBlast, hasThiefOfFiveFates, hasVoiceOfTheChainMaster,
+  INVOCATIONS, invocationLimit, isAtWillExplorationSpell, validInvocations } from "./invocations";
 export { favorsTerrain, naturalExplorerTravel, rangerTrainingLimit, validRangerTraining } from "./ranger";
 export * from "./weapon-changes";
 export * from "./market";

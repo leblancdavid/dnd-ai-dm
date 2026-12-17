@@ -10,7 +10,8 @@ export function heroAttackReaction(target: Combatant, character?: Character | nu
 
 export function combatDamageOffer(findCharacter: (id: string) => Character | null | undefined): DamageReactionOffer {
   const offer: DamageReactionOffer = (state, sourceId, hits, continuation) => offerDamageReactions(state, sourceId,
-    hits.filter(({ damage }) => (damage ?? 0) > 0).map(({ targetId }) => targetId), findCharacter, continuation);
+    hits.filter(({ damage }) => (damage ?? 0) > 0).map(({ targetId }) => targetId), findCharacter, continuation,
+    hits.find(hit => hit.attackTarget)?.targetId);
   offer.findHero = findCharacter;
   return offer;
 }

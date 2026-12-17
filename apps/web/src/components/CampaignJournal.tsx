@@ -10,7 +10,7 @@ import {
   type Character,
   type ConstructionSpell,
 } from "@dnd/shared";
-import { abilityModifier, SPELLS } from "@dnd/rules-engine";
+import { explorationJumpLimits, SPELLS } from "@dnd/rules-engine";
 import ExplorationPanel from "./ExplorationPanel";
 import FieldMark from "./FieldMark";
 import InventoryJournalControls from "./InventoryJournalControls";
@@ -238,9 +238,12 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
                  {effect.travel?.spell === "rope_trick" && ` · ${effect.travel.ropeFeet} ft of rope`}
                  {effect.travel?.spell === "pass_without_trace" &&
                    ` · ${effect.travel.recipientIds.map((id) => characters.find((hero) => hero.id === id)?.name).filter(Boolean).join(", ")} · +10 Stealth`}
-                 {effect.spell === "tree_stride" && ` · ${10 - (effect.treeStrideUses ?? 0)} crossings left`}
-                 {effect.spell === "jump" && characters.filter(({ id }) => id === effect.wardTargetId).map((hero) =>
-                   <p key={hero.id} className="small">Running jump: {3 * hero.abilities.str} ft long or {3 * Math.max(0, 3 + abilityModifier(hero.abilities.str))} ft high, limited by movement.</p>)}
+                  {effect.spell === "tree_stride" && ` · ${10 - (effect.treeStrideUses ?? 0)} crossings left`}
+                  {effect.falseLifeHp && ` · ${effect.falseLifeHp} temporary HP remaining`}
+                  {effect.spell === "jump" && characters.filter(({ id }) => id === effect.wardTargetId).map((hero) => {
+                    const { longFeet, highFeet } = explorationJumpLimits(hero, 10, true);
+                    return <p key={hero.id} className="small">Running jump: {longFeet} ft long or {highFeet} ft high, limited by movement.</p>;
+                  })}
                  {effect.travel?.spell === "wind_walk" && (
                    <ul>
                      {[effect.casterId, ...(effect.travel.companionIds ?? [])].map((id) => {

@@ -1,6 +1,7 @@
-import type { Ability, Character, Combatant, CombatState, SpellGroupProtection, SpellRays } from "@dnd/shared";
+import { TwinnedAttackCantripSchema, type Ability, type Character, type Combatant, type CombatState,
+  type SpellGroupProtection, type SpellKey, type SpellRays } from "@dnd/shared";
 import {
-  applyTimedEffect,
+  applyTimedEffect, attackCantripHit, monsterParryBonus, retaliateFireShield,
   checkGroupFocus, collectAreaSaves, heroDamageHits, storedDamage, type GroupCast,
   withCombatantVitality,
   combatSavingThrow,
@@ -9,23 +10,27 @@ import {
   automaticallyFailsCombatSave, clearMockery, combatActionTargets, combatArmorClass, combatAttackMode, combatSaveMode,
   combatTargetBlocker, conditionCriticalOnHit, consumeAttackAdvantages, consumeTrueStrike, currentCombatant, describeDamageEffects, heal, rangedAttackThreatened,
   damageForSavingThrow, damageSaveMode, isCombatTarget, offerAttackReaction, pendingCombatReaction, randomId, resolveCombatDamage, resolveConditionSpell,
-  spellAreaOrigins, spellAreaTargets, useLegendaryResistance, type AttackReactionOffer, type DamageEffects,
+   pushFromArea, spellAreaOrigins, spellAreaTargets, updateGrapples, useLegendaryResistance, type AttackReactionOffer, type DamageEffects,
 } from "./combat";
-import { defaultRng, resolveRolledAttack, rollD20, savingThrow, type D20Result, type Rng } from "./dice";
+import { defaultRng, resolveRolledAttack, rollD20, savingThrow, type D20Result, type Rng, type Roll } from "./dice";
 import { encounterCoverBonus, encounterEffectDistance, isSilenced } from "./encounter-layout";
 import {
   spellAttackBonus, spellcastingModifier, spellDamageExpression, spellDamageRoll, spellDartRolls, spellHealingRoll,
   spellForCaster, spellRangeFeet, spellSaveDC, spellTargetCount, SPELLS, type Spell,
 } from "./spells";
-import { revealCombatant } from "./stealth";
-import { combatConditions, reconcileSpellConditions } from "./spell-conditions";
+import { revealCombatant, updateHiding } from "./stealth";
+import { breakInvisibility, combatConditions, reconcileSpellConditions } from "./spell-conditions";
 import { monsterStats } from "./bestiary";
 import { hasHalflingLuck } from "./lineages";
 import { blessedHealerBonus, discipleOfLifeBonus, hasLifeDomain, healingRollAmount } from "./life-domain";
 import { curseSpellDamage } from "./combat-control";
 import { globeBlocks, sanctuaryDefense } from "./defensive-magic";
-import { partySide } from "./summoning";
+import { familiarTouchBlocker, partySide } from "./summoning";
+import { carefulGroupSave, heightenedSave } from "./sorcery";
 import type { DamageReactionOffer } from "./spell-reactions";
+import { applyAreaHazards } from "./battlefield-hazards";
+import { hasRepellingBlast } from "./invocations";
+import { mageArmorClass } from "./character";
 
 export function spellChainSecondaryTargets(state: CombatState, spell: Spell, primary: Combatant): Combatant[] {
   if (spell.group?.kind !== "chain" || !state.layout) return [];
@@ -40,10 +45,18 @@ function spellGroupCaster(state: CombatState, casterId: string, readied?: boolea
 
 export function validateSpellGroupTargets(
   state: CombatState, caster: Character, spell: Spell, slotLevel: number, targetIds: string[], zoneId?: string, readied?: boolean,
+  familiar?: Combatant,
 ) {
   const actor = spellGroupCaster(state, caster.id, readied);
   if (!actor || actor.id !== caster.id || !spell.group) return "Choose a spell that accepts a target group.";
+  if (familiar) {
+    const target = state.combatants.find(({ id }) => id === targetIds[0]);
+    return (spell.key === "invisibility" || spell.key === "longstrider") && targetIds.length === 1 && target
+      ? familiarTouchBlocker(state, familiar, target, spell) ?? undefined
+      : "Choose one creature for a touch spell delivered by a familiar.";
+  }
   const max = spellTargetCount(spell, caster.level, slotLevel);
+  if (spell.twinned && targetIds.length !== 2) return "Choose exactly two creatures for Twinned Spell.";
   const multipleHits = spell.group.kind === "rays" || spell.group.kind === "darts";
   if (multipleHits && targetIds.length !== max) {
     return `Assign a target to each of the ${max} ${spell.group.kind === "darts" ? "darts" : "spell attacks"}.`;
@@ -96,6 +109,7 @@ interface TargetResult extends DamageEffects {
   attack?: ReturnType<typeof resolveRolledAttack>;
   save?: ReturnType<typeof savingThrow> | null;
   damage?: number;
+  pushedFeet?: number;
   hp: number;
 }
 
@@ -110,15 +124,26 @@ export function magicMissileProtection(
   });
 }
 
+export function validRepellingBeams(state: CombatState, caster: Character, spell: SpellKey,
+  targetIds: string[] | undefined, beams: SpellRays["repellingBeams"]) {
+  return !beams || (spell === "eldritch_blast" && Boolean(state.layout) && hasRepellingBlast(caster) &&
+    beams.length === targetIds?.length);
+}
+
 export function resolveSpellRays(
   state: CombatState, caster: Character, cast: SpellRays, saveModifier: (target: Combatant, ability: Ability) => number,
   rng: Rng = defaultRng, offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer,
   resumed?: { attack: D20Result; uncannyDodge: boolean } | { attack: D20Result; beforeDefense: true },
 ) {
   const spell = spellForCaster(caster, SPELLS[cast.spell]);
+  const twinnedCantrip = TwinnedAttackCantripSchema.safeParse(cast.spell).success;
+  const melee = spell.attackType === "melee";
   const damage = spellDamageExpression(spell, caster.level, cast.slotLevel)!;
   const bonus = spellAttackBonus(caster, spell)!;
   const targets: TargetResult[] = [];
+  const remainingCast = (index: number): SpellRays => ({
+    ...cast, targetIds: cast.targetIds.slice(index), repellingBeams: cast.repellingBeams?.slice(index),
+  });
   let next = state;
   let reactionLog: string | undefined;
   for (const [index, id] of cast.targetIds.entries()) {
@@ -132,6 +157,12 @@ export function resolveSpellRays(
       continue;
     }
     const saved = index === 0 ? resumed : undefined;
+    const distance = encounterEffectDistance(next, source, target);
+    if (!saved && (cast.repellingBeams || twinnedCantrip) && (combatTargetBlocker(next, source, target, spell) ||
+      (distance ?? 0) > (spellRangeFeet(spell) ?? 0))) {
+      targets.push({ ...result, summary: `${target.name} is no longer in reach of ${spell.name}.` });
+      continue;
+    }
     if (!saved) {
       const globe = globeBlocks(next, source.zoneId, target.zoneId, spell.level);
       const ward = !globe && partySide(source) !== partySide(target)
@@ -141,47 +172,63 @@ export function resolveSpellRays(
         continue;
       }
     }
-    const distance = encounterEffectDistance(next, source, target) ?? spellRangeFeet(spell);
+    const attackDistance = distance ?? spellRangeFeet(spell);
     const mode = combatAttackMode(source, target, cast.advantage || (target.kind === "pc" && target.hp === 0),
-      rangedAttackThreatened(next, source), distance, next);
+      !melee && rangedAttackThreatened(next, source), attackDistance, next);
     const rolled = saved?.attack ?? rollD20(bonus + spellRollModifier(next, source, rng), mode, rng, undefined, hasHalflingLuck(caster.lineage));
     if (!saved && offerReaction && caster.playerId && source.inspiration && source.inspiration.expiresRound > next.round) {
       next = { ...next, pendingReaction: { kind: "ray-inspiration", id: randomId(), attackerId: source.id,
-        targetId: source.id, attack: rolled, cast: { ...cast, targetIds: cast.targetIds.slice(index) } } };
+        targetId: source.id, attack: rolled, cast: remainingCast(index) } };
       reactionLog = `${source.name} rolls ${rolled.total} for ${spell.name}. Choose whether to spend Bardic Inspiration.`;
       break;
     }
     const defended = saved && "uncannyDodge" in saved ? saved : undefined;
-    const pending = !defended && offerAttackReaction(next, source, target, rolled, offerReaction,
-      { heroRays: { ...cast, targetIds: cast.targetIds.slice(index) } });
+    const ac = combatArmorClass(next, target, source);
+    const parry = !defended && melee ? monsterParryBonus(next, target, source, rolled, ac) : 0;
+    const pending = !defended && !parry && offerAttackReaction(next, source, target, rolled, offerReaction,
+      { heroRays: remainingCast(index) });
     if (pending) {
       next = pending.state;
       reactionLog = pending.log ?? undefined;
       break;
     }
-    const attack = resolveRolledAttack(rolled, combatArmorClass(next, target, source), damage, rng,
-      conditionCriticalOnHit(target, distance ?? Infinity));
+    const attack = resolveRolledAttack(rolled, ac + parry, damage, rng,
+      conditionCriticalOnHit(target, attackDistance ?? Infinity));
     const deferFocus = target.kind === "pc" && offerDamage?.findHero;
     const hit = resolveCombatDamage(consumeAttackAdvantages(next, source, target), attack.damage?.total ?? 0, attack.critical, rng, spell.damageType, next,
       false, attack.hit ? curseSpellDamage(target, source.id, attack.critical, rng) : undefined, false, defended?.uncannyDodge,
       deferFocus ? "defer" : undefined);
-    const summary = `${target.name}: ${attack.attack.total}${target.kind === "pc" ? ` vs AC ${attack.targetAc}` : ""} — ${attack.hit
+    let summary = `${target.name}: ${attack.attack.total}${target.kind === "pc" ? ` vs AC ${attack.targetAc}` : ""} — ${attack.hit
       ? `${attack.critical ? "critical hit" : "hit"} for ${hit.damage} damage` : "miss"}.${describeDamageEffects(target.name, hit, target.kind === "monster")}`;
-    targets.push({ ...result, hp: hit.target.hp, attack, damage: hit.damage, concentration: hit.concentration,
-      fortitude: hit.fortitude, absorbed: hit.absorbed, summary });
-    next = reconcileSpellConditions({ ...next, combatants: next.combatants.map((actor) => actor.id === source.id
-      ? clearMockery(revealCombatant(consumeTrueStrike(next, actor, target))) : actor.id === id ? hit.target : actor) });
+    const struck = twinnedCantrip && attack.hit ? attackCantripHit(hit.target, spell.key, source.id, next.round)
+      : { target: parry ? { ...hit.target, reactionSpent: true } : hit.target, summary: parry ? ` ${target.name} parries the attack.` : "" };
+    summary += struck.summary;
+    const push = attack.hit && cast.repellingBeams?.[index] && isCombatTarget(hit.target)
+      ? pushFromArea(next, source, hit.target, undefined, 10) : null;
+    const spentSource = clearMockery(revealCombatant(consumeTrueStrike(next, source, target)));
+    const exposed = twinnedCantrip ? breakInvisibility(spentSource) : spentSource;
+    const retaliation = melee && attack.hit ? retaliateFireShield(next, target, exposed, rng) : undefined;
+    if (retaliation) summary += retaliation.summary;
+    next = reconcileSpellConditions({ ...next, combatants: next.combatants.map(actor => actor.id === source.id
+      ? retaliation?.attacker ?? exposed : actor.id === id ? push?.target ?? struck.target : actor) });
+    if (push) {
+      const hazards = applyAreaHazards(next, id, "entry", rng, { previousZone: target.zoneId, feet: push.feet, heroSave: saveModifier });
+      next = updateHiding(updateGrapples(hazards.state));
+      summary += ` Repelling Blast pushes ${target.name} ${push.feet} feet.${hazards.events.map(event => ` ${event.summary}`).join("")}`;
+    }
+    targets.push({ ...result, hp: next.combatants.find(actor => actor.id === id)?.hp ?? hit.target.hp,
+      attack, damage: hit.damage, concentration: hit.concentration,
+      fortitude: hit.fortitude, absorbed: hit.absorbed, pushedFeet: push?.feet, summary });
     if (deferFocus && hit.damage > 0 && hit.target.concentration) {
       const focus = checkGroupFocus(next, [{ targetId: id, damage: hit.damage }], 0, rng, deferFocus, source.id,
         { sourceId: source.id, spell: cast.spell, slotLevel: cast.slotLevel, readied: cast.readied,
-          rays: { ...cast, targetIds: cast.targetIds.slice(index) } });
+          rays: remainingCast(index) });
       next = focus.state;
       if (focus.log) targets[targets.length - 1].summary += ` ${focus.log}`;
       if (pendingCombatReaction(next)) break;
     }
-    const remaining = cast.targetIds.slice(index + 1);
-    next = offerDamage?.(next, source.id, [{ targetId: id, damage: hit.damage }], remaining.length
-      ? { kind: "spell-rays", cast: { ...cast, targetIds: remaining } } : undefined) ?? next;
+    next = offerDamage?.(next, source.id, [{ targetId: id, damage: hit.damage }], index + 1 < cast.targetIds.length
+      ? { kind: "spell-rays", cast: remainingCast(index + 1) } : undefined) ?? next;
     if (pendingCombatReaction(next)) break;
   }
   return { state: next, targets, reactionLog };
@@ -190,23 +237,26 @@ export function resolveSpellRays(
 export function groupDamageCheck(state: CombatState, source: Combatant, target: Combatant, spell: Spell,
   primaryId: string, dc: number, modifier: number) {
   const ability = spell.saveAbility!;
-  if (automaticallyFailsCombatSave(target, ability)) return null;
+  if (carefulGroupSave(state, source.id, target.id, spell.key) || automaticallyFailsCombatSave(target, ability)) return null;
   const primary = spell.group?.kind === "chain" && target.id !== primaryId
     ? state.combatants.find(actor => actor.id === primaryId) : undefined;
   const cover = ability === "dex" ? encounterCoverBonus(state, primary ?? source, target) : 0;
   return { ability, reason: spell.name, dc, modifier: modifier + cover + auraOfProtectionBonus(state, target),
-    mode: damageSaveMode(target, ability, spell.damageType, true, false, source, state) };
+     mode: damageSaveMode(target, ability, spell.damageType, true, heightenedSave(state, source.id, target.id, spell.key), source, state) };
 }
 
 export function resolveSpellGroup(
   state: CombatState, caster: Character, spell: Spell, slotLevel: number, targetIds: string[],
   saveModifier: (target: Combatant, ability: Ability) => number, advantage = false, rng: Rng = defaultRng, zoneId?: string,
-  condition?: "blinded" | "deafened", missileProtection?: SpellGroupProtection, readied?: true,
+  condition?: "blinded" | "deafened" | "enlarged" | "reduced", missileProtection?: SpellGroupProtection, readied?: true,
   findHero?: (id: string) => Character | null | undefined, saved?: GroupCast,
+  options?: { offerDamageRoll?: (roll: Roll, affectedIds: string[]) => void; familiar?: Combatant },
 ) {
-  const error = validateSpellGroupTargets(state, caster, spell, slotLevel, targetIds, zoneId, readied);
+  const error = validateSpellGroupTargets(state, caster, spell, slotLevel, targetIds, zoneId, readied, options?.familiar);
   if (error) return { ok: false as const, error };
-  if (condition && spell.key !== "blindness_deafness") return { ok: false as const, error: `${spell.name} does not choose a condition.` };
+  if (condition && (condition === "blinded" || condition === "deafened" ? spell.key !== "blindness_deafness" : spell.key !== "enlarge_reduce")) {
+    return { ok: false as const, error: `${spell.name} does not choose that condition.` };
+  }
   if (spell.key === "eldritch_blast" || spell.key === "scorching_ray") return {
     ok: true as const, ...resolveSpellRays(state, caster, { spell: spell.key, slotLevel, targetIds, readied,
       ...(advantage && { advantage: true }) }, saveModifier, rng),
@@ -223,7 +273,7 @@ export function resolveSpellGroup(
   const selectedIds = saved?.targets ?? targetIds.filter((id) => {
     if (protection) return !protection.some(({ targetId }) => targetId === id);
     const target = state.combatants.find((actor) => actor.id === id)!;
-    const globe = globeBlocks(state, source.zoneId, target.zoneId, spell.level);
+    const globe = globeBlocks(state, options?.familiar?.zoneId ?? source.zoneId, target.zoneId, spell.level);
     const ward = !globe && !spell.areaRadiusFeet && partySide(source) !== partySide(target) && spell.resolution !== "heal"
       ? sanctuaryDefense(state, source, target, rng, saveModifier(source, "wis")) : undefined;
     if (!globe && (!ward || ward.success)) return true;
@@ -289,6 +339,23 @@ export function resolveSpellGroup(
         targetId: id, name, hp, summary: `${name}'s speed increases by 10 feet.`,
       })) };
   }
+  if (spell.key === "mage_armor" || spell.key === "darkvision") {
+    const spellKey = spell.key;
+    const armorClasses = new Map<string, number>();
+    if (spellKey === "mage_armor") for (const id of targetIds) {
+      const target = state.combatants.find(actor => actor.id === id)!;
+      const armorClass = mageArmorClass(id === caster.id ? caster : findHero?.(id) ?? undefined, target);
+      if (armorClass === undefined) return { ok: false as const, error: "Choose unarmored heroes for Mage Armor." };
+      armorClasses.set(id, armorClass);
+    }
+    const affected = new Set(targetIds);
+    const combatants = state.combatants.map(actor => affected.has(actor.id)
+      ? applyTimedEffect(actor, spellKey, actor.id, state.round + 4800, undefined, armorClasses.get(actor.id)) : actor);
+    const targets = combatants.filter(actor => affected.has(actor.id)).map(({ id, name, hp }) => ({
+      targetId: id, name, hp, summary: `${name} gains ${spell.name}.`,
+    }));
+    return { ok: true as const, state: { ...state, combatants }, damageRoll: null, healing: null, targets: [...stopped, ...targets] };
+  }
   if (spell.key === "heroism" && spell.concentration) {
     const source = currentCombatant(state)!;
     const id = randomId();
@@ -352,10 +419,14 @@ export function resolveSpellGroup(
   }
   const damageRoll = saved ? storedDamage(spellDamageExpression(spell, caster.level, slotLevel) ?? "", saved.dice)
     : spell.resolution === "save" ? spellDamageRoll(spell, caster.level, slotLevel, rng) : null;
+  if (options?.offerDamageRoll && damageRoll) {
+    options.offerDamageRoll(damageRoll, targetIds);
+    return { ok: true as const, state, targets: stopped, damageRoll: null, healing: null };
+  }
   const healing = spell.resolution === "heal" ? spellHealingRoll(spell, slotLevel, spellcastingModifier(caster) ?? 0, rng, hasLifeDomain(caster, 17)) : null;
   const dc = spellSaveDC(caster, spell);
   let completed: GroupCast["completed"] | undefined;
-  if (interactive && damageRoll && dc !== null && (spell.key === "chain_lightning" || spell.key === "acid_splash")) {
+  if (interactive && damageRoll && dc !== null && (spell.key === "chain_lightning" || spell.key === "acid_splash" || spell.key === "poison_spray")) {
     const step: GroupCast = saved ?? { kind: "group", spell: spell.key, sourceId: caster.id, slotLevel,
       selected, targets: targetIds, dice: damageRoll.rolls, completed: [], readied };
     const saves = collectAreaSaves(state, step, rng, findHero, target =>
@@ -373,18 +444,19 @@ export function resolveSpellGroup(
     let affected = target;
      if (damageRoll && spell.saveAbility && dc !== null) {
       const ability = spell.saveAbility;
-      const face = completed?.[index];
+       const careful = carefulGroupSave(next, source.id, target.id, spell.key);
+       const face = completed?.[index];
       const args = !completed && groupDamageCheck(next, source, target, spell, primaryId, dc, saveModifier(target, ability));
       const rolled = face ? { ...face, dc, success: face.total >= dc } : args
         ? combatSavingThrow(next, target, { ...args, rng, lucky: hasHalflingLuck(target.lineage) }) : null;
-       const resisted = useLegendaryResistance(target, rolled,
+        const resisted = careful ? { target, save: null, success: true, legendaryResistance: false } : useLegendaryResistance(target, rolled,
          !spell.damageType || !monsterStats(target)?.damageImmunities?.includes(spell.damageType));
        const { save, success } = resisted;
        const dealt = damageForSavingThrow(target, ability, damageRoll.total, success, spell.halfOnSave);
         const hit = resolveCombatDamage(resisted.target, dealt, false, rng, spell.damageType, next, undefined,
           dealt > 0 ? curseSpellDamage(target, source.id, false, rng) : undefined, false, false, completed ? "defer" : undefined);
       affected = hit.target;
-       const check = resisted.legendaryResistance ? "save succeeds with Legendary Resistance"
+        const check = careful ? "save succeeds with Careful Spell" : resisted.legendaryResistance ? "save succeeds with Legendary Resistance"
          : target.kind === "monster" ? (success ? "save succeeds" : "save fails")
         : save ? `${save.total} vs DC ${dc}` : `automatic failure vs DC ${dc}`;
       const summary = `${target.name}: ${ability.toUpperCase()} ${check}, ${hit.damage} damage.${describeDamageEffects(target.name, hit, target.kind === "monster")}`;

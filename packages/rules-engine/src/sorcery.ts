@@ -1,5 +1,6 @@
-import { characterSupplies, type Character, type CombatTurn, type FlexibleCastingInput, type Metamagic, type SpellKey } from "@dnd/shared";
-import { spellRangeFeet, spendSpellSlot, supportsCombatSpell, type Spell } from "./spells";
+import { characterSupplies, TwinnedAttackCantripSchema, type Character, type CombatState, type CombatTurn, type FlexibleCastingInput, type Metamagic, type SpellKey } from "@dnd/shared";
+import { abilityModifier } from "./dice";
+import { spellRangeFeet, spellTargetCount, spendSpellSlot, supportsCombatSpell, type Spell } from "./spells";
 
 export const FLEXIBLE_CASTING_COSTS = [2, 3, 5, 6, 7] as const;
 
@@ -7,6 +8,11 @@ export const METAMAGIC = {
   quickened: { name: "Quickened Spell", cost: 2, description: "Cast an action spell as a bonus action." },
   distant: { name: "Distant Spell", cost: 1, description: "Double a spell’s range of 5 feet or more, or extend touch range to 30 feet." },
   subtle: { name: "Subtle Spell", cost: 1, description: "Cast without verbal or somatic components. Material components still apply." },
+  careful: { name: "Careful Spell", cost: 1, description: "Choose creatures that automatically succeed on their saves against the spell. Successful saves can still take damage." },
+  extended: { name: "Extended Spell", cost: 1, description: "Double a spell’s duration of at least 1 minute, up to 24 hours." },
+  heightened: { name: "Heightened Spell", cost: 3, description: "Give one target disadvantage on its first saving throw against the spell." },
+  twinned: { name: "Twinned Spell", cost: 1, description: "Target a second creature with an eligible single-target spell. Costs 1 point for a cantrip or points equal to the slot level." },
+  empowered: { name: "Empowered Spell", cost: 1, description: "After rolling spell damage, reroll up to your Charisma modifier in dice (minimum one) and use the new rolls. Can accompany another Metamagic option." },
 } satisfies Record<Metamagic, { name: string; cost: number; description: string }>;
 
 export function metamagicLimit({ className, level }: Pick<Character, "className" | "level">) {
@@ -19,10 +25,22 @@ export function validMetamagic(hero: Pick<Character, "className" | "level" | "su
 }
 
 const distantSpells = new Set<SpellKey>([
-  "acid_splash", "chill_touch", "fire_bolt", "poison_spray", "ray_of_frost", "shocking_grasp",
+  "acid_splash", "chill_touch", "dancing_lights", "fire_bolt", "light", "minor_illusion", "poison_spray", "ray_of_frost", "shocking_grasp",
   "blindness_deafness", "darkness", "darkvision", "enlarge_reduce", "fog_cloud", "hold_person", "invisibility",
-  "mage_armor", "magic_missile", "scorching_ray", "shatter", "sleep", "web",
+  "mage_armor", "magic_missile", "scorching_ray", "shatter", "sleep", "spider_climb", "web",
 ]);
+const carefulSpells = new Set<SpellKey>(["burning_hands", "thunderwave", "shatter"]);
+const heightenedSpells = new Set<SpellKey>([
+  ...carefulSpells, "acid_splash", "poison_spray", "blindness_deafness", "hold_person", "enlarge_reduce",
+]);
+const extendedSpells = new Set<SpellKey>([
+  "blindness_deafness", "blur", "dancing_lights", "darkness", "darkvision", "enlarge_reduce", "expeditious_retreat", "false_life",
+  "fog_cloud", "hold_person", "invisibility", "light", "mage_armor", "minor_illusion", "mirror_image", "see_invisibility", "spider_climb", "web",
+]);
+
+export function carefulSpellLimit(character: Pick<Character, "abilities">) {
+  return Math.max(1, abilityModifier(character.abilities.cha));
+}
 // Each supported Subtle spell records whether a material component still makes casting perceptible.
 const subtleMaterials: Partial<Record<SpellKey, boolean>> = {
   acid_splash: false, chill_touch: false, fire_bolt: false, poison_spray: false, ray_of_frost: false, shocking_grasp: false,
@@ -30,30 +48,119 @@ const subtleMaterials: Partial<Record<SpellKey, boolean>> = {
   enlarge_reduce: true, expeditious_retreat: false, false_life: true, fog_cloud: false, hold_person: true, invisibility: true,
   mage_armor: true, magic_missile: false, mirror_image: false, misty_step: false, scorching_ray: false,
   see_invisibility: true, shatter: true, sleep: true, thunderwave: false, web: true,
+  dancing_lights: true, light: true, minor_illusion: true,
 };
 
-export function isSubtleCastingUnnoticeable(spell: Spell, option?: Metamagic) {
-  return option === "subtle" && subtleMaterials[spell.key] === false;
+const extendedExploration = new Set<SpellKey>([
+  "alter_self", "charm_person", "comprehend_languages", "detect_magic", "detect_thoughts", "disguise_self",
+  "enhance_ability", "false_life", "jump", "levitate", "mage_armor", "silent_image", "suggestion",
+]);
+const distantExploration = new Set<SpellKey>([
+  "jump", "enhance_ability", "knock", "silent_image", "charm_person", "suggestion", "mending", "prestidigitation", "levitate", "mage_armor",
+]);
+const subtleExploration: Partial<Record<SpellKey, boolean>> = {
+  alter_self: false, charm_person: false, comprehend_languages: true, detect_magic: false, detect_thoughts: true,
+  disguise_self: false, enhance_ability: true, false_life: subtleMaterials.false_life, jump: true, knock: false,
+  levitate: true, mage_armor: subtleMaterials.mage_armor, silent_image: true, suggestion: true,
+};
+
+export function canEmpowerSpell(hero: Character, spell: SpellKey, option?: Metamagic, slotLevel = 0) {
+  return metamagicLimit(hero) > 0 && hero.supplies?.metamagic?.includes("empowered") &&
+    sorceryPointsRemaining(hero) >= METAMAGIC.empowered.cost + (option ? metamagicCost(option, slotLevel) : 0) &&
+    ["acid_splash", "fire_bolt", "chill_touch", "ray_of_frost", "shocking_grasp", "poison_spray", "burning_hands", "thunderwave", "shatter"].includes(spell);
 }
 
-export function metamagicSpell(spell: Spell, option: Metamagic): Spell | undefined {
-  if (spell.level > 2 || !supportsCombatSpell(spell)) return;
+export function distantExplorationRange(spell: Spell) {
+  const range = spellRangeFeet(spell);
+  if (!distantExploration.has(spell.key) || range === null) return;
+  return spell.range === "touch" ? 30 : range * 2;
+}
+
+export function distantExplorationTargetError(spell: Spell, option: Metamagic | undefined, distance?: number) {
+  if (option !== "distant") return distance !== undefined ? "Confirm an extended distance only when using Distant Spell." : undefined;
+  const range = distantExplorationRange(spell);
+  if (range === undefined) return "Distant Spell does not support this exploration cast.";
+  if (distance === undefined || !Number.isInteger(distance) || distance < 0 || distance > range) {
+    return `For Distant Spell, confirm that all targets are within ${range} feet of the caster.`;
+  }
+}
+
+export function supportsExplorationMetamagic(spell: Spell, option: Metamagic) {
+  return option === "extended" ? extendedExploration.has(spell.key) : option === "distant" ? distantExplorationRange(spell) !== undefined
+    : option === "subtle" && subtleExploration[spell.key] !== undefined;
+}
+
+export function canUseExplorationMetamagic(hero: Character, spell: Spell, option: Metamagic) {
+  return metamagicLimit(hero) > 0 && Boolean(hero.supplies?.metamagic?.includes(option)) &&
+    sorceryPointsRemaining(hero) >= METAMAGIC[option].cost && supportsExplorationMetamagic(spell, option);
+}
+
+export function isSubtleCastingUnnoticeable(spell: Spell, option?: Metamagic) {
+  return option === "subtle" && (subtleMaterials[spell.key] ?? subtleExploration[spell.key]) === false;
+}
+
+export function extendedRounds(rounds: number, option?: Metamagic) {
+  return option === "extended" && rounds >= 10 ? Math.min(14400, rounds * 2) : rounds;
+}
+
+export function extendedMinutes(minutes: number, option?: Metamagic) {
+  return option === "extended" && minutes >= 1 ? Math.min(1440, minutes * 2) : minutes;
+}
+
+const twinnedSpells = new Set<SpellKey>([
+  ...TwinnedAttackCantripSchema.options,
+  "poison_spray", "mage_armor", "darkvision", "spider_climb", "invisibility", "hold_person", "blindness_deafness", "enlarge_reduce",
+]);
+
+export function metamagicCost(option: Metamagic, slotLevel: number) {
+  return option === "twinned" ? Math.max(1, slotLevel) : METAMAGIC[option].cost;
+}
+
+export function metamagicSpell(spell: Spell, option: Metamagic, slotLevel = spell.level): Spell | undefined {
+  if (option === "empowered" || spell.level > 2 || !supportsCombatSpell(spell)) return;
+  if (option === "twinned") {
+    if (!twinnedSpells.has(spell.key) || spellTargetCount(spell, 1, slotLevel) !== 1) return;
+    return { ...spell, group: { kind: "selected", count: 2 }, extraTargetsOnUpcast: undefined, twinned: true };
+  }
   if (option === "quickened") return spell.castingTime === "action" ? { ...spell, castingTime: "bonus action" } : undefined;
   if (option === "subtle") return subtleMaterials[spell.key] === undefined ? undefined : spell;
+  if (option === "careful") return carefulSpells.has(spell.key) ||
+    ["acid_splash", "hold_person", "blindness_deafness"].includes(spell.key) ? spell : undefined;
+  if (option === "heightened") return heightenedSpells.has(spell.key) ? spell : undefined;
+  if (option === "extended") {
+    if (!extendedSpells.has(spell.key)) return;
+    return {
+      ...spell,
+      ...(spell.concentration && { concentration: { ...spell.concentration, rounds: extendedRounds(spell.concentration.rounds, option) } }),
+      ...(spell.areaEffect && { areaEffect: { ...spell.areaEffect, rounds: extendedRounds(spell.areaEffect.rounds, option) } }),
+      ...(spell.temporaryHp && { temporaryHp: { ...spell.temporaryHp, rounds: extendedRounds(spell.temporaryHp.rounds, option) } }),
+      ...(spell.condition?.rounds !== undefined && { condition: { ...spell.condition, rounds: extendedRounds(spell.condition.rounds, option) } }),
+    };
+  }
   const range = spellRangeFeet(spell);
   if (!distantSpells.has(spell.key) || range === null || range < 5) return;
   return { ...spell, range: `${spell.range === "touch" ? 30 : range * 2} feet` };
 }
 
-export function canUseMetamagic(hero: Character, spell: Spell, option: Metamagic, paid = false) {
-  const cost = METAMAGIC[option].cost;
+export function canUseMetamagic(hero: Character, spell: Spell, option: Metamagic, paid = false, slotLevel = spell.level) {
+  const cost = metamagicCost(option, slotLevel);
   return metamagicLimit(hero) > 0 && Boolean(hero.supplies?.metamagic?.includes(option)) &&
     (paid ? (hero.supplies?.sorceryPointsSpent ?? 0) >= cost : sorceryPointsRemaining(hero) >= cost)
-    ? metamagicSpell(spell, option) : undefined;
+    ? metamagicSpell(spell, option, slotLevel) : undefined;
 }
 
 export function castMetamagic(turn: CombatTurn | undefined, spell: SpellKey, readied?: boolean) {
   return !readied && turn?.metamagic?.spell === spell ? turn.metamagic.option : undefined;
+}
+
+export function heightenedSave(state: CombatState, casterId: string, targetId: string, spell: SpellKey) {
+  return castMetamagic(state.turn, spell) === "heightened" &&
+    state.combatants[state.turnIndex]?.id === casterId && state.turn?.metamagic?.heightenedTargetId === targetId;
+}
+
+export function carefulGroupSave(state: CombatState, casterId: string, targetId: string, spell: SpellKey) {
+  return castMetamagic(state.turn, spell) === "careful" &&
+    state.combatants[state.turnIndex]?.id === casterId && Boolean(state.turn?.metamagic?.carefulIds?.includes(targetId));
 }
 
 export function sorceryPointLimit(character: Pick<Character, "className" | "level">): number {

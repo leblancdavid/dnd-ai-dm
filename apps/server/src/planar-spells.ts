@@ -2,6 +2,7 @@ import { characterSupplies, isExplorationSpellActive, PlanarSpellSchema, type Ca
   type ExplorationSpellCast, type ExplorationSpellEffect, type PlanarAction, type PlanarSpell, type PartyScenes } from "@dnd/shared";
 import { characterSpells, damageHero, hasHalflingLuck, rollDice, rollDie, samePartyScene, savingThrow, savingThrowModifier,
   SPELLS, spendSpellSlot, type Rng } from "@dnd/rules-engine";
+import { consumeEndurance } from "./recovery-spells";
 
 const planarKeys = new Set<string>(PlanarSpellSchema.options.map(({ shape }) => shape.spell.value));
 const knowledge = { secondhand: 5, firsthand: 0, familiar: -5 };
@@ -64,6 +65,7 @@ type Setup = {
   detail?: unknown;
   scryingBlocks?: CampaignProgress["scryingBlocks"];
   replaces?: (effect: ExplorationSpellEffect) => boolean;
+  damagedEffects?: ExplorationSpellEffect[];
 };
 
 export function hasPlanarStatus(current: CampaignProgress, hero: Character, kind: "sequester" | "etherealness") {
@@ -90,11 +92,14 @@ export function preparePlanar(current: CampaignProgress, character: Character, s
     setup.detail = { save };
     if (!save.success) {
       const damage = rollDice(6, 6, 0, rng);
-      const wounded = damageHero(character, damage.total);
+      const protection = consumeEndurance(current, character.id, damage.total);
+      const suffered = damage.total - protection.absorbed;
+      const wounded = damageHero(character, suffered);
+      if (protection.absorbed) setup.damagedEffects = protection.progress.explorationSpells;
       const supplies = characterSupplies(wounded);
       setup.character = { ...wounded, supplies: { ...supplies, revision: supplies.revision + 1, contactMadness: true } };
-      setup.summary = `${character.name} fails the Intelligence save, takes ${damage.total} psychic damage, and cannot act until a long rest or Greater Restoration.`;
-      setup.detail = { save, damage, cannotQuestion: true };
+      setup.summary = `${character.name} fails the Intelligence save, takes ${suffered} psychic damage, and cannot act until a long rest or Greater Restoration.`;
+      setup.detail = { save, damage, absorbed: protection.absorbed, cannotQuestion: true };
     }
   }
   switch (planar?.spell) {

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Character, ChooseMartialTrainingInput, FightingStyle } from "@dnd/shared";
 import { availableFightingStyles, canChooseBerserker, canChooseChampion, canChooseDefensiveTactics, canChooseDevotion, canChooseHunter,
-  canChooseMultiattack, canChooseOpenHand, canChooseSuperiorDefense, canChooseThief, FIGHTING_STYLES } from "@dnd/rules-engine";
+  canChooseHuntersPrey, canChooseMultiattack, canChooseOpenHand, canChooseSuperiorDefense, canChooseThief, FIGHTING_STYLES } from "@dnd/rules-engine";
 import { api } from "../api";
 
 interface Props {
@@ -30,6 +30,12 @@ export default function MartialTrainingPanel({ token, character, onError }: Prop
 
   return (
     <div className="level-up-choice">
+      {canChooseHuntersPrey(character) && <div>
+        <p className="small">Choose Hunter’s Prey permanently. Until you choose, Colossus Slayer applies.</p>
+        <button type="button" disabled={saving} onClick={() => void choose({ kind: "huntersPrey", huntersPrey: "colossus_slayer" })}>Colossus Slayer</button>
+        <button type="button" disabled={saving} onClick={() => void choose({ kind: "huntersPrey", huntersPrey: "giant_killer" })}>Giant Killer</button>
+        <button type="button" disabled={saving} onClick={() => void choose({ kind: "huntersPrey", huntersPrey: "horde_breaker" })}>Horde Breaker</button>
+      </div>}
       {canChooseDefensiveTactics(character) && (
         <div>
           <p className="small">Choose Defensive Tactics permanently. Escape the Horde gives opportunity attacks against you disadvantage. Steel Will gives you advantage on saves against fear. Until you choose, Escape the Horde applies.</p>
@@ -59,7 +65,7 @@ export default function MartialTrainingPanel({ token, character, onError }: Prop
       )}
       {canChooseHunter(character) && (
         <div>
-          <p className="small">Colossus Slayer adds 1d8 damage against a wounded creature once per turn. This permanent Hunter path offers Defensive Tactics at level 7, Multiattack at level 11 and Superior Hunter’s Defense at level 15.</p>
+          <p className="small">Hunter grants one Hunter’s Prey option, then Defensive Tactics at level 7, Multiattack at level 11 and Superior Hunter’s Defense at level 15.</p>
           <button type="button" className="primary-button" disabled={saving}
             onClick={() => void choose({ kind: "archetype", archetype: "hunter" })}>Choose Hunter</button>
         </div>

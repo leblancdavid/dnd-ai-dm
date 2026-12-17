@@ -45,7 +45,8 @@ export function playerToolEvent(event: ToolEvent): ToolEvent {
     recovery: privateRecovery(exploration.recovery) ? undefined : exploration.recovery,
     environment: privateEnvironment(exploration.environment) ? undefined : exploration.environment,
     construction: privateConstruction(exploration.construction) ? undefined : exploration.construction } }
-    : input?.sculptedIds ? { ...input, sculptedIds: undefined } : event.input;
+     : input?.sculptedIds || input?.carefulIds || input?.heightenedTargetId
+       ? { ...input, sculptedIds: undefined, carefulIds: undefined, heightenedTargetId: undefined } : event.input;
   return {
     ...event,
     input: privateInputs.has(event.name) ? {} : safeInput,

@@ -97,6 +97,24 @@ export function syncSummonJournal(play: CampaignPlay, state: CombatState): Campa
   let changed = false;
   const original = current.explorationSpells ?? [];
   const recorded = new Set(original.flatMap(({ summons }) => summons?.map(({ id }) => id) ?? []));
+  const spellCompanions = current.spellCompanions?.map(companion => {
+    if (companion.kind !== "familiar" || companion.status !== "present") return companion;
+    const actor = deployed.get(companion.id);
+    if (actor?.summoned?.spell !== "find_familiar") return companion;
+    if (actor.hp <= 0) {
+      changed = true;
+      return { ...companion, status: "lost" as const, hp: undefined, shape: undefined,
+        lastScareDay: actor.summoned.familiarScareSpent ? Math.floor(now / 1440) : companion.lastScareDay };
+    }
+    const maximum = monsterStats(actor)?.hp ?? actor.maxHp;
+    const remaining = Math.min(maximum, Math.max(1, actor.hp - (actor.aid?.amount ?? 0)));
+    const hp = remaining === maximum ? undefined : remaining;
+    const shape = actor.summoned.familiarShape;
+    const lastScareDay = actor.summoned.familiarScareSpent ? Math.floor(now / 1440) : companion.lastScareDay;
+    if (hp === companion.hp && shape === companion.shape && lastScareDay === companion.lastScareDay) return companion;
+    changed = true;
+    return { ...companion, hp, shape, lastScareDay };
+  });
   const explorationSpells = original.flatMap((effect) => {
     if (!effect.summons) return [effect];
     let hostile = effect.summonsHostile;
@@ -139,5 +157,5 @@ export function syncSummonJournal(play: CampaignPlay, state: CombatState): Campa
       changed = true;
     }
   }
-  return changed ? { ...play, progress: { ...current, explorationSpells, revision: current.revision + 1 } } : play;
+  return changed ? { ...play, progress: { ...current, explorationSpells, spellCompanions, revision: current.revision + 1 } } : play;
 }

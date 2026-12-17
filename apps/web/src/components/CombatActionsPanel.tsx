@@ -10,6 +10,16 @@ import {
   areaUpcastDamageTypes,
   canUseMartialArts,
   canUseMetamagic,
+  metamagicCost,
+  hasRepellingBlast,
+  hasPactBlade,
+  pactWeaponOptions,
+  hordeBreakerTargets,
+  changePactWeapon,
+  hasThiefOfFiveFates,
+  atWillInvocationSpells,
+  carefulSpellLimit,
+  canLocateCombatant,
   metamagicSpell,
   METAMAGIC,
   canSeeCombatant,
@@ -112,6 +122,7 @@ import {
   standUpCost,
   supportsCombatSpell,
   validateSpellGroupTargets,
+  touchSpellFamiliars,
   weaponAttacksPerAction,
   type Spell,
   validAreaPlacement, validWallZones, wallHeatChoices,
@@ -282,6 +293,10 @@ export default function CombatActionsPanel({
   const [splitTargets, setSplitTargets] = useState(false);
   const [chosenSlot, setChosenSlot] = useState(0);
   const [chosenMetamagic, setMetamagic] = useState<{ turnId: string; spell: string; option: Metamagic }>();
+  const [familiarChoice, setFamiliarChoice] = useState<{ turnId: string; spell: string; id: string }>();
+  const [pactForm, setPactForm] = useState<Combatant["pactWeapon"]>();
+  const [repellingChoice, setRepellingChoice] = useState<{ turnId: string; beams: boolean[] }>();
+  const [heightenedChoice, setHeightenedChoice] = useState<{ turnId: string; spell: string; id: string }>();
   const [chosenDamageType, setChosenDamageType] = useState<DamageType>();
   const [condition, setCondition] = useState<"blinded" | "deafened">("blinded");
   const [chosenRestoration, setChosenRestoration] = useState<RestorableCondition>();
@@ -291,6 +306,7 @@ export default function CombatActionsPanel({
   const [ceilingFeet, setCeilingFeet] = useState(0);
   const [areaCreatures, setAreaCreatures] = useState<string[]>([]);
   const [sculptChoice, setSculptChoice] = useState<{ turnId: string; ids: string[] }>();
+  const [carefulChoice, setCarefulChoice] = useState<{ turnId: string; spell: string; ids: string[] }>();
   const [chosenEnergyType, setChosenEnergyType] = useState<EnergyDamageType>("fire");
   const [hotZones, setHotZones] = useState<string[]>([]);
   const [sizeChange, setSizeChange] = useState<"enlarged" | "reduced">("enlarged");
@@ -328,7 +344,10 @@ export default function CombatActionsPanel({
   const markedChoice = markTargets.find(({ id }) => id === markTarget) ?? markTargets[0];
   const injured = actor && actor.hp < actor.maxHp;
   const silenced = Boolean(actor && isSilenced(combat, actor));
-  const characterSpellList = characterSpells(character).filter((spell) => canCastInForm(character, actor?.wildShape, spell));
+  const invocationSpells = atWillInvocationSpells(character, "combat");
+  const thiefOfFiveFates = hasThiefOfFiveFates(character);
+  const characterSpellList = [...invocationSpells, ...(thiefOfFiveFates ? [SPELLS.bane] : []), ...characterSpells(character).filter(spell =>
+    !invocationSpells.some(({ key }) => key === spell.key))].filter(spell => canCastInForm(character, actor?.wildShape, spell));
    const canCastSpecial = (!silenced || (character.className === "druid" && character.level >= 20)) &&
      !actor?.antimagicSuppressed && characterSpellList.length > 0 && !actor?.rage && !conditions.includes("feebleminded");
   const hasSustainedSpells = characterSpellList.some(({ key }) => SustainedSpellKeySchema.safeParse(key).success);
@@ -346,7 +365,12 @@ export default function CombatActionsPanel({
    const massHeal = availableSpells.find(({ key }) => key === "mass_heal");
    const spells = availableSpells.filter(({ key }) => key !== "mass_heal");
   const bonusCategory = category === "Bonus actions";
-  const classCategory = category === "Class abilities";
+   const classCategory = category === "Class abilities";
+   const pactBlade = hasPactBlade(character);
+   const pactForms = classCategory && pactBlade ? pactWeaponOptions(character) : [];
+   const pactChoice = pactForms.find(form => form === pactForm) ?? pactForms[0];
+   const pactAction = classCategory && pactBlade && (actor?.pactWeapon || pactChoice)
+     ? changePactWeapon(combat, character, actor?.pactWeapon ? undefined : pactChoice) : undefined;
   const bonusSpells = spells.filter(({ castingTime }) => castingTime === "bonus action");
   const stabilize = choice === "stabilize";
   const shove = choice === "shove";
@@ -368,20 +392,23 @@ export default function CombatActionsPanel({
   const canUsePotions = !actor?.wildShape && !actor?.antimagicSuppressed && !conditions.includes("feebleminded");
   const potions = ownedHealingPotions(supplies.inventory);
    const baseSpell = spells.find(({ key }) => key === choice);
+   const atWill = invocationSpells.some(({ key }) => key === baseSpell?.key);
    const metamagic = !planning && baseSpell && chosenMetamagic?.turnId === turn.id && chosenMetamagic.spell === baseSpell.key
      ? chosenMetamagic.option : undefined;
    const modifiedSpell = baseSpell && metamagic ? canUseMetamagic(character, baseSpell, metamagic) : undefined;
    const spell = modifiedSpell ?? baseSpell;
    const metamagicOptions = baseSpell && !planning
      ? (supplies.metamagic ?? []).filter(option => metamagicSpell(baseSpell, option)) : [];
-  const spellSetupProblem = (candidate: Spell) =>
-    !combat.layout && (spellUsesZones(candidate) || candidate.key === "light") ? "requires positioned combat"
+   const spellSetupProblem = (candidate: Spell) =>
+     candidate.key === "bane" && thiefOfFiveFates && supplies.thiefOfFiveFatesSpent ? "Thief of Five Fates spent until long rest"
+       : !combat.layout && (spellUsesZones(candidate) || candidate.key === "light") ? "requires positioned combat"
       : candidate.key === "shillelagh" && !shillelaghWeapon(character) ? "equip a club or quarterstaff" : null;
    const spellBlocker = spell && (metamagic && !modifiedSpell ? "not enough sorcery points"
      : silenced && hasVerbalComponent(spell, character) && metamagic !== "subtle" ? "choose Subtle Spell to cast inside Silence"
      : spellSetupProblem(spell));
-  const slots = spell ? combatSpellSlotLevels(character, spell) : [];
-   const lostSlot = Boolean(hasPlan && spell && chosenSlot && !slots.includes(chosenSlot));
+   const slots = spell && !atWill ? combatSpellSlotLevels(character, spell).filter(level =>
+     metamagic !== "twinned" || Boolean(baseSpell && canUseMetamagic(character, baseSpell, metamagic, false, level))) : [];
+    const lostSlot = Boolean(hasPlan && spell && !atWill && chosenSlot && !slots.includes(chosenSlot));
    const slotLevel = slots.includes(chosenSlot) ? chosenSlot : lostSlot ? undefined : slots[0];
   const usesTargetForm = category === "Attacks" || category === "Support & items" ||
      (category === "Spells" && Boolean(spell)) || (bonusCategory && Boolean(spell || monkStrike || offhand || (frenzy && frenzyBudget)));
@@ -419,8 +446,8 @@ export default function CombatActionsPanel({
   const placingIllusion = areaSpell?.key === "minor_illusion";
   const illusions = actor ? minorIllusionOptions(combat, actor) : [];
   const additionalLightZones = groupSelections.filter(Boolean);
-  const lightsError = placingLights && actor && origin
-    ? dancingLightsBlocker(combat, actor, [origin.id, ...additionalLightZones]) : undefined;
+   const lightsError = placingLights && actor && origin
+     ? dancingLightsBlocker(combat, actor, [origin.id, ...additionalLightZones], undefined, metamagic === "distant") : undefined;
   const companions = actor && areaSpell ? spellTeleportCompanions(combat, actor, areaSpell) : [];
   const companion = companions.find(({ id }) => id === companionId);
   const areaTargets = useMemo(() => originId && areaSpell ? spellAreaTargets(combat, originId, areaSpell, slotLevel) : [],
@@ -519,23 +546,27 @@ export default function CombatActionsPanel({
   const druidWildShape = character.className === "druid" && character.level >= 2;
   const channelDivinity = channelDivinityRemaining(character);
   const destroyUndead = clericChanneling ? destroyUndeadThreshold(character.level) : undefined;
+  const familiars = !planning && !metamagic && actor && spell ? touchSpellFamiliars(combat, actor, spell) : [];
+  const familiar = familiarChoice?.turnId === turn.id && familiarChoice.spell === spell?.key
+    ? familiars.find(({ id }) => id === familiarChoice.id) : undefined;
+  const spellOrigin = familiar ?? actor;
   const range = stabilize || shove || grapple || help ? 5 : spell ? spellRangeFeet(spell)
     : actor ? weaponDistanceLimit(combat, actor, weapon) : weapon.longRange ?? weapon.range ?? weapon.reach ?? 5;
   const targetOptions = useMemo(() => {
     const targets = areaSpell && groupSpell && actor ? areaTargets.filter((candidate) => !combatTargetBlocker(combat, actor, candidate, groupSpell))
       : stabilize ? allies : (shove || grapple) && actor ? maneuverTargets(combat, actor, character, shove ? "shove" : "grapple")
-      : help && actor ? nearbyEnemies(combat, actor) : combatActionTargets(combat, spell);
+       : help && actor ? nearbyEnemies(combat, actor) : combatActionTargets(combat, spell, spellOrigin ?? undefined);
     return targets.filter(candidate => whirlwind ? whirlwindTargets.includes(candidate) :
       volleyZoneId ? spendVolleyShot(combat, character, candidate, volleyZoneId).ok :
       spell?.key !== "produce_flame" || combat.layout || candidate.id !== actor?.id).map((candidate) => {
-      const distance = actor ? encounterEffectDistance(combat, actor, candidate) : null;
+       const distance = spellOrigin ? encounterEffectDistance(combat, spellOrigin, candidate) : null;
       return { candidate, distance, inRange: Boolean(areaSpell) || distance === null || (range !== null && distance <= range) };
     });
-  }, [actor, allies, areaSpell, areaTargets, character, combat, grapple, groupSpell, help, range, shove, spell, stabilize, volleyZoneId, whirlwind, whirlwindTargets]);
+   }, [actor, allies, areaSpell, areaTargets, character, combat, grapple, groupSpell, help, range, shove, spell, spellOrigin, stabilize, volleyZoneId, whirlwind, whirlwindTargets]);
   const blockedTargets = usesTargetForm && actor && !areaSpell && !selfSpell && !stabilize && !help && !shove && !grapple
     ? combat.combatants.flatMap((candidate) => {
       if (candidate.id === actor.id || (!spell && candidate.kind === actor.kind) || !isCombatTarget(candidate)) return [];
-      const reason = combatTargetBlocker(combat, actor, candidate, spell);
+       const reason = combatTargetBlocker(combat, familiar ?? actor, candidate, spell);
       return reason && reason !== "Hidden from you." ? [{ candidate, reason }] : [];
     })
     : [];
@@ -558,7 +589,7 @@ export default function CombatActionsPanel({
     : volleyZoneId ? target ? spendVolleyShot(combat, character, target, volleyZoneId)
     : { ok: false as const, error: "No eligible Volley target remains at this center." } : normalBudget;
   const arcanum = spell && mysticArcanumStatus(character, spell);
-   const groupLimit = groupSpell ? spellTargetCount(groupSpell, character.level, slotLevel ?? groupSpell.level) : 0;
+   const groupLimit = groupSpell ? familiar ? 1 : spellTargetCount(groupSpell, character.level, slotLevel ?? groupSpell.level) : 0;
     const groupCount = groupSpell?.key === "beacon_of_hope" || groupSpell?.key === "holy_aura" || groupSpell?.key === "compulsion"
       ? Math.min(groupLimit, targetOptions.filter(({ inRange }) => inRange).length) : groupLimit;
   const repeatedHits = darts || groupSpell?.group?.kind === "rays";
@@ -585,8 +616,8 @@ export default function CombatActionsPanel({
   const greaterRestoration = spell?.key === "greater_restoration"
     ? greaterChoices.find((choice) => choice === chosenGreater) ?? greaterChoices[0] : undefined;
    const defensiveConfirmation = spell && defensiveCastConfirmation[spell.key];
-   const missingConfirmation = (spell?.key === "greater_restoration" && (!greaterRestoration || !restorationComponents)) ||
-     ((spell?.key === "true_seeing" || defensiveConfirmation) && !restorationComponents);
+    const missingConfirmation = (spell?.key === "greater_restoration" && (!greaterRestoration || !restorationComponents)) ||
+      ((spell?.key === "true_seeing" || defensiveConfirmation) && !restorationComponents);
   const energyType = spell?.key === "protection_from_energy" ? chosenEnergyType
     : spell?.key === "fire_shield" ? chosenEnergyType === "cold" ? "cold" : "fire" : undefined;
   const pushOptions = shove && actor && target ? shoveDestinations(combat, actor, target) : [];
@@ -623,12 +654,32 @@ export default function CombatActionsPanel({
   const atExit = actor ? isEncounterExit(combat, actor) : false;
   const moveThreats = actor && path ? opportunityAttackers(combat, actor, path.zoneId) : [];
   const retreatThreats = actor && atExit ? opportunityAttackers(combat, actor, null) : [];
-  const noSlot = Boolean(spell && spell.level > 0 && slotLevel === undefined);
+   const noSlot = Boolean(spell && spell.level > 0 && slotLevel === undefined && !atWill);
   const damageTypes = areaSpell ? areaUpcastDamageTypes(areaSpell, slotLevel ?? 0) : [];
   const upcastDamageType = damageTypes.find((type) => type === chosenDamageType) ?? damageTypes[0];
   const groupTargets = groupSelectionIds.filter(Boolean);
+  const carefulLimit = metamagic === "careful" ? carefulSpellLimit(character) : 0;
+  const carefulCandidates = carefulLimit && actor
+    ? (areaSpell ? areaTargets : combat.combatants.filter(candidate => groupTargets.includes(candidate.id)))
+      .filter(candidate => candidate.id === actor.id || canLocateCombatant(combat, actor, candidate)) : [];
+  const carefulIds = carefulChoice?.turnId === turn.id && carefulChoice?.spell === spell?.key
+    ? carefulChoice?.ids.filter(id => carefulCandidates.some(target => target.id === id)).slice(0, carefulLimit) ?? [] : [];
+  const carefulIncomplete = metamagic === "careful" && !carefulIds.length;
+  const showRepellingBlast = !planning && groupSpell?.key === "eldritch_blast" && Boolean(combat.layout) && hasRepellingBlast(character);
+  const repellingBeams = showRepellingBlast ? Array.from({ length: groupCount }, (_, index) =>
+    repellingChoice?.turnId === turn.id && Boolean(repellingChoice.beams[index])) : [];
+  const chooseHeightenedTarget = metamagic === "heightened" && Boolean(areaSpell || groupSpell);
+  const heightenedCandidates = chooseHeightenedTarget && actor
+    ? (areaSpell ? areaTargets : combat.combatants.filter(candidate => groupTargets.includes(candidate.id)))
+      .filter(candidate => canLocateCombatant(combat, actor, candidate)) : [];
+  const heightenedId = heightenedChoice?.turnId === turn.id && heightenedChoice?.spell === spell?.key
+    ? heightenedChoice?.id : undefined;
+  const heightenedTargetId = heightenedCandidates.length === 1 ? heightenedCandidates[0].id
+    : heightenedCandidates.find(candidate => candidate.id === heightenedId)?.id;
+  const heightenedNeedsSave = metamagic === "heightened" && spell?.key === "enlarge_reduce" && actor && target?.kind === actor.kind;
+  const heightenedIncomplete = (chooseHeightenedTarget && !heightenedTargetId) || heightenedNeedsSave;
   const groupError = groupSpell
-    ? validateSpellGroupTargets(combat, character, groupSpell, slotLevel ?? groupSpell.level, groupTargets, origin?.id)
+     ? validateSpellGroupTargets(combat, character, groupSpell, slotLevel ?? groupSpell.level, groupTargets, origin?.id, undefined, familiar)
     : undefined;
   const groupReady = Boolean(groupSpell && !groupError);
   const holdingFlame = spell?.key === "produce_flame" && target?.id === actor?.id;
@@ -684,7 +735,7 @@ export default function CombatActionsPanel({
     setHotZones([]);
     setSplitTargets(false);
      const nextSpell = planning ? spells.find(({ key }) => key === action) : undefined;
-     setChosenSlot(nextSpell ? combatSpellSlotLevels(character, nextSpell)[0] ?? 0 : 0);
+      setChosenSlot(nextSpell && !invocationSpells.includes(nextSpell) ? combatSpellSlotLevels(character, nextSpell)[0] ?? 0 : 0);
     setChosenDamageType(undefined);
     setCondition("blinded");
     setChosenRestoration(undefined);
@@ -723,10 +774,15 @@ export default function CombatActionsPanel({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!usesTargetForm || disabled || planIssue || spellBlocker || !budget.ok || noSlot || handsBlocked ||
-      missingConfirmation || (spell && actor?.rage) || (spell && needsControlChoice(spell.key) && controlCast?.kind !== spell.key)) return;
+        missingConfirmation || carefulIncomplete || heightenedIncomplete || (spell && actor?.rage) ||
+       (spell && needsControlChoice(spell.key) && controlCast?.kind !== spell.key)) return;
     if (groupSpell) {
       if (groupReady) onAction({
-           kind: "multi-spell", turnId: turn.id, spell: groupSpell.key, targetIds: groupTargets, slotLevel, zoneId: origin?.id, metamagic,
+             kind: "multi-spell", turnId: turn.id, spell: groupSpell.key, targetIds: groupTargets, slotLevel, zoneId: origin?.id, metamagic, heightenedTargetId,
+             familiarId: familiar?.id,
+            repellingBeams: repellingBeams.some(Boolean) ? repellingBeams : undefined,
+            carefulIds: metamagic === "careful" ? carefulIds : undefined,
+            sizeChange: groupSpell.key === "enlarge_reduce" ? sizeChange : undefined,
           ...(defensiveConfirmation && restorationComponents && { componentsConfirmed: true }),
          ...(groupSpell.key === "blindness_deafness" && { condition }),
          control: groupSpell.key === "divine_word" && outsidersAway ? { kind: "divine_word", awayFromHome: groupTargets } :
@@ -737,11 +793,13 @@ export default function CombatActionsPanel({
     if (areaSpell && origin) {
       if (lightsError || placementIncomplete || (placingIllusion && !illusionDescription.trim())) return;
       onAction({
-           kind: "area-spell", turnId: turn.id, spell: areaSpell.key, zoneId: origin.id, slotLevel, metamagic, upcastDamageType, companionId: companion?.id,
+           kind: "area-spell", turnId: turn.id, spell: areaSpell.key, zoneId: origin.id, slotLevel, metamagic,
+           heightenedTargetId, upcastDamageType, companionId: companion?.id,
          ...(defensiveConfirmation && restorationComponents && { componentsConfirmed: true }),
         ...(placingLights && { additionalLightZones }),
          ...(placement && { areaPlacement: placement }),
-         ...(sculptedIds.length > 0 && { sculptedIds }),
+          ...(sculptedIds.length > 0 && { sculptedIds }),
+          ...(metamagic === "careful" && { carefulIds }),
          ...(placingIllusion && { minorIllusion: { kind: illusionKind, description: illusionDescription } }),
           ...((placingGuardians || prismaticWall) && {
             ...(placingGuardians && { guardianDamageType }), exemptIds: visibleForGuardians.filter(({ id }) => guardianExemptions.includes(id)).map(({ id }) => id),
@@ -759,7 +817,8 @@ export default function CombatActionsPanel({
     onAction(stabilize
       ? { kind: "stabilize", turnId: turn.id, targetId: target.id, useGuidance }
       : spell
-        ? { kind: "spell", turnId: turn.id, spell: spell.key, targetId: target.id, slotLevel, metamagic, restoreCondition, energyType,
+         ? { kind: "spell", turnId: turn.id, spell: spell.key, targetId: target.id, slotLevel, metamagic, restoreCondition, energyType,
+           familiarId: familiar?.id,
           greaterRestoration, ...((greaterRestoration || spell.key === "true_seeing" || defensiveConfirmation) &&
             restorationComponents && { componentsConfirmed: true }),
           ...(spell.key === "enlarge_reduce" && { sizeChange }), control: controlCast?.kind === spell.key ? controlCast : undefined }
@@ -942,7 +1001,7 @@ export default function CombatActionsPanel({
           onConvert={(conversion) => onAction({ kind: "flexible-casting", turnId: turn.id, conversion })} />
       )}
       {category !== "Spells" && category !== "Class abilities" && (!bonusCategory || bonusHide) && guidanceChoice}
-        {category === "Attacks" && whirlwindAvailable && (
+         {category === "Attacks" && whirlwindAvailable && (
           <div className="combat-action-fields">
             <label className="small">
               <input type="checkbox" checked={Boolean(whirlwind)} disabled={disabled || (!whirlwind && !whirlwindTargets.length)}
@@ -998,12 +1057,13 @@ export default function CombatActionsPanel({
               })}
             </>}
           </details>}
-        {category === "Attacks" && !actor?.wildShape && supplies.equipment && versatileDamage(supplies.equipment.weapon) &&
-          !supplies.equipment.shield && !supplies.equipment.offhand && (
-          <button type="button" className="ghost-button" disabled={disabled || Boolean(heldTarget && !supplies.equipment.twoHandedGrip)}
-            onClick={() => void onAction({ kind: "change-grip", turnId: turn.id, revision: supplies.revision,
-              twoHanded: !supplies.equipment?.twoHandedGrip })}>
-            {supplies.equipment.twoHandedGrip ? "Switch to one hand" : "Use both hands"} · no action
+         {category === "Attacks" && !actor?.wildShape && supplies.equipment && versatileDamage(actor?.pactWeapon ?? supplies.equipment.weapon) &&
+           !supplies.equipment.shield && !supplies.equipment.offhand && (
+           <button type="button" className="ghost-button" disabled={disabled || Boolean(actor?.pactWeapon && actor.antimagicSuppressed) ||
+             Boolean(heldTarget && !(actor?.pactWeaponTwoHanded ?? supplies.equipment.twoHandedGrip))}
+             onClick={() => void onAction({ kind: "change-grip", turnId: turn.id, revision: supplies.revision,
+               twoHanded: !(actor?.pactWeaponTwoHanded ?? supplies.equipment?.twoHandedGrip) })}>
+             {(actor?.pactWeaponTwoHanded ?? supplies.equipment.twoHandedGrip) ? "Switch to one hand" : "Use both hands"} · no action
           </button>
         )}
         {category === "Attacks" && <details className="combat-action-fields">
@@ -1016,7 +1076,7 @@ export default function CombatActionsPanel({
            Ready attack
          </button>
         </details>}
-        {!planning && category === "Spells" && spell && ReadiedSpellKeySchema.safeParse(spell.key).success &&
+         {!planning && category === "Spells" && spell && !atWill && ReadiedSpellKeySchema.safeParse(spell.key).success &&
           <details className="combat-action-fields">
             <summary>Ready selected spell</summary>
             <p className="small">Cast {spell.name} now and hold it with concentration. Choose {spell.group ? "targets" : "a target"} when you release it.</p>
@@ -1221,9 +1281,26 @@ export default function CombatActionsPanel({
            <p className="small">Find Cunning Action under Bonus actions or Defense &amp; movement.</p>
           <RuleHelp name="Cunning Action" description={classAbilityHelp.cunningAction} />
         </div>
-       ) : !clericChanneling && !druidWildShape && !["fighter", "paladin", "barbarian", "bard", "monk"].includes(character.className) && (
+       ) : !clericChanneling && !druidWildShape && !pactBlade && !["fighter", "paladin", "barbarian", "bard", "monk"].includes(character.className) && (
         <p className="small">No class actions available here.</p>
        ))}
+       {classCategory && pactBlade && <fieldset className="combat-action-fields">
+         <legend>Pact of the Blade</legend>
+         {actor?.pactWeapon ? <>
+           <p className="small">Pact weapon: {gearName(actor.pactWeapon)}</p>
+           <button type="button" disabled={disabled || planning || !pactAction?.ok}
+             onClick={() => onAction({ kind: "dismiss-pact-weapon", turnId: turn.id })}>Dismiss pact weapon</button>
+         </> : pactChoice ? <>
+           <label className="field">Weapon form
+             <select value={pactChoice} onChange={event => setPactForm(pactForms.find(form => form === event.target.value))}>
+               {pactForms.map(form => <option key={form} value={form}>{gearName(form)}</option>)}
+             </select>
+           </label>
+           <button type="button" disabled={disabled || planning || !pactAction?.ok}
+             onClick={() => onAction({ kind: "conjure-pact-weapon", turnId: turn.id, weapon: pactChoice })}>Conjure pact weapon · action</button>
+         </> : <p className="small">Stow your weapons under Attacks to free your main hand.</p>}
+         {pactAction && !pactAction.ok && !planning && <p className="small">{pactAction.error}</p>}
+       </fieldset>}
       {druidWildShape && (classCategory || actor?.wildShape) && (
         <WildShapeControls character={character} actor={actor ?? undefined} showTransform={classCategory}
           actionAvailable={!disabled && actionAvailable} bonusAvailable={!disabled && !bonusUsed}
@@ -1633,7 +1710,17 @@ export default function CombatActionsPanel({
                 .map((candidate) => <option key={candidate.key} value={candidate.key} disabled>{candidate.name} · blocked by Silence</option>)}
              </select>
           </label>
-          {baseSpell && metamagicOptions.length > 0 && <label className="field">
+           {spell && familiars.length > 0 && <label className="field">
+             <span>Deliver touch spell</span>
+             <select value={familiar?.id ?? ""} disabled={setupDisabled} onChange={event => {
+               const id = event.target.value;
+               setFamiliarChoice(id ? { turnId: turn.id, spell: spell.key, id } : undefined);
+             }}>
+               <option value="">Touch the target yourself</option>
+               {familiars.map(({ id, name }) => <option key={id} value={id}>{name} (uses its reaction)</option>)}
+             </select>
+           </label>}
+           {baseSpell && metamagicOptions.length > 0 && <label className="field">
             <span>Metamagic</span>
             <select value={metamagic ?? ""} disabled={setupDisabled} onChange={event => {
               const option = MetamagicSchema.safeParse(event.target.value).data;
@@ -1641,11 +1728,32 @@ export default function CombatActionsPanel({
             }}>
               <option value="">None</option>
               {metamagicOptions.map(option => <option key={option} value={option} disabled={!canUseMetamagic(character, baseSpell, option)}>
-                {METAMAGIC[option].name} ({METAMAGIC[option].cost} {METAMAGIC[option].cost === 1 ? "point" : "points"})
+                 {METAMAGIC[option].name} ({option === "twinned" ? "points by slot level" : `${METAMAGIC[option].cost} ${METAMAGIC[option].cost === 1 ? "point" : "points"}`})
               </option>)}
             </select>
           </label>}
-          {usesTargetForm && <>
+         {usesTargetForm && <>
+          {metamagic === "careful" && spell && (origin || groupSpell) && <fieldset>
+            <legend>Careful Spell · {carefulIds.length}/{carefulLimit} chosen</legend>
+            <p className="small">{carefulCandidates.length
+              ? "Choose creatures to automatically succeed on their saves. Successful saves can still take damage."
+              : "No eligible creatures selected."}</p>
+            {carefulCandidates.map(({ id, name }) => <label key={id}>
+              <input type="checkbox" checked={carefulIds.includes(id)}
+                disabled={disabled || (carefulIds.length >= carefulLimit && !carefulIds.includes(id))}
+                onChange={event => setCarefulChoice({ turnId: turn.id, spell: spell.key,
+                  ids: event.target.checked ? [...carefulIds, id] : carefulIds.filter(candidate => candidate !== id) })} /> Protect {name}
+            </label>)}
+          </fieldset>}
+          {chooseHeightenedTarget && spell && <label className="field">
+            <span>Heightened Spell target</span>
+            <select value={heightenedTargetId ?? ""} disabled={disabled || !heightenedCandidates.length}
+              onChange={event => setHeightenedChoice({ turnId: turn.id, spell: spell.key, id: event.target.value })}>
+              <option value="">Choose one creature</option>
+              {heightenedCandidates.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+            </select>
+          </label>}
+          {heightenedNeedsSave && <p className="small">Heightened Spell requires a target that saves against Enlarge/Reduce.</p>}
          {projectile && projectile.remaining > 0 && <label className="small">
            {!projectile.automatic && <input type="checkbox" checked={Boolean(thrown)}
              onChange={(event) => setThrowHand(event.target.checked ? hand : undefined)} />}
@@ -1662,7 +1770,10 @@ export default function CombatActionsPanel({
          {spell && (
            <div className="combat-spell-summary rule-help-row" aria-live="polite">
              <p className="small muted">
-               {spell.level ? `Level ${spell.level}` : "Cantrip"} · Range: {spell.range}
+                {spell.level ? `Level ${spell.level}` : "Cantrip"} · Range: {spell.range}
+                {atWill && " · At will (no slot)"}
+                {metamagic === "twinned" && !noSlot && ` · ${metamagicCost(metamagic, slotLevel ?? 0)} sorcery point${metamagicCost(metamagic, slotLevel ?? 0) === 1 ? "" : "s"}`}
+                {spell.key === "bane" && thiefOfFiveFates && " · Thief of Five Fates (once per long rest)"}
                {spell.concentration && " · Concentration"}
              </p>
              <SpellHelp spell={spell} />
@@ -1675,7 +1786,7 @@ export default function CombatActionsPanel({
           The selected celestials, elementals, fey, and fiends are away from their home plane.
         </label>}
         {arcanum && <p className="small">Mystic Arcanum · {arcanum === "available" ? "1 use" : "spent until your next long rest"}</p>}
-        {spell && spell.level > 0 && !arcanum && (
+         {spell && spell.level > 0 && !arcanum && !atWill && (
           <label className="field">
             <span>Spell slot</span>
              <select disabled={setupDisabled || !slots.length} value={slotLevel ?? ""} onChange={(event) => {
@@ -1787,7 +1898,7 @@ export default function CombatActionsPanel({
                </select>
              </label>
            ))}
-           {repeatedHits && <div className="combat-action-detail combat-hit-targeting">
+            {repeatedHits && <div className="combat-action-detail combat-hit-targeting">
              <span className="small">{splitTargets ? `Assign the ${hitLabel} to targets.` : `All ${groupCount} ${hitLabel} go to the same target.`}</span>
               <button className="ghost-button" type="button" disabled={setupDisabled || !targetOptions.some(({ inRange }) => inRange)}
                onClick={() => {
@@ -1797,13 +1908,22 @@ export default function CombatActionsPanel({
                }}>
                {splitTargets ? "Use one target" : `Split ${hitLabel}`}
              </button>
-           </div>}
+            </div>}
+            {showRepellingBlast && <fieldset>
+              <legend>Repelling Blast</legend>
+              <p className="small">Push up to 10 feet directly away on a hit if the map has a clear path.</p>
+              {repellingBeams.map((push, index) => <label key={index}>
+                <input type="checkbox" checked={push} disabled={setupDisabled}
+                  onChange={event => setRepellingChoice({ turnId: turn.id, beams: repellingBeams.map((beam, position) =>
+                    position === index ? event.target.checked : beam) })} /> Push with beam {index + 1}
+              </label>)}
+            </fieldset>}
            {groupSpell && (!repeatedHits || splitTargets) && (!areaSpell || origin) ? (
            Array.from({ length: groupCount }, (_, index) => (
              <label className="field" key={index}>
                 <span>{groupSpell.group?.kind === "darts" ? `Dart ${index + 1} target` : groupSpell.group?.kind === "rays"
                   ? `Attack ${index + 1} target` : chain ? (index === 0 ? "First target" : `Jump ${index} target (optional)`)
-                  : `Target ${index + 1}${index > 0 ? " (optional)" : ""}`}</span>
+                   : `Target ${index + 1}${index > 0 && !groupSpell.twinned ? " (optional)" : ""}`}</span>
                    <select disabled={setupDisabled || !(chain && index > 0 ? jumpOptions : targetOptions).length} value={groupSelectionIds[index]}
                     onChange={(event) => chooseGroupTarget(index, event.target.value)}>
                    <option value="" disabled={(index === 0 || repeatedHits) && Boolean(defaultTarget)}>
@@ -1862,6 +1982,16 @@ export default function CombatActionsPanel({
                {companions.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
              </select>
             </label>
+         )}
+         {category === "Attacks" && actor && !turn.pendingAttack && turn.hordeBreaker && !planning && (
+           <div className="combat-action-fields">
+             <p className="small">Horde Breaker · extra attack with {turn.hordeBreaker.weaponName}</p>
+             {hordeBreakerTargets(combat, character, actor).filter(target => target.kind === "monster").map(target =>
+               <button type="button" className="ghost-button" key={target.id} disabled={disabled}
+                 onClick={() => onAction({ kind: "attack", turnId: turn.id, targetId: target.id, hordeBreaker: true })}>
+                 Attack {target.name}
+               </button>)}
+           </div>
          )}
          {groupSpell?.key === "blindness_deafness" && (
            <label className="field">
@@ -1949,7 +2079,7 @@ export default function CombatActionsPanel({
                  onChange={(event) => setAreaCreatures(event.target.checked ? [...areaCreatures, id] : areaCreatures.filter((entry) => entry !== id))} /> {name}
              </label>)}
             </fieldset>}
-            {sculptCandidates.length > 0 && <fieldset>
+             {sculptCandidates.length > 0 && <fieldset>
               <legend>Sculpt Spells · {sculptedIds.length}/{sculptLimit} protected</legend>
               {sculptCandidates.map(({ id, name }) => <label key={id}>
                 <input type="checkbox" checked={sculptedIds.includes(id)}
@@ -1957,7 +2087,7 @@ export default function CombatActionsPanel({
                   onChange={event => setSculptChoice({ turnId: turn.id,
                     ids: event.target.checked ? [...sculptedIds, id] : sculptedIds.filter(candidate => candidate !== id) })} /> Protect {name}
               </label>)}
-            </fieldset>}
+             </fieldset>}
          </>}
         </div>
         {usesTargetForm && <>
@@ -2016,7 +2146,8 @@ export default function CombatActionsPanel({
           <button className="primary-button" type="submit" aria-describedby={dice ? dicePreviewId : undefined}
               disabled={disabled || Boolean(planIssue || spellBlocker) || !budget.ok ||
                 (groupSpell ? !groupReady : !target && !origin) || placementIncomplete || Boolean(lightsError) ||
-                 (placingIllusion && !illusionDescription.trim()) || noSlot || handsBlocked || missingConfirmation || Boolean(spell && actor?.rage)}>
+                  (placingIllusion && !illusionDescription.trim()) || noSlot || handsBlocked || missingConfirmation ||
+                  carefulIncomplete || heightenedIncomplete || Boolean(spell && actor?.rage)}>
             {(dice?.includes("d20") || shove || grapple) && <DieIcon sides={20} className="roll-die-icon" />}
             {stabilize ? "Roll Medicine check" : shove ? "Roll shove" : grapple ? "Roll grapple" : help ? "Help"
               : darts ? `Cast & roll ${groupCount} darts`

@@ -8,6 +8,7 @@ import {
   DragonAncestrySchema,
   HIGH_ELF_CANTRIPS,
   HighElfCantripSchema,
+  HuntersPreySchema,
   LINEAGE_KEYS,
   SKILLS,
   SKILL_LABELS,
@@ -72,7 +73,7 @@ const PATHS: Partial<Record<ClassName, { key: NonNullable<NewCharacterInput["sta
   cleric: { key: "life", label: "Life Domain — stronger healing and domain spells" },
   fighter: { key: "champion", label: "Champion — improved weapon criticals" },
   rogue: { key: "thief", label: "Thief — Fast Hands and quicker climbing" },
-  ranger: { key: "hunter", label: "Hunter — Colossus Slayer, defensive tactics and Multiattack" },
+  ranger: { key: "hunter", label: "Hunter — Hunter’s Prey, defensive tactics and Multiattack" },
   barbarian: { key: "berserker", label: "Path of the Berserker — Frenzy during Rage" },
   monk: { key: "open_hand", label: "Way of the Open Hand — techniques on Flurry hits" },
   paladin: { key: "devotion", label: "Oath of Devotion — oath spells and Channel Divinity" },
@@ -111,6 +112,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
   const [bloodline, setBloodline] = useState<NewCharacterInput["startingDraconicBloodline"]>();
   const [multiattack, setMultiattack] = useState<NewCharacterInput["startingMultiattack"]>();
   const [tactics, setTactics] = useState<NewCharacterInput["startingDefensiveTactics"]>();
+  const [prey, setPrey] = useState<NewCharacterInput["startingHuntersPrey"]>();
   const [defense, setDefense] = useState<NewCharacterInput["startingSuperiorDefense"]>();
   const [method, setMethod] = useState<"standard" | "rolled" | "point-buy">("standard");
   const [pointBuy, setPointBuy] = useState<AbilityScores>({ str: 8, dex: 8, con: 8, int: 8, wis: 8, cha: 8 });
@@ -170,6 +172,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
     startingPath: !quick && takePath ? path?.key : undefined,
     startingDraconicBloodline: !quick && className === "sorcerer" ? bloodline : undefined,
     startingDefensiveTactics: hunter && level >= 7 ? tactics : undefined,
+    startingHuntersPrey: hunter ? prey : undefined,
     startingMultiattack: hunter && level >= 11 ? multiattack : undefined,
     startingSuperiorDefense: hunter && level >= 15 ? defense : undefined,
     abilityMethod: quick ? undefined : method,
@@ -208,6 +211,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
     setBloodline(undefined);
     setMultiattack(undefined);
     setTactics(undefined);
+    setPrey(undefined);
     setDefense(undefined);
     setSkillPicks(undefined);
     setAssigned(undefined);
@@ -548,7 +552,16 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
             <option value={path.key}>{path.label}</option>
           </select>
         </label>}
-        {!quick && className === "sorcerer" && <DraconicBloodlineField dragon={bloodline} onChange={setBloodline} />}
+         {!quick && className === "sorcerer" && <DraconicBloodlineField dragon={bloodline} onChange={setBloodline} />}
+         {hunter && <label className="field">
+           <span>Hunter’s Prey (permanent)</span>
+           <select value={prey ?? ""} onChange={event => setPrey(HuntersPreySchema.safeParse(event.target.value).data)}>
+             <option value="">Choose later on my sheet (Colossus Slayer for now)</option>
+             <option value="colossus_slayer">Colossus Slayer</option>
+             <option value="giant_killer">Giant Killer</option>
+             <option value="horde_breaker">Horde Breaker</option>
+           </select>
+         </label>}
         {hunter && level >= 7 && <label className="field">
           <span>Defensive Tactics (permanent)</span>
           <select value={tactics ?? ""} onChange={event => setTactics(event.target.value === "steel_will" ? "steel_will" : event.target.value === "escape_the_horde" ? "escape_the_horde" : undefined)}>

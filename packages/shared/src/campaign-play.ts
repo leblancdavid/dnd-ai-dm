@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { SUMMONING_SPELLS, SummonCastSchema, SummonJournalActionSchema, SummonMemberSchema } from "./summoning";
+import { AlternateFamiliarShapeSchema, SUMMONING_SPELLS, SummonCastSchema, SummonJournalActionSchema, SummonMemberSchema } from "./summoning";
 import { GearKeySchema } from "./equipment";
 import { EncounterPresetSchema } from "./encounter-layout";
 import { TrackedItemStackSchema } from "./item-inventory";
@@ -769,7 +769,7 @@ export const EXPLORATION_SPELL_KEYS = [
   "move_earth", "mirage_arcane", "magnificent_mansion", "demiplane", "guards_and_wards",
   "contact_other_plane", "scrying", "dream", "etherealness", "sequester", "astral_projection", "contingency", "magic_jar",
   "planar_binding", "gate", "secret_chest", "instant_summons", "planar_ally",
-  "goodberry", "heroes_feast", "regenerate", "enhance_ability", "alter_self",
+  "goodberry", "heroes_feast", "regenerate", "enhance_ability", "alter_self", "mage_armor", "false_life",
   "find_familiar", "find_steed", "awaken", "faithful_hound",
   "forbiddance", "hallow", "glyph_of_warding", "symbol", "imprisonment", "mislead", "gaseous_form", "levitate", "clone", "simulacrum",
   ...SUMMONING_SPELLS,
@@ -1065,6 +1065,11 @@ const changeCompanion = z.object({ kind: z.literal("change-companion"), companio
 export const RecoveryActionSchema = z.discriminatedUnion("kind", [
   eatGoodberry,
   changeCompanion,
+  z.object({ kind: z.literal("familiar-contact"), companionId: key,
+    mode: z.enum(["telepathy", "senses", "speak"]), samePlane: z.literal(true),
+    feet: z.number().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+    words: sceneDescription.optional(), sceneConfirmed: z.literal(true),
+  }),
   z.object({ kind: z.literal("alter-form"), effectId: key, form: AlterSelfFormSchema, sceneConfirmed: z.literal(true) }),
   z.object({ kind: z.literal("harm-awakened"), companionId: key, sceneConfirmed: z.literal(true) }),
   z.object({ kind: z.literal("hound-detect"), effectId: key, feet: z.number().min(0).max(30), passwordSpoken: spellTarget.optional(),
@@ -1078,7 +1083,9 @@ export type RecoveryAction = z.infer<typeof RecoveryActionSchema>;
 const companionFields = { id: key, casterId: key.nullable(), name: spellTarget };
 export const SpellCompanionSchema = z.discriminatedUnion("kind", [
   z.object({ ...companionFields, kind: z.literal("familiar"), form: FamiliarFormSchema,
-    spirit: SpiritTypeSchema, status: z.enum(["present", "dismissed", "lost"]) }),
+    spirit: SpiritTypeSchema, status: z.enum(["present", "dismissed", "lost"]),
+    hp: z.number().int().min(1).max(1000).optional(), shape: AlternateFamiliarShapeSchema.optional(),
+    lastScareDay: z.number().int().nonnegative().safe().optional() }),
   z.object({ ...companionFields, kind: z.literal("steed"), form: spellTarget, language: spellTarget,
     spirit: SpiritTypeSchema, status: z.enum(["present", "dismissed", "lost"]) }),
   z.object({ ...companionFields, kind: z.literal("awakened"), originalKind: z.enum(["beast", "plant"]),
@@ -1125,6 +1132,7 @@ export const SceneMagicSchema = z.discriminatedUnion("spell", [
 export type SceneMagic = z.infer<typeof SceneMagicSchema>;
 
 export const ExplorationSpellCastSchema = z.object({
+   distantFeet: z.number().int().min(0).max(10000).optional().describe("For Distant Spell, the farthest target's confirmed distance from the caster in feet."),
   target: spellTarget.describe("Public name of the scene target, object, creature, or intended task."),
   ritual: z.boolean().optional().describe("True only if the player declared ritual casting."),
   componentAvailable: z.boolean().optional().describe("Confirm an explicitly required priced component is available."),
@@ -1155,7 +1163,10 @@ export const ExplorationSpellCastSchema = z.object({
   sceneConfirmed: z.literal(true).optional().describe("The DM confirmed this scene target and requested effect are eligible."),
   effectId: key.optional().describe("A journal spell for Dispel Magic, an Arcane Lock for Knock, or a Geas or completed Modify Memory for Remove Curse or Greater Restoration."),
   sense: ClairvoyanceSenseSchema.optional().describe("Initial sense for Clairvoyance only."),
-  wardTargetId: key.optional().describe("A willing hero touched by Foresight, Mind Blank, True Seeing, or Jump."),
+    wardTargetId: key.optional().describe("The willing hero receiving a targeted ward such as Mage Armor, Jump, or True Seeing."),
+   familiarJump: z.object({
+     distanceFeet: z.number().int().min(0).max(100), samePlane: z.literal(true), touchingRecipient: z.literal(true),
+   }).optional().describe("For Jump only: confirm the caster's present familiar is on the same plane, this many feet from the caster, and can touch the recipient."),
   construction: ConstructionSpellSchema.optional().describe("Spell-specific details for construction, illusion, and ward spells."),
   travel: TravelSpellSchema.optional().describe("Travel spell details. Lists contain actual hero IDs; companionIds excludes the caster."),
   influence: InfluenceSpellSchema.optional().describe("Image, disguise, enchantment, aura, or instruction details. Confirm eligible creature types, senses, understanding, range, and geometry; record fighting where it grants save advantage."),
@@ -1177,7 +1188,8 @@ const ExplorationSpellEffectSchema = z.object({
   target: ExplorationSpellCastSchema.shape.target,
   areaId: key.nullable(),
   concentration: z.literal(true).optional(),
-  expiresMinute: z.number().int().positive().safe().nullable(),
+   expiresMinute: z.number().int().positive().safe().nullable(),
+   extended: z.literal(true).optional(),
   alarm: ExplorationSpellCastSchema.shape.alarm,
   loadPounds: ExplorationSpellCastSchema.shape.loadPounds,
   recipients: ExplorationSpellCastSchema.shape.recipients,
@@ -1185,6 +1197,8 @@ const ExplorationSpellEffectSchema = z.object({
   slotLevel: z.number().int().min(2).max(9).optional(),
   sense: ClairvoyanceSenseSchema.optional(),
   wardTargetId: key.optional(),
+  falseLifeHp: z.number().int().min(1).max(48).optional(),
+  wardElapsedRounds: z.number().int().min(1).max(9).optional(),
   thoughtFocus: thoughtFocus.optional(),
   checkDc: z.number().int().min(1).max(30).optional(),
   construction: ConstructionSpellSchema.optional(),

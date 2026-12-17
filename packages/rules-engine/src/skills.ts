@@ -1,5 +1,5 @@
 import type { Ability, Character, Combatant, Skill, SkillCheck } from "@dnd/shared";
-import { wildShapeAbilityModifier } from "./bestiary";
+import { wildShapeAbilityModifier, wildShapeStats } from "./bestiary";
 import { abilityModifier, applyCheckFloor, type D20Result } from "./dice";
 import { remarkableAthleteBonus } from "./martial";
 import { characterSupplies, LanguageSchema, ToolProficiencySchema } from "@dnd/shared";
@@ -136,8 +136,10 @@ export function skillCheckModifier(
     ? character.proficiencyBonus * (dragonAffinity || naturalExplorer || character.expertise?.includes(skill) ? 2 : 1)
     : untrainedCheckBonus(character, ability);
   const feebleminded = (ability === "int" || ability === "cha") && actor?.spellConditions?.some(({ spell }) => spell === "feeblemind");
-  return (feebleminded ? -5 : wildShapeAbilityModifier(actor, ability) ?? abilityModifier(character.abilities[ability])) + proficiency -
-    (character.supplies?.resurrectionPenalty ?? 0);
+  const shaped = actor ?? { wildShape: character.supplies?.carriedWildShape };
+  const modifier = (feebleminded ? -5 : wildShapeAbilityModifier(shaped, ability) ?? abilityModifier(character.abilities[ability])) + proficiency;
+  const beastStealth = skill === "stealth" ? wildShapeStats(shaped)?.stealth : undefined;
+  return Math.max(modifier, beastStealth ?? modifier) - (character.supplies?.resurrectionPenalty ?? 0);
 }
 
 export function expertiseLimit(character: Pick<Character, "className" | "level">): number {

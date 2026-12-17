@@ -4,13 +4,13 @@ import { FEATS, featHpBonus, meetsFeatPrerequisite } from "./feats";
 import { canChooseEvocationSchool, castingAbilityFor, maxSpellLevelFor, normalizePreparedSpells, prepareCapFor, selectableSpellsFor } from "./spells";
 import { LINEAGES, lineageSkillChoices } from "./lineages";
 import { wildShapeAbilityModifier, wildShapeStats } from "./bestiary";
-import { availableFightingStyles, canChooseBerserker, canChooseChampion, canChooseDefensiveTactics, canChooseDevotion, canChooseHunter,
+import { availableFightingStyles, canChooseBerserker, canChooseChampion, canChooseDefensiveTactics, canChooseDevotion, canChooseHunter, canChooseHuntersPrey,
   canChooseMultiattack, canChooseOpenHand, canChooseSuperiorDefense, canChooseThief, hasFightingStyle } from "./martial";
 import { progressionHp } from "./exhaustion";
 import { canChooseLifeDomain, hasLifeDomain } from "./life-domain";
 import type { NewCharacterInput } from "@dnd/shared";
 import { startingSupplies } from "./starting-gear";
-import { characterSupplies, gearQuantity, versatileDamage } from "@dnd/shared";
+import { characterSupplies, gearQuantity, versatileDamage, WeaponKeySchema } from "@dnd/shared";
 
 export interface WeaponPreset {
   name: string;
@@ -167,6 +167,12 @@ export function canEquipShield(className: ClassName): boolean {
   return MEDIUM_ARMOR_CLASSES.includes(className);
 }
 
+export function mageArmorClass(hero: Character | undefined, actor?: Pick<Combatant, "wildShape">) {
+  const gear = hero?.supplies?.equipment;
+  if (!hero || actor?.wildShape || hero.supplies?.permanentForm || gear?.armor || (!gear?.startingKit && CLASS_PRESETS[hero.className].armor.base > 10)) return;
+  return 13 + abilityModifier(hero.abilities.dex) + (gear?.shield ? 2 : 0);
+}
+
 export function weaponForEquipment(character: Pick<Character, "className" | "lineage" | "supplies">, equipped?: Equipment["weapon"]): WeaponPreset {
   if (equipped === null && character.supplies?.equipment?.startingKit) {
     return { name: "Unarmed Strike", damage: "1d1", fixedDamage: 1, damageType: "bludgeoning", ability: "str" };
@@ -186,13 +192,27 @@ export function canUseMartialArts(character: Pick<Character, "className" | "supp
     (!equipment?.weapon || monkWeapons.includes(equipment.weapon)) && (!equipment?.offhand || monkWeapons.includes(equipment.offhand));
 }
 
-type WeaponActor = Pick<Combatant, "shillelagh" | "sacredWeapon" | "wildShape" | "spellConditions" | "antimagicSuppressed" | "thrownMain" | "thrownOffhand">;
+type WeaponActor = Pick<Combatant, "shillelagh" | "sacredWeapon" | "wildShape" | "spellConditions" |
+  "antimagicSuppressed" | "thrownMain" | "thrownOffhand" | "pactWeapon" | "pactWeaponTwoHanded">;
+
+export function hasPactBlade(hero: Pick<Character, "className" | "level" | "supplies">) {
+  return hero.className === "warlock" && hero.level >= 3 && Boolean(hero.supplies?.pactBlade);
+}
+
+export function pactWeaponOptions(hero: Pick<Character, "className" | "level" | "supplies">) {
+  const gear = hero.supplies?.equipment;
+  if (!hasPactBlade(hero) || gear?.weapon !== null || gear.offhand) return [];
+  return WeaponKeySchema.options.filter(key => {
+    const weapon: WeaponPreset = WEAPONS[key];
+    return !weapon.range && !(weapon.twoHanded && gear.shield);
+  });
+}
 
 /** A matching offhand copy stays reserved. Thrown gear is gathered when the encounter ends. */
 export function throwableWeapon(character: Pick<Character, "supplies">, actor?: WeaponActor, offhand = false) {
   const gear = character.supplies?.equipment;
   const key = offhand ? gear?.offhand : gear?.weapon;
-  if (!gear || !key || actor?.wildShape ||
+  if (!gear || !key || actor?.wildShape || (!offhand && actor?.pactWeapon) ||
     !["dagger", "handaxe", "javelin", "light_hammer", "spear", "trident", "dart", "net"].includes(key)) return;
   const remaining = offhand ? Number(!actor?.thrownOffhand)
     : gearQuantity(gear, key) - Number(key === gear.offhand) - (actor?.thrownMain ?? 0);
@@ -223,24 +243,29 @@ export function characterWeapon(
   offhand = false,
   thrown = false,
 ) {
-  const form = wildShapeStats(actor);
-  const naturalDamage = form && (form.damage === "1" ? { count: 1, sides: 1, modifier: 0 } : parseDice(form.damage));
+  const form = wildShapeStats(actor ?? { wildShape: character.supplies?.carriedWildShape });
+  const naturalDamage = form && (form.harmless || form.damage === "1" ?
+    { count: 1, sides: 1, modifier: 0 } : parseDice(form.damage));
   if (form && naturalDamage) {
     const weapon: WeaponPreset = {
-      name: form.meleeName ?? "Natural Attack", damage: `${naturalDamage.count}d${naturalDamage.sides}`,
+      name: form.harmless ? "No effective attack" : form.meleeName ?? "Natural Attack",
+      damage: `${naturalDamage.count}d${naturalDamage.sides}`,
       damageType: form.damageType, ability: "str", reach: form.meleeReach,
-      ...(form.damage === "1" && { fixedDamage: 1 }),
+      ...(form.harmless ? { fixedDamage: 0 } : form.damage === "1" ? { fixedDamage: 1 } : {}),
     };
     return { ...weapon, modifier: naturalDamage.modifier, attackBonus: form.attackBonus - (character.supplies?.resurrectionPenalty ?? 0),
       magical: false, heavyDisadvantage: false, rerollWeaponDice: false };
   }
   const equipment = character.supplies?.equipment;
-  const equipped = offhand ? equipment?.offhand : equipment?.weapon;
+  const conjured = actor ? actor.pactWeapon : equipment && character.supplies?.conjuredPactWeapon?.weapon;
+  const pactWeapon = !offhand && !thrown && !actor?.antimagicSuppressed ? conjured : undefined;
+  const equipped = pactWeapon ?? (offhand ? equipment?.offhand : equipment?.weapon);
   const projectile = throwableWeapon(character, actor, offhand);
   if ((!thrown && projectile && projectile.remaining <= 0) || (equipment?.startingKit && !equipped)) unarmed = true;
   const martialArts = canUseMartialArts(character);
   const martialArtsSides = martialArtsDie(character.level);
-  const versatile = !unarmed && !offhand && !thrown && equipment?.twoHandedGrip && versatileDamage(equipped);
+  const twoHandedGrip = pactWeapon ? (actor ? actor.pactWeaponTwoHanded : character.supplies?.conjuredPactWeapon?.twoHanded) : equipment?.twoHandedGrip;
+  const versatile = !unarmed && !offhand && !thrown && twoHandedGrip && versatileDamage(equipped);
   const baseWeapon = weaponForEquipment(character, equipped);
   const weapon: WeaponPreset = unarmed
     ? { name: "Unarmed Strike", damage: `1d${martialArts ? martialArtsSides : 1}`, damageType: "bludgeoning", ability: "str",
@@ -253,7 +278,7 @@ export function characterWeapon(
     (lineage?.key === "high_elf" && ["longsword", "shortsword", "shortbow", "longbow"].includes(equipped)) ||
     (lineage?.key === "hill_dwarf" && ["battleaxe", "handaxe", "light_hammer", "warhammer"].includes(equipped))
   );
-  const isProficient = unarmed || !proficiency || proficiency.includes(className) || ancestryProficient;
+  const isProficient = unarmed || Boolean(pactWeapon) || !proficiency || proficiency.includes(className) || ancestryProficient;
   const baseAbility = weapon.finesse || martialArts ? (abilities.str > abilities.dex ? "str" : "dex") : weapon.ability;
   const shillelagh = !unarmed && !offhand && !actor?.antimagicSuppressed &&
     Boolean(actor?.shillelagh && actor.shillelagh.weapon === shillelaghWeapon(character));
@@ -261,7 +286,8 @@ export function characterWeapon(
     Math.max(0, ...(actor?.spellConditions ?? []).map(({ weaponBonus }) => weaponBonus ?? 0));
   const sacredBonus = !unarmed && !actor?.antimagicSuppressed && actor?.sacredWeapon?.offhand === offhand
     ? Math.max(1, abilityModifier(abilities.cha)) : 0;
-  const magical = shillelagh || weaponBonus > 0 || sacredBonus > 0 || (unarmed && character.className === "monk" && character.level >= 6);
+  const magical = (!unarmed && Boolean(pactWeapon)) || shillelagh || weaponBonus > 0 || sacredBonus > 0 ||
+    (unarmed && character.className === "monk" && character.level >= 6);
   const castingAbility = shillelagh ? castingAbilityFor(className) : null;
   const ability = castingAbility && abilities[castingAbility] >= abilities[baseAbility] ? castingAbility : baseAbility;
   const abilityBonus = abilityModifier(character.abilities[ability]);
@@ -696,6 +722,10 @@ export function characterArmorClass(character: Pick<Character, "className" | "ab
 
 export function chooseMartialTraining<T extends CharacterDraft>(character: T, input: ChooseMartialTrainingInput) {
   const training = character.martialTraining ?? { styles: [] };
+  if (input.kind === "huntersPrey") {
+    if (!canChooseHuntersPrey(character)) return { ok: false as const, error: "Choose Hunter’s Prey once, from Hunter level 3." };
+    return { ok: true as const, character: { ...character, martialTraining: { ...training, huntersPrey: input.huntersPrey } } };
+  }
   if (input.kind === "defensiveTactics") {
     if (!canChooseDefensiveTactics(character)) return { ok: false as const, error: "Choose Defensive Tactics once, from Hunter level 7." };
     return { ok: true as const, character: { ...character, martialTraining: { ...training, defensiveTactics: input.defensiveTactics } } };
@@ -758,8 +788,8 @@ export function chooseDraconicBloodline<T extends CharacterDraft>(character: T, 
 }
 
 export function startingTraining(draft: CharacterDraft, input: Pick<NewCharacterInput,
-  "startingPath" | "startingStyle" | "startingMultiattack" | "startingDefensiveTactics" | "startingSuperiorDefense" | "startingDraconicBloodline">) {
-  const { startingPath, startingStyle, startingMultiattack, startingDefensiveTactics, startingSuperiorDefense, startingDraconicBloodline } = input;
+  "startingPath" | "startingStyle" | "startingHuntersPrey" | "startingMultiattack" | "startingDefensiveTactics" | "startingSuperiorDefense" | "startingDraconicBloodline">) {
+  const { startingPath, startingStyle, startingHuntersPrey, startingMultiattack, startingDefensiveTactics, startingSuperiorDefense, startingDraconicBloodline } = input;
   if (startingDraconicBloodline) {
     const result = chooseDraconicBloodline(draft, startingDraconicBloodline);
     if (!result.ok) return result;
@@ -775,6 +805,11 @@ export function startingTraining(draft: CharacterDraft, input: Pick<NewCharacter
     const result = chooseMartialTraining(draft, { kind: "archetype", archetype: startingPath });
     if (!result.ok) return result;
     draft = startingPath === "devotion" ? withStarterSpells(result.character) : result.character;
+  }
+  if (startingHuntersPrey) {
+    const result = chooseMartialTraining(draft, { kind: "huntersPrey", huntersPrey: startingHuntersPrey });
+    if (!result.ok) return result;
+    draft = result.character;
   }
   if (startingDefensiveTactics) {
     const result = chooseMartialTraining(draft, { kind: "defensiveTactics", defensiveTactics: startingDefensiveTactics });
@@ -896,7 +931,7 @@ export function battlefieldSaves(character: Character, actor?: Combatant) {
 export function savingThrowModifier(
   character: SaveProficient,
   ability: Ability,
-  actor?: Pick<Combatant, "wildShape" | "spellConditions">,
+  actor?: Pick<Combatant, "spellConditions"> & Parameters<typeof wildShapeAbilityModifier>[0],
 ): number {
   const feebleminded = (ability === "int" || ability === "cha") && actor?.spellConditions?.some(({ spell }) => spell === "feeblemind");
   return (

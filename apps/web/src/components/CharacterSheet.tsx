@@ -61,8 +61,9 @@ export default function CharacterSheet({
   ownerName, onEdit, supplies, visible = true,
 }: Props) {
   const preset = CLASS_PRESETS[character.className];
-  const activeHealth = wildShape ?? character;
-  const form = wildShapeStats(wildShape);
+  const carried = combatant ? undefined : character.supplies?.carriedWildShape;
+  const form = wildShapeStats(wildShape ?? (carried && { wildShape: carried }));
+  const activeHealth = wildShape ?? (form && carried ? { hp: carried.hp, maxHp: form.hp } : character);
   const health = lifeLabel(lifeAtZero(activeHealth));
   const hpPercent = Math.max(
     0,
@@ -177,7 +178,7 @@ export default function CharacterSheet({
         </div>
         <div className="stat">
           <span>Armor class</span>
-          <strong>{armorClass}</strong>
+           <strong>{carried && form ? form.ac : armorClass}</strong>
         </div>
         <div className="stat">
           <span>Speed</span>

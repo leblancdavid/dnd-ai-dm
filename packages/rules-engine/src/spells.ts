@@ -99,6 +99,7 @@ export interface Spell {
     | { kind: "chain"; count: number; jumpFeet: number }
     | { kind: "cluster"; count: number; spreadFeet?: number };
   extraTargetsOnUpcast?: true;
+  twinned?: true;
   resolution: SpellResolution;
   explorationEffects?: readonly ExplorationCantripEffect[];
   ritual?: ExplorationMagic;
@@ -125,7 +126,7 @@ export interface Spell {
 export function supportsCombatSpell(spell: Spell): boolean {
   return (spell.castingTime === "action" || spell.castingTime === "bonus action") && spell.resolution !== "utility" &&
     spell.resolution !== "revive" && spell.key !== "spiritual_weapon" && !SustainedSpellKeySchema.safeParse(spell.key).success &&
-    (!spell.exploration || spell.key === "true_seeing") &&
+     (!spell.exploration || ["true_seeing", "mage_armor", "false_life"].includes(spell.key)) &&
     (!spell.concentration || spell.resolution === "ward" || spell.resolution === "condition" || spell.key === "ray_of_enfeeblement") &&
     (Boolean(spell.directionalArea) || spell.range === "self" || !spell.range.startsWith("self"));
 }
@@ -154,7 +155,7 @@ const costlyDruidMaterials = new Set<SpellKey>(["heroes_feast", "reincarnate", "
 
 type SpellUser = Pick<Character, "className" | "level">;
 
-export function canCastInForm(caster: SpellUser, form: import("@dnd/shared").Combatant["wildShape"], spell: Spell) {
+export function canCastInForm(caster: SpellUser, form: Pick<NonNullable<import("@dnd/shared").Combatant["wildShape"]>, "form" | "magic"> | undefined, spell: Spell) {
   if (!form) return true;
   if (form.magic || caster.className !== "druid" || caster.level < 18 || !spell.classes.includes("druid")) return false;
   return !(caster.level >= 20 ? costlyDruidMaterials : druidMaterials).has(spell.key);
@@ -173,7 +174,8 @@ export function hasPactChain(character: Pick<Character, "className"> & Partial<P
 }
 
 export function canCastAsRitual(character: Parameters<typeof hasPactChain>[0], spell: Spell): boolean {
-  return Boolean(spell.ritual && (ritualCastingClasses.has(character.className) || (spell.key === "find_familiar" && hasPactChain(character))));
+  return Boolean(spell.ritual && (ritualCastingClasses.has(character.className) || (spell.key === "find_familiar" && hasPactChain(character)) ||
+    (hasBookOfAncientSecrets(character) && (spell.classes.includes("warlock") || character.supplies?.ancientRituals?.includes(spell.key)))));
 }
 
 export function spellRangeFeet(spell: Spell): number | null {
@@ -1780,6 +1782,7 @@ export const SPELLS: Record<SpellKey, Spell> = {
   mage_armor: {
     key: "mage_armor", name: "Mage Armor", level: 1, school: "abjuration", classes: ["sorcerer", "wizard"],
     range: "touch", duration: "8 hours", castingTime: "action", resolution: "ward",
+    exploration: { spell: "mage_armor", castingMinutes: 0, durationMinutes: 480, targetLabel: "Willing unarmored hero" },
     description: "An unarmored creature can use 13 + its Dexterity modifier as its base AC.",
   },
   longstrider: {
@@ -2036,6 +2039,7 @@ export const SPELLS: Record<SpellKey, Spell> = {
   false_life: {
     key: "false_life", name: "False Life", level: 1, school: "necromancy",
     classes: ["sorcerer", "wizard"], castingTime: "action", range: "self", duration: "1 hour", resolution: "ward",
+    exploration: { spell: "false_life", castingMinutes: 0, durationMinutes: 60, targetLabel: "Yourself" },
     temporaryHp: { dice: "1d4+4", upcastBonus: 5, rounds: 600 },
     description: "Gain 1d4 + 4 temporary hit points, plus 5 for each slot above first.",
   },
@@ -2610,7 +2614,7 @@ export function normalizePreparedSpells<T extends SpellPreparer>(
 }
 
 export function blastInvocationActive(character: Pick<SpellPreparer, "supplies">) {
-  return character.supplies?.invocations?.known.some(key => key === "agonizing_blast" || key === "eldritch_spear");
+  return character.supplies?.invocations?.known.some(key => key === "agonizing_blast" || key === "eldritch_spear" || key === "repelling_blast");
 }
 
 /** Apply to the base spell, including when a saved beam resumes from its key. */
@@ -2626,6 +2630,15 @@ export function spellForCaster(character: SpellPreparer, spell: Spell): Spell {
 
 export function pactTomeCantrips(character: Pick<SpellPreparer, "className" | "level" | "supplies">): readonly SpellKey[] {
   return character.className === "warlock" && character.level >= 3 ? character.supplies?.pactTome ?? [] : [];
+}
+
+export function hasBookOfAncientSecrets(character: Parameters<typeof hasPactChain>[0]) {
+  return character.className === "warlock" && (character.level ?? 0) >= 3 && Boolean(character.supplies?.pactTome &&
+    character.supplies.invocations?.known.includes("book_of_ancient_secrets") && character.supplies.ancientRituals);
+}
+
+export function tomeRitualOptions(maxLevel: number) {
+  return Object.values(SPELLS).filter(spell => spell.ritual && spell.level <= maxLevel);
 }
 
 function isTomeCantrip(spell: Spell) {
@@ -2772,6 +2785,7 @@ export function validSpellbook(character: SpellPreparer, book: SpellKey[]) {
 }
 
 export function bookRituals(character: Character) {
+  if (hasBookOfAncientSecrets(character)) return character.supplies!.ancientRituals!.map(key => SPELLS[key]);
   if (character.className !== "wizard") return [];
   return (character.supplies?.spellbook ?? []).map((key) => SPELLS[key])
     .filter((spell) => canCastAsRitual(character, spell) && !character.preparedSpells.includes(spell.key));
@@ -2860,6 +2874,10 @@ export function spellAttackBonus(character: SpellCaster, spell?: Pick<Spell, "ke
 export function cantripDiceMultiplier(characterLevel: number): number {
   const level = clampLevel(characterLevel);
   return 1 + (level >= 5 ? 1 : 0) + (level >= 11 ? 1 : 0) + (level >= 17 ? 1 : 0);
+}
+
+export function spellUsesAttackSequence(spell: Spell) {
+  return spell.group?.kind === "rays" || (spell.twinned === true && spell.resolution === "attack");
 }
 
 export function spellTargetCount(spell: Spell, casterLevel: number, slotLevel: number): number {

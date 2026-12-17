@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { SKILL_LABELS, type Character } from "@dnd/shared";
-import { bookRituals, canCastAsRitual, characterSpells, characterWeapon, combatSpellSlotLevels, EXPLORATION_CANTRIP_EFFECTS, hasPactChain, mysticArcanumStatus, SCENE_MAGIC_SPELLS,
-   LINEAGES, remainingSlots, spellSlotCapacity, type ExplorationCantripEffect } from "@dnd/rules-engine";
+import { characterSupplies, SKILL_LABELS, type Character, type Metamagic } from "@dnd/shared";
+import { atWillInvocationSpells, bookRituals, canCastAsRitual, canCastInForm, characterSpells, characterWeapon, combatSpellSlotLevels, EXPLORATION_CANTRIP_EFFECTS, hasPactChain, mysticArcanumStatus, SCENE_MAGIC_SPELLS,
+    canUseExplorationMetamagic, distantExplorationRange, hasEyesOfTheRuneKeeper, hasVoiceOfTheChainMaster, isSubtleCastingUnnoticeable,
+    LINEAGES, METAMAGIC, remainingSlots, spellSlotCapacity, supportsExplorationMetamagic,
+    type ExplorationCantripEffect } from "@dnd/rules-engine";
 import { SpellHelp } from "./RuleHelp";
 import ConstructionSpellFields, { constructionDraft } from "./ConstructionSpellFields";
 import TravelSpellFields, { travelDraft } from "./TravelSpellFields";
@@ -24,31 +26,46 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
   const [effect, setEffect] = useState<ExplorationCantripEffect>();
   const [detail, setDetail] = useState("");
   const [ritual, setRitual] = useState(false);
+  const [chosenMetamagic, setMetamagic] = useState<Metamagic>();
   const [waterMode, setWaterMode] = useState("create");
-  const ritualOnly = bookRituals(character);
-  const spellOptions = [...characterSpells(character), ...ritualOnly]
-     .filter(({ key, castingTime }) => !["message", "mass_heal", "spiritual_weapon", "freedom_of_movement"].includes(key) && castingTime !== "reaction")
+  const known = characterSpells(character);
+  const book = bookRituals(character);
+  const atWillSpells = atWillInvocationSpells(character);
+  const spellOptions = [...new Set([...known, ...book, ...atWillSpells])]
+      .filter(({ key, castingTime }) => !["message", "mass_heal", "spiritual_weapon", "freedom_of_movement"].includes(key) && castingTime !== "reaction")
+     .filter(spell => !character.supplies?.permanentForm && canCastInForm(character, character.supplies?.carriedWildShape, spell))
     .map((spell) => {
       const arcanum = mysticArcanumStatus(character, spell);
-      const slots = ritualOnly.includes(spell) ? [] : combatSpellSlotLevels(character, spell);
+      const atWill = atWillSpells.includes(spell);
+      const slots = atWill || !known.includes(spell) ? [] : combatSpellSlotLevels(character, spell);
       const [slot] = slots;
       const ritualEligible = canCastAsRitual(character, spell);
-      const unavailable = spell.level > 0 && slot === undefined && !ritualEligible;
-      const slotText = arcanum ? `Mystic Arcanum · ${arcanum}`
+      const unavailable = spell.level > 0 && slot === undefined && !ritualEligible && !atWill;
+      const slotText = atWill ? "at will · no slot" : arcanum ? `Mystic Arcanum · ${arcanum}`
         : spell.level === 0 ? "cantrip" : slot !== undefined ? `level ${slot} slot` : ritualEligible ? "ritual only" : "no slots left";
       const casting = arcanum ? " using Mystic Arcanum"
         : spell.level > 0 && slot !== undefined ? ` using a level ${slot} slot` : "";
         const value = spell.explorationEffects || spell.ritual || spell.exploration || spell.revival || SCENE_MAGIC_SPELLS.has(spell.key) ? spell.key : spell.key === "prayer_of_healing"
          ? `I spend 10 minutes casting Prayer of Healing${casting} on: ` : `I cast ${spell.name}${casting}.`;
-      return { spell, value, slotText, unavailable, slot, slots, ritualEligible };
+      return { spell, value, slotText, unavailable, slot, slots, ritualEligible, atWill };
     });
   const selected = spellOptions.find(({ value }) => value === action);
+  const readingRunes = action === "eyes_of_the_rune_keeper";
+  const contactingFamiliar = action === "familiar-contact";
+  const [familiarMode, setFamiliarMode] = useState("senses");
+  const familiarVoice = hasVoiceOfTheChainMaster(character);
+   const jumping = action === "exploration_jump";
   const selectedSpell = selected?.spell;
   const explorationDetails = selectedSpell?.ritual ?? selectedSpell?.exploration;
   const questionCount = selectedSpell?.key === "commune" ? 3 : selectedSpell?.key === "divination" ? 1
     : selectedSpell?.key === "contact_other_plane" ? 5 : 0;
   const sceneMagic = selectedSpell && (selectedSpell.revival || SCENE_MAGIC_SPELLS.has(selectedSpell.key));
-  const castingAsRitual = Boolean(selected?.ritualEligible && (ritual || selected.slot === undefined));
+  const castingAsRitual = Boolean(selected?.ritualEligible && (ritual || (!selected.atWill && selected.slot === undefined)));
+  const metamagicOptions = selectedSpell && !castingAsRitual
+    ? (characterSupplies(character).metamagic ?? []).filter(option => supportsExplorationMetamagic(selectedSpell, option)) : [];
+  const metamagic = selectedSpell && chosenMetamagic && metamagicOptions.includes(chosenMetamagic) &&
+    canUseExplorationMetamagic(character, selectedSpell, chosenMetamagic) ? chosenMetamagic : undefined;
+  const distantRange = metamagic === "distant" && selectedSpell ? distantExplorationRange(selectedSpell) : undefined;
   const explorationSpell = selectedSpell?.explorationEffects ? selectedSpell : undefined;
   const effects = explorationSpell?.explorationEffects ?? [];
   const effectKey = effects.length === 1 ? effects[0] : effect;
@@ -61,10 +78,23 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
       <form onSubmit={(event) => {
         event.preventDefault();
         const form = new FormData(event.currentTarget);
-        const selection = form.get("action");
-        if (disabled || typeof selection !== "string" || !selection) return;
-        if (explorationDetails && selected && detail.trim()) {
-          const method = castingAsRitual ? "as a ritual" : `using a level ${form.get("slot") ?? selected.slot} slot`;
+         const selection = form.get("action");
+         if (disabled || typeof selection !== "string" || !selection) return;
+         const distance = distantRange === undefined ? "" : ` The farthest target is ${form.get("distant-feet")} feet from me.`;
+         if (readingRunes && detail.trim()) {
+           onChoose(`I use Eyes of the Rune Keeper to read the writing on ${detail.trim()}.`);
+         } else if (contactingFamiliar) {
+           const feet = form.get("familiar-feet");
+           const contact = familiarMode === "senses" ? "I use my familiar’s sight and hearing"
+             : `I ${familiarMode === "speak" ? "speak through" : "communicate telepathically with"} my familiar: “${detail.trim()}”`;
+           onChoose(`${contact}.${feet ? ` It is ${feet} feet away.` : ""}`);
+         } else if (jumping && detail.trim()) {
+           const step = form.get("jump-step");
+           onChoose(`I attempt a ${form.get("jump-feet")}-foot ${form.get("jump-kind")} jump to ${detail.trim()} ` +
+             `with ${form.get("jump-run-up")} feet of run-up${step ? `, using Step of the Wind to ${step}` : ""}.`);
+         } else if (explorationDetails && selected && detail.trim()) {
+          const method = castingAsRitual ? "as a ritual" : selected.atWill ? "at will through my Eldritch Invocation, without using a spell slot"
+            : `using a level ${form.get("slot") ?? selected.slot} slot`;
           const alarmMode = form.get("alarm-mode");
           const alarmWidth = form.get("alarm-width");
           const exceptions = form.get("alarm-exceptions");
@@ -101,14 +131,16 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
              constructionDraft(selected.spell.key, form),
              travelDraft(selected.spell.key, form),
              influenceDraft(selected.spell.key, form),
-              environmentDraft(selected.spell.key, form),
+             environmentDraft(selected.spell.key, form),
+             form.get("jump-familiar-distance") && `My familiar touches the recipient and is ${form.get("jump-familiar-distance")} feet from me on this plane.`,
               sceneMagicDraft(selected.spell.key, form),
               summonDraft(selected.spell.key, form),
              planarDraft(selected.spell.key, form),
-             recoveryDraft(selected.spell.key, form),
+              recoveryDraft(selected.spell.key, form),
              explorationDetails.component && `I have ${explorationDetails.component}.`,
           ].filter(Boolean).join(" ");
-          onChoose(`I cast ${selected.spell.name} ${method}: ${detail.trim()}.${details ? ` ${details}` : ""}`);
+           const option = metamagic ? ` with ${METAMAGIC[metamagic].name}` : "";
+            onChoose(`I cast ${selected.spell.name}${option} ${method}: ${detail.trim()}.${distance}${details ? ` ${details}` : ""}`);
         } else if (sceneMagic && selected && detail.trim()) {
           const revival = selected.spell.revival;
           const questions = form.get("corpse-questions");
@@ -119,7 +151,8 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
              newLineage ? ` The DM-selected new ancestry is ${newLineage}.` : ""}`);
         } else if (!explorationDetails && !explorationSpell && !sceneMagic) onChoose(selection);
         else if (explorationSpell && selectedEffect && detail.trim()) {
-          onChoose(`I cast ${explorationSpell.name} to ${selectedEffect.label.toLowerCase()}: ${detail.trim()}`);
+           const option = metamagic ? ` with ${METAMAGIC[metamagic].name}` : "";
+           onChoose(`I cast ${explorationSpell.name}${option} to ${selectedEffect.label.toLowerCase()}: ${detail.trim()}.${distance}`);
         }
       }}>
         <label className="field">
@@ -127,11 +160,20 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
           <select name="action" disabled={disabled} value={action} onChange={(event) => {
             setAction(event.target.value);
             setEffect(undefined);
-            setDetail("");
+             const option = spellOptions.find(({ value }) => value === event.target.value);
+             setDetail(option?.spell.key === "false_life" || (option?.spell.key === "mage_armor" && option.atWill)
+               ? character.name : "");
              setRitual(false);
+             setMetamagic(undefined);
              setWaterMode("create");
           }}>
-             <option value="">Choose a spell, skill, or weapon…</option>
+              <option value="">Choose a spell, skill, or weapon…</option>
+              <option value="exploration_jump">Jump across a gap or up to a ledge</option>
+              {(character.className === "wizard" || spellOptions.some(({ spell }) => spell.key === "find_familiar")) &&
+                <option value="familiar-contact">Contact my familiar</option>}
+             {hasEyesOfTheRuneKeeper(character) && <option value="eyes_of_the_rune_keeper">
+               Eyes of the Rune Keeper · read writing
+             </option>}
              {character.className === "ranger" && character.level >= 3 && <optgroup label="Primeval Awareness">
                {spellSlotCapacity(character).map((_, index) => remainingSlots(character, index + 1) > 0 &&
                  <option key={index} value={`I use Primeval Awareness with a level ${index + 1} spell slot.`}>
@@ -157,14 +199,76 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
             </optgroup>
           </select>
         </label>
+        {readingRunes && <label className="field">
+          <span>Visible writing to read</span>
+          <input disabled={disabled} value={detail} maxLength={160} required onChange={event => setDetail(event.target.value)} />
+        </label>}
+        {contactingFamiliar && <>
+          <label className="field">Familiar contact
+            <select value={familiarMode} disabled={disabled} onChange={event => setFamiliarMode(event.target.value)}>
+              <option value="senses">Use its sight and hearing</option>
+              <option value="telepathy">Communicate telepathically</option>
+              {familiarVoice && <option value="speak">Speak through it</option>}
+            </select>
+          </label>
+          {!familiarVoice && <label className="field">Distance (feet)
+            <input type="number" name="familiar-feet" min={0} max={100} required disabled={disabled} />
+          </label>}
+          {familiarMode !== "senses" && <label className="field">Words
+            <input value={detail} maxLength={160} required disabled={disabled} onChange={event => setDetail(event.target.value)} />
+          </label>}
+        </>}
+         {selectedSpell?.key === "jump" && <label className="field">
+           <span>Familiar delivery (optional): feet from you to your familiar as it touches the recipient</span>
+           <input name="jump-familiar-distance" type="number" min={0} max={100} disabled={disabled}
+             placeholder="Leave blank to touch the recipient yourself" />
+         </label>}
+         {jumping && <>
+          <label className="field">Jump type
+            <select name="jump-kind" disabled={disabled}>
+              <option value="long">Long jump</option><option value="high">High jump</option>
+            </select>
+          </label>
+          <label className="field">Distance (feet)
+            <input name="jump-feet" type="number" min={1} max={1000} required disabled={disabled} />
+          </label>
+          <label className="field">Run-up (feet)
+            <input name="jump-run-up" type="number" min={0} max={1000} defaultValue={10} required disabled={disabled} />
+          </label>
+          {character.className === "monk" && character.level >= 2 && <label className="field">Step of the Wind
+            <select name="jump-step" disabled={disabled}>
+              <option value="">None</option>
+              <option value="dash">Dash · 1 ki</option><option value="disengage">Disengage · 1 ki</option>
+            </select>
+          </label>}
+          <label className="field">Landing
+            <input disabled={disabled} value={detail} maxLength={160} required onChange={event => setDetail(event.target.value)} />
+          </label>
+        </>}
         {selectedSpell && <div className="rule-help-row">
           <span className="small">{selectedSpell.name}</span> <SpellHelp spell={selectedSpell} />
         </div>}
-        {explorationDetails && selected && (
-          <div key={selected.spell.key}>
+        {selectedSpell && metamagicOptions.length > 0 && <label className="field">Metamagic
+          <select value={metamagic ?? ""} disabled={disabled}
+            onChange={event => setMetamagic(metamagicOptions.find(option => option === event.target.value))}>
+            <option value="">None</option>
+            {metamagicOptions.map(option => <option key={option} value={option}
+              disabled={!canUseExplorationMetamagic(character, selectedSpell, option)}>{METAMAGIC[option].name} · 1 point</option>)}
+          </select>
+         </label>}
+         {selectedSpell && metamagic === "subtle" && <p className="small">
+           {isSubtleCastingUnnoticeable(selectedSpell, metamagic)
+             ? "Casting is imperceptible. The spell’s effects can still be noticed."
+             : "Verbal and somatic components are removed. Material components still apply."}
+         </p>}
+         {distantRange !== undefined && <label className="field">Distance to the farthest target (feet)
+          <input name="distant-feet" type="number" min={0} max={distantRange} step={1} required disabled={disabled} />
+        </label>}
+          {explorationDetails && selected && (
+            <div key={selected.spell.key}>
             {selected.ritualEligible && (
               <label>
-                <input type="checkbox" checked={castingAsRitual} disabled={disabled || selected.slot === undefined}
+                <input type="checkbox" checked={castingAsRitual} disabled={disabled || (!selected.atWill && selected.slot === undefined)}
                   onChange={(event) => setRitual(event.target.checked)} />
                 Cast as a ritual (no slot, {explorationDetails.castingMinutes + 10} min)
               </label>
@@ -282,7 +386,8 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
                 ))}
               </select>
             </label>
-            {selectedEffect && <p className="muted small">{explorationSpell.range}. {selectedEffect.rule}</p>}
+             {selectedEffect && <p className="muted small">{distantRange === undefined
+               ? `${explorationSpell.range}. ${selectedEffect.rule}` : `Distant Spell: ${distantRange} feet.`}</p>}
             <label className="field">
               <span>Target or effect details</span>
               <input disabled={disabled} value={detail} maxLength={160} required onChange={(event) => setDetail(event.target.value)} />
@@ -316,7 +421,7 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
         </>}
         <button className="ghost-button" type="submit"
           disabled={disabled || !action || Boolean(explorationSpell && (!selectedEffect || !detail.trim())) ||
-            Boolean((explorationDetails || sceneMagic) && !detail.trim())}>Draft action</button>
+             Boolean((explorationDetails || sceneMagic || readingRunes) && !detail.trim())}>Draft action</button>
       </form>
     </details>
   );

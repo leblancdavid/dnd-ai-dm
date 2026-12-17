@@ -1,8 +1,9 @@
 import { characterSupplies, gearQuantity, type Character, type CombatActionInput, type Combatant, type CombatState, type Equipment } from "@dnd/shared";
-import { canDualWield, canUseMartialArts, gearName, throwableWeapon, weaponForEquipment } from "./character";
+import { canDualWield, canUseMartialArts, gearName, hasPactBlade, pactWeaponOptions, throwableWeapon, weaponForEquipment } from "./character";
 import { canTakeCombatAction, combatTurn, currentCombatant, pendingCombatReaction, spendBonusAction, spendCombatAction } from "./combat";
 import { isThief } from "./martial";
 import { controlAllows } from "./combat-control";
+import { antimagicAt } from "./encounter-layout";
 
 type Change = Extract<CombatActionInput, { kind: "change-weapon" }>;
 type Weapon = NonNullable<Equipment["weapon"]>;
@@ -23,6 +24,7 @@ export function changeCombatWeapon(state: CombatState, hero: Character, hand: Ch
       !controlAllows(state, fastHands ? "bonus-action" : "change-weapon") || !gear?.startingKit) return fail("You cannot change weapons now.");
   if (turn.pendingAttack || pendingCombatReaction(state) || actor.readiedAttack || turn.flurryStrikes === 1)
     return fail("Finish the pending or readied attack first.");
+  if (actor.pactWeapon) return fail("Dismiss your pact weapon before drawing or stowing another weapon.");
   const main = hand === "weapon";
   const old = gear[hand];
   if ((old ?? null) === item) return fail("That hand is already set.");
@@ -67,4 +69,31 @@ export function changeCombatWeapon(state: CombatState, hero: Character, hand: Ch
       martialArtsReady: canUseMartialArts(character) ? turn.martialArtsReady : undefined } };
   const label = [!empty && old && `Stow ${gearName(old)}`, item && `Draw ${gearName(item)}`].filter(Boolean).join(" + ");
   return { ok: true as const, state: next, character, spendAction, label };
+}
+
+export function changePactWeapon(state: CombatState, hero: Character, weapon?: Weapon) {
+  const actor = currentCombatant(state);
+  const turn = combatTurn(state);
+  const fail = (error: string) => ({ ok: false as const, error });
+  const kind = weapon ? "conjure-pact-weapon" : "dismiss-pact-weapon";
+  if (!state.active || actor?.id !== hero.id || !hasPactBlade(hero) || !canTakeCombatAction(actor) || actor.wildShape ||
+    !controlAllows(state, kind) || turn.pendingAttack || pendingCombatReaction(state) || actor.readiedAttack) {
+    return fail("You cannot change your pact weapon now.");
+  }
+  const profile = weapon ? weaponForEquipment(hero, weapon) : undefined;
+  if (weapon) {
+    if (actor.pactWeapon) return fail("Dismiss your current pact weapon first.");
+    if (antimagicAt(state, actor.zoneId)) return fail("Antimagic Field prevents conjuring a pact weapon.");
+    if (!pactWeaponOptions(hero).includes(weapon)) return fail("Choose a melee weapon that fits your free hands.");
+    if (profile?.twoHanded && state.combatants.some(target => target.grapple?.sourceId === actor.id)) {
+      return fail("Release your grapple first.");
+    }
+  } else if (!actor.pactWeapon) return fail("You do not have a pact weapon to dismiss.");
+  const spent = weapon ? spendCombatAction(turn) : { ok: true as const, turn };
+  if (!spent.ok) return fail(spent.error);
+  const changed: Combatant = { ...actor, pactWeapon: weapon, pactWeaponTwoHanded: undefined,
+    weaponReach: profile?.reach === 10 ? 10 : undefined };
+  return { ok: true as const, state: { ...state, turn: spent.turn,
+    combatants: state.combatants.map(candidate => candidate.id === actor.id ? changed : candidate) },
+    label: profile ? `conjures a pact weapon (${profile.name})` : "dismisses their pact weapon" };
 }

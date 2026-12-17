@@ -196,14 +196,14 @@ export function resolveRolledAttack(
   damage: string,
   rng: Rng = defaultRng,
   criticalOnHit = false,
-  options?: { criticalThreshold?: number; rerollWeaponDice?: boolean },
+  options?: { criticalThreshold?: number; rerollWeaponDice?: boolean; damageRoll?: Roll },
 ): AttackRollResult {
   const criticalMiss = attack.natural === 1;
   const threshold = options?.criticalThreshold ?? 20;
   const hit = attackHits(attack, targetAc, threshold);
   const critical = hit && (attack.natural >= threshold || criticalOnHit);
 
-  const damageRoll = hit ? rollAttackDamage(damage, critical, rng, options?.rerollWeaponDice) : null;
+  const damageRoll = hit ? options?.damageRoll ?? rollAttackDamage(damage, critical, rng, options?.rerollWeaponDice) : null;
 
   return { attack, targetAc, hit, critical, criticalMiss, damage: damageRoll };
 }

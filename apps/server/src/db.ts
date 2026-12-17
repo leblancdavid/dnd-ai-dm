@@ -30,6 +30,7 @@ import type {
 import { env } from "./env";
 import { legacyNarration } from "./story-narration";
 import { finishRecoveryClock } from "./recovery-spells";
+import { expireExplorationWildShape } from "@dnd/rules-engine";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dbFile = env.dbPath
@@ -420,9 +421,9 @@ export function saveCampaignPlay(id: string, play: CampaignPlay): void {
       const before = previous.progress;
       if (previous.session.storyRun === play.session.storyRun) advanceDevelopments(play, before);
       const now = play.progress.elapsedMinutes + (play.progress.activityMinutes ?? 0);
-      if (before && now > before.elapsedMinutes + (before.activityMinutes ?? 0)) {
+      if (now > (before?.elapsedMinutes ?? 0) + (before?.activityMinutes ?? 0)) {
         for (const hero of getCharacters(id)) {
-          const updated = finishRecoveryClock(hero, before, now);
+          const updated = before ? finishRecoveryClock(hero, before, now) : expireExplorationWildShape(hero, now);
           if (updated !== hero) updateCharacter(updated);
         }
       }

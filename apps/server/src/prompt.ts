@@ -19,6 +19,7 @@ import {
 import { characterPronounGuidance, narrationPronouns, sceneClarityGuidance, storyLanguageGuidance } from "./story-language";
 import {
   BESTIARY,
+  wildShapeStats,
   CLASS_PRESETS,
   FEATS,
   SPELLS,
@@ -32,6 +33,9 @@ import {
   isMonsterKey,
   characterSpells,
   bookRituals,
+  atWillInvocationSpells,
+  hasThiefOfFiveFates,
+  hasEyesOfTheRuneKeeper,
   characterTraining,
   characterWeapon,
   passiveSkillScore,
@@ -64,6 +68,8 @@ function characterSheet(character: Character, players: Player[]): string {
 
   const spells = characterSpells(character);
   const rituals = bookRituals(character);
+  const atWill = atWillInvocationSpells(character);
+  const combatAtWill = atWillInvocationSpells(character, "combat");
   const training = characterTraining(character);
   const preparedCap = prepareCapFor(character);
   const slots = spellSlotCapacity(character);
@@ -86,7 +92,12 @@ function characterSheet(character: Character, players: Player[]): string {
             ? `prepared ${spells.filter((spell) => spell.level > 0 && !mysticArcanumStatus(character, spell)).length}/${preparedCap}`
             : "",
           sorcery > 0 ? `sorcery points ${sorceryPointsRemaining(character)}/${sorcery}` : "",
-          rituals.length ? `spellbook (ritual only): ${rituals.map(({ name }) => name).join(", ")}` : "",
+          character.supplies?.metamagic?.length ? `learned Metamagic: ${character.supplies.metamagic.join(", ")}; pass the declared metamagic to cast_spell` : "",
+          rituals.length ? `${character.className === "warlock" ? "Book of Shadows" : "spellbook"} (cast these entries as rituals): ${rituals.map(({ name }) => name).join(", ")}` : "",
+          atWill.length ? `at-will invocation spells (use explorationSpell; omit slotLevel and ritual): ${atWill.map(({ name }) => name).join(", ")}` : "",
+          combatAtWill.length ? `at-will combat invocation spells (self only; omit slotLevel): ${combatAtWill.map(({ name }) => name).join(", ")}` : "",
+          hasThiefOfFiveFates(character) ? `Thief of Five Fates (Bane, Pact Magic slot): ${character.supplies?.thiefOfFiveFatesSpent ? "spent until long rest" : "available"}` : "",
+          hasEyesOfTheRuneKeeper(character) ? "Eyes of the Rune Keeper: use eyes_of_the_rune_keeper for declared reading of visible writing, then narrate the established literal meaning." : "",
           `spells ${spells
             .map((spell) => {
               const arcanum = mysticArcanumStatus(character, spell);
@@ -112,7 +123,9 @@ function characterSheet(character: Character, players: Player[]): string {
     character,
     "perception",
   )} · Passive Investigation ${passiveSkillScore(character, "investigation")}`;
-  const supplies = characterSupplies(character);
+   const supplies = characterSupplies(character);
+   const shape = supplies.carriedWildShape;
+   const beast = wildShapeStats({ wildShape: shape });
   const weapon = characterWeapon(character);
   const pronouns = narrationPronouns(character.gender);
 
@@ -120,7 +133,8 @@ function characterSheet(character: Character, players: Player[]): string {
     `### ${character.name} (character id: ${character.id})${Owner ? ` — played by ${Owner}` : ""}`,
     `Level ${character.level} ${preset.label} (${character.ancestry})`,
     pronouns ? `Pronouns: ${pronouns}` : "",
-    `HP ${character.hp}/${character.maxHp} · AC ${character.ac} · Proficiency +${character.proficiencyBonus} · XP ${character.xp}`,
+     `HP ${character.hp}/${character.maxHp} · AC ${character.ac} · Proficiency +${character.proficiencyBonus} · XP ${character.xp}`,
+     shape && beast ? `Exploration Wild Shape: ${beast.name}, ${shape.hp}/${beast.hp} beast HP, AC ${beast.ac}. Walk ${beast.speed} ft${beast.swimSpeed ? `, swim ${beast.swimSpeed} ft` : ""}${beast.flySpeed ? `, fly ${beast.flySpeed} ft` : ""}. ${beast.blurb}` : "",
     `Abilities: ${abilities}`,
     `Skills: ${
       character.skills.length
@@ -248,7 +262,7 @@ export function buildSystemPrompt(args: {
   // Include current effects even if the caster changed their prepared list.
   const spells = new Set(args.activeSpells);
   if (args.castingAvailable !== false) {
-    for (const hero of party) for (const { key } of [...characterSpells(hero), ...bookRituals(hero)]) spells.add(key);
+    for (const hero of party) for (const { key } of [...characterSpells(hero), ...bookRituals(hero), ...atWillInvocationSpells(hero)]) spells.add(key);
   }
   const inCombat = !!combat?.active;
   const rangerGuidance = party.some(hero => hero.className === "ranger") ?
@@ -287,7 +301,11 @@ Use tool_check only with available tools. Honor inventory, difficulty and spell 
 ${direction}
 A shared question must use only what its recipients know in common.
 ${args.narrativeOnly ? "No mechanical actions on this pass. Reuse recorded outcomes; do not announce a new roll." : `## Tool notes
+- For a declared exploration long or high jump, use exploration_jump with the actual distance, run-up and landing confirmed from the scene. On a shared turn include the jumping hero's ID. The tool applies running versus standing distances, Second-Story Work, Jump, and a declared Step of the Wind with its ki cost. Adjudicate obstructed routes and difficult landings separately.
+- To contact a present Find Familiar companion, use resolve_recovery_spell with action.kind familiar-contact, the companionId from the journal, the casterId for a shared turn, and the declared mode (telepathy, senses, or speak). Confirm that both are on the same plane. Confirm feet for ordinary contact (maximum 100 feet); Voice of the Chain Master lifts that distance limit and allows the caster to speak through the familiar. Pass words only for telepathy or speak. Narrate only established perceptions from the familiar's position. While borrowing its senses, the caster cannot see or hear from their own position until the start of their next turn.
 ${spells.size ? `- cast_spell is for a known spell only. In a shared free-play round, pass the character id of the hero who declared the spell as casterId. Honor a declared slot level. Target ids come from the party or combat roster; healing spells default to the caster. For Shatter and Fireball, use a center zone id from a positioned encounter. Allies and the caster can be affected, so establish where the player wants to aim before resolving. Object damage and scenery are adjudicated separately. Never roll spell damage yourself.
+- Honor declared exploration Metamagic in cast_spell. For Distant Spell pass the farthest confirmed target distance in explorationSpell.distantFeet (Levitate reaches 120 feet). Extended Spell doubles the recorded duration of Jump and Levitate. Subtle Charm Person has no perceptible casting components; Subtle Suggestion still requires its material component and the caster must communicate the suggested course to a target that can hear and understand it.
+- For exploration Mage Armor and False Life use cast_spell with explorationSpell.target and sceneConfirmed. Mage Armor also takes wardTargetId for a willing unarmored hero within touch range (30 feet if the caster declares Distant Spell and confirms distantFeet). Armor of Shadows and Fiendish Vigor target only the warlock: omit slotLevel. These wards carry into initiative; don't cast them again on entering combat.
 ${uses("prayer_of_healing", "revivify", "raise_dead", "resurrection", "true_resurrection", "speak_with_dead", "remove_curse", "greater_restoration", "dispel_magic") ? `
 - Prayer of Healing takes ten uninterrupted minutes outside combat. Once the caster has declared it and the scene allows the time, call cast_spell with targetIds for up to six distinct, visible heroes in range. The tool advances the exploration clock and rolls the healing.
 - For Revivify, Raise Dead, Resurrection, or True Resurrection, pass the dead hero's targetId and revival: { minutesSinceDeath, confirmed: true }. Set the confirmation only after the DM has established eligible remains, cause of death, a willing soul where required, and the spell's consumed components. Exclude time protected by Gentle Repose when counting against the spell's death limit. Revivify is immediate; the other spells spend an uninterrupted hour on the exploration clock. Narrate eligibility, poison or disease cures, missing body parts, and any caster consequences from the spell's rule; do not revive a creature through an ordinary healing spell.
@@ -295,7 +313,7 @@ ${uses("prayer_of_healing", "revivify", "raise_dead", "resurrection", "true_resu
 ` : ""}${uses("druidcraft", "prestidigitation", "thaumaturgy", "mage_hand", "mending") ? `
 - In exploration, resolve a declared Druidcraft, Prestidigitation, or Thaumaturgy instant effect with cast_spell and explorationCantrip: { effect, detail }. Druidcraft (30 feet): bloom, sensory, ignite, extinguish. Prestidigitation (10 feet): sensory, ignite, extinguish, clean, soil. Thaumaturgy (30 feet): sound, open, close. Verify an existing, reachable scene target where applicable: bloom opens an existing flower, bud, or seed pod; small flames are candles, torches, or small campfires; sensory effects are harmless and fit within a 5-foot cube; clean or soil needs an object no larger than 1 cubic foot; open or close requires an unlocked door or window. Sound is brief and harmless. Ask if the effect or target is unclear. Narrate the resulting scene change consistently; these calls do not alter HP, inventory, or encounter state.
 - In exploration, resolve Mage Hand with cast_spell and explorationCantrip: { effect, detail, carriedPounds }. Effects: manipulate an object, open_with_hand an unlocked door or container, stow or retrieve an item in an open container, or pour out a vial. Check that the hand stays within 30 feet of the caster, uses a separate action to move up to 30 feet and manipulate the object after it is summoned, and does not attack or activate magic items. It lasts one minute, or until recast, dismissed with an action, or out of range. Pass the total weight carried (0 if nothing is carried), with a 10-pound limit. The hand is narrated during the scene, not tracked between actions by the tool.
-- In exploration, resolve Mending with cast_spell and explorationCantrip: { effect: "repair", detail, breakInches }. The caster must touch one break or tear and have an uninterrupted minute to cast. Pass the largest dimension of the break (at most 12 inches), not the size of the object. This repairs physical damage to an object, magic item, or construct; it cannot restore lost magic or heal a creature's hit points.
+- In exploration, resolve Mending with cast_spell and explorationCantrip: { effect: "repair", detail, breakInches }. The caster must have an uninterrupted minute to mend one break or tear within reach. The normal range is touch. Distant Spell extends Mending to 30 feet and Prestidigitation to 20 feet; pass metamagic: distant and confirm the actual range with explorationCantrip.distantFeet. Pass the largest dimension of the break (at most 12 inches), not the size of the object. Mending cannot restore lost magic or heal a creature's hit points.
 ` : ""}${uses("alarm", "comprehend_languages", "detect_magic", "detect_poison_and_disease", "floating_disk", "identify", "illusory_script", "purify_food_and_drink", "speak_with_animals", "unseen_servant", "animal_messenger", "commune_with_nature", "gentle_repose", "locate_animals_or_plants", "meld_into_stone", "phantom_steed", "telepathic_bond", "tiny_hut", "water_breathing", "water_walk") ? `
 - Use cast_spell with explorationSpell: { target, ritual, componentAvailable, alarm, loadPounds } for Alarm, Comprehend Languages, Detect Magic, Detect Poison and Disease, Floating Disk, Identify, Illusory Script, Purify Food and Drink, Speak with Animals, and Unseen Servant. Pass only a public description of the established target or task. For a declared ritual set ritual true and omit slotLevel; otherwise respect the declared slot. Confirm a safe window for the casting and that the caster has the priced component for Identify or Illusory Script before setting componentAvailable. Identify does not consume its pearl; Illusory Script consumes its ink. Do not put a secret text, unrevealed magic findings, or other hidden information in any tool argument. For Alarm pass alarm: { mode, widthFeet, exceptions }, omitting widthFeet for a door or window. For Floating Disk pass the intended initial load in pounds when known.
 - These leveled exploration spells record time, slots, and ongoing effects. Use the recorded active effects and current scene facts when narrating results. Detect spells reveal only what lies within their range and barriers; Identify reveals applicable magic properties, not a reason to invent new magic; Speak with Animals grants communication, not obedience. Purify Food and Drink changes eligible food and drink, not creatures. Narrate Alarm triggers, the disk's position and cargo, which creatures can read Illusory Script, and the servant's actions according to the spell rules. When an effect is already active, do not cast it again just to read, look, talk, or command it.

@@ -1,18 +1,19 @@
 import {
   SummoningSpellSchema, type Character, type Combatant, type CombatConcentration, type CombatState, type ExplorationSpellEffect,
-  type SummonCast, type SummonMember, type SummoningSpell,
+   type SpellCompanion, type SummonCast, type SummonMember, type SummoningSpell,
 } from "@dnd/shared";
 import { animatedObjectCost, animatedObjectStats } from "./animated-objects";
-import { BESTIARY, isMonsterKey, type Monster } from "./bestiary";
-import { canConcentrate, canTakeCombatAction, combatTurn, currentCombatant, randomId, rollInitiative, sortByInitiative, spendBonusAction,
+import { BESTIARY, familiarShapes, isMonsterKey, type Monster } from "./bestiary";
+import { canConcentrate, canReact, canTakeCombatAction, combatTargetBlocker, combatTurn, currentCombatant, randomId, rollInitiative, sortByInitiative, spendBonusAction,
   spendCombatAction } from "./combat";
-import { canSeeCombatant, encounterDistance, isSilenced } from "./encounter-layout";
+import { antimagicAt, canSeeCombatant, encounterDistance, encounterEffectDistance, isSilenced } from "./encounter-layout";
 import { savingThrowModifier } from "./character";
 import { abilityModifier, defaultRng, type Rng } from "./dice";
-import { SPELLS, canCastInForm, characterSpells, hasVerbalComponent, spellRangeFeet, spendSpellSlot } from "./spells";
+import { SPELLS, canCastInForm, characterSpells, hasVerbalComponent, spellRangeFeet, spendSpellSlot, type Spell } from "./spells";
 import { combatConditions, reconcileSpellConditions } from "./spell-conditions";
 import { controlAllows } from "./combat-control";
 import { SRD_MONSTERS } from "./srd-monsters.generated";
+import { hasVoiceOfTheChainMaster } from "./invocations";
 
 const failure = (error: string) => ({ ok: false as const, error });
 const spellKeys = new Set<string>(SummoningSpellSchema.options);
@@ -150,7 +151,7 @@ export function summonMembers(input: SummonCast, slot: number, newId: () => stri
   return { ok: true as const, members };
 }
 
-function buildCohort(members: SummonMember[], spell: SummoningSpell, caster: Combatant, zoneId?: string,
+function buildCohort(members: SummonMember[], spell: SummoningSpell | "find_familiar", caster: Combatant, zoneId?: string,
   concentrationId?: string, expiresRound?: number, hostile = false, rng: Rng = defaultRng,
 ) {
   const first = summonStats(members[0]);
@@ -165,6 +166,73 @@ function buildCohort(members: SummonMember[], spell: SummoningSpell, caster: Com
         ...(member.kind === "object" && { object: member.object }), ...(hostile && { hostile: true }) },
     }];
   });
+}
+
+export function familiarProfile(form: string): Monster | undefined {
+  const key = form.replaceAll(" ", "_");
+  return isMonsterKey(key) ? BESTIARY[key] : undefined;
+}
+
+export function deployFamiliars(state: CombatState, companions: readonly SpellCompanion[], rng: Rng = defaultRng, minute = 0) {
+  const roster = [...state.combatants];
+  for (const companion of companions) {
+    if (companion.kind !== "familiar" || companion.status !== "present" || roster.length >= maxCombatants ||
+      roster.some(actor => actor.summoned?.memberId === companion.id)) continue;
+    const caster = state.combatants.find(actor => actor.id === companion.casterId && actor.kind === "pc" && !actor.withdrawn);
+    const profile = familiarProfile(companion.form);
+    if (!caster || !profile) continue;
+    const [actor] = buildCohort([{
+      kind: "creature", id: companion.id, name: companion.name, hp: companion.hp ?? profile.hp, profile: profile.key,
+    }], "find_familiar", caster, caster.zoneId, undefined, undefined, false, rng);
+    if (actor?.summoned) roster.push({ ...actor, summoned: { ...actor.summoned, familiarSpirit: companion.spirit,
+      familiarShape: companion.shape,
+      familiarScareSpent: companion.form === "quasit" && companion.lastScareDay === Math.floor(minute / 1440) ? true : undefined,
+    } });
+  }
+  return roster.length === state.combatants.length ? state : { ...state, combatants: sortByInitiative(roster), turnIndex: 0 };
+}
+
+export function familiarInContact(state: CombatState, caster: Combatant, familiar: Combatant, hero?: Character) {
+  return Boolean(hero && hasVoiceOfTheChainMaster(hero)) || (encounterDistance(state, caster, familiar) ?? 0) <= 100;
+}
+
+export function familiarCanTurnInvisible(profile: string | undefined) {
+  return profile === "imp" || profile === "quasit" || profile === "sprite";
+}
+
+export function validFamiliarOrder(actor: Combatant, order: NonNullable<NonNullable<Combatant["summoned"]>["order"]>) {
+  switch (order.kind) {
+    case "attack": return false;
+    case "shapechange": {
+      const shapes = familiarShapes(actor.monsterKind);
+      return order.shape === "true-form" ? shapes.length > 0 : shapes.includes(order.shape);
+    }
+    case "invisibility": return familiarCanTurnInvisible(actor.monsterKind);
+    case "scare": return actor.monsterKind === "quasit" && !actor.summoned?.familiarScareSpent;
+    default: return true;
+  }
+}
+
+const familiarTouchSpells = new Set([
+  "darkvision", "invisibility", "light", "longstrider", "mage_armor", "magic_weapon",
+  "protection_from_evil_and_good", "shocking_grasp", "spider_climb",
+]);
+
+export function familiarCanDeliver(spell: Spell) {
+  return spell.range === "touch" && familiarTouchSpells.has(spell.key);
+}
+
+export function touchSpellFamiliars(state: CombatState, caster: Combatant, spell: Spell) {
+  if (!state.active || !state.layout || !caster.zoneId || state.timeStop || !familiarCanDeliver(spell)) return [];
+  return state.combatants.filter(candidate => candidate.summoned?.spell === "find_familiar" &&
+    candidate.summoned.casterId === caster.id && candidate.zoneId && canReact(candidate) &&
+    !candidate.conditions.includes("blink ethereal") && !antimagicAt(state, candidate.zoneId) &&
+    (encounterDistance(state, caster, candidate) ?? Infinity) <= 100);
+}
+
+export function familiarTouchBlocker(state: CombatState, familiar: Combatant, target: Combatant, spell: Spell) {
+  return combatTargetBlocker(state, familiar, target, spell) ??
+    ((encounterEffectDistance(state, familiar, target) ?? Infinity) <= 5 ? null : "The target is outside the familiar's touch range.");
 }
 
 function placeCohort(combatants: Combatant[], cohort: Combatant[], caster: Combatant, spell: string) {
@@ -227,7 +295,8 @@ export function combatSummon(state: CombatState, character: Character, input: Su
   }) };
 }
 
-export function orderCombatSummons(state: CombatState, caster: Combatant, ids: string[], order: NonNullable<NonNullable<Combatant["summoned"]>["order"]>) {
+export function orderCombatSummons(state: CombatState, caster: Combatant, ids: string[],
+  order: NonNullable<NonNullable<Combatant["summoned"]>["order"]>, hero?: Character) {
   const selected = new Set(ids);
   const members = state.combatants.filter(({ id }) => selected.has(id));
   if (!ids.length || new Set(ids).size !== ids.length || members.length !== ids.length ||
@@ -236,11 +305,22 @@ export function orderCombatSummons(state: CombatState, caster: Combatant, ids: s
   }
   const spell = members[0].summoned!.spell;
   if (members.some((member) => member.summoned?.spell !== spell)) return failure("Order creatures controlled by the same spell together.");
+  const familiar = spell === "find_familiar";
+  if (familiar && (members.length !== 1 || !validFamiliarOrder(members[0], order) || !familiarInContact(state, caster, members[0], hero))) {
+    return failure("Choose an available action for your familiar within telepathic range. Pact of the Chain attacks use a separate action.");
+  }
+  if (!familiar && order.kind !== "attack" && order.kind !== "move" && order.kind !== "defend") {
+    return failure("Only a familiar can receive this order.");
+  }
+  if ((order.kind === "help" || order.kind === "scare") && !state.layout) {
+    return failure("Use a positioned encounter to establish the familiar's range.");
+  }
   const limit = summonCommandRange(spell);
-  if (limit === undefined ? isSilenced(state, caster) : members.some((member) => (encounterDistance(state, caster, member) ?? 0) > limit)) {
+  if (!familiar && (limit === undefined ? isSilenced(state, caster) : members.some((member) => (encounterDistance(state, caster, member) ?? 0) > limit))) {
     return failure("Issue the verbal order from outside Silence, or move controlled creatures within mental range.");
   }
-  if (order.kind === "attack" && !state.combatants.some((target) => target.id === order.targetId && !partySide(target) && target.hp > 0 && !target.withdrawn)) {
+  if ((order.kind === "attack" || order.kind === "help" || order.kind === "scare") &&
+    !state.combatants.some((target) => target.id === order.targetId && !partySide(target) && target.hp > 0 && !target.withdrawn)) {
     return failure("Choose a living enemy for the order.");
   }
   if (order.kind === "move" && !state.layout?.zones.some(({ id }) => id === order.zoneId)) return failure("Choose a zone in this encounter.");

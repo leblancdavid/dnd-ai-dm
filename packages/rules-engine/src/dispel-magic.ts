@@ -41,7 +41,8 @@ function visitCreatureSpells(state: CombatState, casterId: string, targetId: str
          state.combatants.find(({ concentration }) => concentration?.id === form.concentrationId)?.concentration?.slotLevel)) {
          next = revertWildShape(next);
        }
-      const effects = actor.spellConditions?.filter((effect) => !attempt(
+       const effects = actor.spellConditions?.filter((effect) => (actor.summoned?.spell === "find_familiar" &&
+         effect.spell === "invisibility" && effect.sourceId === actor.id && effect.slotLevel === undefined) || !attempt(
         effect.concentrationId ?? `${effect.spell}:${effect.sourceId}`, effect.spell, effect.slotLevel,
       ));
         const timed = actor.timedEffects?.filter((effect) => {

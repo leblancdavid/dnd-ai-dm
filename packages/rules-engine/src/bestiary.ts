@@ -676,19 +676,46 @@ export function hasLowIntelligence(monster: Monster): boolean {
   return lowIntelligenceExceptions.has(monster.key) || (monster.saves?.int ?? 0) < -3;
 }
 
+type FamiliarShape = NonNullable<NonNullable<Combatant["summoned"]>["familiarShape"]>;
+type ShapeMovement = Pick<Monster, "speed" | "flySpeed" | "climbSpeed" | "swimSpeed">;
+const familiarShapeMovement: Partial<Record<string, Partial<Record<FamiliarShape, ShapeMovement>>>> = {
+  imp: {
+    rat: { speed: 20 },
+    raven: { speed: 20, flySpeed: 60 },
+    spider: { speed: 20, climbSpeed: 20 },
+  },
+  quasit: {
+    bat: { speed: 10, flySpeed: 40 },
+    centipede: { speed: 40, climbSpeed: 40 },
+    toad: { speed: 40, swimSpeed: 40 },
+  },
+};
+
+export function familiarShapes(profile: string | undefined): FamiliarShape[] {
+  return Object.keys(familiarShapeMovement[profile ?? ""] ?? {}) as FamiliarShape[];
+}
+
 export function monsterStats(target: Pick<Combatant, "kind" | "monsterKind" | "summoned" | "wildShape">): Monster | undefined {
   if (target.wildShape?.magic) return wildShapeStats(target);
   if (target.summoned?.object) return animatedObjectStats(target.summoned.object);
-  return target.kind === "monster" && target.monsterKind && isMonsterKey(target.monsterKind)
+  const profile = target.kind === "monster" && target.monsterKind && isMonsterKey(target.monsterKind)
     ? BESTIARY[target.monsterKind] : undefined;
+  if (!profile || !target.summoned?.familiarSpirit) return profile;
+  const shape = target.summoned.familiarShape;
+  const movement = shape && familiarShapeMovement[profile.key]?.[shape];
+  return { ...profile, creatureType: target.summoned.familiarSpirit, ...(movement && {
+    flySpeed: undefined, climbSpeed: undefined, swimSpeed: undefined, ...movement, meleeName: "Bite",
+  }) };
 }
 
-export function wildShapeStats(target?: Pick<Combatant, "wildShape">): Monster | undefined {
+type FormBearer = { wildShape?: Pick<NonNullable<Combatant["wildShape"]>, "form" | "magic"> };
+
+export function wildShapeStats(target?: FormBearer): Monster | undefined {
   const form = target?.wildShape?.form;
   return form && isMonsterKey(form) ? BESTIARY[form] : undefined;
 }
 
-export function wildShapeAbilityModifier(target: Pick<Combatant, "wildShape"> | undefined, ability: Ability): number | undefined {
+export function wildShapeAbilityModifier(target: FormBearer | undefined, ability: Ability): number | undefined {
   const form = wildShapeStats(target);
   if (!form) return;
   if (ability === "str") return abilityModifier(form.strength);

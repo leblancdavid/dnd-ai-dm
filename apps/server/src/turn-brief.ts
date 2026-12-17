@@ -2,7 +2,7 @@ import {
   ExplorationSpellCastSchema, type CampaignPlan, type CampaignPlayView, type Character,
   type NarrativeMemory, type PartyScenes, type SkillCheckRound,
 } from "@dnd/shared";
-import { characterSpells } from "@dnd/rules-engine";
+import { atWillInvocationSpells, bookRituals, characterSpells, hasEyesOfTheRuneKeeper } from "@dnd/rules-engine";
 import { z } from "zod";
 import { recallScene, viewpoint } from "./story-memory";
 import type { StoryUpdate } from "./story-memory";
@@ -531,13 +531,15 @@ function castingSchema(schema: z.ZodObject, known: Set<string>) {
 export function turnTools(tools: Record<string, unknown>, inCombat: boolean, party: Character[], progress?: Progress) {
   if (inCombat) return tools;
   const available = Object.fromEntries(Object.entries(tools).filter(([name]) => !combatOnly.has(name)));
+  if (!party.some(hasEyesOfTheRuneKeeper)) delete available.eyes_of_the_rune_keeper;
   if (!party.some(hero => hero.className === "ranger" && hero.supplies?.favoredTerrains?.length)) delete available.natural_explorer;
   if (!party.some(hero => hero.className === "ranger" && hero.level >= 3)) delete available.primeval_awareness;
   const cast = available.cast_spell;
   if (!cast || typeof cast !== "object" || !("inputSchema" in cast) || !(cast.inputSchema instanceof z.ZodObject)) {
     return available;
   }
-  const known = new Set<string>(party.flatMap((hero) => characterSpells(hero).map(({ key }) => key)));
+  const known = new Set<string>(party.flatMap(hero =>
+    [...characterSpells(hero), ...bookRituals(hero), ...atWillInvocationSpells(hero)].map(({ key }) => key)));
   if (known.has("wish")) return available;
   if (!known.size) delete available.cast_spell;
   else available.cast_spell = { ...cast, inputSchema: castingSchema(cast.inputSchema, known) };

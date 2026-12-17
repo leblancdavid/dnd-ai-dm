@@ -1,12 +1,14 @@
 import { useState } from "react";
-import { characterSupplies, DamageTypeSchema, InvocationSchema, type Character, type Invocation, type SpellKey, type UseSuppliesInput } from "@dnd/shared";
-import { arcanumOptions, characterSpells, INVOCATIONS, invocationLimit, mysticArcanumSpells, SPELLS } from "@dnd/rules-engine";
+import { characterSupplies, DamageTypeSchema, InvocationSchema, versatileDamage, WeaponKeySchema, type Character, type Invocation, type SpellKey, type UseSuppliesInput } from "@dnd/shared";
+import { arcanumOptions, characterSpells, gearName, INVOCATIONS, invocationLimit, mysticArcanumSpells, pactWeaponOptions, SPELLS, tomeRitualOptions } from "@dnd/rules-engine";
 import PactTomeChoices from "./PactTomeChoices";
 
 export default function WarlockChoices({ character, disabled, onUse }: {
   character: Character; disabled: boolean; onUse: (input: UseSuppliesInput) => void;
 }) {
   const [choices, setChoices] = useState<Record<number, SpellKey>>({});
+  const [ritualChoices, setRitualChoices] = useState<(SpellKey | undefined)[]>([]);
+  const [form, setForm] = useState<(typeof WeaponKeySchema.options)[number]>();
   const supplies = characterSupplies(character);
   const { revision, fiendPatron, fiendResistance, resistanceChosen } = supplies;
   const [damageType, setDamageType] = useState(fiendResistance ?? "fire" as const);
@@ -17,6 +19,11 @@ export default function WarlockChoices({ character, disabled, onUse }: {
   const canReplace = supplies.invocations && supplies.invocations.trainedAt < character.level && known.length < InvocationSchema.options.length;
   const replace = canReplace && replacement && known.includes(replacement) ? replacement : undefined;
   const blast = characterSpells(character).some(spell => spell.key === "eldritch_blast");
+  const startingRituals = tomeRitualOptions(1).sort((a, b) => a.name.localeCompare(b.name));
+  const [firstRitual, secondRitual] = ritualChoices;
+  const pactForms = pactWeaponOptions(character);
+  const pactForm = form && pactForms.includes(form) ? form : pactForms[0];
+  const pact = supplies.conjuredPactWeapon;
   return <details className="sheet-supplies">
     <summary>Warlock · Patron{limit > 0 && " and invocations"}{ranks.length > 0 && " · Mystic Arcanum"}</summary>
     {limit > 0 && <fieldset disabled={disabled || !character.hp} className="combat-action-fields">
@@ -29,23 +36,76 @@ export default function WarlockChoices({ character, disabled, onUse }: {
       </label>}
       {InvocationSchema.options.map(key => {
         const info = INVOCATIONS[key];
-        const needsBlast = (key === "agonizing_blast" || key === "eldritch_spear") && !blast;
+        const needsBlast = (key === "agonizing_blast" || key === "eldritch_spear" || key === "repelling_blast") && !blast;
+        const needsTome = key === "book_of_ancient_secrets" && !supplies.pactTome;
+        const needsChain = key === "voice_of_the_chain_master" && !supplies.pactChain;
+        const canLearn = !known.includes(key) && (known.length < limit || replace);
+        const pickRituals = key === "book_of_ancient_secrets" && !needsTome && !supplies.ancientRituals;
         return <div key={key}>
           <p className="small"><strong>{info.name}{known.includes(key) && " · learned"}</strong> — {info.description}</p>
+          {key === "thief_of_five_fates" && known.includes(key) && supplies.thiefOfFiveFatesSpent &&
+            <p className="small">Spent until your next long rest.</p>}
           {needsBlast && <p className="small">Learn Eldritch Blast first.</p>}
-          {!known.includes(key) && (known.length < limit || replace) && <button type="button" className="ghost-button"
-            disabled={needsBlast} onClick={() => onUse({ kind: "invocation", revision, invocation: key, replace })}>
+          {needsTome && <p className="small">Choose Pact of the Tome first.</p>}
+          {needsChain && <p className="small">Choose Pact of the Chain first.</p>}
+          {canLearn && pickRituals && [firstRitual, secondRitual].map((pick, index) => <label className="field" key={index}>
+            Starting ritual {index + 1}
+            <select value={pick ?? ""} onChange={event => {
+              const selected = startingRituals.find(spell => spell.key === event.target.value)?.key;
+              setRitualChoices(index === 0 ? [selected, secondRitual] : [firstRitual, selected]);
+            }}>
+              <option value="">Choose a ritual</option>
+              {startingRituals.map(({ key, name }) => <option key={key} value={key}
+                disabled={key !== pick && ritualChoices.includes(key)}>{name}</option>)}
+            </select>
+          </label>)}
+          {canLearn && <button type="button" className="ghost-button"
+            disabled={needsBlast || needsTome || needsChain || (pickRituals && (!firstRitual || !secondRitual))}
+            onClick={() => onUse({ kind: "invocation", revision, invocation: key, replace,
+              rituals: pickRituals && firstRitual && secondRitual ? [firstRitual, secondRitual] : undefined })}>
             {replace ? `Replace ${INVOCATIONS[replace].name} with` : "Learn"} {info.name}
           </button>}
         </div>;
       })}
     </fieldset>}
-    {character.level >= 3 && !supplies.pactChain && <PactTomeChoices character={character} disabled={disabled} onUse={onUse} />}
-    {character.level >= 3 && !supplies.pactTome && <fieldset className="combat-action-fields" disabled={disabled || !character.hp}>
+    {character.level >= 3 && !supplies.pactChain && !supplies.pactBlade && <PactTomeChoices character={character} disabled={disabled} onUse={onUse} />}
+    {supplies.ancientRituals && <p className="small">
+      Book of Shadows rituals: {supplies.ancientRituals.map(key => SPELLS[key].name).join(", ")}.
+      {!known.includes("book_of_ancient_secrets") && " Relearn Book of Ancient Secrets to cast them."}
+    </p>}
+    {character.level >= 3 && !supplies.pactTome && !supplies.pactBlade && <fieldset className="combat-action-fields" disabled={disabled || !character.hp}>
       <legend>Pact of the Chain</legend>
       <p className="small">Learn Find Familiar without using a known-spell choice. You can cast it as a ritual, and your familiar can take the form of an imp, pseudodragon, quasit, or sprite.</p>
       {!supplies.pactChain && <button type="button" className="ghost-button"
         onClick={() => onUse({ kind: "pact-chain", revision })}>Choose Pact of the Chain permanently</button>}
+    </fieldset>}
+    {character.level >= 3 && !supplies.pactTome && !supplies.pactChain && <fieldset className="combat-action-fields" disabled={disabled || !character.hp}>
+      <legend>Pact of the Blade{Boolean(supplies.pactBlade) && " · chosen"}</legend>
+       <p className="small">Conjure a magical melee weapon in an empty hand. You are proficient with it.</p>
+      {!supplies.pactBlade && <button type="button" className="ghost-button"
+         onClick={() => onUse({ kind: "pact-blade", revision })}>Choose Pact of the Blade permanently</button>}
+       {supplies.pactBlade && (pact ? <>
+         <p>{gearName(pact.weapon)}{pact.twoHanded && " · two-handed grip"}</p>
+         {versatileDamage(pact.weapon) && !supplies.equipment?.shield && <button type="button" className="ghost-button"
+           onClick={() => onUse({ kind: "pact-weapon", revision, change: { kind: "grip", twoHanded: !pact.twoHanded } })}>
+           {pact.twoHanded ? "Use one hand" : "Use both hands"}
+         </button>}
+         <button type="button" className="ghost-button"
+           onClick={() => onUse({ kind: "pact-weapon", revision, change: { kind: "dismiss" } })}>Dismiss pact weapon</button>
+       </> : pactForm ? <>
+         <label className="field">Weapon form<select value={pactForm} onChange={event =>
+           setForm(WeaponKeySchema.parse(event.target.value))}>
+           {pactForms.map(key => <option value={key} key={key}>{gearName(key)}</option>)}
+         </select></label>
+         <button type="button" className="ghost-button"
+           onClick={() => onUse({ kind: "pact-weapon", revision, change: { kind: "conjure", weapon: pactForm } })}>Conjure pact weapon</button>
+        </> : <>
+          <p className="small">Stow your weapons before conjuring a pact weapon.</p>
+          {supplies.equipment?.weapon && <button type="button" className="ghost-button"
+            onClick={() => onUse({ kind: "equip", slot: "weapon", item: null, revision })}>Stow main-hand weapon</button>}
+          {supplies.equipment?.offhand && <button type="button" className="ghost-button"
+            onClick={() => onUse({ kind: "equip", slot: "offhand", item: null, revision })}>Stow offhand weapon</button>}
+        </>)}
     </fieldset>}
     <fieldset disabled={disabled || !character.hp} className="combat-action-fields">
       <legend>{fiendPatron ? "The Fiend" : "Otherworldly patron"}</legend>

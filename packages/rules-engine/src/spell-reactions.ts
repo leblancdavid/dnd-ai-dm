@@ -12,7 +12,7 @@ import { globeBlocks, lifeShellBlocks, sphereAround } from "./defensive-magic";
 import { hasHalflingLuck } from "./lineages";
 import { monsterStats } from "./bestiary";
 import { revealCombatant } from "./stealth";
-import { isBerserker } from "./martial";
+import { huntersPrey, isBerserker } from "./martial";
 
 type MagicReaction = Extract<PendingCombatReaction, { kind: "hellish-rebuke" | "feather-fall" }>;
 const fail = (error: string) => ({ ok: false as const, error });
@@ -44,7 +44,7 @@ export function offerHellishRebuke(before: CombatState, after: CombatState, sour
 }
 
 export type DamageReactionOffer = ((
-  state: CombatState, sourceId: string, hits: readonly { targetId: string; damage?: number }[],
+  state: CombatState, sourceId: string, hits: readonly { targetId: string; damage?: number; attackTarget?: true }[],
   continuation?: DamageReactionContinuation,
 ) => CombatState) & { findHero?: (id: string) => Character | null | undefined };
 
@@ -58,10 +58,26 @@ export function canRetaliate(state: CombatState, hero: Character, sourceId: stri
     (encounterEffectDistance(state, actor, source) ?? 5) <= 5);
 }
 
+export function canGiantKiller(state: CombatState, hero: Character, sourceId: string) {
+  const actor = state.combatants.find(entry => entry.id === hero.id);
+  const source = state.combatants.find(entry => entry.id === sourceId);
+  const size = source && (source.size ?? monsterStats(source)?.size);
+  return Boolean(state.active && state.layout && !state.timeStop && !state.turn?.pendingAttack && hero.playerId &&
+    huntersPrey(hero) === "giant_killer" && actor?.kind === "pc" && !actor.wildShape && canReact(actor) &&
+    source?.kind === "monster" && source.hp > 0 && size && ["Large", "Huge", "Gargantuan"].includes(size) &&
+    isCombatTarget(source) && (encounterEffectDistance(state, actor, source) ?? Infinity) <= 5 &&
+    canSeeCombatant(state, actor, source) && canTargetCombatant(state, actor, source));
+}
+
 export function offerDamageReactions(
   state: CombatState, sourceId: string, targets: readonly string[], findCharacter: (id: string) => Character | null | undefined,
-  continuation?: DamageReactionContinuation,
+  continuation?: DamageReactionContinuation, attackTargetId?: string,
 ): CombatState {
+  const hunter = attackTargetId && findCharacter(attackTargetId);
+  if (hunter && !state.pendingReaction && !state.pendingShield && canGiantKiller(state, hunter, sourceId)) {
+    return { ...state, pendingReaction: { kind: "retaliation", id: randomId(), attackerId: sourceId, targetId: hunter.id,
+      continuation, giantKiller: { tookDamage: targets.includes(hunter.id) } } };
+  }
   const damaged = new Set(targets);
   const recipients = state.combatants.filter(({ id, kind }) => kind === "pc" && id !== sourceId && damaged.has(id)).map(({ id }) => id);
   for (const [index, targetId] of recipients.entries()) {

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { characterSupplies, GearKeySchema, MetamagicSchema, TRACKED_ITEMS, versatileDamage, type Character, type UseSuppliesInput } from "@dnd/shared";
-import { canDualWield, canEquipArmor, canEquipShield, channelDivinityRemaining, channelDivinityUses, CLASS_PRESETS, gearName, isGearWeapon, isLightMeleeWeapon, kiRemaining, layOnHandsRemaining, lifeAtZero, slotRecoveryOptions, sorcerousRestorationPoints, weaponForEquipment, wildShapeRemaining } from "@dnd/rules-engine";
+import { canDualWield, canEquipArmor, canEquipShield, channelDivinityRemaining, channelDivinityUses, CLASS_PRESETS, gearName, isGearWeapon, isLightMeleeWeapon, kiRemaining, layOnHandsRemaining, lifeAtZero, slotRecoveryOptions, sorcerousRestorationPoints, weaponForEquipment } from "@dnd/rules-engine";
+import WildShapeControls from "./WildShapeControls";
 import FlexibleCastingControls from "./FlexibleCastingControls";
 import LayOnHandsControls from "./LayOnHandsControls";
 import RuleHelp from "./RuleHelp";
@@ -52,7 +53,8 @@ export default function SuppliesPanel({ character, party, marketOpen, rest, prog
   const remaining = Math.max(0, character.level - hitDiceSpent);
   const canHeal = !disabled && character.hp > 0 && character.hp < character.maxHp;
   const hasShortRestRecovery = secondWindSpent || Boolean(actionSurgeSpent || kiSpent || channelDivinitySpent || wildShapeSpent ||
-    character.supplies?.relentlessRageAttempts || character.supplies?.breathWeaponSpent || character.supplies?.resistanceChosen) || recoveryCost > 0 ||
+     character.supplies?.relentlessRageAttempts || character.supplies?.wildShapeRelentlessSpent ||
+     character.supplies?.breathWeaponSpent || character.supplies?.resistanceChosen) || recoveryCost > 0 ||
     (character.className === "warlock" && character.slotsUsed.some((used) => used > 0)) ||
     (character.className === "bard" && character.level >= 5 && Boolean(inspirationSpent)) ||
     sorcerousRestorationPoints(character) > 0;
@@ -91,7 +93,7 @@ export default function SuppliesPanel({ character, party, marketOpen, rest, prog
       <p className="small">Potions of Healing: {healingPotions} · Hit Dice: {remaining}/{character.level}d{CLASS_PRESETS[character.className].hitDie}</p>
       {remainingKitUses(inventory) > 0 && <p className="small">Healer’s kit: {remainingKitUses(inventory)} uses left · stabilize a dying ally in combat</p>}
       {ownedHealingPotions(inventory).map(({ tier, name, dice, bonus, quantity }) => (
-        <button key={tier} type="button" className="ghost-button" disabled={!canHeal}
+        <button key={tier} type="button" className="ghost-button" disabled={!canHeal || !!character.supplies?.carriedWildShape}
           onClick={() => onUse({ kind: "drink-potion", tier, revision })}>
           Drink {name} ({dice}d4 + {bonus} HP) · {quantity} left
         </button>
@@ -119,7 +121,11 @@ export default function SuppliesPanel({ character, party, marketOpen, rest, prog
         <p className="small">Channel Divinity: {channelDivinityRemaining(character)}/{channelDivinityUses(character.level)}</p>
       )}
       {character.className === "druid" && character.level >= 2 && (
-        <p className="small">Wild Shape: {character.level >= 20 ? "Unlimited" : `${wildShapeRemaining(character)}/2`}</p>
+        <WildShapeControls character={character} exploration showTransform
+          actionAvailable={!disabled && character.hp > 0 && !character.supplies?.contactMadness && !character.supplies?.permanentForm}
+          bonusAvailable={!disabled}
+          onTransform={form => onUse({ kind: "wild-shape", revision, form, seen: true })}
+          onRevert={() => onUse({ kind: "revert-wild-shape", revision })} />
       )}
       {equipment && (["weapon", "armor"] as const).map((slot) => {
         const options = equipment.items.filter((item) => item !== "shield" && isGearWeapon(item) === (slot === "weapon"));

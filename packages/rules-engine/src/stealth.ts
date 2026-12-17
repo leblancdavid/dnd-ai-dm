@@ -1,5 +1,5 @@
 import { HEAVY_ARMOR_STRENGTH, type Character, type Combatant, type CombatState } from "@dnd/shared";
-import { monsterStats } from "./bestiary";
+import { monsterStats, wildShapeStats } from "./bestiary";
 import { incapacitatingConditions } from "./class-features";
 import { abilityModifier, rollD20, type D20Result, type Rng } from "./dice";
 import { canSeeCombatant, canSupremeSneak, encounterIllumination, isHiddenFrom, seesFearSource, suffersSunlightSensitivity } from "./encounter-layout";
@@ -26,7 +26,7 @@ function passivePerception(actor: Combatant): number {
 }
 
 export function hasKeenPerception(actor: Combatant): boolean {
-  const senses = monsterStats(actor)?.keenSenses;
+  const senses = (wildShapeStats(actor) ?? monsterStats(actor))?.keenSenses;
   return Boolean(senses?.includes("smell") || (senses?.includes("hearing") && !combatConditions(actor).includes("deafened")));
 }
 
@@ -52,6 +52,7 @@ export function rollHeroStealth(actor: Combatant, character: Character, rng?: Rn
   const disadvantaged = armorImposesStealthDisadvantage(character, actor) || impairedStealth(actor, state) ||
     Boolean(!actor.wildShape && actor.heavilyEncumbered);
   const advantaged = Boolean(actor.timedEffects?.some(({ spell }) => spell === "foresight") ||
+    camouflageAdvantage(actor, state) ||
     (state?.turn?.supremeSneak && canSupremeSneak(state, actor)));
   const mode = advantaged === disadvantaged ? "normal" : advantaged ? "advantage" : "disadvantage";
   return rollD20(skillCheckModifier(character, "stealth", actor) + bonus, mode,
@@ -64,11 +65,16 @@ export function inShadowForStealth(state: CombatState, actor: Combatant): boolea
     encounterIllumination(state, actor.zoneId) !== "bright");
 }
 
+function camouflageAdvantage(actor: Combatant, state?: CombatState) {
+  const stats = wildShapeStats(actor) ?? monsterStats(actor);
+  const zone = state?.layout?.zones.find(({ id }) => id === actor.zoneId);
+  return Boolean((stats?.snowCamouflage && zone?.snowy) || (stats?.underwaterCamouflage && zone?.underwater) ||
+    (stats?.stoneCamouflage && zone?.rocky));
+}
+
 export function rollMonsterStealth(actor: Combatant, rng?: Rng, state?: CombatState) {
   const stats = monsterStats(actor);
-  const zone = state?.layout?.zones.find(({ id }) => id === actor.zoneId);
-  const advantage = Boolean((stats?.snowCamouflage && zone?.snowy) || (stats?.underwaterCamouflage && zone?.underwater) ||
-    (stats?.stoneCamouflage && zone?.rocky));
+  const advantage = camouflageAdvantage(actor, state);
   const disadvantage = impairedStealth(actor, state);
   const mode = advantage === disadvantage ? "normal" : advantage ? "advantage" : "disadvantage";
   const modifier = state && inShadowForStealth(state, actor) ? 6 : stats?.stealth ?? abilityModifier(stats?.dex ?? 10);
@@ -121,7 +127,7 @@ function searchContext(state: CombatState, observer: Combatant) {
   const candidates = state.combatants.filter((target) => target.hp > 0 && !target.withdrawn && isHiddenFrom(target, observer));
   const visible = candidates.filter((target) => canSeeCombatant(state, observer, revealCombatant(target)));
   const sightBased = !keenNonvisual && visible.length > 0 && (visible.length === candidates.length || !canHear);
-  const keenSight = sightBased && monsterStats(observer)?.keenSenses?.includes("sight") &&
+  const keenSight = sightBased && (wildShapeStats(observer) ?? monsterStats(observer))?.keenSenses?.includes("sight") &&
     !combatConditions(observer).includes("blinded");
   const keen = keenNonvisual || Boolean(keenSight);
   const disadvantaged = impairedStealth(observer, state) || (sightBased && suffersSunlightSensitivity(state, observer));

@@ -1036,6 +1036,8 @@ export async function runDmTurn(args: SkillActions & {
   ]);
   const system = [
     context.party.some(h => heroStatus(h) !== "standing") && `Authoritative condition (never ask an incapacitated hero to act, never treat death as unconsciousness): ${JSON.stringify(context.party.filter(h => heroStatus(h) !== "standing").map(h => [h.name,heroStatus(h)]))}`,
+    args.progress?.spellCompanions?.some(entry => entry.kind === "familiar") &&
+      `Familiar journal (use these IDs for familiar contact): ${JSON.stringify(args.progress.spellCompanions.filter(entry => entry.kind === "familiar"))}`,
     buildSystemPrompt({
       campaign: { ...context.campaign,
         premise: payoff ? args.progress?.quests[0]?.title ?? "" : context.campaign.premise,

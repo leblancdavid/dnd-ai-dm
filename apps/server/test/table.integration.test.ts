@@ -5239,11 +5239,203 @@ describe("structured combat", () => {
     assert.equal((await api("POST", "/api/table/end-combat", { token: host.token })).status, 200);
     const ended = await table(token);
     assert.equal(ended.characters[0].hp, hero.hp);
+    assert.equal(ended.characters[0].supplies?.carriedWildShape?.form, "boar");
     const rested = await api("POST", `/api/table/characters/${hero.id}/supplies`, {
       token, body: { kind: "short-rest", hitDice: 0, revision: ended.characters[0].supplies?.revision },
     });
     assert.equal(rested.status, 200);
     assert.equal((rested.body as Character).supplies?.wildShapeSpent, 0);
+    assert.equal((rested.body as Character).supplies?.carriedWildShape, undefined);
+  });
+
+  it("carries damaged exploration Wild Shape through initiative, healing, a backup, and expiration", async () => {
+    const { host, join, restore } = await reactionTable();
+    const { token, hero } = await join("Rowan", "druid", ["healing_word"], 2700, ["produce_flame", "guidance", "shillelagh"]);
+    const use = async (body: object) => {
+      const [current] = (await table(token)).characters;
+      return api("POST", `/api/table/characters/${hero.id}/supplies`, {
+        token, body: { revision: current.supplies?.revision ?? 0, ...body },
+      });
+    };
+    const expedition = { kind: "wild-shape", form: "wolf", seen: true };
+    assert.equal((await use({ ...expedition, form: "giant_eagle" })).status, 409);
+    const transformed = await use(expedition);
+    assert.equal(transformed.status, 200, JSON.stringify(transformed.body));
+    assert.equal((await use({ ...expedition, revision: hero.supplies?.revision ?? 0 })).status, 409);
+    const { createToolContext } = await import("../src/tool-context");
+    const { buildTools } = await import("../src/tools");
+    const state = await table(host.token);
+    const context = createToolContext(state.campaign, state.players, state.characters, state.me, hero.id);
+    const tools = buildTools(context);
+    const execution = { toolCallId: "wild-shape", messages: [], context: {} };
+    const damage = (targetId: string, amount: number) =>
+      tools.apply_damage.execute!({ targetId, amount, reason: "Falling rocks" }, execution);
+    await damage(hero.id, 5);
+    await tools.heal.execute!({ targetId: hero.id, amount: 2, reason: "Healing magic" }, execution);
+    assert.equal(context.party[0].supplies?.carriedWildShape?.hp, 8);
+    assert.equal(context.party[0].hp, hero.hp);
+    const cast = tools.cast_spell.resolve({ spell: "produce_flame" });
+    assert.equal(cast.ok, false);
+    if (!cast.ok) assert.match(cast.error, /revert/i);
+    const advance = async (minutes: number) => {
+      const revision = (await table(host.token)).play.progress.revision;
+      assert.equal((await api("PATCH", "/api/table/progress", { token: host.token,
+        body: { kind: "advance-time", minutes, revision } })).status, 200);
+    };
+    await advance(15);
+    const copy = await restore();
+    assert.equal(copy.state.characters[0].supplies?.carriedWildShape?.hp, 8);
+    assert.notEqual(copy.state.characters[0].id, hero.id);
+    const monsters = [{ kind: "ogre" as const, count: 1 }];
+    const started = await api("POST", "/api/table/combat/start", { token: copy.token, body: {
+      monsters, surprise: { heroIds: [], monsterIndices: [0] },
+    } });
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    const combat = await settled(copy.token);
+    const actor = combat.combat!.combatants.find(({ kind }) => kind === "pc")!;
+    assert.equal(actor.hp, 8);
+    assert.equal(actor.wildShape?.expiresRound, 1051);
+    assert.equal(combat.characters[0].supplies?.carriedWildShape, undefined);
+    assert.equal(combat.characters[0].supplies?.wildShapeSpent, 1);
+    assert.equal((await api("POST", "/api/table/end-combat", { token: copy.token })).status, 200);
+    const after = await settled(copy.token);
+    assert.equal(after.characters[0].supplies?.carriedWildShape?.hp, 8);
+
+    // The original campaign remains independent, including its time and uses.
+    const origin = await table(host.token);
+    const dm = createToolContext(origin.campaign, origin.players, origin.characters, origin.me, hero.id);
+    const dmTools = buildTools(dm);
+    await dmTools.start_combat.execute!({ reason: "An ogre charges.", monsters, fixedRoster: true }, execution);
+    assert.equal(dm.combat?.combatants.find(({ id }) => id === hero.id)?.hp, 8);
+    await dmTools.end_combat.execute!({ reason: "The ogre gives up the chase." }, execution);
+    assert.equal(dm.party[0].supplies?.carriedWildShape?.rounds, 1050);
+    await advance(105);
+    assert.equal((await table(token)).characters[0].supplies?.carriedWildShape, undefined);
+    assert.equal((await use({ ...expedition, form: "frog" })).status, 200);
+    assert.equal((await use({ ...expedition, form: "sea_horse" })).status, 409);
+    const frog = await table(host.token);
+    const fresh = createToolContext(frog.campaign, frog.players, frog.characters, frog.me, hero.id);
+    const frogTools = buildTools(fresh);
+    const leap = frogTools.exploration_jump.resolve({ kind: "long", feet: 10, runUpFeet: 0, landing: "a lily pad", pathConfirmed: true });
+    assert.equal(leap.ok, true);
+    await frogTools.apply_damage.execute!({ targetId: hero.id, amount: 3, reason: "Falling rocks" }, execution);
+    assert.equal(fresh.party[0].supplies?.carriedWildShape, undefined);
+    assert.equal(fresh.party[0].hp, hero.hp - 2);
+  });
+
+  for (const scenario of [
+    { form: "wolf", dealt: 6, prone: true },
+    { form: "giant_wolf_spider", dealt: 7 },
+    { form: "crocodile", dealt: 5, grapple: true },
+    { form: "quipper", dealt: 1, advantage: true },
+  ] as const) {
+    it(`resolves the ${scenario.form} Wild Shape attack after restoring its rolled hit`, async (t) => {
+      const { host, join, restore, reclaim } = await reactionTable();
+      const { hero, token } = await join("Rowan", "druid", ["healing_word"], 2700);
+      const rolls = [0.99, 0];
+      const combat = startCombat({ characters: [hero], monsters: [{ kind: "ogre", count: 1 }], rng: () => rolls.shift() ?? 0 });
+      const enemy = combat.combatants.find(({ kind }) => kind === "monster")!;
+      if ("advantage" in scenario) enemy.hp--;
+      const { saveCombat } = await import("../src/db");
+      saveCombat(host.state.campaign.id, combat);
+      const act = (owner: string, battle: CombatState, body: object) => api("POST", "/api/table/combat/actions", {
+        token: owner, body: { ...body, turnId: combatTurn(battle).id },
+      });
+      assert.equal((await act(token, combat, { kind: "wild-shape", form: scenario.form })).status, 200);
+      // Keep the normal next-turn budget, without introducing unrelated ogre rolls.
+      const shifted = (await table(host.token)).combat!;
+      const next = { ...shifted, round: 2, turn: { id: "beast-attack", action: null, bonusSpell: false } } satisfies CombatState;
+      saveCombat(host.state.campaign.id, next);
+      t.mock.method(Math, "random", () => 0.75);
+      const attack = await act(token, next, { kind: "attack", targetId: enemy.id });
+      assert.equal(attack.status, 200, JSON.stringify(attack.body));
+      const saved = (await table(token)).combat!.turn?.pendingAttack;
+      assert.ok(saved?.damage);
+      assert.equal(saved.attack.mode, "advantage" in scenario ? "advantage" : "normal");
+      const copy = await restore();
+      const owner = await reclaim(copy, "Rowan");
+      // 0.25 gives a 2 on d4/d6, a 3 on d8/d10 and an ogre save of 6 + CON/STR.
+      t.mock.method(Math, "random", () => 0.25);
+      const damage = await rollPendingDamage(owner);
+      assert.equal(damage.status, 200, JSON.stringify(damage.body));
+      const resolved = (await table(copy.token)).combat!;
+      const target = resolved.combatants.find(({ kind }) => kind === "monster")!;
+      assert.equal(target.hp, enemy.hp - scenario.dealt);
+      assert.equal(target.conditions.includes("prone"), "prone" in scenario);
+      if ("grapple" in scenario) {
+        const holder = resolved.combatants.find(({ kind }) => kind === "pc")!;
+        assert.equal(target.grapple?.sourceId, holder.id);
+        assert.equal(target.grapple?.restrains, true);
+        const backup = await api("GET", "/api/table/export", { token: copy.token });
+        const restoredHold = await api("POST", "/api/campaigns/import", { body: backup.body });
+        assert.equal(restoredHold.status, 201, JSON.stringify(restoredHold.body));
+        const held = (restoredHold.body as SessionResponse).state.combat!;
+        assert.equal(held.combatants.find(({ kind }) => kind === "monster")?.grapple?.sourceId,
+          held.combatants.find(({ kind }) => kind === "pc")?.id);
+        assert.equal((await act(owner, resolved, { kind: "revert-wild-shape" })).status, 200);
+        assert.equal((await table(owner)).combat!.combatants.find(({ kind }) => kind === "monster")?.grapple, undefined);
+      }
+    });
+  }
+
+  it("restores a Wild Shape boar's Charge and keeps Relentless spent until a rest", async (t) => {
+    const { host, join, restore, reclaim } = await reactionTable();
+    const { hero, token } = await join("Rowan", "druid", ["healing_word"], 900);
+    const changed = await api("POST", `/api/table/characters/${hero.id}/supplies`, { token, body: {
+      kind: "wild-shape", form: "boar", seen: true, revision: characterSupplies(hero).revision,
+    } });
+    assert.equal(changed.status, 200, JSON.stringify(changed.body));
+    const initiative = [0.99, 0];
+    const initial = startCombat({ characters: [changed.body as Character], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: () => initiative.shift() ?? 0 });
+    const { saveCombat, updateCharacter } = await import("../src/db");
+    const shifted = changed.body as Character;
+    updateCharacter({ ...shifted, supplies: { ...characterSupplies(shifted), carriedWildShape: undefined } });
+    saveCombat(host.state.campaign.id, initial);
+    const act = async (owner: string, body: object) => api("POST", "/api/table/combat/actions", {
+      token: owner, body: { ...body, turnId: combatTurn((await table(owner)).combat!).id },
+    });
+    assert.equal((await act(token, { kind: "move", zoneId: "middle", expectedMovementSpent: 0 })).status, 200);
+    assert.equal((await act(token, { kind: "move", zoneId: "enemy", expectedMovementSpent: 20 })).status, 200);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Rowan");
+    assert.equal(copy.state.combat?.turn?.chargeFrom, "party");
+    const ogre = copy.state.combat!.combatants.find(({ kind }) => kind === "monster")!;
+    let random = 0.75;
+    t.mock.method(Math, "random", () => random);
+    assert.equal((await act(owner, { kind: "attack", targetId: ogre.id })).status, 200);
+    random = 0.1;
+    assert.equal((await rollPendingDamage(owner)).status, 200);
+    const aftermath = await table(copy.token);
+    const target = aftermath.combat!.combatants.find(({ id }) => id === ogre.id)!;
+    assert.equal(target.hp, ogre.hp - 3);
+    assert.ok(target.conditions.includes("prone"));
+    assert.equal(aftermath.combat?.turn?.chargeFrom, undefined);
+    const { createToolContext } = await import("../src/tool-context");
+    const { buildTools } = await import("../src/tools");
+    const [druid] = aftermath.characters;
+    const context = createToolContext(aftermath.campaign, aftermath.players, aftermath.characters, aftermath.me, druid.id);
+    const tools = buildTools(context);
+    const execution = { toolCallId: "relentless", messages: [], context: {} };
+    const damage = (amount: number) => tools.apply_damage.execute!({ targetId: druid.id, amount, reason: "Falling rocks" }, execution);
+    await damage(6);
+    await damage(6);
+    assert.equal(context.combat?.combatants.find(({ id }) => id === druid.id)?.hp, 1);
+    assert.equal(context.party[0].supplies?.wildShapeRelentlessSpent, true);
+    await tools.end_combat.execute!({ reason: "The ogre retreats." }, execution);
+    const carried = (await table(copy.token)).characters[0];
+    assert.equal(carried.supplies?.carriedWildShape?.hp, 1);
+    const backup = await api("GET", "/api/table/export", { token: copy.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(imported.status, 201, JSON.stringify(imported.body));
+    assert.equal((imported.body as SessionResponse).state.characters[0].supplies?.wildShapeRelentlessSpent, true);
+    await damage(2);
+    assert.equal(context.party[0].hp, druid.hp - 1);
+    const rested = await api("POST", `/api/table/characters/${druid.id}/supplies`, { token: owner, body: {
+      kind: "short-rest", hitDice: 0, revision: characterSupplies(context.party[0]).revision,
+    } });
+    assert.equal(rested.status, 200, JSON.stringify(rested.body));
+    assert.equal((rested.body as Character).supplies?.wildShapeRelentlessSpent, undefined);
   });
 
   it("persists Expertise picks and applies Reliable Talent to a proficient combat check", async (t) => {
@@ -6235,6 +6427,119 @@ describe("structured combat", () => {
     return { host, join, restore, react, reclaim };
   }
 
+  it("restores a Hunter’s Horde Breaker attack independently of the action and bonus action", async t => {
+    const { host, join, restore, reclaim } = await reactionTable();
+    const ranger = await join("Ren", "ranger", [], 900, undefined, "twin-swords");
+    const path = `/api/table/characters/${ranger.hero.id}/martial-training`;
+    const choose = (body: object) => api("POST", path, { token: ranger.token, body });
+    assert.equal((await choose({ kind: "huntersPrey", huntersPrey: "horde_breaker" })).status, 409);
+    assert.equal((await choose({ kind: "archetype", archetype: "hunter" })).status, 200);
+    const learned = await choose({ kind: "huntersPrey", huntersPrey: "horde_breaker" });
+    assert.equal(learned.status, 200);
+    assert.equal((await choose({ kind: "huntersPrey", huntersPrey: "giant_killer" })).status, 409);
+    const initiative = [0.99, 0.3, 0.2, 0];
+    const combat = startCombat({ characters: [learned.body as Character], monsters: [{ kind: "ogre", count: 3 }],
+      layout: encounterLayout("open-approach"), rng: () => initiative.shift()! });
+    const [actor, first, second, far] = combat.combatants;
+    actor.zoneId = first.zoneId = second.zoneId = "enemy";
+    far.zoneId = "middle";
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const rolls = [0, 0.85, 0];
+    t.mock.method(Math, "random", () => { assert.ok(rolls.length); return rolls.shift()!; });
+    const act = (token: string, turnId: string, body: object) =>
+      api("POST", "/api/table/combat/actions", { token, body: { turnId, ...body } });
+    const opener = await act(ranger.token, combatTurn(combat).id, { kind: "attack", targetId: first.id });
+    assert.equal(opener.status, 200, JSON.stringify(opener.body));
+    const copy = await restore();
+    const owner = await reclaim(copy, ranger.hero.name);
+    const restored = copy.state.combat!;
+    const [_, original, adjacent, distant] = restored.combatants;
+    const turnId = combatTurn(restored).id;
+    assert.equal(restored.turn?.hordeBreaker?.targetId, original.id);
+    for (const targetId of [original.id, distant.id]) {
+      assert.equal((await act(owner, turnId, { kind: "attack", targetId, hordeBreaker: true })).status, 409);
+    }
+    const extra = await act(owner, turnId, { kind: "attack", targetId: adjacent.id, hordeBreaker: true });
+    assert.equal(extra.status, 200, JSON.stringify(extra.body));
+    const held = getCombat(copy.state.campaign.id)!.turn?.pendingAttack;
+    assert.ok(held?.hordeBreaker && held.damage);
+    const backup = await api("GET", "/api/table/export", { token: copy.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(imported.status, 201, JSON.stringify(imported.body));
+    const confirmed = imported.body as SessionResponse;
+    const finalToken = await reclaim(confirmed, ranger.hero.name);
+    const finalTurn = combatTurn(confirmed.state.combat!);
+    assert.equal((await act(finalToken, finalTurn.id, { kind: "roll-attack-damage", id: finalTurn.pendingAttack!.id })).status, 200);
+    const after = getCombat(confirmed.state.campaign.id)!;
+    assert.equal(after.turn?.weaponAttacks, 1);
+    assert.equal(after.turn?.bonusActionUsed, undefined);
+    assert.equal(after.turn?.hordeBreakerSpent, true);
+    assert.equal(after.combatants[2].hp, second.hp - 1 - Math.floor((ranger.hero.abilities.dex - 10) / 2));
+    assert.equal((await act(finalToken, finalTurn.id, { kind: "attack", targetId: after.combatants[2].id, hordeBreaker: true })).status, 409);
+    assert.equal(rolls.length, 0);
+  });
+
+  for (const flow of ["ordinary", "departure", "legendary", "spell"] as const) {
+    it(`offers Giant Killer after a missed ${flow} attack and restores the interrupted turn`, async t => {
+      const { host, join, restore, reclaim, react } = await reactionTable();
+      const ranger = await join("Ren", "ranger", [], 900, undefined, "twin-swords");
+      const witness = await join("Sol", "fighter", []);
+      const path = `/api/table/characters/${ranger.hero.id}/martial-training`;
+      const train = (body: object) => api("POST", path, { token: ranger.token, body });
+      assert.equal((await train({ kind: "archetype", archetype: "hunter" })).status, 200);
+      const trained = await train({ kind: "huntersPrey", huntersPrey: "giant_killer" });
+      assert.equal(trained.status, 200);
+      const ownTurn = flow === "departure" || flow === "legendary";
+      const initiative = ownTurn ? [0.99, 0.7, 0] : [0.45, 0.3, 0.99];
+      const combat = startCombat({ characters: [trained.body as Character, witness.hero],
+        monsters: [{ kind: flow === "spell" ? "spirit_naga" : flow === "legendary" ? "adult_black_dragon" : "ogre", count: 1 }],
+        layout: encounterLayout("open-approach"), rng: () => initiative.shift()! });
+      for (const combatant of combat.combatants) combatant.zoneId = "enemy";
+      const source = combat.combatants.find(actor => actor.kind === "monster")!;
+      combat.combatants.find(actor => actor.id === witness.hero.id)!.zoneId = "party";
+      const { saveCombat, getCombat } = await import("../src/db");
+      if (flow === "spell") {
+        const { resolveAttackReaction } = await import("@dnd/rules-engine");
+        const { combatDamageOffer } = await import("../src/combat-reactions");
+        const resolved = resolveAttackReaction({
+          ...combat, turn: { ...combatTurn(combat), action: "cantrip" },
+          pendingReaction: { kind: "shield", id: "naga-ray", attackerId: source.id, targetId: ranger.hero.id,
+            targetAc: ranger.hero.ac, attack: { natural: 1, discarded: null, modifier: 6, total: 7, mode: "normal" },
+            monsterSpell: { key: "ray_of_frost", slotLevel: 0 } },
+        }, "pass", undefined, undefined, undefined, undefined,
+        combatDamageOffer(id => id === ranger.hero.id ? trained.body as Character : undefined));
+        assert.ok(resolved);
+        saveCombat(host.state.campaign.id, resolved.state);
+      } else saveCombat(host.state.campaign.id, combat);
+      const dice = [0];
+      t.mock.method(Math, "random", () => dice.shift() ?? 0);
+      const action = flow === "spell" ? undefined : ownTurn ? await api("POST", "/api/table/combat/actions", { token: ranger.token, body: {
+        turnId: combatTurn(combat).id, ...(flow === "departure"
+          ? { kind: "move", zoneId: "middle", expectedMovementSpent: 0 } : { kind: "end-turn" }),
+      } }) : await api("POST", "/api/table/advance", { token: host.token });
+      if (action) assert.equal(action.status, 200, JSON.stringify(action.body));
+      const copy = await restore();
+      const prompt = copy.state.combat?.pendingReaction;
+      assert.ok(prompt?.kind === "retaliation" && prompt.giantKiller, JSON.stringify(copy.state.combat?.pendingReaction));
+      assert.equal(prompt.giantKiller.tookDamage, false);
+      assert.equal(prompt.continuation?.kind, flow === "ordinary" ? "after-monster-attack"
+        : flow === "spell" ? "after-monster-spell" : flow === "legendary" ? "after-legendary-attack" : "departure");
+      const owner = await reclaim(copy, ranger.hero.name);
+      if (flow === "spell") dice.length = 0;
+      dice.push(0.85, 0);
+      const hit = await react(owner, prompt.id, { response: "retaliate" });
+      assert.equal(hit.status, 200, JSON.stringify(hit.body));
+      const after = getCombat(copy.state.campaign.id)!;
+      const hero = after.combatants.find(actor => actor.id === prompt.targetId)!;
+      assert.equal(Boolean(hero.reactionSpent), ownTurn);
+      assert.equal(hero.hp, ranger.hero.hp);
+      assert.ok(after.combatants.find(actor => actor.id === prompt.attackerId)!.hp < source.hp);
+      if (flow === "departure") assert.equal(hero.zoneId, "middle");
+      assert.equal((await react(owner, prompt.id, { response: "retaliate" })).status, 409);
+    });
+  }
+
   it("restores Protection before rolling an attack after the first shield bearer passes", async t => {
     const { host, join, restore, reclaim, react } = await reactionTable();
     const first = await join("Pip", "fighter", [], 0, undefined, "guard");
@@ -6284,6 +6589,56 @@ describe("structured combat", () => {
     assert.equal(finished.combatants.find(actor => actor.id === restoredSol.id)?.reactionSpent, true);
     assert.ok(!finished.combatants.find(actor => actor.id === restoredPip.id)?.reactionSpent);
     assert.equal(finished.combatants.find(actor => actor.id === restoredVale.id)?.hp, wizard.hero.hp);
+    assert.equal(dice.length, 0);
+  });
+
+  it("restores Protection and Cutting Words on the same monster spell attack without rerolling or spending two slots", async t => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const fighter = await join("Sol", "fighter", [], 0, undefined, "guard");
+    const bard = await join("Pip", "bard", [], 900);
+    const guard = await api("POST", `/api/table/characters/${fighter.hero.id}/martial-training`, {
+      token: fighter.token, body: { kind: "style", style: "protection" },
+    });
+    assert.equal(guard.status, 200);
+    const lore = await api("POST", `/api/table/characters/${bard.hero.id}/supplies`, { token: bard.token, body: {
+      kind: "lore-college", revision: characterSupplies(bard.hero).revision, skills: ["arcana", "history", "investigation"],
+    } });
+    assert.equal(lore.status, 200);
+    const initiative = [0.6, 0.4, 0.99];
+    const combat = startCombat({ characters: [guard.body as Character, lore.body as Character], monsters: [{ kind: "priest", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: () => initiative.shift()! });
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const dice: number[] = [];
+    t.mock.method(Math, "random", () => { assert.ok(dice.length, "The spell attack must wait for reaction choices."); return dice.shift()!; });
+    assert.equal((await api("POST", "/api/table/advance", { token: host.token })).status, 200);
+    const copy = await restore();
+    const protectedState = copy.state.combat!;
+    const protection = protectedState.pendingReaction;
+    assert.ok(protection?.kind === "protection" && protection.monsterSpell?.key === "guiding_bolt");
+    const victim = protectedState.combatants.find(actor => actor.id === protection.victimId)!;
+    const ac = combatArmorClass(protectedState, victim, protectedState.combatants[0]);
+    const protector = await reclaim(copy, fighter.hero.name);
+    const exactHit = (ac - 5 - 0.5) / 20;
+    dice.push(0.95, exactHit);
+    assert.equal((await react(protector, protection.id, { response: "protection" })).status, 200);
+    const waiting = getCombat(copy.state.campaign.id)!.pendingReaction;
+    assert.ok(waiting?.kind === "cutting-words" && waiting.monsterSpell?.key === "guiding_bolt");
+    assert.equal(waiting.attack.mode, "disadvantage");
+    assert.equal(waiting.attack.total, ac);
+    const backup = await api("GET", "/api/table/export", { token: copy.token });
+    const reimported = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(reimported.status, 201, JSON.stringify(reimported.body));
+    const last = reimported.body as SessionResponse;
+    const owner = await reclaim(last, bard.hero.name);
+    const saved = last.state.combat?.pendingReaction;
+    assert.ok(saved?.kind === "cutting-words");
+    dice.push(0);
+    assert.equal((await react(owner, saved.id, { response: "cutting-words" })).status, 200);
+    const finished = getCombat(last.state.campaign.id)!;
+    assert.equal(finished.combatants[0].monsterSlotsUsed?.reduce((total, used) => total + used, 0), 1);
+    assert.equal(finished.combatants.find(actor => actor.id === saved.victimId)?.hp, victim.hp);
+    assert.equal((await table(owner)).characters.find(hero => hero.name === bard.hero.name)?.supplies?.inspirationSpent, 1);
     assert.equal(dice.length, 0);
   });
 
@@ -9129,6 +9484,510 @@ describe("structured combat", () => {
     assert.equal(after.characters.find(({ id }) => id === second.hero.id)?.hp, second.hero.hp - 2);
   });
 
+  it("resolves visible writing only for a warlock who knows Eyes of the Rune Keeper", async () => {
+    const { host, join, restore } = await reactionTable();
+    const warlock = await join("Vale", "warlock", ["charm_person"], 300);
+    const { buildTools } = await import("../src/tools");
+    const { createToolContext } = await import("../src/tool-context");
+    const read = async (state: TableState, hero: Character) => {
+      const tools = buildTools(createToolContext(state.campaign, state.players, state.characters, state.me, hero.id));
+      return tools.eyes_of_the_rune_keeper.execute!({ writing: "the open ledger", visible: true }, {} as never);
+    };
+    const denied = await read(await table(host.token), warlock.hero);
+    assert.ok("ok" in denied && !denied.ok);
+    const learned = await api("POST", `/api/table/characters/${warlock.hero.id}/supplies`, { token: warlock.token, body: {
+      kind: "invocation", invocation: "eyes_of_the_rune_keeper", revision: characterSupplies(warlock.hero).revision,
+    } });
+    assert.equal(learned.status, 200);
+    const copy = await restore();
+    const accepted = await read(await table(copy.token), copy.state.characters[0]);
+    assert.ok("ok" in accepted && accepted.ok);
+    assert.match(accepted.summary, /regardless of its language/);
+  });
+
+  it("casts and restores at-will invocations with no available Pact Magic slots", async () => {
+    const { host, join, restore } = await reactionTable();
+    const vale = await join("Vale", "warlock", ["charm_person"], 300);
+    const ada = await join("Ada", "warlock", ["charm_person"], 300);
+    const { buildTools } = await import("../src/tools");
+    const { createToolContext } = await import("../src/tool-context");
+    const { updateCharacter } = await import("../src/db");
+    const learn = async (owner: typeof vale, hero: Character, invocation: string) => {
+      const response = await api("POST", `/api/table/characters/${hero.id}/supplies`, { token: owner.token, body: {
+        kind: "invocation", invocation, revision: characterSupplies(hero).revision,
+      } });
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      return response.body as Character;
+    };
+    const beastSpeech = await learn(vale, vale.hero, "beast_speech");
+    const eldritchSight = await learn(vale, beastSpeech, "eldritch_sight");
+    const mask = await learn(ada, ada.hero, "mask_of_many_faces");
+    const mistyVisions = await learn(ada, mask, "misty_visions");
+    for (const hero of [eldritchSight, mistyVisions]) updateCharacter({ ...hero, slotsUsed: [2] });
+    const state = await table(host.token);
+    const tool = (hero: Character) =>
+      buildTools(createToolContext(state.campaign, state.players, state.characters, state.me, hero.id)).cast_spell;
+    const explorationSpell = { target: "The courtyard", sceneConfirmed: true as const };
+    const cast = tool(eldritchSight);
+    assert.equal(cast.resolve({ spell: "disguise_self", explorationSpell }).ok, false);
+    assert.equal(cast.resolve({ spell: "speak_with_animals", explorationSpell: { ...explorationSpell, ritual: true } }).ok, false);
+    assert.equal(cast.resolve({ spell: "detect_magic", slotLevel: 1, explorationSpell }).ok, false);
+    for (const spell of ["speak_with_animals", "detect_magic", "disguise_self", "silent_image"] as const) {
+      const influence = spell === "silent_image" ? { spell, image: "A false screen", cubeFeet: 10 } : undefined;
+      const result = (spell === "disguise_self" || spell === "silent_image" ? tool(mistyVisions) : cast)
+        .resolve({ spell, explorationSpell: { ...explorationSpell, influence } });
+      assert.ok(result.ok, "error" in result ? result.error : undefined);
+      assert.match(result.summary, /at will \(no slot\)/);
+    }
+    const copy = await restore();
+    const restoredVale = copy.state.characters.find(({ name }) => name === vale.hero.name)!;
+    const restoredAda = copy.state.characters.find(({ name }) => name === ada.hero.name)!;
+    for (const hero of [restoredVale, restoredAda]) {
+      assert.deepEqual(hero.slotsUsed, [2]);
+      assert.deepEqual(hero.preparedSpells, ["charm_person"]);
+    }
+    assert.deepEqual(restoredVale.supplies?.invocations?.known, ["beast_speech", "eldritch_sight"]);
+    assert.deepEqual(restoredAda.supplies?.invocations?.known, ["mask_of_many_faces", "misty_visions"]);
+    const progress = copy.state.play.progress;
+    assert.equal(progress.activityMinutes ?? 0, 0);
+    const effects = progress.explorationSpells ?? [];
+    assert.deepEqual(effects.map(effect => [effect.spell, (effect.expiresMinute ?? 0) - progress.elapsedMinutes, Boolean(effect.concentration)]), [
+      ["speak_with_animals", 10, false], ["detect_magic", 10, true], ["disguise_self", 60, false], ["silent_image", 10, true],
+    ]);
+    assert.equal(effects.find(effect => effect.spell === "detect_magic")?.casterId, restoredVale.id);
+    assert.equal(effects.find(effect => effect.spell === "disguise_self")?.casterId, restoredAda.id);
+  });
+
+  it("casts Armor of Shadows and Fiendish Vigor in combat and restores both effects", async t => {
+    const { host, join, restore } = await reactionTable();
+    const ward = await join("Vale", "warlock", ["charm_person"], 900);
+    const vigor = await join("Ada", "warlock", ["charm_person"], 900);
+    const changeSupplies = (owner: typeof ward, hero: Character, body: object) =>
+      api("POST", `/api/table/characters/${hero.id}/supplies`, { token: owner.token, body: {
+        ...body, revision: characterSupplies(hero).revision,
+      } });
+    const armor = await changeSupplies(ward, ward.hero, { kind: "invocation", invocation: "armor_of_shadows" });
+    assert.equal(armor.status, 200);
+    const unequipped = await changeSupplies(ward, armor.body as Character, { kind: "equip", slot: "armor", item: null });
+    assert.equal(unequipped.status, 200, JSON.stringify(unequipped.body));
+    const learned = await changeSupplies(vigor, vigor.hero, { kind: "invocation", invocation: "fiendish_vigor" });
+    assert.equal(learned.status, 200);
+    const warded = { ...unequipped.body as Character, slotsUsed: [0, 2] };
+    const vigorous = { ...learned.body as Character, slotsUsed: [0, 2] };
+    const { updateCharacter, saveCombat, getCombat } = await import("../src/db");
+    updateCharacter(warded);
+    updateCharacter(vigorous);
+    const initiative = [0.99, 0.7, 0];
+    const combat = startCombat({ characters: [warded, vigorous], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: () => initiative.shift()! });
+    saveCombat(host.state.campaign.id, combat);
+    const act = (owner: typeof ward, body: object) => api("POST", "/api/table/combat/actions", { token: owner.token, body: {
+      ...body, turnId: combatTurn(getCombat(host.state.campaign.id)!).id,
+    } });
+    const mageArmor = { kind: "spell", spell: "mage_armor", targetId: warded.id };
+    assert.equal((await act(ward, { ...mageArmor, targetId: vigorous.id })).status, 409);
+    assert.equal((await act(ward, { ...mageArmor, slotLevel: 2 })).status, 409);
+    const castArmor = await act(ward, mageArmor);
+    assert.equal(castArmor.status, 200, JSON.stringify(castArmor.body));
+    assert.equal(getCombat(host.state.campaign.id)?.turn?.action, "leveled-spell");
+    assert.equal((await act(ward, mageArmor)).status, 409);
+    assert.equal((await act(ward, { kind: "end-turn" })).status, 200);
+    const dice = [0.5];
+    t.mock.method(Math, "random", () => { assert.ok(dice.length); return dice.shift()!; });
+    const falseLife = { kind: "spell", spell: "false_life", targetId: vigorous.id };
+    assert.equal((await act(vigor, { ...falseLife, slotLevel: 2 })).status, 409);
+    const castVigor = await act(vigor, falseLife);
+    assert.equal(castVigor.status, 200, JSON.stringify(castVigor.body));
+    const copy = (await restore()).state;
+    const restored = copy.combat!;
+    assert.equal(combatArmorClass(restored, restored.combatants[0]), 13 + Math.floor((warded.abilities.dex - 10) / 2));
+    assert.equal(restored.combatants[0].timedEffects?.find(effect => effect.spell === "mage_armor")?.expiresRound, combat.round + 4800);
+    assert.deepEqual(restored.combatants[1].temporaryHp, { amount: 7, expiresRound: combat.round + 600 });
+    for (const hero of copy.characters) {
+      assert.deepEqual(hero.slotsUsed, [0, 2]);
+      assert.deepEqual(hero.preparedSpells, ["charm_person"]);
+    }
+    assert.equal(dice.length, 0);
+  });
+
+  it("carries Armor of Shadows and remaining Fiendish Vigor HP from exploration through initiative and backup", async t => {
+    const { host, join, restore } = await reactionTable();
+    const owner = await join("Vale", "warlock", ["charm_person"], 900);
+    let hero = owner.hero;
+    const change = async (body: object) => {
+      const result = await api("POST", `/api/table/characters/${hero.id}/supplies`, { token: owner.token, body: {
+        ...body, revision: characterSupplies(hero).revision,
+      } });
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      hero = result.body as Character;
+    };
+    await change({ kind: "invocation", invocation: "armor_of_shadows" });
+    await change({ kind: "invocation", invocation: "fiendish_vigor" });
+    const { createToolContext } = await import("../src/tool-context");
+    const { buildTools } = await import("../src/tools");
+    const state = await table(owner.token);
+    const context = createToolContext(state.campaign, state.players, state.characters, state.me, hero.id);
+    const tools = buildTools(context);
+    const scene = { target: hero.name, sceneConfirmed: true as const };
+    const armor = { spell: "mage_armor" as const, explorationSpell: { ...scene, wardTargetId: hero.id } };
+    assert.equal(tools.cast_spell.resolve(armor).ok, false, "Armor of Shadows requires an unarmored warlock");
+    await change({ kind: "equip", slot: "armor", item: null });
+    assert.equal(tools.cast_spell.resolve(armor).ok, true);
+    const dice = [0.99, 0];
+    t.mock.method(Math, "random", () => dice.shift() ?? 0);
+    const vigor = { spell: "false_life" as const, explorationSpell: scene };
+    assert.equal(tools.cast_spell.resolve({ ...vigor, slotLevel: 2 }).ok, false);
+    assert.equal(tools.cast_spell.resolve(vigor).ok, true);
+    const smaller = tools.cast_spell.resolve(vigor);
+    assert.ok(smaller.ok && smaller.summary.includes("keeps 8 temporary HP"));
+    const wound = { targetId: hero.id, amount: 2, reason: "The spring trap snaps closed" };
+    await tools.apply_damage.execute!(wound, {} as never);
+    let saved = await table(owner.token);
+    assert.equal(saved.characters[0].hp, hero.hp);
+    assert.equal(saved.play.progress.explorationSpells?.find(effect => effect.spell === "false_life")?.falseLifeHp, 6);
+    assert.deepEqual(saved.characters[0].slotsUsed, hero.slotsUsed);
+    dice.push(0.99, 0);
+    const started = await api("POST", "/api/table/combat/start", { token: host.token, body: {
+      monsters: [{ kind: "ogre", count: 1 }], reason: "An ogre emerges.",
+    } });
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    saved = await table(owner.token);
+    const battle = saved.combat!;
+    assert.equal(battle.combatants[0].temporaryHp?.amount, 6);
+    assert.equal(combatArmorClass(battle, battle.combatants[0]), 13 + Math.floor((hero.abilities.dex - 10) / 2));
+    const encounter = buildTools(createToolContext(saved.campaign, saved.players, saved.characters, saved.me, hero.id));
+    await encounter.apply_damage.execute!({ ...wound, amount: 3 }, {} as never);
+    const copy = (await restore()).state;
+    assert.equal(copy.combat!.combatants[0].temporaryHp?.amount, 3);
+    assert.equal(copy.play.progress.explorationSpells?.find(effect => effect.spell === "false_life")?.falseLifeHp, 3);
+    assert.equal(copy.combat!.combatants[0].timedEffects?.find(effect => effect.spell === "mage_armor")?.expiresRound, 4801);
+    const ended = await encounter.end_combat.execute!({ reason: "The ogre runs away." }, {} as never);
+    assert.ok("ok" in ended && ended.ok);
+    const after = await table(owner.token);
+    assert.equal(after.play.progress.explorationSpells?.find(effect => effect.spell === "false_life")?.falseLifeHp, 3);
+    const returned = await api("POST", "/api/table/combat/start", { token: host.token, body: {
+      monsters: [{ kind: "ogre", count: 1 }], reason: "The ogre returns.",
+    } });
+    assert.equal(returned.status, 200, JSON.stringify(returned.body));
+    assert.equal((await table(owner.token)).combat?.combatants.find(actor => actor.id === hero.id)?.temporaryHp?.amount, 3);
+  });
+
+  it("spends slots for exploration wards and restores Extended and Distant Spell", async t => {
+    const { join, restore } = await reactionTable();
+    const caster = await join("Ada", "sorcerer", ["mage_armor", "false_life"], 2700);
+    const ally = await join("Bri", "monk", []);
+    let hero = caster.hero;
+    for (const option of ["distant", "extended"]) {
+      const trained = await api("POST", `/api/table/characters/${hero.id}/supplies`, { token: caster.token, body: {
+        kind: "metamagic", option, revision: characterSupplies(hero).revision,
+      } });
+      assert.equal(trained.status, 200);
+      hero = trained.body as Character;
+    }
+    const state = await table(caster.token);
+    const { createToolContext } = await import("../src/tool-context");
+    const { buildTools } = await import("../src/tools");
+    const { cast_spell } = buildTools(createToolContext(state.campaign, state.players, state.characters, state.me, hero.id));
+    const armor = { target: ally.hero.name, wardTargetId: ally.hero.id, sceneConfirmed: true as const };
+    assert.equal(cast_spell.resolve({ spell: "mage_armor", metamagic: "distant", explorationSpell: { ...armor, distantFeet: 31 } }).ok, false);
+    assert.equal(cast_spell.resolve({ spell: "mage_armor", metamagic: "distant", explorationSpell: { ...armor, distantFeet: 30 } }).ok, true);
+    assert.equal(cast_spell.resolve({ spell: "mage_armor", metamagic: "extended", explorationSpell: armor }).ok, true);
+    t.mock.method(Math, "random", () => 0);
+    assert.equal(cast_spell.resolve({ spell: "false_life", metamagic: "extended", slotLevel: 2,
+      explorationSpell: { target: hero.name, sceneConfirmed: true } }).ok, true);
+    const copy = (await restore()).state;
+    const effects = copy.play.progress.explorationSpells!;
+    const restoredArmor = effects.find(effect => effect.spell === "mage_armor");
+    assert.equal(restoredArmor?.wardTargetId, copy.characters.find(hero => hero.name === ally.hero.name)!.id);
+    assert.equal(restoredArmor?.expiresMinute, 960);
+    assert.equal(effects.find(effect => effect.spell === "false_life")?.expiresMinute, 120);
+    assert.equal(effects.find(effect => effect.spell === "false_life")?.falseLifeHp, 10);
+    const sheet = copy.characters.find(character => character.name === hero.name)!;
+    assert.deepEqual(sheet.slotsUsed, [2, 1]);
+    assert.equal(sheet.supplies?.sorceryPointsSpent, 3);
+  });
+
+  it("checks standing and running exploration jumps, Second-Story Work, and Step of the Wind ki", async () => {
+    const { join, restore } = await reactionTable();
+    const rogue = await join("Vale", "rogue", [], 900);
+    const monk = await join("Bri", "monk", [], 300);
+    const wizard = await join("Ada", "wizard", ["jump"]);
+    const trained = await api("POST", `/api/table/characters/${rogue.hero.id}/martial-training`, { token: rogue.token, body: {
+      kind: "archetype", archetype: "thief",
+    } });
+    assert.equal(trained.status, 200);
+    const { buildTools } = await import("../src/tools");
+    const { createToolContext } = await import("../src/tool-context");
+    const tools = async (owner: typeof rogue) => {
+      const state = await table(owner.token);
+      return buildTools(createToolContext(state.campaign, state.players, state.characters, state.me, owner.hero.id));
+    };
+    const path = { landing: "the opposite bank", kind: "long" as const, pathConfirmed: true as const };
+    const thief = (await tools(rogue)).exploration_jump.resolve;
+    const strength = rogue.hero.abilities.str;
+    const dexterity = Math.floor((rogue.hero.abilities.dex - 10) / 2);
+    assert.equal(thief({ ...path, feet: Math.floor(strength / 2) + 1, runUpFeet: 0 }).ok, false);
+    assert.equal(thief({ ...path, feet: strength + 1, runUpFeet: 9 }).ok, false);
+    assert.ok(dexterity > 0);
+    assert.equal(thief({ ...path, feet: strength + dexterity, runUpFeet: 10 }).ok, true);
+    const cast = (await tools(wizard)).cast_spell.resolve({ spell: "jump", explorationSpell: {
+      target: monk.hero.name, wardTargetId: monk.hero.id, sceneConfirmed: true,
+    } });
+    assert.equal(cast.ok, true);
+    const empowered = (await tools(monk)).exploration_jump.resolve;
+    assert.equal(empowered({ ...path, feet: 31, runUpFeet: 10, step: "disengage" }).ok, false);
+    assert.equal(empowered({ ...path, feet: 31, runUpFeet: 10, step: "dash" }).ok, true);
+    const copy = (await restore()).state;
+    assert.equal(copy.characters.find(hero => hero.name === monk.hero.name)?.supplies?.kiSpent, 1);
+  });
+
+  it("carries a pact weapon and its grip between free play, combat, and restored backups", async t => {
+    const { host, join, restore } = await reactionTable();
+    const owner = await join("Vale", "warlock", ["charm_person"], 900);
+    let hero = owner.hero;
+    const use = async (body: object, status = 200) => {
+      const result = await api("POST", `/api/table/characters/${hero.id}/supplies`, { token: owner.token, body: {
+        ...body, revision: characterSupplies(hero).revision,
+      } });
+      assert.equal(result.status, status, JSON.stringify(result.body));
+      if (status === 200) hero = result.body as Character;
+    };
+    const change = (choice: object, status = 200) => use({ kind: "pact-weapon", change: choice }, status);
+    await use({ kind: "pact-blade" });
+    await change({ kind: "conjure", weapon: "longsword" }, 409);
+    await use({ kind: "equip", slot: "weapon", item: null });
+    await change({ kind: "conjure", weapon: "longbow" }, 409);
+    await change({ kind: "conjure", weapon: "longsword" });
+    const equipped = characterSupplies(hero).equipment;
+    await change({ kind: "grip", twoHanded: true });
+    assert.deepEqual(characterSupplies(hero).equipment, equipped);
+    const copy = (await restore()).state;
+    assert.deepEqual(copy.characters[0].supplies?.conjuredPactWeapon, { weapon: "longsword", twoHanded: true });
+    t.mock.method(Math, "random", () => 0);
+    const started = await api("POST", "/api/table/combat/start", { token: host.token, body: {
+      monsters: [{ kind: "ogre", count: 1 }], reason: "The ogre appears.",
+    } });
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    const active = await table(owner.token);
+    const battle = active.combat!;
+    const actor = battle.combatants.find(actor => actor.id === hero.id)!;
+    assert.equal(actor.pactWeaponTwoHanded, true);
+    assert.equal(characterWeapon(hero, actor).damage, "1d10");
+    const { createToolContext } = await import("../src/tool-context");
+    const { buildTools } = await import("../src/tools");
+    const tools = buildTools(createToolContext(active.campaign, active.players, active.characters, active.me, hero.id));
+    const ended = await tools.end_combat.execute!({ reason: "The ogre flees." }, {} as never);
+    assert.ok("ok" in ended && ended.ok);
+    hero = (await table(owner.token)).characters[0];
+    assert.deepEqual(hero.supplies?.conjuredPactWeapon, { weapon: "longsword", twoHanded: true });
+    await change({ kind: "dismiss" });
+    assert.equal((await restore()).state.characters[0].supplies?.conjuredPactWeapon, undefined);
+  });
+
+  it("restores a conjured pact weapon and uses its reach, proficiency, and magical damage", async t => {
+    const { host, join, restore, reclaim } = await reactionTable();
+    const warlock = await join("Vale", "warlock", ["charm_person"], 900);
+    const url = `/api/table/characters/${warlock.hero.id}/supplies`;
+    const chosen = await api("POST", url, { token: warlock.token, body: {
+      kind: "pact-blade", revision: characterSupplies(warlock.hero).revision,
+    } });
+    assert.equal(chosen.status, 200);
+    const hero = chosen.body as Character;
+    assert.equal((await api("POST", url, { token: warlock.token, body: {
+      kind: "pact-chain", revision: characterSupplies(hero).revision,
+    } })).status, 409);
+    const initiative = [0.99, 0];
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "specter", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: () => initiative.shift()! });
+    combat.combatants[1].conditions.push("stunned");
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const act = (token: string, state: typeof combat, body: object) =>
+      api("POST", "/api/table/combat/actions", { token, body: { ...body, turnId: combatTurn(state).id } });
+    const conjure = { kind: "conjure-pact-weapon", weapon: "whip" };
+    assert.equal((await act(warlock.token, combat, conjure)).status, 409);
+    assert.equal((await act(warlock.token, combat, {
+      kind: "change-weapon", hand: "weapon", item: null, spendAction: false, revision: characterSupplies(hero).revision,
+    })).status, 200);
+    assert.equal((await act(warlock.token, combat, { ...conjure, weapon: "longbow" })).status, 409);
+    const summoned = await act(warlock.token, combat, conjure);
+    assert.equal(summoned.status, 200, JSON.stringify(summoned.body));
+    assert.equal(getCombat(host.state.campaign.id)?.turn?.action, "other");
+    const copy = await restore();
+    const owner = await reclaim(copy, warlock.hero.name);
+    await startSession(copy.token);
+    const restored = copy.state.combat!;
+    const saved = copy.state.characters[0];
+    const weapon = characterWeapon(saved, restored.combatants[0]);
+    assert.equal(restored.combatants[0].pactWeapon, "whip");
+    assert.equal(weapon.reach, 10);
+    assert.equal(weapon.magical, true);
+    assert.equal(weapon.attackBonus, weapon.modifier + saved.proficiencyBonus);
+    assert.deepEqual(saved.supplies?.equipment?.items, hero.supplies?.equipment?.items);
+    assert.equal(saved.supplies?.equipment?.weapon, null);
+    assert.equal((await act(owner, restored, { kind: "end-turn" })).status, 200);
+    const next = (await settled(owner)).combat!;
+    assert.equal(next.turnIndex, 0);
+    const beforeHit = getCombat(copy.state.campaign.id)!.combatants[1].hp;
+    const dice = [0.9, 0.9, 0.75];
+    t.mock.method(Math, "random", () => { assert.ok(dice.length); return dice.shift()!; });
+    const attack = await act(owner, next, { kind: "attack", targetId: next.combatants[1].id });
+    assert.equal(attack.status, 200, JSON.stringify(attack.body));
+    const hit = (await table(owner)).combat!.turn!.pendingAttack!;
+    assert.equal((await act(owner, next, { kind: "roll-attack-damage", id: hit.id })).status, 200);
+    const after = getCombat(copy.state.campaign.id)!;
+    assert.equal(after.combatants[1].hp, beforeHit - (4 + weapon.modifier));
+    assert.equal((await act(owner, after, { kind: "dismiss-pact-weapon" })).status, 200);
+    const dismissed = getCombat(copy.state.campaign.id)!;
+    assert.equal(dismissed.combatants[0].pactWeapon, undefined);
+    assert.equal(dismissed.combatants[0].weaponReach, undefined);
+    assert.equal(dismissed.turn?.action, after.turn?.action);
+    assert.equal(dice.length, 0);
+    assert.equal((await act(owner, dismissed, { kind: "end-turn" })).status, 200);
+    const nextRound = (await settled(owner)).combat!;
+    assert.equal((await act(owner, nextRound, { ...conjure, weapon: "longsword" })).status, 200);
+    const sheet = (await table(owner)).characters[0];
+    assert.equal((await act(owner, nextRound, {
+      kind: "change-grip", twoHanded: true, revision: characterSupplies(sheet).revision,
+    })).status, 200);
+    const gripBackup = await api("GET", "/api/table/export", { token: copy.token });
+    const gripCopy = await api("POST", "/api/campaigns/import", { body: gripBackup.body });
+    assert.equal(gripCopy.status, 201, JSON.stringify(gripCopy.body));
+    const gripped = (gripCopy.body as SessionResponse).state;
+    const versatile = characterWeapon(gripped.characters[0], gripped.combat!.combatants[0]);
+    assert.equal(versatile.damage, "1d10");
+    assert.equal(versatile.twoHanded, true);
+    assert.equal(gripped.characters[0].supplies?.equipment?.twoHandedGrip, undefined);
+  });
+
+  it("restores Thief of Five Fates during a Bane save and refreshes it only on a long rest", async t => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const warlock = await join("Vale", "warlock", ["charm_person"], 900);
+    const ally = await join("Bri", "fighter", []);
+    const train = await api("POST", `/api/table/characters/${warlock.hero.id}/supplies`, { token: warlock.token, body: {
+      kind: "invocation", invocation: "thief_of_five_fates", revision: characterSupplies(warlock.hero).revision,
+    } });
+    assert.equal(train.status, 200);
+    const initiative = [0.99, 0.6, 0.3, 0.2, 0.1];
+    const combat = startCombat({ characters: [train.body as Character, ally.hero], monsters: [{ kind: "ogre", count: 3 }],
+      rng: () => initiative.shift()! });
+    combat.combatants[1].inspiration = { sides: 6, expiresRound: 101 };
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const dice: number[] = [];
+    t.mock.method(Math, "random", () => { assert.ok(dice.length); return dice.shift()!; });
+    const cast = (token: string, state: typeof combat, slotLevel?: number) => api("POST", "/api/table/combat/actions", { token, body: {
+      kind: "multi-spell", spell: "bane", slotLevel, turnId: combatTurn(state).id, targetIds: state.combatants.slice(1).map(actor => actor.id),
+    } });
+    assert.equal((await cast(warlock.token, combat, 1)).status, 409);
+    dice.push(0);
+    const started = await cast(warlock.token, combat);
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    const copy = await restore();
+    const pending = copy.state.combat?.pendingReaction;
+    assert.ok(pending?.kind === "save" && pending.initialSpell?.spell === "bane");
+    assert.equal(pending.initialSpell.slotLevel, 2);
+    assert.equal(pending.initialSpell.targets.length, 4);
+    const saved = copy.state.characters.find(hero => hero.name === warlock.hero.name)!;
+    assert.equal(saved.supplies?.thiefOfFiveFatesSpent, true);
+    assert.equal(saved.slotsUsed[1], 1);
+    dice.push(0, 0, 0);
+    assert.equal((await react(copy.token, pending.id, { response: "pass" })).status, 200);
+    const campaignId = copy.state.campaign.id;
+    const applied = getCombat(campaignId)!;
+    const focus = applied.combatants[0].concentration;
+    assert.equal(focus?.spell, "bane");
+    assert.ok(applied.combatants.slice(1).every(actor => actor.spellConditions?.some(effect =>
+      effect.condition === "baned" && effect.concentrationId === focus?.id)));
+    assert.equal(dice.length, 0);
+    const owner = await reclaim(copy, warlock.hero.name);
+    const currentWarlock = async () => (await table(owner)).characters.find(hero => hero.id === saved.id)!;
+    assert.equal((await currentWarlock()).slotsUsed[1], 1);
+    saveCombat(campaignId, null);
+    await startSession(copy.token);
+    const shortRest = await api("POST", `/api/table/characters/${saved.id}/supplies`, { token: owner, body: {
+      kind: "short-rest", revision: characterSupplies(await currentWarlock()).revision, hitDice: 0,
+    } });
+    assert.equal(shortRest.status, 200, JSON.stringify(shortRest.body));
+    const recovered = await currentWarlock();
+    assert.equal(recovered.slotsUsed[1] ?? 0, 0);
+    assert.equal(recovered.supplies?.thiefOfFiveFatesSpent, true);
+    const nextInitiative = [0.99, 0.3, 0.2, 0.1];
+    const next = startCombat({ characters: [recovered], monsters: [{ kind: "ogre", count: 3 }],
+      rng: () => nextInitiative.shift()! });
+    saveCombat(campaignId, next);
+    const blocked = await cast(owner, next);
+    assert.equal(blocked.status, 409);
+    assert.match(JSON.stringify(blocked.body), /Thief of Five Fates is spent/);
+    saveCombat(campaignId, null);
+    const { buildTools } = await import("../src/tools");
+    const { createToolContext } = await import("../src/tool-context");
+    const state = await table(copy.token);
+    const tools = buildTools(createToolContext(state.campaign, state.players, state.characters, state.me, saved.id));
+    const longRest = await tools.long_rest.execute!({ reason: "Sleep at the inn" }, {} as never);
+    assert.ok("ok" in longRest && longRest.ok);
+    assert.equal((await currentWarlock()).supplies?.thiefOfFiveFatesSpent, undefined);
+  });
+
+  it("records, copies, and restores Book of Ancient Secrets rituals", async () => {
+    const { host, join, restore } = await reactionTable();
+    const warlock = await join("Vale", "warlock", ["charm_person"], 900);
+    const url = `/api/table/characters/${warlock.hero.id}`;
+    let hero = warlock.hero;
+    const use = async (body: object, token = warlock.token) => {
+      const result = await api("POST", `${url}/supplies`, { token, body: { ...body, revision: characterSupplies(hero).revision } });
+      if (result.status === 200) hero = result.body as Character;
+      return result;
+    };
+    const ancientSecrets = { kind: "invocation", invocation: "book_of_ancient_secrets" };
+    const rituals = ["alarm", "speak_with_animals"];
+    assert.equal((await use({ ...ancientSecrets, rituals })).status, 409);
+    assert.equal((await use({ kind: "pact-tome", cantrips: ["guidance", "shillelagh", "fire_bolt"] })).status, 200);
+    assert.equal((await use({ ...ancientSecrets, rituals: ["alarm", "alarm"] })).status, 409);
+    assert.equal((await use({ ...ancientSecrets, rituals: ["alarm", "gentle_repose"] })).status, 409);
+    assert.equal((await use({ ...ancientSecrets, rituals })).status, 200);
+    const { updateCharacter } = await import("../src/db");
+    hero = { ...hero, slotsUsed: [0, 2], supplies: { ...characterSupplies(hero), copper: 20_000 } };
+    updateCharacter(hero);
+    assert.equal((await use({ kind: "found-spell", spell: "gentle_repose" })).status, 403);
+    assert.equal((await use({ kind: "copy-spell", spell: "gentle_repose" })).status, 409);
+    assert.equal((await use({ kind: "found-spell", spell: "water_breathing" }, host.token)).status, 200);
+    assert.equal((await use({ kind: "copy-spell", spell: "water_breathing" })).status, 409);
+    assert.equal((await use({ kind: "found-spell", spell: "gentle_repose" }, host.token)).status, 200);
+    assert.equal((await use({ kind: "copy-spell", spell: "gentle_repose" })).status, 200);
+    assert.equal(hero.supplies?.copper, 10_000);
+    const { buildTools } = await import("../src/tools");
+    const { createToolContext } = await import("../src/tool-context");
+    const tableState = await table(warlock.token);
+    assert.equal(tableState.play.progress.activityMinutes, 240);
+    const { campaign, players, characters, me } = tableState;
+    const tools = buildTools(createToolContext(campaign, players, characters, me, hero.id));
+    const scene = { target: "A fallen explorer", sceneConfirmed: true as const, componentAvailable: true };
+    assert.equal(tools.cast_spell.resolve({ spell: "gentle_repose", explorationSpell: scene }).ok, false);
+    const repose = tools.cast_spell.resolve({ spell: "gentle_repose", explorationSpell: { ...scene, ritual: true } });
+    assert.ok(repose.ok, "error" in repose ? repose.error : undefined);
+    const speech = tools.cast_spell.resolve({ spell: "speak_with_animals", explorationSpell: { target: "A raven", ritual: true } });
+    assert.ok(speech.ok, "error" in speech ? speech.error : undefined);
+    const levelUp = await api("POST", `${url}/xp`, { token: host.token, body: { amount: 1800 } });
+    assert.equal(levelUp.status, 200);
+    hero = (await table(warlock.token)).characters[0];
+    assert.equal((await use({ kind: "invocation", invocation: "misty_visions", replace: "book_of_ancient_secrets" })).status, 200);
+    const dormant = buildTools(createToolContext(campaign, players, [hero], me, hero.id));
+    assert.equal(dormant.cast_spell.resolve({ spell: "gentle_repose", explorationSpell: { ...scene, ritual: true } }).ok, false);
+    const copy = (await restore()).state;
+    const restored = copy.characters[0];
+    assert.deepEqual(restored.supplies?.invocations?.known, ["misty_visions"]);
+    assert.deepEqual(restored.supplies?.ancientRituals, [...rituals, "gentle_repose"]);
+    assert.deepEqual(restored.supplies?.foundSpells, ["water_breathing"]);
+    assert.deepEqual(restored.preparedSpells, ["charm_person"]);
+    assert.deepEqual(restored.slotsUsed, [0, 2]);
+    assert.equal(restored.supplies?.copper, 10_000);
+    assert.equal(copy.play.progress.activityMinutes, 260);
+    assert.deepEqual(copy.play.progress.explorationSpells?.map(effect => [effect.spell, effect.casterId]), [
+      ["gentle_repose", restored.id], ["speak_with_animals", restored.id],
+    ]);
+  });
+
   it("restores a Chain familiar summoned by a level 3 warlock without spending a slot", async () => {
     const { host, join, restore } = await reactionTable();
     const warlock = await join("Vale", "warlock", ["shatter"], 900, ["eldritch_blast", "mage_hand"]);
@@ -9161,6 +10020,399 @@ describe("structured combat", () => {
     assert.equal(copy.state.play.progress.spellCompanions?.[0].casterId, restored.id);
     assert.equal(copy.state.play.progress.spellCompanions?.[0].kind, "familiar");
     assert.match(JSON.stringify(copy.state.play.progress.spellCompanions?.[0]), /pseudodragon/);
+  });
+
+  it("deploys a Chain familiar with its own initiative, trades one attack, and remembers HP and loss through restore", async t => {
+    const { host, join, restore } = await reactionTable();
+    const owner = await join("Vale", "warlock", ["shatter"], 900);
+    const chosen = await api("POST", `/api/table/characters/${owner.hero.id}/supplies`, { token: owner.token, body: {
+      kind: "pact-chain", revision: characterSupplies(owner.hero).revision,
+    } });
+    assert.equal(chosen.status, 200);
+    const { buildTools } = await import("../src/tools");
+    const { createToolContext } = await import("../src/tool-context");
+    const toolsFor = (state: Awaited<ReturnType<typeof table>>, heroId: string) =>
+      buildTools(createToolContext(state.campaign, state.players, state.characters, state.me, heroId));
+    const tools = toolsFor(await table(owner.token), owner.hero.id);
+    const spell = "find_familiar" as const;
+    const summoned = tools.cast_spell.resolve({ spell, explorationSpell: {
+      target: "Pip", ritual: true, sceneConfirmed: true, componentAvailable: true,
+      recovery: { spell, form: "sprite", spirit: "celestial" },
+    } });
+    assert.ok(summoned.ok);
+    const rolls = [0.99, 0, 0.6];
+    t.mock.method(Math, "random", () => rolls.shift() ?? 0);
+    const started = await api("POST", "/api/table/combat/start", { token: host.token, body: {
+      monsters: [{ kind: "ogre", count: 1 }], reason: "The ogre arrives.", layout: "open-approach",
+    } });
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    const state = await table(owner.token);
+    const battle = state.combat!;
+    const [caster, familiar, ogre] = battle.combatants;
+    const { getCombat } = await import("../src/db");
+    const beforeHit = getCombat(host.state.campaign.id)!.combatants[2].hp;
+    assert.equal(familiar.summoned?.spell, "find_familiar");
+    assert.equal(familiar.summoned?.familiarSpirit, "celestial");
+    assert.ok(caster.initiative > familiar.initiative && familiar.initiative > ogre.initiative);
+    const act = (body: object) => api("POST", "/api/table/combat/actions", { token: owner.token, body: {
+      turnId: combatTurn(battle).id, ...body,
+    } });
+    assert.equal((await act({ kind: "order-summons", memberIds: [familiar.id], order: { kind: "attack", targetId: ogre.id } })).status, 409);
+    const strike = { kind: "chain-familiar-attack", familiarId: familiar.id, targetId: ogre.id };
+    assert.equal((await act(strike)).status, 409, "The familiar cannot reach the enemy with its sword.");
+    rolls.push(0.9, 0.99);
+    const result = await act({ ...strike, ranged: true });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    const after = await table(owner.token);
+    assert.equal(after.combat?.turn?.weaponAttacks, 1);
+    assert.equal(after.combat?.turn?.bonusActionUsed, undefined);
+    assert.equal(after.combat?.combatants[1].reactionSpent, true);
+    assert.equal(getCombat(host.state.campaign.id)!.combatants[2].hp, beforeHit - 1);
+    assert.equal((await act({ ...strike, ranged: true })).status, 409);
+    const live = toolsFor(after, owner.hero.id);
+    await live.apply_damage.execute!({ targetId: familiar.id, amount: 1, reason: "An arena trap" }, {} as never);
+    const copy = await restore();
+    const pet = copy.state.combat?.combatants.find(actor => actor.summoned?.spell === spell);
+    assert.ok(pet);
+    assert.equal(pet.hp, 1);
+    assert.equal(pet.reactionSpent, true);
+    const bonded = copy.state.play.progress.spellCompanions?.[0];
+    assert.ok(bonded?.kind === "familiar");
+    assert.equal(bonded.hp, 1);
+    const restoredTools = toolsFor(copy.state, copy.state.characters[0].id);
+    await restoredTools.apply_damage.execute!({ targetId: pet.id, amount: 1, reason: "A second trap" }, {} as never);
+    const lost = (await table(copy.token)).play.progress.spellCompanions?.[0];
+    assert.ok(lost?.kind === "familiar" && lost.status === "lost" && lost.hp === undefined);
+    await restoredTools.end_combat.execute!({ reason: "The ogre leaves." }, {} as never);
+    rolls.push(0.99, 0);
+    assert.equal((await api("POST", "/api/table/combat/start", { token: copy.token, body: {
+      monsters: [{ kind: "ogre", count: 1 }], reason: "The ogre returns.",
+    } })).status, 200);
+    assert.equal((await table(copy.token)).combat?.combatants.some(actor => actor.summoned?.spell === spell), false);
+  });
+
+  const chainActions = [
+    { form: "imp", shape: "rat", movement: [20, undefined, undefined, undefined] },
+    { form: "imp", shape: "raven", movement: [20, 60, undefined, undefined] },
+    { form: "imp", shape: "spider", movement: [20, undefined, 20, undefined] },
+    { form: "quasit", shape: "bat", movement: [10, 40, undefined, undefined] },
+    { form: "quasit", shape: "centipede", movement: [40, undefined, 40, undefined] },
+    { form: "quasit", shape: "toad", movement: [40, undefined, undefined, 40] },
+    { form: "imp" }, { form: "quasit" }, { form: "sprite" }, { form: "quasit", scare: true },
+  ] as const;
+  for (const ability of chainActions) {
+    const { form } = ability;
+    const action = "shape" in ability ? ability.shape : "scare" in ability ? "scare" : "invisibility";
+    it(`resolves and restores Pact of the Chain ${form} ${action}`, async t => {
+      const { host, join, restore, reclaim } = await reactionTable();
+      const owner = await join("Vale", "warlock", ["shatter"], 900);
+      assert.equal((await api("POST", `/api/table/characters/${owner.hero.id}/supplies`, { token: owner.token, body: {
+        kind: "pact-chain", revision: characterSupplies(owner.hero).revision,
+      } })).status, 200);
+      const { buildTools } = await import("../src/tools");
+      const { createToolContext } = await import("../src/tool-context");
+      const { getCombat, saveCombat } = await import("../src/db");
+      const { combatConditions, deployFamiliars, monsterStats, resolveEndTurnConditionSaves } = await import("@dnd/rules-engine");
+      const state = await table(owner.token);
+      const tools = buildTools(createToolContext(state.campaign, state.players, state.characters, state.me, owner.hero.id));
+      const spell = "find_familiar" as const;
+      assert.ok(tools.cast_spell.resolve({ spell, explorationSpell: { target: "Pip", ritual: true, sceneConfirmed: true,
+        componentAvailable: true, recovery: { spell, form, spirit: "fey" } } }).ok);
+      const rolls = [0.99, 0, 0.6];
+      t.mock.method(Math, "random", () => rolls.shift() ?? 0);
+      assert.equal((await api("POST", "/api/table/combat/start", { token: host.token, body: {
+        monsters: [{ kind: "ogre", count: 1 }], reason: "An ogre approaches.", layout: "open-approach",
+      } })).status, 200);
+      const battle = getCombat(state.campaign.id)!;
+      const [, pet, enemy] = battle.combatants;
+      enemy.zoneId = pet.zoneId;
+      saveCombat(state.campaign.id, battle);
+      const act = (token: string, turnId: string, body: object) =>
+        api("POST", "/api/table/combat/actions", { token, body: { turnId, ...body } });
+      const order = "shape" in ability ? { kind: "shapechange", shape: ability.shape } :
+        "scare" in ability ? { kind: "scare", targetId: enemy.id } : { kind: "invisibility" };
+      const queued = await act(owner.token, combatTurn(battle).id, { kind: "order-summons", memberIds: [pet.id], order });
+      assert.equal(queued.status, 200, JSON.stringify(queued.body));
+      const copy = await restore();
+      const newOwner = await reclaim(copy, owner.hero.name);
+      const [, newPet, newEnemy] = copy.state.combat!.combatants;
+      assert.deepEqual(newPet.summoned?.order, "scare" in ability ? { ...order, targetId: newEnemy.id } : order);
+      assert.equal((await act(newOwner, combatTurn(copy.state.combat!).id, { kind: "end-turn" })).status, 200);
+      await settled(newOwner);
+      const copiedId = copy.state.campaign.id;
+      const resolved = getCombat(copiedId)!;
+      const updated = resolved.combatants.find(({ id }) => id === newPet.id)!;
+      assert.equal(updated.summoned?.order, undefined);
+      assert.equal(updated.hp, pet.hp);
+      assert.equal(updated.ac, pet.ac);
+      assert.equal(updated.reactionSpent, undefined);
+      const live = await table(copy.token);
+      const companion = live.play.progress.spellCompanions?.[0];
+      assert.ok(companion?.kind === "familiar");
+      if ("shape" in ability) {
+        assert.equal(companion.shape, ability.shape);
+        const stats = monsterStats(updated)!;
+        assert.deepEqual([stats.speed, stats.flySpeed, stats.climbSpeed, stats.swimSpeed], ability.movement);
+        assert.equal(stats.meleeName, "Bite");
+        const next = startCombat({ characters: live.characters, monsters: [{ kind: "ogre", count: 1 }] });
+        const redeployed = deployFamiliars(next, [companion]).combatants.find(actor => actor.summoned?.spell === spell);
+        assert.equal(redeployed?.summoned?.familiarShape, ability.shape);
+      } else if ("scare" in ability) {
+        const scared = resolved.combatants.find(({ id }) => id === newEnemy.id)!;
+        assert.equal(scared.monsterAilments?.[0]?.sourceId, newPet.id);
+        assert.ok(combatConditions(scared).includes("frightened"));
+        assert.equal(updated.summoned?.familiarScareSpent, true);
+        assert.equal((await act(newOwner, combatTurn(resolved).id, {
+          kind: "order-summons", memberIds: [newPet.id], order: { kind: "scare", targetId: newEnemy.id },
+        })).status, 409);
+        const next = startCombat({ characters: live.characters, monsters: [{ kind: "ogre", count: 1 }] });
+        const redeployed = (minute: number) => deployFamiliars(next, [companion], () => 0, minute)
+          .combatants.find(actor => actor.summoned?.spell === spell);
+        assert.equal(redeployed(companion.lastScareDay! * 1440)?.summoned?.familiarScareSpent, true);
+        assert.equal(redeployed((companion.lastScareDay! + 1) * 1440)?.summoned?.familiarScareSpent, undefined);
+        const backup = await api("GET", "/api/table/export", { token: copy.token });
+        const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+        assert.equal(restored.status, 201, JSON.stringify(restored.body));
+        const restoredBattle = (restored.body as SessionResponse).state.combat!;
+        const restoredPet = restoredBattle.combatants.find(actor => actor.summoned?.spell === spell)!;
+        const enemyIndex = restoredBattle.combatants.findIndex(actor => actor.monsterKind === "ogre");
+        assert.equal(restoredBattle.combatants[enemyIndex].monsterAilments?.[0]?.sourceId, restoredPet.id);
+        const repeated = resolveEndTurnConditionSaves({ ...restoredBattle, turnIndex: enemyIndex }, () => 0.99);
+        assert.equal(repeated.saves[0]?.save.mode, "disadvantage");
+        assert.equal(repeated.state.combatants[enemyIndex].monsterAilments?.length, 0);
+      } else {
+        assert.ok(combatConditions(updated).includes("invisible"));
+        assert.equal(updated.concentration?.targetId, newPet.id);
+        const backup = await api("GET", "/api/table/export", { token: copy.token });
+        const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+        assert.equal(restored.status, 201, JSON.stringify(restored.body));
+        const restoredPet = (restored.body as SessionResponse).state.combat?.combatants.find(actor => actor.summoned?.spell === spell);
+        assert.equal(restoredPet?.concentration?.targetId, restoredPet?.id);
+        const attack = await act(newOwner, combatTurn(resolved).id, { kind: "chain-familiar-attack",
+          familiarId: newPet.id, targetId: newEnemy.id });
+        assert.equal(attack.status, 200, JSON.stringify(attack.body));
+        const revealed = getCombat(copiedId)!.combatants.find(({ id }) => id === newPet.id)!;
+        assert.equal(revealed.concentration, undefined);
+        assert.ok(!combatConditions(revealed).includes("invisible"));
+      }
+    });
+  }
+
+  it("moves an ordinary familiar, has it Dodge, and restores its Help order without allowing attacks", async t => {
+    const { host, join, restore, reclaim } = await reactionTable();
+    const wizard = await join("Ada", "wizard", ["find_familiar"]);
+    const { buildTools } = await import("../src/tools");
+    const { createToolContext } = await import("../src/tool-context");
+    const state = await table(wizard.token);
+    const tools = buildTools(createToolContext(state.campaign, state.players, state.characters, state.me, wizard.hero.id));
+    const spell = "find_familiar" as const;
+    assert.ok(tools.cast_spell.resolve({ spell, explorationSpell: {
+      target: "Ash", ritual: true, sceneConfirmed: true, componentAvailable: true,
+      recovery: { spell, form: "owl", spirit: "fey" },
+    } }).ok);
+    const rolls = [0.99, 0, 0.6];
+    t.mock.method(Math, "random", () => rolls.shift() ?? 0);
+    assert.equal((await api("POST", "/api/table/combat/start", { token: host.token, body: {
+      monsters: [{ kind: "ogre", count: 1 }], reason: "The ogre appears.", layout: "open-approach",
+    } })).status, 200);
+    const after = await table(wizard.token);
+    const battle = after.combat!;
+    const [caster, pet, enemy] = battle.combatants;
+    const act = (token: string, turnId: string, body: object) => api("POST", "/api/table/combat/actions", {
+      token, body: { turnId, ...body },
+    });
+    const turn = combatTurn(battle).id;
+    assert.equal((await act(wizard.token, turn, { kind: "chain-familiar-attack", familiarId: pet.id, targetId: enemy.id })).status, 409);
+    assert.equal((await act(wizard.token, turn, { kind: "order-summons", memberIds: [pet.id], order: { kind: "move", zoneId: "middle" } })).status, 200);
+    assert.equal((await act(wizard.token, turn, { kind: "end-turn" })).status, 200);
+    const { getCombat, saveCombat } = await import("../src/db");
+    await settled(wizard.token);
+    const moved = getCombat(host.state.campaign.id)!;
+    const owl = moved.combatants.find(actor => actor.id === pet.id)!;
+    assert.equal(owl.zoneId, "middle");
+    assert.ok(owl.conditions.includes("dodging"));
+    const monster = moved.combatants.find(actor => actor.id === enemy.id)!;
+    monster.zoneId = owl.zoneId;
+    saveCombat(host.state.campaign.id, moved);
+    const second = combatTurn(moved).id;
+    assert.equal((await act(wizard.token, second, { kind: "order-summons", memberIds: [pet.id], order: { kind: "help", targetId: enemy.id } })).status, 200);
+    const copy = await restore();
+    const owner = await reclaim(copy, caster.name);
+    const restored = copy.state.combat!;
+    const newOwl = restored.combatants.find(actor => actor.id === owl.id || actor.summoned?.spell === spell)!;
+    const newEnemy = restored.combatants.find(actor => actor.monsterKind === "ogre")!;
+    assert.deepEqual(newOwl.summoned?.order, { kind: "help", targetId: newEnemy.id });
+    assert.equal((await act(owner, combatTurn(restored).id, { kind: "end-turn" })).status, 200);
+    await settled(owner);
+    const helped = getCombat(copy.state.campaign.id)!;
+    assert.deepEqual(helped.combatants.find(actor => actor.id === newEnemy.id)?.helpedBy, [newOwl.id]);
+  });
+
+  for (const spell of ["light", "mage_armor", "darkvision", "longstrider", "magic_weapon",
+    "spider_climb", "protection_from_evil_and_good", "invisibility", "shocking_grasp"] as const) {
+    it(`delivers ${spell} through a familiar and restores the result`, async t => {
+      const { host, join, restore, reclaim, react } = await reactionTable();
+      const cantrip = spell === "light" || spell === "shocking_grasp";
+      const caster = await join("Ada", "wizard", cantrip ? ["find_familiar"] : ["find_familiar", spell],
+        900, cantrip ? [spell] : undefined);
+      const ally = spell === "shocking_grasp" ? await join("Bri", "wizard", ["counterspell", "shield"], 6500)
+        : spell === "mage_armor" ? await join("Bri", "wizard", ["magic_missile"]) : await join("Bri", "fighter", []);
+      const { buildTools } = await import("../src/tools");
+      const { createToolContext } = await import("../src/tool-context");
+      const { getCampaignPlay, getCombat, saveCombat } = await import("../src/db");
+      const { deployFamiliars } = await import("@dnd/rules-engine");
+      const state = await table(host.token);
+      const tools = buildTools(createToolContext(state.campaign, state.players, state.characters, state.me, caster.hero.id));
+      const familiarSpell = "find_familiar" as const;
+      assert.ok(tools.cast_spell.resolve({ spell: familiarSpell, explorationSpell: {
+        target: "Ash", ritual: true, sceneConfirmed: true, componentAvailable: true,
+        recovery: { spell: familiarSpell, form: "owl", spirit: "fey" },
+      } }).ok);
+      const campaignId = host.state.campaign.id;
+      const dice = [0.99, 0.25, 0];
+      const battle = deployFamiliars(startCombat({ characters: [caster.hero, ally.hero], monsters: [{ kind: "ogre", count: 1 }],
+        layout: encounterLayout("open-approach"), rng: () => dice.shift() ?? 0 }),
+      getCampaignPlay(campaignId).progress!.spellCompanions!, () => 0.4);
+      const pet = battle.combatants.find(actor => actor.summoned?.spell === familiarSpell)!;
+      const target = battle.combatants.find(actor => actor.id === ally.hero.id)!;
+      pet.zoneId = target.zoneId = "middle";
+      saveCombat(campaignId, battle);
+      const cast = (familiarId?: string) => api("POST", "/api/table/combat/actions", {
+        token: caster.token, body: { spell, familiarId, turnId: combatTurn(battle).id, ...(spell === "invisibility" || spell === "longstrider"
+          ? { kind: "multi-spell", targetIds: [target.id] } : { kind: "spell", targetId: target.id }) },
+      });
+      assert.equal((await cast()).status, 409);
+      if (spell === "light") {
+        pet.reactionSpent = true;
+        saveCombat(campaignId, battle);
+        assert.equal((await cast(pet.id)).status, 409);
+        pet.reactionSpent = undefined;
+        saveCombat(campaignId, { ...battle, layout: { ...battle.layout!,
+          paths: battle.layout!.paths.map(link => link.from === "party" && link.to === "middle" ? { ...link, feet: 105 } : link) } });
+        assert.equal((await cast(pet.id)).status, 409);
+        saveCombat(campaignId, battle);
+      }
+      t.mock.method(Math, "random", () => 0.75);
+      const delivered = await cast(pet.id);
+      assert.equal(delivered.status, 200, JSON.stringify(delivered.body));
+      const backup = await restore();
+      const copied = backup.state.combat!;
+      const newPet = copied.combatants.find(actor => actor.summoned?.spell === familiarSpell)!;
+      if (spell === "shocking_grasp") {
+        const waiting = getCombat(campaignId)?.pendingReaction;
+        assert.ok(waiting?.kind === "counterspell");
+        assert.equal((await react(ally.token, waiting.id, { response: "counterspell", slotLevel: 3 })).status, 200);
+        assert.equal(getCombat(campaignId)?.combatants.find(({ id }) => id === pet.id)?.reactionSpent, undefined);
+        const counter = copied.pendingReaction;
+        assert.ok(counter?.kind === "counterspell");
+        assert.equal(counter.heroCast?.familiarId, newPet.id);
+        assert.equal(newPet.reactionSpent, undefined);
+        const defender = await reclaim(backup, ally.hero.name);
+        assert.equal((await react(defender, counter.id, { response: "pass" })).status, 200);
+        const shieldBackup = await api("GET", "/api/table/export", { token: backup.token });
+        const restoredShield = await api("POST", "/api/campaigns/import", { body: shieldBackup.body });
+        assert.equal(restoredShield.status, 201, JSON.stringify(restoredShield.body));
+        const defense = restoredShield.body as SessionResponse;
+        const shield = defense.state.combat?.pendingShield;
+        assert.ok(shield);
+        const petId = defense.state.combat?.combatants.find(actor => actor.summoned?.spell === familiarSpell)?.id;
+        assert.equal(shield.heroSpell?.familiarId, petId);
+        const recipient = await reclaim(defense, ally.hero.name);
+        assert.equal((await react(recipient, shield.id, { response: "pass" })).status, 200);
+        const pendingHit = getCombat(defense.state.campaign.id)?.turn?.pendingAttack;
+        assert.ok(pendingHit?.damage);
+        assert.equal(pendingHit.spell?.familiarId, petId);
+        const owner = await reclaim(defense, caster.hero.name);
+        const hit = await rollPendingDamage(owner);
+        assert.equal(hit.status, 200, JSON.stringify(hit.body));
+        const resolved = getCombat(defense.state.campaign.id)!;
+        assert.equal(resolved.combatants.find(({ id }) => id === petId)?.reactionSpent, true);
+        assert.equal(resolved.combatants.find(actor => actor.name === ally.hero.name)?.hp, target.hp - 7);
+      } else {
+        assert.equal(newPet.reactionSpent, true);
+        const recipient = copied.combatants.find(actor => actor.name === ally.hero.name)!;
+        const owner = copied.combatants.find(actor => actor.name === caster.hero.name)!;
+        if (["invisibility", "spider_climb", "protection_from_evil_and_good", "magic_weapon"].includes(spell)) {
+          assert.equal(owner.concentration?.spell, spell);
+          assert.equal(owner.concentration?.targetId, recipient.id);
+          assert.equal(newPet.concentration, undefined);
+        } else if (spell === "light") {
+          assert.equal(owner.lightSpell?.targetId, recipient.id);
+        } else {
+          assert.ok(recipient.timedEffects?.some(effect => effect.spell === spell));
+        }
+        const sheet = backup.state.characters.find(actor => actor.id === owner.id)!;
+        assert.equal(sheet.slotsUsed.reduce((sum, used) => sum + used, 0), cantrip ? 0 : 1);
+      }
+    });
+  }
+
+  it("delivers exploration Jump through a present familiar within 100 feet", async () => {
+    const { host, join, restore } = await reactionTable();
+    const caster = await join("Ada", "wizard", ["find_familiar", "jump"]);
+    const ally = await join("Bri", "fighter", []);
+    const { buildTools } = await import("../src/tools");
+    const { createToolContext } = await import("../src/tool-context");
+    const state = await table(host.token);
+    const { cast_spell } = buildTools(createToolContext(state.campaign, state.players, state.characters, state.me, caster.hero.id));
+    const explorationSpell = { target: ally.hero.name, sceneConfirmed: true as const, wardTargetId: ally.hero.id,
+      familiarJump: { distanceFeet: 100, samePlane: true as const, touchingRecipient: true as const } };
+    assert.equal(cast_spell.resolve({ spell: "jump", explorationSpell }).ok, false);
+    const familiarSpell = "find_familiar" as const;
+    assert.ok(cast_spell.resolve({ spell: familiarSpell, explorationSpell: {
+      target: "Ash", ritual: true, sceneConfirmed: true, componentAvailable: true,
+      recovery: { spell: familiarSpell, form: "owl", spirit: "fey" },
+    } }).ok);
+    assert.equal(cast_spell.resolve({ spell: "jump", explorationSpell: {
+      ...explorationSpell, familiarJump: { ...explorationSpell.familiarJump, distanceFeet: 101 },
+    } }).ok, false);
+    assert.equal(cast_spell.resolve({ spell: "jump", explorationSpell }).ok, true);
+    const saved = (await restore()).state;
+    assert.equal(saved.play.progress.explorationSpells?.find(effect => effect.spell === "jump")?.wardTargetId,
+      saved.characters.find(actor => actor.name === ally.hero.name)?.id);
+    assert.equal(saved.characters.find(actor => actor.name === caster.hero.name)?.slotsUsed[0], 1);
+  });
+
+  it("checks familiar contact at 100 feet and grants same-plane senses and speech with Voice of the Chain Master", async () => {
+    const { host, join, restore } = await reactionTable();
+    const owner = await join("Vale", "warlock", ["shatter"], 900);
+    let hero = owner.hero;
+    const supplies = async (body: object, expected: number) => {
+      const response = await api("POST", `/api/table/characters/${hero.id}/supplies`, { token: owner.token, body: {
+        ...body, revision: characterSupplies(hero).revision,
+      } });
+      assert.equal(response.status, expected, JSON.stringify(response.body));
+      if (response.status === 200) hero = response.body as Character;
+    };
+    const voice = { kind: "invocation", invocation: "voice_of_the_chain_master" };
+    await supplies(voice, 409);
+    await supplies({ kind: "pact-chain" }, 200);
+    const { buildTools } = await import("../src/tools");
+    const { createToolContext } = await import("../src/tool-context");
+    const actions = async () => {
+      const state = await table(owner.token);
+      return buildTools(createToolContext(state.campaign, state.players, state.characters, state.me, hero.id));
+    };
+    const spell = "find_familiar" as const;
+    const tools = await actions();
+    assert.ok(tools.cast_spell.resolve({ spell, explorationSpell: {
+      target: "Pip", ritual: true, sceneConfirmed: true, componentAvailable: true, recovery: { spell, form: "imp", spirit: "fiend" },
+    } }).ok);
+    const companionId = (await table(host.token)).play.progress.spellCompanions![0].id;
+    const contact = { kind: "familiar-contact" as const, companionId, samePlane: true as const, sceneConfirmed: true as const };
+    assert.equal(tools.resolve_recovery_spell.resolve({ action: { ...contact, mode: "senses", feet: 101 } }).ok, false);
+    assert.equal(tools.resolve_recovery_spell.resolve({ action: { ...contact, mode: "senses", feet: 100 } }).ok, true);
+    assert.equal(tools.resolve_recovery_spell.resolve({ action: { ...contact, mode: "telepathy", feet: 100, words: "Stay near the arch." } }).ok, true);
+    assert.equal(tools.resolve_recovery_spell.resolve({ action: { ...contact, mode: "speak", feet: 100, words: "Stand aside." } }).ok, false);
+    await supplies(voice, 200);
+    const extended = (await actions()).resolve_recovery_spell.resolve;
+    assert.equal(extended({ action: { ...contact, mode: "telepathy", feet: 5000, words: "Return to the arch." } }).ok, true);
+    assert.equal(extended({ action: { ...contact, mode: "senses" } }).ok, true);
+    const speech = extended({ action: { ...contact, mode: "speak", words: "Open the gate." } });
+    assert.ok(speech.ok && speech.summary.includes("speaks through Pip in their own voice"));
+    const copy = (await restore()).state;
+    assert.ok(copy.characters[0].supplies?.invocations?.known.includes("voice_of_the_chain_master"));
+    assert.deepEqual(copy.characters[0].slotsUsed, owner.hero.slotsUsed);
   });
 
   it("restores a level 3 warlock's Tome attack with its saved Charisma roll and no slot cost", async t => {
@@ -9245,6 +10497,55 @@ describe("structured combat", () => {
     assert.equal((await react(owner, second.id, { response: "pass" })).status, 409);
     assert.equal(getCombat(copy.state.campaign.id)!.combatants[1].hp, enemy.hp - 2 * damage);
     assert.deepEqual((await table(owner)).characters[0].slotsUsed, hero.slotsUsed);
+    assert.equal(dice.length, 0);
+  });
+
+  it("restores Repelling Blast choices between beams and pushes only the selected hit", async t => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const warlock = await join("Vale", "warlock", ["shatter"], 6500, ["eldritch_blast"]);
+    const learned = await api("POST", `/api/table/characters/${warlock.hero.id}/supplies`, { token: warlock.token, body: {
+      kind: "invocation", invocation: "repelling_blast", revision: characterSupplies(warlock.hero).revision,
+    } });
+    assert.equal(learned.status, 200);
+    const layout = encounterLayout("close-quarters");
+    for (const path of layout.paths) path.feet = 10;
+    const initiative = [0.99, 0];
+    const combat = startCombat({ characters: [learned.body as Character], monsters: [{ kind: "ogre", count: 1 }],
+      layout, rng: () => initiative.shift()! });
+    combat.combatants[0].inspiration = { sides: 6, expiresRound: 101 };
+    const ogre = combat.combatants[1];
+    ogre.zoneId = "middle";
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const dice: number[] = [];
+    t.mock.method(Math, "random", () => { assert.ok(dice.length, "Only the expected beam rolls should occur."); return dice.shift()!; });
+    const cast = (repellingBeams: boolean[]) => api("POST", "/api/table/combat/actions", { token: warlock.token, body: {
+      kind: "multi-spell", spell: "eldritch_blast", turnId: combatTurn(combat).id, targetIds: [ogre.id, ogre.id], repellingBeams,
+    } });
+    assert.equal((await cast([true])).status, 409);
+    dice.push(0.9);
+    const result = await cast([false, true]);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    const first = getCombat(host.state.campaign.id)!.pendingReaction;
+    assert.ok(first?.kind === "ray-inspiration");
+    dice.push(0, 0.9);
+    assert.equal((await react(warlock.token, first.id, { response: "pass" })).status, 200);
+    const copy = await restore();
+    const owner = await reclaim(copy, warlock.hero.name);
+    const pending = copy.state.combat?.pendingReaction;
+    assert.ok(pending?.kind === "ray-inspiration");
+    assert.deepEqual(pending.cast.repellingBeams, [true]);
+    const beforePush = copy.state.combat?.combatants[1];
+    assert.equal(beforePush?.hp, ogre.hp - 1);
+    assert.equal(beforePush?.zoneId, "middle");
+    dice.push(0);
+    assert.equal((await react(owner, pending.id, { response: "pass" })).status, 200);
+    assert.equal((await react(owner, pending.id, { response: "pass" })).status, 409);
+    const finished = getCombat(copy.state.campaign.id)!;
+    assert.equal(finished.combatants[1].zoneId, "enemy");
+    assert.equal(finished.combatants[1].hp, ogre.hp - 2);
+    assert.equal(finished.pendingReaction, undefined);
+    assert.deepEqual((await table(owner)).characters[0].slotsUsed, warlock.hero.slotsUsed);
     assert.equal(dice.length, 0);
   });
 
@@ -10758,6 +12059,971 @@ describe("structured combat", () => {
     assert.equal(after.combat?.pendingReaction, undefined);
     assert.equal(after.combat?.combatants[1].hp, ally.hero.hp - 3);
     assert.equal(after.characters.find(hero => hero.name === "Ada")?.supplies?.sorceryPointsSpent, spent);
+    assert.equal(dice.length, 0);
+  });
+
+  it("restores Careful Spell between saves and still deals half damage to a protected ally", async t => {
+    const { host, join, restore, react } = await reactionTable();
+    const caster = await join("Ada", "sorcerer", ["shatter"], 900);
+    const protectedAlly = await join("Bri", "fighter", [], 900);
+    const otherAlly = await join("Kit", "fighter", [], 900);
+    const trained = await api("POST", `/api/table/characters/${caster.hero.id}/supplies`, {
+      token: caster.token, body: { kind: "metamagic", option: "careful", revision: characterSupplies(caster.hero).revision },
+    });
+    assert.equal(trained.status, 200);
+    const initiative = [0.99, 0.7, 0.5, 0];
+    const combat = startCombat({ characters: [trained.body as Character, protectedAlly.hero, otherAlly.hero],
+      monsters: [{ kind: "ogre", count: 1 }], layout: encounterLayout("open-approach"), rng: () => initiative.shift()! });
+    const [, protectedActor, other] = combat.combatants;
+    protectedActor.zoneId = other.zoneId = "enemy";
+    protectedActor.inspiration = other.inspiration = { sides: 6, expiresRound: 101 };
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const dice: number[] = [];
+    t.mock.method(Math, "random", () => { assert.ok(dice.length, "Careful Spell never rolls a save for the protected ally."); return dice.shift()!; });
+    const action = { kind: "area-spell", spell: "shatter", zoneId: "enemy", turnId: combatTurn(combat).id, metamagic: "careful" };
+    const cast = (carefulIds: string[]) => api("POST", "/api/table/combat/actions", { token: caster.token, body: { ...action, carefulIds } });
+    assert.equal((await cast([protectedActor.id, protectedActor.id])).status, 409);
+    assert.equal((await cast([caster.hero.id])).status, 409);
+    dice.push(0.25, 0.25, 0.25, 0);
+    assert.equal((await cast([protectedActor.id])).status, 200);
+    const playerView = (await table(otherAlly.token)).combat!.pendingReaction;
+    assert.ok(playerView?.kind === "save" && playerView.playerBurst?.kind === "burst");
+    assert.equal(playerView.targetId, other.id);
+    assert.equal(playerView.playerBurst.carefulIds, undefined);
+    const copy = await restore();
+    const waiting = copy.state.combat?.pendingReaction;
+    assert.ok(waiting?.kind === "save" && waiting.playerBurst?.kind === "burst");
+    assert.deepEqual(waiting.playerBurst.carefulIds, [copy.state.combat!.combatants[1].id]);
+    assert.equal(copy.state.combat?.combatants[1].hp, protectedActor.hp);
+    dice.push(0);
+    assert.equal((await react(copy.token, waiting.id, { response: "pass" })).status, 200);
+    const after = await table(copy.token);
+    assert.equal(after.combat?.combatants[1].hp, protectedActor.hp - 4);
+    assert.equal(after.combat?.combatants[2].hp, other.hp - 9);
+    assert.equal(after.combat?.combatants[1].inspiration?.sides, 6);
+    assert.equal(after.characters.find(hero => hero.name === "Ada")?.supplies?.sorceryPointsSpent, 1);
+    assert.equal(dice.length, 0);
+  });
+
+  for (const [spell, condition] of [["acid_splash", undefined], ["hold_person", "paralyzed"], ["blindness_deafness", "blinded"]] as const) {
+    it(`restores Careful ${spell} with no save roll or effect for the protected creature`, async t => {
+      const { host, join, restore, react } = await reactionTable();
+      const caster = await join("Ada", "sorcerer", [condition ? spell : "magic_missile"], 6500, ["acid_splash"]);
+      const first = await join("Bri", "fighter", []);
+      const second = await join("Kit", "fighter", []);
+      const trained = await api("POST", `/api/table/characters/${caster.hero.id}/supplies`, { token: caster.token, body: {
+        kind: "metamagic", option: "careful", revision: characterSupplies(caster.hero).revision,
+      } });
+      assert.equal(trained.status, 200);
+      const initiative = [0.99, 0.7, 0.5, 0];
+      const combat = startCombat({ characters: [trained.body as Character, first.hero, second.hero],
+        monsters: [{ kind: "ogre", count: 1 }], layout: encounterLayout("close-quarters"), rng: () => initiative.shift()! });
+      combat.combatants[1].inspiration = combat.combatants[2].inspiration = { sides: 6, expiresRound: 101 };
+      const { saveCombat, getCombat } = await import("../src/db");
+      saveCombat(host.state.campaign.id, combat);
+      const dice = condition ? [0] : [0, 0, 0];
+      t.mock.method(Math, "random", () => { assert.ok(dice.length, "Careful Spell must skip the protected save."); return dice.shift()!; });
+      const cast = await api("POST", "/api/table/combat/actions", { token: caster.token, body: {
+        kind: "multi-spell", turnId: combatTurn(combat).id, spell, slotLevel: condition ? 3 : undefined,
+        targetIds: [first.hero.id, second.hero.id], metamagic: "careful", carefulIds: [first.hero.id],
+      } });
+      assert.equal(cast.status, 200, JSON.stringify(cast.body));
+      const copy = await restore();
+      const saved = copy.state.combat!;
+      const pending = saved.pendingReaction;
+      assert.ok(pending?.kind === "save");
+      assert.equal(pending.targetId, saved.combatants[2].id);
+      assert.deepEqual(saved.turn?.metamagic?.carefulIds, [saved.combatants[1].id]);
+      assert.equal((await react(copy.token, pending.id, { response: "pass" })).status, 200);
+      const finished = getCombat(copy.state.campaign.id)!;
+      assert.equal(finished.combatants[1].hp, first.hero.hp);
+      assert.equal(finished.combatants[2].hp, second.hero.hp - (condition ? 0 : 2));
+      if (condition) {
+        assert.ok(!finished.combatants[1].spellConditions?.some(effect => effect.condition === condition));
+        assert.ok(finished.combatants[2].spellConditions?.some(effect => effect.condition === condition));
+      }
+      assert.equal((await table(copy.token)).characters.find(hero => hero.name === caster.hero.name)?.supplies?.sorceryPointsSpent, 1);
+      assert.equal(dice.length, 0);
+    });
+  }
+
+  for (const [spell, condition] of [["poison_spray", undefined], ["hold_person", "paralyzed"], ["blindness_deafness", "deafened"]] as const) {
+    it(`twins ${spell} and restores the cast between its two saving throws`, async t => {
+      const { host, join, restore, react } = await reactionTable();
+      const caster = await join("Ada", "sorcerer", [condition ? spell : "magic_missile"], 6500, ["poison_spray"]);
+      const first = await join("Bri", "fighter", []);
+      const second = await join("Kit", "fighter", []);
+      const trained = await api("POST", `/api/table/characters/${caster.hero.id}/supplies`, { token: caster.token, body: {
+        kind: "metamagic", option: "twinned", revision: characterSupplies(caster.hero).revision,
+      } });
+      assert.equal(trained.status, 200);
+      const initiative = [0.99, 0.7, 0.5, 0];
+      const combat = startCombat({ characters: [trained.body as Character, first.hero, second.hero],
+        monsters: [{ kind: "ogre", count: 1 }], layout: encounterLayout("close-quarters"), rng: () => initiative.shift()! });
+      combat.combatants[2].inspiration = { sides: 6, expiresRound: 101 };
+      const { saveCombat, getCombat } = await import("../src/db");
+      saveCombat(host.state.campaign.id, combat);
+      const dice: number[] = [];
+      t.mock.method(Math, "random", () => { assert.ok(dice.length); return dice.shift()!; });
+      const cast = (targetIds: string[], slotLevel?: number) => api("POST", "/api/table/combat/actions", { token: caster.token, body: {
+        kind: "multi-spell", turnId: combatTurn(combat).id, spell, slotLevel, targetIds, metamagic: "twinned",
+        condition: spell === "blindness_deafness" ? "deafened" : undefined,
+      } });
+      assert.equal((await cast([first.hero.id, first.hero.id])).status, 409);
+      assert.equal((await cast([first.hero.id])).status, 409);
+      if (condition) assert.equal((await cast([first.hero.id, second.hero.id], 3)).status, 409);
+      dice.push(...(condition ? [0, 0] : [0, 0, 0, 0]));
+      const result = await cast([first.hero.id, second.hero.id]);
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      const copy = await restore();
+      const pending = copy.state.combat?.pendingReaction;
+      assert.ok(pending?.kind === "save" && (condition ? pending.initialSpell?.spell === spell : pending.playerBurst?.spell === spell));
+      assert.equal(pending.targetId, copy.state.combat?.combatants[2].id);
+      assert.equal((await react(copy.token, pending.id, { response: "pass" })).status, 200);
+      const complete = getCombat(copy.state.campaign.id)!;
+      assert.equal(complete.combatants[1].hp, first.hero.hp - (condition ? 0 : 2));
+      assert.equal(complete.combatants[2].hp, second.hero.hp - (condition ? 0 : 2));
+      if (condition) assert.ok(complete.combatants.slice(1, 3).every(actor =>
+        actor.spellConditions?.some(effect => effect.condition === condition)));
+      if (spell === "hold_person") {
+        const focus = complete.combatants[0].concentration!;
+        assert.equal(focus.spell, spell);
+        assert.ok(complete.combatants.slice(1, 3).every(actor => actor.spellConditions?.[0].concentrationId === focus.id));
+      }
+      const hero = (await table(copy.token)).characters.find(candidate => candidate.name === caster.hero.name)!;
+      assert.equal(hero.supplies?.sorceryPointsSpent, condition ? 2 : 1);
+      assert.equal(hero.slotsUsed[1] ?? 0, condition ? 1 : 0);
+      assert.equal(dice.length, 0);
+    });
+  }
+
+  for (const [spell, condition] of [
+    ["mage_armor", undefined], ["darkvision", undefined], ["spider_climb", "spider climbing"],
+    ["invisibility", "invisible"], ["enlarge_reduce", "enlarged"],
+  ] as const) {
+    it(`twins ${spell}, spends the declared slot once, and restores both recipients`, async () => {
+      const { host, join, restore } = await reactionTable();
+      const caster = await join("Ada", "sorcerer", [spell], 900);
+      const first = await join("Bri", "wizard", ["magic_missile"]);
+      const second = await join("Kit", "wizard", ["magic_missile"]);
+      const trained = await api("POST", `/api/table/characters/${caster.hero.id}/supplies`, { token: caster.token, body: {
+        kind: "metamagic", option: "twinned", revision: characterSupplies(caster.hero).revision,
+      } });
+      assert.equal(trained.status, 200);
+      const initiative = [0.99, 0.7, 0.5, 0];
+      const combat = startCombat({ characters: [trained.body as Character, first.hero, second.hero],
+        monsters: [{ kind: "ogre", count: 1 }], layout: encounterLayout("close-quarters"), rng: () => initiative.shift()! });
+      const { saveCombat } = await import("../src/db");
+      saveCombat(host.state.campaign.id, combat);
+      const cast = await api("POST", "/api/table/combat/actions", { token: caster.token, body: {
+        kind: "multi-spell", turnId: combatTurn(combat).id, spell, slotLevel: 2, metamagic: "twinned",
+        targetIds: [first.hero.id, second.hero.id], sizeChange: spell === "enlarge_reduce" ? "enlarged" : undefined,
+      } });
+      assert.equal(cast.status, 200, JSON.stringify(cast.body));
+      const copy = (await restore()).state;
+      const hero = copy.characters.find(candidate => candidate.name === caster.hero.name)!;
+      assert.equal(hero.slotsUsed[1], 1);
+      assert.equal(hero.supplies?.sorceryPointsSpent, 2);
+      const saved = copy.combat!;
+      const recipients = saved.combatants.slice(1, 3);
+      if (condition) {
+        const focus = saved.combatants[0].concentration!;
+        assert.equal(focus.spell, spell);
+        assert.ok(recipients.every(actor => actor.spellConditions?.some(effect =>
+          effect.condition === condition && effect.concentrationId === focus.id)));
+      } else {
+        assert.ok(recipients.every(actor => actor.timedEffects?.some(effect => effect.spell === spell && effect.expiresRound === combat.round + 4800)));
+      }
+    });
+  }
+
+  for (const spell of ["fire_bolt", "chill_touch", "ray_of_frost", "shocking_grasp"] as const) {
+    it(`twins ${spell} across two attack rolls and restores the remaining attack`, async t => {
+      const { host, join, restore, react } = await reactionTable();
+      const caster = await join("Ada", "sorcerer", ["magic_missile"], 900, [spell]);
+      const trained = await api("POST", `/api/table/characters/${caster.hero.id}/supplies`, { token: caster.token, body: {
+        kind: "metamagic", option: "twinned", revision: characterSupplies(caster.hero).revision,
+      } });
+      assert.equal(trained.status, 200);
+      const initiative = [0.99, 0.4, 0];
+      const combat = startCombat({ characters: [trained.body as Character],
+        monsters: [{ kind: "ogre", count: 1 }, { kind: "skeleton", count: 1 }],
+        layout: encounterLayout("close-quarters"), rng: () => initiative.shift()! });
+      combat.combatants[0].inspiration = { sides: 6, expiresRound: 101 };
+      const enemies = combat.combatants.slice(1);
+      if (spell === "shocking_grasp") enemies.forEach(actor => { actor.zoneId = "middle"; });
+      const { saveCombat, getCombat } = await import("../src/db");
+      saveCombat(host.state.campaign.id, combat);
+      const dice = [0.9];
+      t.mock.method(Math, "random", () => { assert.ok(dice.length); return dice.shift()!; });
+      const cast = await api("POST", "/api/table/combat/actions", { token: caster.token, body: {
+        kind: "multi-spell", turnId: combatTurn(combat).id, spell, metamagic: "twinned", targetIds: enemies.map(actor => actor.id),
+      } });
+      assert.equal(cast.status, 200, JSON.stringify(cast.body));
+      const first = getCombat(host.state.campaign.id)!.pendingReaction;
+      assert.ok(first?.kind === "ray-inspiration" && first.cast.targetIds.length === 2);
+      dice.push(0, 0.75);
+      assert.equal((await react(caster.token, first.id, { response: "pass" })).status, 200);
+      const copy = await restore();
+      const waiting = copy.state.combat?.pendingReaction;
+      assert.ok(waiting?.kind === "ray-inspiration");
+      assert.deepEqual(waiting.cast.targetIds, [copy.state.combat!.combatants[2].id]);
+      assert.equal(copy.state.combat!.combatants[1].hp, enemies[0].hp - 1);
+      assert.equal(copy.state.combat!.combatants[2].hp, enemies[1].hp);
+      dice.push(0);
+      assert.equal((await react(copy.token, waiting.id, { response: "pass" })).status, 200);
+      const finished = getCombat(copy.state.campaign.id)!;
+      for (const [index, actor] of finished.combatants.slice(1).entries()) {
+        assert.equal(actor.hp, enemies[index].hp - 1);
+        if (spell === "chill_touch" || spell === "ray_of_frost") {
+          assert.ok(actor.timedEffects?.some(effect => effect.spell === spell && effect.sourceId === finished.combatants[0].id));
+        }
+        if (spell === "shocking_grasp") assert.equal(actor.reactionSpent, true);
+      }
+      if (spell === "chill_touch") assert.ok(finished.combatants.find(actor => actor.monsterKind === "skeleton")?.timedEffects?.some(effect =>
+        effect.spell === spell && effect.endsAtTurnEnd));
+      const after = (await table(copy.token)).characters[0];
+      assert.equal(after.supplies?.sorceryPointsSpent, 1);
+      assert.deepEqual(after.slotsUsed, caster.hero.slotsUsed);
+      assert.equal(dice.length, 0);
+    });
+  }
+
+  it("restores Twinned Fire Bolt through Counterspell and Shield without rerolling the first attack", async t => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const caster = await join("Ada", "sorcerer", ["magic_missile"], 900, ["fire_bolt"]);
+    const defender = await join("Bri", "wizard", ["shield", "counterspell"], 6500);
+    const trained = await api("POST", `/api/table/characters/${caster.hero.id}/supplies`, { token: caster.token, body: {
+      kind: "metamagic", option: "twinned", revision: characterSupplies(caster.hero).revision,
+    } });
+    assert.equal(trained.status, 200);
+    const initiative = [0.99, 0.4, 0];
+    const combat = startCombat({ characters: [trained.body as Character, defender.hero], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: () => initiative.shift()! });
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const dice: number[] = [];
+    t.mock.method(Math, "random", () => { assert.ok(dice.length); return dice.shift()!; });
+    const cast = await api("POST", "/api/table/combat/actions", { token: caster.token, body: {
+      kind: "multi-spell", turnId: combatTurn(combat).id, spell: "fire_bolt", metamagic: "twinned",
+      targetIds: [defender.hero.id, combat.combatants[2].id],
+    } });
+    assert.equal(cast.status, 200, JSON.stringify(cast.body));
+    const waiting = await restore();
+    const pending = waiting.state.combat?.pendingReaction;
+    assert.ok(pending?.kind === "counterspell" && pending.heroCast?.metamagic === "twinned");
+    assert.equal(waiting.state.characters[0].supplies?.sorceryPointsSpent, undefined);
+    const ac = combatArmorClass(combat, combat.combatants[1], combat.combatants[0]);
+    const bonus = caster.hero.proficiencyBonus + Math.floor((caster.hero.abilities.cha - 10) / 2);
+    dice.push((ac - bonus - 0.5) / 20);
+    assert.equal((await react(waiting.token, pending.id, { response: "pass" })).status, 200);
+    const shielded = getCombat(waiting.state.campaign.id)!.pendingShield;
+    assert.ok(shielded?.heroRays?.spell === "fire_bolt");
+    assert.equal(shielded.attack.total, ac);
+    const backup = await api("GET", "/api/table/export", { token: waiting.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(imported.status, 201, JSON.stringify(imported.body));
+    const copy = imported.body as SessionResponse;
+    const owner = await reclaim(copy, defender.hero.name);
+    const shield = copy.state.combat!.pendingShield!;
+    dice.push(0.9, 0);
+    assert.equal((await react(owner, shield.id, { response: "cast", slotLevel: 1 })).status, 200);
+    const finished = getCombat(copy.state.campaign.id)!;
+    assert.equal(finished.combatants[1].hp, defender.hero.hp);
+    assert.equal(finished.combatants[2].hp, combat.combatants[2].hp - 1);
+    const sheet = (await table(owner)).characters;
+    assert.equal(sheet.find(hero => hero.name === caster.hero.name)?.supplies?.sorceryPointsSpent, 1);
+    assert.equal(sheet.find(hero => hero.name === defender.hero.name)?.slotsUsed[0], 1);
+    assert.equal(dice.length, 0);
+  });
+
+  it("checks Distant ranges for Knock, Silent Image, Charm Person, and Suggestion", async t => {
+    const { join, restore } = await reactionTable();
+    const caster = await join("Ada", "sorcerer", ["knock", "silent_image", "charm_person", "suggestion"], 2700);
+    const trained = await api("POST", `/api/table/characters/${caster.hero.id}/supplies`, { token: caster.token, body: {
+      kind: "metamagic", option: "distant", revision: characterSupplies(caster.hero).revision,
+    } });
+    assert.equal(trained.status, 200);
+    const { buildTools } = await import("../src/tools");
+    const { createToolContext } = await import("../src/tool-context");
+    const state = await table(caster.token);
+    const tools = buildTools(createToolContext(state.campaign, state.players, state.characters, state.me, caster.hero.id));
+    const guard = { name: "The guard", saveModifier: 0 };
+    const casts = [
+      { spell: "knock", target: "The vault door", distance: 120, influence: undefined },
+      { spell: "silent_image", target: "The arch", distance: 120, influence: { spell: "silent_image", image: "A curtain", cubeFeet: 10 } },
+      { spell: "charm_person", target: guard.name, distance: 60, influence: { spell: "charm_person", targets: [guard] } },
+      { spell: "suggestion", target: guard.name, distance: 60,
+        influence: { spell: "suggestion", course: "Go finish your rounds.", targets: [guard] } },
+    ] as const;
+    t.mock.method(Math, "random", () => 0);
+    for (const { spell, target, distance, influence } of casts) {
+      const cast = (distantFeet: number) => tools.cast_spell.resolve({ spell, metamagic: "distant", explorationSpell: {
+        target, sceneConfirmed: true, distantFeet, influence: influence && ("targets" in influence ? { ...influence, targets: [...influence.targets] } : influence),
+      } });
+      assert.equal(cast(distance + 1).ok, false);
+      const result = cast(distance);
+      assert.ok(result.ok, "error" in result ? result.error : undefined);
+      assert.match(result.summary, new RegExp(`range to ${distance} feet`));
+    }
+    const copy = (await restore()).state;
+    assert.deepEqual(copy.characters[0].slotsUsed, [2, 2]);
+    assert.equal(copy.characters[0].supplies?.sorceryPointsSpent, 4);
+    assert.ok(copy.play.progress.explorationSpells?.some(effect => effect.spell === "suggestion" && effect.concentration));
+  });
+
+  it("uses Distant Mending and Prestidigitation without spell slots", async () => {
+    const { join, restore } = await reactionTable();
+    const caster = await join("Ada", "sorcerer", ["magic_missile"], 900, ["mending", "prestidigitation"]);
+    const trained = await api("POST", `/api/table/characters/${caster.hero.id}/supplies`, { token: caster.token, body: {
+      kind: "metamagic", option: "distant", revision: characterSupplies(caster.hero).revision,
+    } });
+    assert.equal(trained.status, 200);
+    const { buildTools } = await import("../src/tools");
+    const { createToolContext } = await import("../src/tool-context");
+    const state = await table(caster.token);
+    const tools = buildTools(createToolContext(state.campaign, state.players, state.characters, state.me, caster.hero.id));
+    const mend = { effect: "repair" as const, detail: "The torn cloak", breakInches: 8, distantFeet: 30 };
+    const clean = { effect: "clean" as const, detail: "The ledger", distantFeet: 20 };
+    assert.equal(tools.cast_spell.resolve({ spell: "mending", explorationCantrip: mend }).ok, false);
+    assert.equal(tools.cast_spell.resolve({ spell: "mending", metamagic: "distant", explorationCantrip: { ...mend, distantFeet: 31 } }).ok, false);
+    assert.equal(tools.cast_spell.resolve({ spell: "prestidigitation", metamagic: "distant", explorationCantrip: { ...clean, distantFeet: 21 } }).ok, false);
+    const repaired = tools.cast_spell.resolve({ spell: "mending", metamagic: "distant", explorationCantrip: mend });
+    const cleaned = tools.cast_spell.resolve({ spell: "prestidigitation", metamagic: "distant", explorationCantrip: clean });
+    assert.ok(repaired.ok && "castingTime" in repaired && repaired.castingTime === "1 minute");
+    assert.ok(cleaned.ok && "range" in cleaned && cleaned.range === "20 feet");
+    const copied = (await restore()).state.characters[0];
+    assert.equal(copied.supplies?.sorceryPointsSpent, 2);
+    assert.deepEqual(copied.slotsUsed, caster.hero.slotsUsed);
+  });
+
+  for (const spell of ["fire_bolt", "poison_spray", "burning_hands"] as const) {
+    it(`restores Empowered Spell's ${spell} damage choice without repeating rolls or costs`, async t => {
+      const { host, join, restore, reclaim, react } = await reactionTable();
+      const area = spell === "burning_hands";
+      const caster = await join("Ada", "sorcerer", ["burning_hands"], area ? 2700 : 900, ["fire_bolt", "poison_spray"]);
+      let hero = caster.hero;
+      for (const option of area ? ["empowered", "heightened"] : ["empowered"]) {
+        const trained = await api("POST", `/api/table/characters/${hero.id}/supplies`, { token: caster.token, body: {
+          kind: "metamagic", option, revision: characterSupplies(hero).revision,
+        } });
+        assert.equal(trained.status, 200);
+        hero = trained.body as Character;
+      }
+      const initiative = [0.99, 0];
+      const combat = startCombat({ characters: [hero], monsters: [{ kind: "ogre", count: 1 }],
+        layout: encounterLayout("close-quarters"), rng: () => initiative.shift()! });
+      const [source, enemy] = combat.combatants;
+      if (spell !== "fire_bolt") enemy.zoneId = source.zoneId;
+      const { saveCombat, getCombat } = await import("../src/db");
+      saveCombat(host.state.campaign.id, combat);
+      const dice = area ? [0.99, 0.5, 0] : spell === "fire_bolt" ? [0.99, 0.99, 0.5] : [0.99];
+      t.mock.method(Math, "random", () => { assert.ok(dice.length); return dice.shift()!; });
+      const cast = await api("POST", "/api/table/combat/actions", { token: caster.token, body: {
+        turnId: combatTurn(combat).id, spell,
+        ...(area ? { kind: "area-spell", zoneId: source.zoneId, metamagic: "heightened", heightenedTargetId: enemy.id }
+          : { kind: "spell", targetId: enemy.id }),
+      } });
+      assert.equal(cast.status, 200, JSON.stringify(cast.body));
+      if (spell === "fire_bolt") {
+        const attack = getCombat(host.state.campaign.id)!.turn?.pendingAttack;
+        assert.ok(attack?.damage?.critical);
+        const damage = await api("POST", "/api/table/combat/actions", { token: caster.token, body: {
+          kind: "roll-attack-damage", turnId: combatTurn(combat).id, id: attack.id,
+        } });
+        assert.equal(damage.status, 200, JSON.stringify(damage.body));
+      }
+      assert.equal(dice.length, 0);
+      const copy = await restore();
+      const prompt = copy.state.combat?.pendingReaction;
+      assert.ok(prompt?.kind === "empowered-spell");
+      assert.deepEqual(prompt.dice, area ? [6, 4, 1] : spell === "fire_bolt" ? [10, 6] : [12]);
+      if (area) assert.equal(prompt.heightenedTargetId, copy.state.combat?.combatants[1].id);
+      assert.deepEqual(copy.state.characters[0].slotsUsed, hero.slotsUsed);
+      assert.equal(copy.state.characters[0].supplies?.sorceryPointsSpent, undefined);
+      const owner = await reclaim(copy, hero.name);
+      const invalid = await react(owner, prompt.id, { response: "empower-spell", dice: [99] });
+      assert.equal(invalid.status, 409);
+      if (spell === "poison_spray") dice.push(0);
+      else {
+        dice.push(0); // The replacement must stand even though it reduces damage.
+        if (area) dice.push(0.99, 0);
+      }
+      const response = spell === "poison_spray" ? { response: "pass" } : { response: "empower-spell", dice: [0] };
+      const finished = await react(owner, prompt.id, response);
+      assert.equal(finished.status, 200, JSON.stringify(finished.body));
+      assert.equal((await react(owner, prompt.id, response)).status, 409);
+      const final = getCombat(copy.state.campaign.id)!;
+      assert.equal(final.combatants[1].hp, enemy.hp - (area ? 6 : spell === "fire_bolt" ? 7 : 12));
+      const sheet = (await table(owner)).characters[0];
+      assert.equal(sheet.supplies?.sorceryPointsSpent ?? 0, area ? 4 : spell === "fire_bolt" ? 1 : 0);
+      assert.equal(sheet.slotsUsed[0] ?? 0, area ? 1 : 0);
+      assert.equal(dice.length, 0);
+    });
+  }
+
+  for (const spell of ["light", "minor_illusion", "dancing_lights"] as const) {
+    for (const metamagic of ["distant", "extended", "subtle"] as const) {
+      it(`applies ${metamagic} ${spell} in combat and restores the resulting cantrip`, async () => {
+        const { host, join, restore, reclaim } = await reactionTable();
+        const caster = await join("Ada", "sorcerer", ["magic_missile"], 900, [spell]);
+        const ally = metamagic === "subtle" ? await join("Bri", "cleric", ["silence"], 900) : await join("Bri", "fighter", []);
+        const trained = await api("POST", `/api/table/characters/${caster.hero.id}/supplies`, { token: caster.token, body: {
+          kind: "metamagic", option: metamagic, revision: characterSupplies(caster.hero).revision,
+        } });
+        assert.equal(trained.status, 200);
+        const hero = trained.body as Character;
+        const initiative = [0.99, 0.7, 0];
+        const layout = encounterLayout("unlit-cavern");
+        const far = spell === "light" ? 30 : spell === "minor_illusion" ? 60 : 140;
+        const firstLeg = metamagic === "distant" ? far : spell === "light" ? 5 : 20;
+        const fight = startCombat({
+          characters: metamagic === "subtle" ? [ally.hero, hero] : [hero, ally.hero], monsters: [{ kind: "ogre", count: 1 }],
+          layout: { ...layout, paths: layout.paths.map(link => ({
+            ...link, feet: link.from === "party" && link.to === "middle" ? firstLeg : 20,
+          })) }, rng: () => initiative.shift() ?? 0,
+        });
+        fight.combatants.find(actor => actor.id === ally.hero.id)!.zoneId = "middle";
+        const { saveCombat } = await import("../src/db");
+        saveCombat(host.state.campaign.id, fight);
+        const act = async (token: string, body: object) => api("POST", "/api/table/combat/actions", {
+          token, body: { turnId: combatTurn((await table(token)).combat!).id, ...body },
+        });
+        if (metamagic === "subtle") {
+          assert.equal((await act(ally.token, { kind: "area-spell", spell: "silence", zoneId: "party" })).status, 200);
+          assert.equal((await act(ally.token, { kind: "end-turn" })).status, 200);
+        }
+        const cast = spell === "light" ? { kind: "spell", targetId: ally.hero.id }
+          : { kind: "area-spell", zoneId: "middle", ...(spell === "minor_illusion" &&
+            { minorIllusion: { kind: "image", description: "A stone marker" } }) };
+        if (metamagic === "distant" || (metamagic === "subtle" && spell !== "minor_illusion")) {
+          assert.equal((await act(caster.token, { ...cast, spell })).status, 409);
+        }
+        const result = await act(caster.token, { ...cast, spell, metamagic });
+        assert.equal(result.status, 200, JSON.stringify(result.body));
+        const copy = await restore();
+        const saved = copy.state.combat!;
+        const source = saved.combatants.find(actor => actor.name === hero.name)!;
+        const sheet = copy.state.characters.find(actor => actor.id === source.id)!;
+        assert.equal(sheet.supplies?.sorceryPointsSpent, 1);
+        assert.deepEqual(sheet.slotsUsed, hero.slotsUsed);
+        const effect = spell === "light" ? source.lightSpell : spell === "minor_illusion" ? source.minorIllusion : source.concentration;
+        assert.equal(effect?.expiresRound, saved.round + (spell === "light" ? 600 : 10) * (metamagic === "extended" ? 2 : 1));
+        if (spell === "light") assert.equal(source.lightSpell?.targetId, saved.combatants.find(actor => actor.name === "Bri")?.id);
+        if (spell === "minor_illusion") assert.equal(source.minorIllusion?.zoneId, "middle");
+        if (spell === "dancing_lights") {
+          assert.deepEqual(source.concentration?.dancingLights, ["middle"]);
+          if (metamagic === "distant") {
+            assert.equal(source.concentration?.distantDancingLights, true);
+            const owner = await reclaim(copy, hero.name);
+            assert.equal((await act(owner, { kind: "move-dancing-lights", zoneIds: ["party"] })).status, 409);
+            assert.equal((await act(owner, { kind: "move-dancing-lights", zoneIds: ["enemy"] })).status, 200);
+            assert.equal(encounterIllumination((await table(owner)).combat!, "enemy"), "dim");
+          }
+        }
+      });
+    }
+  }
+
+  it("restores Empowered Acid Splash's shared dice through a second target's saving throw", async t => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const caster = await join("Ada", "sorcerer", ["magic_missile"], 900, ["acid_splash"]);
+    const ally = await join("Ren", "cleric", ["guiding_bolt"]);
+    let hero = caster.hero;
+    for (const option of ["empowered", "quickened"]) {
+      const trained = await api("POST", `/api/table/characters/${hero.id}/supplies`, { token: caster.token, body: {
+        kind: "metamagic", option, revision: characterSupplies(hero).revision,
+      } });
+      assert.equal(trained.status, 200);
+      hero = trained.body as Character;
+    }
+    const dice = [0.99, 0.5, 0];
+    const combat = startCombat({ characters: [hero, ally.hero], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: () => dice.shift()! });
+    const [, defender, enemy] = combat.combatants;
+    defender.zoneId = enemy.zoneId;
+    defender.concentration = { id: "ward", spell: "resistance", targetId: defender.id, saveModifier: 2, expiresRound: 10 };
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    dice.push(0.5);
+    t.mock.method(Math, "random", () => { assert.ok(dice.length, "Unexpected damage or save roll"); return dice.shift()!; });
+    const cast = await api("POST", "/api/table/combat/actions", { token: caster.token, body: {
+      kind: "multi-spell", spell: "acid_splash", targetIds: [enemy.id, defender.id],
+      metamagic: "quickened", turnId: combatTurn(combat).id,
+    } });
+    assert.equal(cast.status, 200, JSON.stringify(cast.body));
+    const copy = await restore();
+    const prompt = copy.state.combat?.pendingReaction;
+    assert.ok(prompt?.kind === "empowered-spell");
+    assert.deepEqual(prompt.dice, [4]);
+    const ids = copy.state.combat!.combatants;
+    assert.deepEqual(prompt.group, { affected: [ids[2].id, ids[1].id], selected: [ids[2].id, ids[1].id] });
+    assert.equal(copy.state.characters[0].supplies?.sorceryPointsSpent, undefined);
+    const owner = await reclaim(copy, "Ada");
+    dice.push(0, 0); // Replace the damage die with 1 and roll the ogre's failed save.
+    const empowered = await react(owner, prompt.id, { response: "empower-spell", dice: [0] });
+    assert.equal(empowered.status, 200, JSON.stringify(empowered.body));
+    const secondBackup = await api("GET", "/api/table/export", { token: copy.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: secondBackup.body });
+    assert.equal(imported.status, 201, JSON.stringify(imported.body));
+    const second = imported.body as SessionResponse;
+    const save = second.state.combat?.pendingReaction;
+    assert.ok(save?.kind === "save" && save.playerBurst?.kind === "group");
+    assert.deepEqual(save.playerBurst.dice, [1]);
+    assert.equal(second.state.characters.find(actor => actor.name === "Ada")?.supplies?.sorceryPointsSpent, 3);
+    const recipient = await reclaim(second, "Ren");
+    dice.push(0, 0);
+    assert.equal((await react(recipient, save.id, { response: "roll-save", useResistance: true })).status, 200);
+    const final = getCombat(second.state.campaign.id)!;
+    assert.equal(final.combatants.find(actor => actor.kind === "monster")?.hp, enemy.hp - 1);
+    assert.equal(final.combatants.find(actor => actor.name === "Ren")?.hp, defender.hp - 1);
+    const after = (await table(second.token)).characters.find(actor => actor.name === "Ada")!;
+    assert.equal(after.supplies?.sorceryPointsSpent, 3);
+    assert.deepEqual(after.slotsUsed, hero.slotsUsed);
+    assert.equal(dice.length, 0);
+  });
+
+  it("extends Jump and Levitate durations and doubles Levitate's confirmed range", async () => {
+    const { join, restore } = await reactionTable();
+    const caster = await join("Ada", "sorcerer", ["jump", "levitate"], 2700);
+    let hero = caster.hero;
+    for (const option of ["distant", "extended"]) {
+      const result = await api("POST", `/api/table/characters/${hero.id}/supplies`, { token: caster.token, body: {
+        kind: "metamagic", option, revision: characterSupplies(hero).revision,
+      } });
+      assert.equal(result.status, 200);
+      hero = result.body as Character;
+    }
+    const { buildTools } = await import("../src/tools");
+    const { createToolContext } = await import("../src/tool-context");
+    const state = await table(caster.token);
+    const { cast_spell } = buildTools(createToolContext(state.campaign, state.players, state.characters, state.me, hero.id));
+    const jump = { target: hero.name, sceneConfirmed: true as const, wardTargetId: hero.id };
+    const lift = { target: "Crate", sceneConfirmed: true as const,
+      sceneMagic: { spell: "levitate" as const, pounds: 100, riseFeet: 20, subject: { kind: "object" as const } } };
+    assert.equal(cast_spell.resolve({ spell: "levitate", metamagic: "distant", explorationSpell: { ...lift, distantFeet: 121 } }).ok, false);
+    assert.equal(cast_spell.resolve({ spell: "levitate", metamagic: "distant", explorationSpell: { ...lift, distantFeet: 120 } }).ok, true);
+    assert.equal(cast_spell.resolve({ spell: "jump", metamagic: "extended", explorationSpell: jump }).ok, true);
+    assert.equal(cast_spell.resolve({ spell: "levitate", metamagic: "extended", explorationSpell: lift }).ok, true);
+    const copy = (await restore()).state;
+    const effects = copy.play.progress.explorationSpells!;
+    for (const [spell, minutes] of [["jump", 2], ["levitate", 20]] as const) {
+      const effect = effects.find(effect => effect.spell === spell && effect.extended);
+      assert.ok(effect?.expiresMinute !== null && effect?.expiresMinute !== undefined);
+      assert.equal(effect.expiresMinute - copy.play.progress.elapsedMinutes, minutes);
+    }
+    assert.deepEqual(copy.characters[0].slotsUsed, [1, 2]);
+    assert.equal(copy.characters[0].supplies?.sorceryPointsSpent, 3);
+  });
+
+  for (const option of ["distant", "extended"] as const) {
+    it(`applies ${option} Spider Climb in combat and restores concentration`, async () => {
+      const { host, join, restore } = await reactionTable();
+      const caster = await join("Ada", "sorcerer", ["spider_climb"], 900);
+      const ally = await join("Bri", "fighter", []);
+      const trained = await api("POST", `/api/table/characters/${caster.hero.id}/supplies`, { token: caster.token, body: {
+        kind: "metamagic", option, revision: characterSupplies(caster.hero).revision,
+      } });
+      assert.equal(trained.status, 200);
+      const initiative = [0.99, 0.4, 0];
+      const combat = startCombat({ characters: [trained.body as Character, ally.hero], monsters: [{ kind: "ogre", count: 1 }],
+        layout: { partyStart: "entry", enemyStart: "hall", zones: [{ id: "entry", name: "Entry" }, { id: "hall", name: "Hall" }],
+          paths: [{ from: "entry", to: "hall", feet: 30 }] }, rng: () => initiative.shift()! });
+      if (option === "distant") combat.combatants[1].zoneId = "hall";
+      const { saveCombat } = await import("../src/db");
+      saveCombat(host.state.campaign.id, combat);
+      const result = await api("POST", "/api/table/combat/actions", { token: caster.token, body: {
+        kind: "spell", turnId: combatTurn(combat).id, spell: "spider_climb", metamagic: option, targetId: ally.hero.id,
+      } });
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      const copy = (await restore()).state;
+      const [source, target] = copy.combat!.combatants;
+      assert.equal(source.concentration?.targetId, target.id);
+      assert.equal(source.concentration?.expiresRound, combat.round + (option === "extended" ? 1200 : 600));
+      assert.equal(copy.characters[0].supplies?.sorceryPointsSpent, 1);
+    });
+  }
+
+  it("casts Subtle Charm Person and Suggestion while retaining Suggestion's material component", async t => {
+    const { join, restore } = await reactionTable();
+    const caster = await join("Ada", "sorcerer", ["charm_person", "suggestion"], 900);
+    const trained = await api("POST", `/api/table/characters/${caster.hero.id}/supplies`, { token: caster.token, body: {
+      kind: "metamagic", option: "subtle", revision: characterSupplies(caster.hero).revision,
+    } });
+    assert.equal(trained.status, 200);
+    const { buildTools } = await import("../src/tools");
+    const { createToolContext } = await import("../src/tool-context");
+    const state = await table(caster.token);
+    const { cast_spell } = buildTools(createToolContext(state.campaign, state.players, state.characters, state.me, caster.hero.id));
+    t.mock.method(Math, "random", () => 0);
+    const targets = [{ name: "The guard", saveModifier: 0 }];
+    const scene = { target: targets[0].name, sceneConfirmed: true as const };
+    const charm = cast_spell.resolve({ spell: "charm_person", metamagic: "subtle", explorationSpell: {
+      ...scene, influence: { spell: "charm_person", targets },
+    } });
+    const suggestion = cast_spell.resolve({ spell: "suggestion", metamagic: "subtle", explorationSpell: {
+      ...scene, influence: { spell: "suggestion", targets, course: "Go finish your rounds." },
+    } });
+    assert.ok(charm.ok && suggestion.ok);
+    assert.match(charm.summary, /makes the casting imperceptible/i);
+    assert.match(suggestion.summary, /material components still apply/i);
+    const copy = (await restore()).state;
+    assert.deepEqual(copy.characters[0].slotsUsed, [1, 1]);
+    assert.equal(copy.characters[0].supplies?.sorceryPointsSpent, 2);
+  });
+
+  it("uses Distant Spell for Jump and Enhance Ability only within 30 feet", async () => {
+    const { join, restore } = await reactionTable();
+    const caster = await join("Ada", "sorcerer", ["jump", "enhance_ability"], 900);
+    const recipient = await join("Bri", "fighter", []);
+    const trained = await api("POST", `/api/table/characters/${caster.hero.id}/supplies`, { token: caster.token, body: {
+      kind: "metamagic", option: "distant", revision: characterSupplies(caster.hero).revision,
+    } });
+    assert.equal(trained.status, 200);
+    const { buildTools } = await import("../src/tools");
+    const { createToolContext } = await import("../src/tool-context");
+    const state = await table(caster.token);
+    const tools = buildTools(createToolContext(state.campaign, state.players, state.characters, state.me, caster.hero.id));
+    const jump = { target: recipient.hero.name, sceneConfirmed: true as const, wardTargetId: recipient.hero.id };
+    assert.equal(tools.cast_spell.resolve({ spell: "jump", metamagic: "distant", explorationSpell: jump }).ok, false);
+    assert.equal(tools.cast_spell.resolve({ spell: "jump", metamagic: "distant", explorationSpell: { ...jump, distantFeet: 31 } }).ok, false);
+    const leaping = tools.cast_spell.resolve({ spell: "jump", metamagic: "distant", explorationSpell: { ...jump, distantFeet: 30 } });
+    assert.ok(leaping.ok, "error" in leaping ? leaping.error : undefined);
+    assert.match(leaping.summary, /extends its range to 30 feet/);
+    const enhancement = tools.cast_spell.resolve({ spell: "enhance_ability", metamagic: "distant", explorationSpell: {
+      target: recipient.hero.name, sceneConfirmed: true, distantFeet: 25,
+      recovery: { spell: "enhance_ability", ability: "cha", heroIds: [recipient.hero.id] },
+    } });
+    assert.ok(enhancement.ok, "error" in enhancement ? enhancement.error : undefined);
+    const copy = (await restore()).state;
+    const saved = copy.characters.find(hero => hero.name === caster.hero.name)!;
+    const ally = copy.characters.find(hero => hero.name === recipient.hero.name)!;
+    assert.deepEqual(saved.slotsUsed, [1, 1]);
+    assert.equal(saved.supplies?.sorceryPointsSpent, 2);
+    const effects = copy.play.progress.explorationSpells!;
+    assert.equal(effects.find(effect => effect.spell === "jump")?.wardTargetId, ally.id);
+    assert.deepEqual(effects.find(effect => effect.spell === "enhance_ability")?.recovery, {
+      spell: "enhance_ability", ability: "cha", heroIds: [ally.id],
+    });
+  });
+
+  it("uses Extended and Subtle Spell during exploration and preserves the duration and costs", async () => {
+    const { host, join, restore } = await reactionTable();
+    const caster = await join("Ada", "sorcerer", ["disguise_self", "detect_magic"], 900);
+    let hero = caster.hero;
+    for (const option of ["extended", "subtle"]) {
+      const trained = await api("POST", `/api/table/characters/${hero.id}/supplies`, { token: caster.token, body: {
+        kind: "metamagic", option, revision: characterSupplies(hero).revision,
+      } });
+      assert.equal(trained.status, 200);
+      hero = trained.body as Character;
+    }
+    const { buildTools } = await import("../src/tools");
+    const { createToolContext } = await import("../src/tool-context");
+    const state = await table(caster.token);
+    const tools = buildTools(createToolContext(state.campaign, state.players, state.characters, state.me, hero.id));
+    const extended = tools.cast_spell.resolve({ spell: "disguise_self", metamagic: "extended",
+      explorationSpell: { target: "Dress as the innkeeper", sceneConfirmed: true } });
+    assert.ok(extended.ok, "error" in extended ? extended.error : undefined);
+    const subtle = tools.cast_spell.resolve({ spell: "detect_magic", metamagic: "subtle", explorationSpell: { target: "The room" } });
+    assert.ok(subtle.ok, "error" in subtle ? subtle.error : undefined);
+    assert.match(subtle.summary, /imperceptible/);
+    const restored = (await restore()).state;
+    assert.equal(restored.characters[0].supplies?.sorceryPointsSpent, 2);
+    assert.equal(restored.characters[0].slotsUsed[0], 2);
+    assert.equal(restored.play.progress.activityMinutes ?? 0, 0);
+    const disguise = restored.play.progress.explorationSpells?.find(effect => effect.spell === "disguise_self");
+    assert.equal(disguise?.extended, true);
+    assert.equal(disguise?.expiresMinute, 120);
+    assert.equal(restored.play.progress.explorationSpells?.find(effect => effect.spell === "detect_magic")?.expiresMinute, 10);
+    assert.equal((await table(host.token)).characters[0].supplies?.sorceryPointsSpent, 2);
+  });
+
+  for (const [spell, metamagic, baseMinutes, slot, material] of [
+    ["alter_self", "extended", 60, 2], ["alter_self", "subtle", 60, 2, false],
+    ["detect_thoughts", "extended", 1, 2], ["detect_thoughts", "subtle", 1, 2, true],
+    ["charm_person", "extended", 60, 1], ["suggestion", "extended", 480, 2],
+    ["jump", "subtle", 1, 1, true], ["mage_armor", "subtle", 480, 1, true],
+    ["false_life", "subtle", 60, 1, true], ["levitate", "subtle", 10, 2, true],
+  ] as const) {
+    it(`applies ${metamagic} exploration Metamagic to ${spell}`, async t => {
+      const { join, restore } = await reactionTable();
+      const caster = await join("Ada", "sorcerer", [spell], 900);
+      const ally = spell === "jump" || spell === "mage_armor" ? await join("Bri", "monk", []) : undefined;
+      const { buildTools } = await import("../src/tools");
+      const { createToolContext } = await import("../src/tool-context");
+      const toolsFor = (state: Awaited<ReturnType<typeof table>>, id: string) =>
+        buildTools(createToolContext(state.campaign, state.players, state.characters, state.me, id));
+      const targets = [{ name: "Guard", saveModifier: 0 }];
+      const options = {
+        alter_self: { recovery: { spell: "alter_self", form: { mode: "aquatic" } } },
+        detect_thoughts: { thoughtFocus: "surface" },
+        charm_person: { influence: { spell: "charm_person", targets } },
+        suggestion: { influence: { spell: "suggestion", targets, course: "Finish your rounds." } },
+        jump: { wardTargetId: ally?.hero.id },
+        mage_armor: { wardTargetId: ally?.hero.id },
+        false_life: {},
+        levitate: { sceneMagic: { spell: "levitate", pounds: 100, riseFeet: 20, subject: { kind: "object" } } },
+      };
+      const explorationSpell = ExplorationSpellCastSchema.parse({
+        target: ally?.hero.name ?? (spell === "levitate" ? "Crate" : spell === "alter_self" || spell === "false_life" ? caster.hero.name : "Guard"),
+        sceneConfirmed: true, ...options[spell],
+      });
+      const input = { spell, metamagic, explorationSpell };
+      assert.equal(toolsFor(await table(caster.token), caster.hero.id).cast_spell.resolve(input).ok, false);
+      const trained = await api("POST", `/api/table/characters/${caster.hero.id}/supplies`, { token: caster.token, body: {
+        kind: "metamagic", option: metamagic, revision: characterSupplies(caster.hero).revision,
+      } });
+      assert.equal(trained.status, 200, JSON.stringify(trained.body));
+      t.mock.method(Math, "random", () => 0);
+      const cast = toolsFor(await table(caster.token), caster.hero.id).cast_spell.resolve(input);
+      assert.ok(cast.ok, "error" in cast ? cast.error : undefined);
+      if (metamagic === "subtle") assert.match(cast.summary, material ? /material components still apply/ : /casting imperceptible/);
+
+      const copy = await restore();
+      const sheet = copy.state.characters.find(hero => hero.name === caster.hero.name)!;
+      const effect = copy.state.play.progress.explorationSpells?.find(entry => entry.spell === spell);
+      assert.ok(effect);
+      assert.equal(effect.casterId, sheet.id);
+      assert.equal(sheet.slotsUsed[slot - 1], 1);
+      assert.equal(sheet.slotsUsed.reduce((a, b) => a + b, 0), 1);
+      assert.equal(sheet.supplies?.sorceryPointsSpent, 1);
+      assert.equal(effect.extended, metamagic === "extended" ? true : undefined);
+      assert.equal(effect.expiresMinute, baseMinutes * (metamagic === "extended" ? 2 : 1));
+      if (ally) assert.equal(effect.wardTargetId, copy.state.characters.find(hero => hero.name === ally.hero.name)?.id);
+      if (spell === "false_life") assert.equal(effect.falseLifeHp, 5);
+      if (spell === "levitate") assert.deepEqual(effect.sceneMagicState, { kind: "levitate", altitudeFeet: 20 });
+      if (spell === "alter_self") assert.deepEqual(effect.recovery, options.alter_self.recovery);
+      if (spell === "charm_person" || spell === "suggestion") assert.deepEqual(effect.affectedNames, ["Guard"]);
+
+      if (metamagic !== "extended") return;
+      const advance = async (minutes: number) => {
+        const { revision } = (await table(copy.token)).play.progress;
+        const result = await api("PATCH", "/api/table/progress", { token: copy.token, body: { kind: "advance-time", revision, minutes } });
+        assert.equal(result.status, 200, JSON.stringify(result.body));
+      };
+      await advance(baseMinutes);
+      const stillActive = await table(copy.token);
+      assert.ok(stillActive.play.progress.explorationSpells?.some(({ id }) => id === effect.id));
+      const tools = toolsFor(stillActive, sheet.id);
+      if (spell === "detect_thoughts") {
+        const probe = tools.probe_detect_thoughts.resolve({ effectId: effect.id, sceneConfirmed: true, wisdomSaveModifier: 20 });
+        assert.ok(probe.ok && "ended" in probe && probe.ended);
+      } else if (spell === "suggestion") {
+        assert.ok(tools.resolve_influence_spell.resolve({ action: {
+          kind: "end-suggestion", effectId: effect.id, sceneConfirmed: true, creature: "Guard",
+        } }).ok);
+      } else if (spell === "charm_person") {
+        assert.ok(tools.resolve_influence_spell.resolve({ action: { kind: "enchantment-event", effectId: effect.id,
+          sceneConfirmed: true, event: { type: "break", cause: "party harm", creature: "Guard" } } }).ok);
+      } else {
+        await advance(baseMinutes);
+      }
+      assert.ok(!(await table(copy.token)).play.progress.explorationSpells?.some(({ id }) => id === effect.id));
+    });
+  }
+
+  it("restores an initial save against Quickened Hold Person after the caster already acted", async t => {
+    const { host, join, restore, react } = await reactionTable();
+    const caster = await join("Ada", "sorcerer", ["hold_person"], 900);
+    const ally = await join("Bri", "fighter", []);
+    const trained = await api("POST", `/api/table/characters/${caster.hero.id}/supplies`, { token: caster.token, body: {
+      kind: "metamagic", option: "quickened", revision: characterSupplies(caster.hero).revision,
+    } });
+    assert.equal(trained.status, 200);
+    const initiative = [0.99, 0.6, 0];
+    const combat = startCombat({ characters: [trained.body as Character, ally.hero], monsters: [{ kind: "ogre", count: 1 }],
+      rng: () => initiative.shift()! });
+    combat.turn = { ...combatTurn(combat), action: "other" };
+    combat.combatants[1].inspiration = { sides: 6, expiresRound: 101 };
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const dice = [0];
+    t.mock.method(Math, "random", () => { assert.ok(dice.length); return dice.shift()!; });
+    const cast = await api("POST", "/api/table/combat/actions", { token: caster.token, body: {
+      kind: "multi-spell", spell: "hold_person", turnId: combatTurn(combat).id, metamagic: "quickened", targetIds: [ally.hero.id],
+    } });
+    assert.equal(cast.status, 200, JSON.stringify(cast.body));
+    const copy = await restore();
+    const pending = copy.state.combat?.pendingReaction;
+    assert.ok(pending?.kind === "save" && pending.initialSpell?.spell === "hold_person");
+    assert.equal((await react(copy.token, pending.id, { response: "pass" })).status, 200);
+    const finished = getCombat(copy.state.campaign.id)!;
+    assert.equal(finished.turn?.bonusSpell, true);
+    assert.ok(finished.combatants[1].spellConditions?.some(effect => effect.condition === "paralyzed"));
+    assert.equal(dice.length, 0);
+  });
+
+  it("restores the target's save against a quickened single-target cantrip", async t => {
+    const { host, join, restore, react } = await reactionTable();
+    const caster = await join("Ada", "sorcerer", ["magic_missile"], 900, ["poison_spray", "fire_bolt"]);
+    const ally = await join("Bri", "fighter", [], 900);
+    const trained = await api("POST", `/api/table/characters/${caster.hero.id}/supplies`, {
+      token: caster.token, body: { kind: "metamagic", option: "quickened", revision: characterSupplies(caster.hero).revision },
+    });
+    assert.equal(trained.status, 200);
+    const initiative = [0.99, 0.6, 0];
+    const combat = startCombat({ characters: [trained.body as Character, ally.hero], monsters: [{ kind: "ogre", count: 1 }],
+      rng: () => initiative.shift()! });
+    combat.combatants[1].inspiration = { sides: 6, expiresRound: 101 };
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const dice = [0.5, 0];
+    t.mock.method(Math, "random", () => { assert.ok(dice.length); return dice.shift()!; });
+    assert.equal((await api("POST", "/api/table/combat/actions", { token: caster.token, body: {
+      kind: "spell", turnId: combatTurn(combat).id, spell: "poison_spray", targetId: ally.hero.id, metamagic: "quickened",
+    } })).status, 200);
+    const copy = await restore();
+    const saved = copy.state.combat?.pendingReaction;
+    assert.ok(saved?.kind === "save" && saved.playerBurst?.kind === "direct");
+    assert.equal((await react(copy.token, saved.id, { response: "pass" })).status, 200);
+    const after = await table(copy.token);
+    assert.equal(after.combat?.turn?.bonusSpell, true);
+    assert.equal(after.combat?.combatants[1].hp, ally.hero.hp - 7);
+    assert.equal(after.characters.find(hero => hero.name === "Ada")?.supplies?.sorceryPointsSpent, 2);
+    assert.equal(dice.length, 0);
+  });
+
+  it("restores Extended Hold Person through its initial save and doubles the concentration duration once", async t => {
+    const { host, join, restore, react } = await reactionTable();
+    const caster = await join("Ada", "sorcerer", ["hold_person"], 900);
+    const ally = await join("Bri", "fighter", [], 900);
+    const trained = await api("POST", `/api/table/characters/${caster.hero.id}/supplies`, {
+      token: caster.token, body: { kind: "metamagic", option: "extended", revision: characterSupplies(caster.hero).revision },
+    });
+    assert.equal(trained.status, 200);
+    const initiative = [0.99, 0.6, 0];
+    const combat = startCombat({ characters: [trained.body as Character, ally.hero], monsters: [{ kind: "ogre", count: 1 }],
+      rng: () => initiative.shift()! });
+    combat.combatants[1].inspiration = { sides: 6, expiresRound: 101 };
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const dice = [0];
+    t.mock.method(Math, "random", () => { assert.ok(dice.length); return dice.shift()!; });
+    const cast = await api("POST", "/api/table/combat/actions", { token: caster.token, body: {
+      kind: "multi-spell", turnId: combatTurn(combat).id, spell: "hold_person", targetIds: [ally.hero.id], metamagic: "extended",
+    } });
+    assert.equal(cast.status, 200, JSON.stringify(cast.body));
+    const copy = await restore();
+    const saved = copy.state.combat?.pendingReaction;
+    assert.ok(saved?.kind === "save" && saved.initialSpell?.spell === "hold_person");
+    assert.equal(copy.state.combat?.combatants[0].concentration, undefined);
+    assert.equal((await react(copy.token, saved.id, { response: "pass" })).status, 200);
+    const after = await table(copy.token);
+    const focus = after.combat?.combatants[0].concentration;
+    assert.equal(focus?.expiresRound, combat.round + 20);
+    assert.equal(after.combat?.combatants[1].spellConditions?.[0].concentrationId, focus.id);
+    assert.equal(after.characters.find(hero => hero.name === "Ada")?.supplies?.sorceryPointsSpent, 1);
+    assert.equal(dice.length, 0);
+  });
+
+  it("restores both the area and concentration expiry of an Extended Fog Cloud", async () => {
+    const { host, join, restore } = await reactionTable();
+    const caster = await join("Ada", "sorcerer", ["fog_cloud"], 900);
+    const trained = await api("POST", `/api/table/characters/${caster.hero.id}/supplies`, {
+      token: caster.token, body: { kind: "metamagic", option: "extended", revision: characterSupplies(caster.hero).revision },
+    });
+    assert.equal(trained.status, 200);
+    const initiative = [0.99, 0];
+    const combat = startCombat({ characters: [trained.body as Character], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: () => initiative.shift()! });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const cast = await api("POST", "/api/table/combat/actions", { token: caster.token, body: {
+      kind: "area-spell", turnId: combatTurn(combat).id, spell: "fog_cloud", zoneId: "enemy", metamagic: "extended",
+    } });
+    assert.equal(cast.status, 200, JSON.stringify(cast.body));
+    const copy = await restore();
+    const restored = copy.state.combat!;
+    const area = restored.spellAreas?.find(effect => effect.spell === "fog_cloud");
+    const focus = restored.combatants[0].concentration;
+    assert.equal(area?.expiresRound, combat.round + 1200);
+    assert.equal(focus?.expiresRound, area.expiresRound);
+    assert.equal(area.concentrationId, focus.id);
+  });
+
+  it("rolls a monster's save against Heightened Poison Spray with disadvantage", async t => {
+    const { host, join } = await reactionTable();
+    const caster = await join("Ada", "sorcerer", ["magic_missile"], 900, ["poison_spray", "fire_bolt"]);
+    const trained = await api("POST", `/api/table/characters/${caster.hero.id}/supplies`, {
+      token: caster.token, body: { kind: "metamagic", option: "heightened", revision: characterSupplies(caster.hero).revision },
+    });
+    assert.equal(trained.status, 200);
+    const initiative = [0.99, 0];
+    const combat = startCombat({ characters: [trained.body as Character], monsters: [{ kind: "ogre", count: 1 }],
+      rng: () => initiative.shift()! });
+    const ogre = combat.combatants[1];
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const dice = [0.5, 0.99, 0];
+    t.mock.method(Math, "random", () => { assert.ok(dice.length); return dice.shift()!; });
+    const result = await api("POST", "/api/table/combat/actions", { token: caster.token, body: {
+      kind: "spell", turnId: combatTurn(combat).id, spell: "poison_spray", targetId: ogre.id, metamagic: "heightened",
+    } });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.equal(getCombat(host.state.campaign.id)?.combatants[1].hp, ogre.hp - 7);
+    assert.equal(dice.length, 0);
+  });
+
+  it("restores Heightened Hold Person with disadvantage for only the chosen target's first save", async t => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const caster = await join("Ada", "sorcerer", ["hold_person"], 6500);
+    const first = await join("Bri", "fighter", [], 900);
+    const second = await join("Kit", "fighter", [], 900);
+    const trained = await api("POST", `/api/table/characters/${caster.hero.id}/supplies`, {
+      token: caster.token, body: { kind: "metamagic", option: "heightened", revision: characterSupplies(caster.hero).revision },
+    });
+    assert.equal(trained.status, 200);
+    const initiative = [0.99, 0.7, 0.5, 0];
+    const combat = startCombat({ characters: [trained.body as Character, first.hero, second.hero],
+      monsters: [{ kind: "ogre", count: 1 }], layout: encounterLayout("close-quarters"), rng: () => initiative.shift()! });
+    combat.combatants[1].inspiration = combat.combatants[2].inspiration = { sides: 6, expiresRound: 101 };
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const dice: number[] = [];
+    t.mock.method(Math, "random", () => { assert.ok(dice.length, "Only the selected first save gets two dice."); return dice.shift()!; });
+    const input = { kind: "multi-spell", turnId: combatTurn(combat).id, spell: "hold_person", slotLevel: 3,
+      targetIds: [first.hero.id, second.hero.id], metamagic: "heightened" };
+    const cast = (heightenedTargetId?: string) =>
+      api("POST", "/api/table/combat/actions", { token: caster.token, body: { ...input, heightenedTargetId } });
+    assert.equal((await cast()).status, 409);
+    assert.equal((await cast(combat.combatants[3].id)).status, 409);
+    dice.push(0.99, 0);
+    const heightened = await cast(first.hero.id);
+    assert.equal(heightened.status, 200, JSON.stringify(heightened.body));
+    const copy = await restore();
+    const current = () => getCombat(copy.state.campaign.id)!;
+    const waiting = current().pendingReaction;
+    assert.ok(waiting?.kind === "save" && waiting.initialSpell?.spell === "hold_person");
+    assert.equal(waiting.inspired?.mode, "disadvantage");
+    assert.equal(waiting.inspired?.discarded, 20);
+    assert.equal(current().turn?.metamagic?.heightenedTargetId, current().combatants[1].id);
+    dice.push(0);
+    assert.equal((await react(copy.token, waiting.id, { response: "pass" })).status, 200);
+    const next = current().pendingReaction;
+    assert.ok(next?.kind === "save" && next.initialSpell?.spell === "hold_person");
+    assert.equal(next.targetId, current().combatants[2].id);
+    assert.equal(next.inspired?.mode, "normal");
+    assert.equal((await react(copy.token, next.id, { response: "pass" })).status, 200);
+    assert.ok(current().combatants[1].spellConditions?.some(effect => effect.condition === "paralyzed"));
+    const casterOwner = await reclaim(copy, caster.hero.name);
+    const firstOwner = await reclaim(copy, first.hero.name);
+    await startSession(copy.token);
+    const end = (token: string) => api("POST", "/api/table/combat/actions", { token, body: {
+      kind: "end-turn", turnId: current().turn!.id,
+    } });
+    assert.equal((await end(casterOwner)).status, 200);
+    assert.equal(current().turnIndex, 1);
+    dice.push(0.99);
+    assert.equal((await end(firstOwner)).status, 200);
+    const repeated = current().pendingReaction;
+    assert.ok(repeated?.kind === "save" && repeated.endTurn);
+    assert.equal(repeated.inspired?.mode, "normal");
+    assert.equal((await react(copy.token, repeated.id, { response: "pass" })).status, 200);
+    assert.ok(!current().combatants[1].spellConditions?.some(effect => effect.condition === "paralyzed"));
+    const after = await table(copy.token);
+    assert.equal(after.characters.find(hero => hero.name === caster.hero.name)?.supplies?.sorceryPointsSpent, 3);
     assert.equal(dice.length, 0);
   });
 

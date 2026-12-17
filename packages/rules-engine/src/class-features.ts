@@ -6,6 +6,26 @@ import { remainingSlots, spellSlotsFor } from "./spells";
 import { healHero, isDying, lifeAtZero } from "./vitality";
 import { hasUncannyDodge, hunterTactics, isBerserker, isChampion, isDevotion, isHunter, isThief } from "./martial";
 import { indomitableMight } from "./skills";
+import { exhaustedSpeed } from "./exhaustion";
+import { walkingSpeedFor } from "./lineages";
+import { wildShapeStats } from "./bestiary";
+
+export function explorationJumpLimits(hero: Character, runUpFeet: number, jumpSpell = false, step?: "dash" | "disengage") {
+  const running = runUpFeet >= 10;
+  const form = wildShapeStats({ wildShape: hero.supplies?.carriedWildShape });
+  const strength = form?.strength ?? hero.abilities.str;
+  const secondStory = running && isThief(hero) ? Math.max(0, abilityModifier(form?.dex ?? hero.abilities.dex)) : 0;
+  const height = Math.max(0, 3 + abilityModifier(strength));
+  const multiplier = (step ? 2 : 1) * (jumpSpell ? 3 : 1);
+  const speed = exhaustedSpeed(form?.speed ?? walkingSpeedFor(hero), hero.supplies?.exhaustion);
+  const frog = form?.key === "frog";
+  return {
+     longFeet: (frog ? 10 : (running ? strength : Math.floor(strength / 2)) + secondStory) * multiplier,
+     highFeet: (frog ? 5 : (running ? height : Math.floor(height / 2)) + secondStory) * multiplier,
+    movementFeet: Math.max(0, speed * (step === "dash" ? 2 : 1) - runUpFeet),
+    secondStory,
+  };
+}
 
 export function rageUses(level: number): number {
   if (level >= 20) return Infinity;
@@ -64,9 +84,10 @@ export function carryInspiration(hero: Character, combat: CombatState, minute: n
 
 /** Recover exhausted resources when an eligible hero rolls initiative. */
 export function recoverOnInitiative(character: Character): { character: Character; summary: string } | null {
-  if (character.supplies?.carriedInspiration) {
+  if (character.supplies?.carriedInspiration || character.supplies?.carriedWildShape) {
     // startCombat has transferred the remaining duration to the combatant.
-    const fresh = { ...character, supplies: { ...character.supplies, carriedInspiration: undefined, revision: character.supplies.revision + 1 } };
+    const fresh = { ...character, supplies: { ...character.supplies, carriedInspiration: undefined, carriedWildShape: undefined,
+      revision: character.supplies.revision + 1 } };
     return recoverOnInitiative(fresh) ?? { character: fresh, summary: "" };
   }
   if (character.supplies?.fired) {

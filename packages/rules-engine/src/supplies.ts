@@ -1,10 +1,11 @@
 import { CHARACTER_GENDERS, characterSupplies, versatileDamage, type Character, type Equipment, type UseSuppliesInput } from "@dnd/shared";
-import { canDualWield, canEquipArmor, canEquipShield, characterArmorClass, chooseDraconicBloodline, CLASS_PRESETS, gearName, isGearWeapon, isLightMeleeWeapon, weaponForEquipment } from "./character";
+import { canDualWield, canEquipArmor, canEquipShield, characterArmorClass, chooseDraconicBloodline, CLASS_PRESETS, gearName, hasPactBlade, isGearWeapon, isLightMeleeWeapon, pactWeaponOptions, weaponForEquipment } from "./character";
 import { abilityModifier, defaultRng, rollDice, type Rng } from "./dice";
 import { alwaysPreparedSpells, arcanumOptions, canChooseEvocationSchool, cantripOptions, characterSpells, landCircleFor, mysticArcanumSpells,
-  normalizePreparedSpells, restoreSpellSlots, SPELLS, spellCopyCost, spellSlotsFor, tomeCantripOptions, validSpellbook } from "./spells";
+   hasBookOfAncientSecrets, normalizePreparedSpells, restoreSpellSlots, SPELLS, spellCopyCost, spellSlotsFor, tomeCantripOptions, validSpellbook } from "./spells";
 import { METAMAGIC, sorcerousRestorationPoints, useFlexibleCasting, validMetamagic } from "./sorcery";
 import { healHero } from "./vitality";
+import { expireExplorationWildShape, useExplorationWildShape } from "./wild-shape";
 import { relieveHeroExhaustion } from "./exhaustion";
 import { isDevotion, isOpenHand } from "./martial";
 import { chooseInvocation } from "./invocations";
@@ -102,10 +103,16 @@ export function songOfRestDie(bard: Character) {
   return bard.level >= 17 ? 12 : bard.level >= 13 ? 10 : bard.level >= 9 ? 8 : 6;
 }
 
-export function useSupplies(character: Character, input: Exclude<UseSuppliesInput, { kind: "lay-on-hands" }>, rng: Rng = defaultRng, performingBard?: Character) {
+export function useSupplies(character: Character, input: Exclude<UseSuppliesInput, { kind: "lay-on-hands" }>, rng: Rng = defaultRng, performingBard?: Character, campaignMinute = 0) {
   const supplies = characterSupplies(character);
   if (input.revision !== supplies.revision) return { ok: false as const, error: "Supplies changed. Try again from the updated sheet." };
   if (character.hp === 0) return { ok: false as const, error: "A hero at 0 HP cannot use supplies." };
+  if (input.kind === "wild-shape" || input.kind === "revert-wild-shape") {
+    return useExplorationWildShape(character, campaignMinute, input.kind === "wild-shape" ? input.form : undefined);
+  }
+  if (supplies.carriedWildShape && (input.kind === "equip" || input.kind === "drink-potion" || input.kind === "recover-ammunition")) {
+    return { ok: false as const, error: "Revert from Wild Shape before using equipment." };
+  }
   if (input.kind === "trade") return trade(character, input);
   if (input.kind === "draconic-bloodline") {
     const trained = chooseDraconicBloodline(character, input.dragon);
@@ -154,14 +161,18 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
     next.evocationSchool = true;
     return { ok: true as const, target: { ...character, supplies: next }, roll: null, action: "joins the School of Evocation" };
   }
-  if (input.kind === "pact-tome" || input.kind === "pact-chain") {
-    if (character.className !== "warlock" || character.level < 3 || supplies.pactTome || supplies.pactChain) {
+  if (input.kind === "pact-tome" || input.kind === "pact-chain" || input.kind === "pact-blade") {
+    if (character.className !== "warlock" || character.level < 3 || supplies.pactTome || supplies.pactChain || supplies.pactBlade) {
       return { ok: false as const, error: "A warlock can choose one Pact Boon, from level 3." };
     }
     if (input.kind === "pact-chain") {
       next.pactChain = true;
       return { ok: true as const, target: { ...character, supplies: next }, roll: null,
         action: "chooses Pact of the Chain and learns Find Familiar" };
+    }
+    if (input.kind === "pact-blade") {
+      next.pactBlade = true;
+      return { ok: true as const, target: { ...character, supplies: next }, roll: null, action: "chooses Pact of the Blade" };
     }
     const options = new Set(tomeCantripOptions(character).map(spell => spell.key));
     if (new Set(input.cantrips).size !== 3 || input.cantrips.some(key => !options.has(key))) {
@@ -188,26 +199,35 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   if (input.kind === "found-spell" || input.kind === "copy-spell") {
     const spell = SPELLS[input.spell];
     const found = next.foundSpells ?? [];
-    if (character.className !== "wizard" || !spell.level || !spell.classes.includes("wizard") || next.spellbook?.includes(spell.key)) {
-      return { ok: false as const, error: "Choose a leveled wizard spell not already recorded." };
+    const tome = hasBookOfAncientSecrets(character);
+    if (!spell.level || (tome ? !spell.ritual || next.ancientRituals?.includes(spell.key)
+      : character.className !== "wizard" || !spell.classes.includes("wizard") || next.spellbook?.includes(spell.key))) {
+      return { ok: false as const, error: tome ? "Choose a ritual not already in your Book of Shadows." : "Choose a leveled wizard spell not already recorded." };
     }
     if (input.kind === "found-spell") {
       if (found.includes(spell.key)) return { ok: false as const, error: "That spell is already available to copy." };
       next.foundSpells = [...found, spell.key];
       return { ok: true as const, target: { ...character, supplies: next }, roll: null, action: `finds a written copy of ${spell.name}` };
     }
-    if (!next.spellbook || !found.includes(spell.key)) return { ok: false as const, error: "Record your spellbook and find the spell first." };
-    next.copiedSpells = [...(next.copiedSpells ?? []), spell.key];
-    next.spellbook = [...next.spellbook, spell.key];
-    if (!validSpellbook({ ...character, supplies: next }, next.spellbook)) {
-      return { ok: false as const, error: "You cannot prepare spells of that level yet." };
+    if (!(tome || next.spellbook) || !found.includes(spell.key)) {
+      return { ok: false as const, error: tome ? "Find a written copy of the ritual first." : "Record your spellbook and find the spell first." };
+    }
+    if (tome) {
+      if (spell.level > Math.ceil(character.level / 2)) return { ok: false as const, error: "That ritual exceeds half your warlock level, rounded up." };
+      next.ancientRituals = [...next.ancientRituals!, spell.key];
+    } else {
+      next.copiedSpells = [...(next.copiedSpells ?? []), spell.key];
+      next.spellbook = [...next.spellbook!, spell.key];
+      if (!validSpellbook({ ...character, supplies: next }, next.spellbook)) {
+        return { ok: false as const, error: "You cannot prepare spells of that level yet." };
+      }
     }
     const { copper, minutes } = spellCopyCost(character, spell);
     if ((next.copper ?? 0) < copper) return { ok: false as const, error: "Not enough money for ink and materials." };
     next.copper = (next.copper ?? 0) - copper;
     next.foundSpells = found.length > 1 ? found.filter((key) => key !== spell.key) : undefined;
     return { ok: true as const, target: { ...character, supplies: next }, roll: null,
-      action: `copies ${spell.name} into the spellbook for ${copper / 100} gp over ${minutes / 60} ${minutes === 60 ? "hour" : "hours"}` };
+      action: `copies ${spell.name} into the ${tome ? "Book of Shadows" : "spellbook"} for ${copper / 100} gp over ${minutes / 60} ${minutes === 60 ? "hour" : "hours"}` };
   }
   if (input.kind === "ancestry-training" || input.kind === "class-tool") {
     if (input.kind === "ancestry-training") {
@@ -232,7 +252,7 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
     return { ok: true as const, target: { ...character, supplies: next }, roll: null,
       action: `chooses ${spell.name} as a level ${spell.level} Mystic Arcanum` };
   }
-  if (input.kind === "invocation") return chooseInvocation(character, next, input.invocation, input.replace);
+  if (input.kind === "invocation") return chooseInvocation(character, next, input.invocation, input.replace, input.rituals);
   if (input.kind === "fiend-patron") {
     if (character.className !== "warlock" || supplies.fiendPatron) return { ok: false as const, error: "Only an unpledged warlock may choose a patron." };
     next.fiendPatron = true;
@@ -278,10 +298,39 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
     return { ok: true as const, target: { ...character, supplies: next }, roll: null,
       action: `switches to a ${input.twoHanded ? "two" : "one"}-handed grip` };
   }
+  if (input.kind === "pact-weapon") {
+    if (!hasPactBlade(character) || character.hp <= 0 || supplies.contactMadness || supplies.permanentForm) {
+      return { ok: false as const, error: "Only an eligible, conscious Pact of the Blade warlock can use this weapon." };
+    }
+    const held = supplies.conjuredPactWeapon;
+    const { change } = input;
+    let action: string;
+    if (change.kind === "conjure") {
+      if (held || !pactWeaponOptions(character).includes(change.weapon)) {
+        return { ok: false as const, error: "Choose a pact weapon that fits your empty main hand." };
+      }
+      next.conjuredPactWeapon = { weapon: change.weapon };
+      action = `conjures a pact ${gearName(change.weapon).toLowerCase()}`;
+    } else {
+      if (!held) return { ok: false as const, error: "Conjure a pact weapon first." };
+      if (change.kind === "dismiss") {
+        next.conjuredPactWeapon = undefined;
+        action = "dismisses their pact weapon";
+      } else {
+        if (!versatileDamage(held.weapon) || (change.twoHanded && supplies.equipment?.shield) ||
+          Boolean(held.twoHanded) === change.twoHanded) {
+          return { ok: false as const, error: "Choose an available grip for your versatile pact weapon." };
+        }
+        next.conjuredPactWeapon = { ...held, twoHanded: change.twoHanded ? true : undefined };
+        action = `uses a ${change.twoHanded ? "two" : "one"}-handed grip on their pact weapon`;
+      }
+    }
+    return { ok: true as const, target: { ...character, supplies: next }, roll: null, action };
+  }
   if (input.kind === "equip") {
     const equipment: Equipment = { ...(supplies.equipment ?? { items: [], armor: null, weapon: null }) };
     const { item, slot } = input;
-    if (equipment.startingKit && slot === "weapon" && !item) {
+    if (equipment.startingKit && slot === "weapon" && !item && !hasPactBlade(character)) {
       return { ok: false as const, error: "Choose an owned weapon for the main hand." };
     }
     if (item && !equipment.items.includes(item)) return { ok: false as const, error: "That item is not in this hero's pack." };
@@ -313,9 +362,14 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
       return { ok: false as const, error: "That equipment slot is already set." };
     }
     const equipped = { ...character, supplies: { ...next, equipment } };
+    const pact = supplies.conjuredPactWeapon;
+    if (pact && (!pactWeaponOptions(equipped).includes(pact.weapon) || (pact.twoHanded && equipment.shield))) {
+      return { ok: false as const, error: "Dismiss your pact weapon or free the required hand before equipping that item." };
+    }
     const target = { ...equipped, ac: characterArmorClass(equipped) };
     const possessive = character.gender ? CHARACTER_GENDERS[character.gender].possessive : "their";
     const action = item ? `equips ${gearName(item)}` : slot === "shield" ? `removes ${possessive} shield`
+      : slot === "weapon" && hasPactBlade(character) ? `stows ${possessive} main-hand weapon`
       : slot === "offhand" ? `puts away ${possessive} offhand weapon`
       : equipment.startingKit ? `removes ${possessive} armor` : `returns to ${possessive} starting ${slot}`;
     return { ok: true as const, target, roll: null, action };
@@ -357,7 +411,7 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   const regainedActionSurge = character.className === "fighter" && (next.actionSurgeSpent ?? 0) > 0;
   const regainedKi = character.className === "monk" && (next.kiSpent ?? 0) > 0;
   const regainedChannelDivinity = (character.className === "cleric" || isDevotion(character)) && (next.channelDivinitySpent ?? 0) > 0;
-  const regainedWildShape = character.className === "druid" && (next.wildShapeSpent ?? 0) > 0;
+  const regainedWildShape = character.className === "druid" && ((next.wildShapeSpent ?? 0) > 0 || next.wildShapeRelentlessSpent);
   const regainedBreathWeapon = next.breathWeaponSpent === true;
   const resetRelentlessRage = Boolean(next.relentlessRageAttempts);
   const regainedSorceryPoints = sorcerousRestorationPoints(character);
@@ -384,7 +438,10 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   if (regainedActionSurge) next.actionSurgeSpent = 0;
   if (regainedKi) next.kiSpent = 0;
   if (regainedChannelDivinity) next.channelDivinitySpent = 0;
-  if (regainedWildShape) next.wildShapeSpent = 0;
+  if (regainedWildShape) {
+    next.wildShapeSpent = 0;
+    next.wildShapeRelentlessSpent = undefined;
+  }
   next.breathWeaponSpent = undefined;
   next.relentlessRageAttempts = undefined;
   if (regainedSorceryPoints) next.sorceryPointsSpent = (next.sorceryPointsSpent ?? 0) - regainedSorceryPoints;
@@ -397,7 +454,8 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   const bard = input.performSong ? character : performingBard;
   const sides = bard && !input.skipSong && healing > 0 ? songOfRestDie(bard) : 0;
   const songRoll = sides ? rollDice(1, sides, 0, rng) : undefined;
-  const target = healHero({ ...rested, supplies: next }, healing + (songRoll?.total ?? 0));
+  const afterRest = expireExplorationWildShape({ ...rested, supplies: next }, campaignMinute + (input.joinRestId ? 0 : 60));
+  const target = healHero(afterRest, healing + (songRoll?.total ?? 0));
   const action = input.hitDice > 0 ? `spends ${input.hitDice} Hit Dice on a short rest` : "finishes a short rest";
   return {
     ok: true as const, roll: roll && { ...roll, constitutionModifier: modifier }, target, action, songRoll,
@@ -420,8 +478,8 @@ export function recoverLongRestSupplies(character: Character, nourished = true):
   if (!supplies.wholenessSpent && !supplies.indomitableSpent && !supplies.fiendHp && !supplies.resistanceChosen && supplies.hitDiceSpent === 0 && !supplies.secondWindSpent && !supplies.rageSpent &&
     !supplies.inspirationSpent && !supplies.actionSurgeSpent && !supplies.layOnHandsSpent && !supplies.cleansingTouchSpent && !supplies.arcaneRecoverySpent && !supplies.naturalRecoverySpent &&
     !supplies.divineSenseSpent && !supplies.holyNimbusSpent && !supplies.relentlessRageAttempts && recovered === character &&
-    !supplies.kiSpent && !supplies.channelDivinitySpent && !supplies.wildShapeSpent && !supplies.sorceryPointsSpent &&
-    !supplies.createdSpellSlots?.length && !supplies.eldritchMasterSpent && !supplies.arcanumSpent?.length &&
+     !supplies.kiSpent && !supplies.channelDivinitySpent && !supplies.wildShapeSpent && !supplies.wildShapeRelentlessSpent && !supplies.sorceryPointsSpent &&
+     !supplies.createdSpellSlots?.length && !supplies.eldritchMasterSpent && !supplies.arcanumSpent?.length && !supplies.thiefOfFiveFatesSpent &&
       !supplies.relentlessEnduranceSpent && !supplies.breathWeaponSpent && !supplies.resurrectionPenalty &&
        !supplies.auguryCasts && !supplies.communeCasts && !supplies.divinationCasts && !supplies.contactMadness) return character;
   return {
@@ -443,13 +501,15 @@ export function recoverLongRestSupplies(character: Character, nourished = true):
       ...(supplies.layOnHandsSpent && { layOnHandsSpent: 0 }),
       ...(supplies.kiSpent && { kiSpent: 0 }),
       ...(supplies.channelDivinitySpent && { channelDivinitySpent: 0 }),
-      ...(supplies.wildShapeSpent && { wildShapeSpent: 0 }),
+       ...(supplies.wildShapeSpent && { wildShapeSpent: 0 }),
+       wildShapeRelentlessSpent: undefined,
       ...(supplies.sorceryPointsSpent && { sorceryPointsSpent: 0 }),
       ...(supplies.createdSpellSlots?.length && { createdSpellSlots: undefined }),
        ...(supplies.arcaneRecoverySpent && { arcaneRecoverySpent: false }),
        ...(supplies.naturalRecoverySpent && { naturalRecoverySpent: undefined }),
       ...(supplies.eldritchMasterSpent && { eldritchMasterSpent: false }),
-      ...(supplies.arcanumSpent?.length && { arcanumSpent: undefined }),
+       ...(supplies.arcanumSpent?.length && { arcanumSpent: undefined }),
+       ...(supplies.thiefOfFiveFatesSpent && { thiefOfFiveFatesSpent: undefined }),
       ...(supplies.breathWeaponSpent && { breathWeaponSpent: undefined }),
       ...(supplies.relentlessEnduranceSpent && { relentlessEnduranceSpent: undefined }),
       ...(supplies.resurrectionPenalty && { resurrectionPenalty: supplies.resurrectionPenalty > 1 ? supplies.resurrectionPenalty - 1 : undefined }),

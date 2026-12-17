@@ -62,6 +62,8 @@ import {
   validCuttingWords,
   combatCheckMode,
   combatSaveMode,
+  hidingPerception,
+  rollHeroStealth,
   combatSavingThrow,
   combatTurn,
   spendFrenzyAttack, endRage, relieveExhaustion, effectiveSpeed, withCombatantVitality,
@@ -2924,6 +2926,28 @@ describe("Circle of the Land", () => {
 });
 
 describe("Wild Shape", () => {
+  it("uses beast senses, camouflage, sure footing and the better Stealth proficiency", () => {
+    const druid: Character = { ...character, className: "druid", level: 4, skills: [], expertise: [] };
+    const layout = encounterLayout("open-approach");
+    const state = startCombat({ characters: [druid], monsters: [], layout, rng: seq(0) });
+    const shape = (form: "goat" | "wolf" | "octopus" | "giant_wolf_spider") =>
+      assumeWildShape(druid, state.combatants[0], form, 1)!.actor;
+    const wolf = shape("wolf");
+    expect(hidingPerception(wolf, 13)).toBe(18);
+    expect(hidingPerception({ ...wolf, conditions: ["deafened"] }, 13)).toBe(18);
+    const goat = shape("goat");
+    expect(combatSaveMode(goat, "str", "prone")).toBe("advantage");
+    expect(combatSaveMode(goat, "str")).toBe("normal");
+    const octopus = shape("octopus");
+    const underwater = { ...state, layout: { ...layout, zones: layout.zones.map(zone =>
+      zone.id === octopus.zoneId ? { ...zone, underwater: true as const } : zone) } };
+    expect(rollHeroStealth(octopus, druid, seq(0, 0.5), 0, underwater).mode).toBe("advantage");
+    expect(rollHeroStealth(octopus, druid, seq(0), 0, state).mode).toBe("normal");
+    const spider = shape("giant_wolf_spider");
+    expect(skillCheckModifier(druid, "stealth", spider)).toBe(7);
+    expect(skillCheckModifier({ ...druid, skills: ["stealth"], expertise: ["stealth"], proficiencyBonus: 3 }, "stealth", spider)).toBe(9);
+  });
+
   it("uses a cat's natural damage and respects Beast Spells and Archdruid component limits", () => {
     const druid: Character = { ...character, className: "druid", level: 18 };
     const state = startCombat({ characters: [druid], monsters: [], rng: seq(0) });
@@ -2949,7 +2973,9 @@ describe("Wild Shape", () => {
     expect(wildShapeForms(2)).not.toContain("crab");
     expect(wildShapeForms(4)).toContain("crab");
     expect(wildShapeForms(4)).not.toContain("bat");
-    expect(wildShapeForms(8)).toHaveLength(68);
+    expect(wildShapeForms(2)).not.toContain("frog");
+    expect(wildShapeForms(4)).toEqual(expect.arrayContaining(["frog", "sea_horse"]));
+    expect(wildShapeForms(8)).toHaveLength(70);
     expect(wildShapeForms(4)).toContain("crocodile");
     expect(wildShapeForms(4)).not.toContain("giant_eagle");
     expect(wildShapeForms(8)).toContain("giant_eagle");

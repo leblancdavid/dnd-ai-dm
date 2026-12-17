@@ -2,6 +2,7 @@ import { campaignProgress, type Campaign, type CampaignDifficulty, type Characte
 import { clearContactMadness, combatOutcome, damageHero, reconcileSpellConditions, relieveHeroExhaustion, samePartyScene, savingThrowModifier, syncHeroVitality, updateGrapples } from "@dnd/rules-engine";
 import { getCampaignPlay, getCharacterById, getCharacters, getCombat, inTransaction, saveCampaignPlay, saveCombat as dbSaveCombat, touchCampaign, updateCampaignSummary, updateCharacter } from "./db";
 import { encounterHeroWards, resolveExplorationCast, resolveExplorationConcentration, resolveExplorationPrayer, resolveExplorationRevival, resolveThoughtProbe } from "./exploration-spells";
+import { syncExplorationWards } from "./exploration-wards";
 import { applyProgressCommand } from "./campaign-progress";
 import { activateSceneWard } from "./construction-spells";
 import { activateTravelEffect, isWindWalkCloud, passWithoutTraceBonus } from "./travel-spells";
@@ -9,7 +10,7 @@ import { hasGlibness, resolveInfluenceAction } from "./influence-spells";
 import { resolveEnvironmentAction } from "./environment-spells";
 import { resolveSceneMagicAction } from "./scene-magic";
 import { resolveSummonJournal, syncSummonJournal } from "./summon-journal";
-import { carryInspiration, deployJournalSummons, settleStoppedTime } from "@dnd/rules-engine";
+import { carryInspiration, carryWildShape, deployFamiliars, deployJournalSummons, expireExplorationWildShape, settleStoppedTime } from "@dnd/rules-engine";
 import { magicJarEffect, resolvePlanarAction } from "./planar-spells";
 import { abilityModifier, antimagicAt, applyTimedEffect, CLASS_PRESETS, grantTemporaryHp, healHero, pendingCombatReaction,
   rollExpression, SPELLS, spellcastingModifier, spellHealingRoll, spellTemporaryHpExpression } from "@dnd/rules-engine";
@@ -66,6 +67,12 @@ export function createToolContext(
       const progress = campaignProgress(getCampaignPlay(campaign.id));
       return progress.elapsedMinutes + (progress.activityMinutes ?? 0);
     },
+    hasExplorationJump(heroId) {
+      const progress = campaignProgress(getCampaignPlay(campaign.id));
+      const now = progress.elapsedMinutes + (progress.activityMinutes ?? 0);
+      return progress.explorationSpells?.some(effect => effect.spell === "jump" && effect.wardTargetId === heroId &&
+        effect.expiresMinute !== null && effect.expiresMinute > now) ?? false;
+    },
     finishLongRest(heroes) {
       return inTransaction(() => {
         const play = getCampaignPlay(campaign.id);
@@ -82,7 +89,9 @@ export function createToolContext(
     unavailableForInitiative: (heroId) => Boolean(magicJarEffect(campaignProgress(getCampaignPlay(campaign.id)), heroId)),
     deploySummons(combat) {
       const progress = campaignProgress(getCampaignPlay(campaign.id));
-      return deployJournalSummons(combat, progress.explorationSpells ?? [], progress.elapsedMinutes + (progress.activityMinutes ?? 0));
+      const minute = progress.elapsedMinutes + (progress.activityMinutes ?? 0);
+      const summoned = deployJournalSummons(combat, progress.explorationSpells ?? [], minute);
+      return deployFamiliars(summoned, progress.spellCompanions ?? [], undefined, minute);
     },
     enhancement: (hero, ability) => activeEnhancement(campaignProgress(getCampaignPlay(campaign.id)), hero, ability),
     absorbEndurance(hero, damage) {
@@ -221,7 +230,8 @@ export function createToolContext(
         if ("deathId" in result && result.deathId) {
           const hero = getCharacterById(result.deathId);
           if (!hero || hero.campaignId !== campaign.id) return { ok: false as const, error: "Choose a traveler from this campaign." };
-          const dead: Character = { ...hero, hp: 0, life: { status: "dead" } };
+           const dead = expireExplorationWildShape({ ...hero, hp: 0, life: { status: "dead" } },
+             progress.elapsedMinutes + (progress.activityMinutes ?? 0));
           updateCharacter(dead);
           currentParty = currentParty.map((entry) => entry.id === dead.id ? dead : entry);
         }
@@ -229,10 +239,12 @@ export function createToolContext(
           const { heroId, amount } = result.damage;
           const hero = getCharacterById(heroId);
           if (!hero || hero.campaignId !== campaign.id) return { ok: false as const, error: "Choose a traveler from this campaign." };
-          const wounded = damageHero(hero, amount);
+           const protection = hero.hp > 0 ? consumeEndurance(progress, heroId, amount) : { progress, absorbed: 0 };
+           progress = protection.progress;
+           const wounded = damageHero(hero, amount - protection.absorbed);
           updateCharacter(wounded);
           currentParty = currentParty.map((entry) => entry.id === heroId ? wounded : entry);
-          progress = resolveExplorationConcentration(progress, wounded, amount, rng)?.progress ?? progress;
+           progress = resolveExplorationConcentration(progress, wounded, amount, rng, hero)?.progress ?? progress;
         }
         if (progress !== current) saveCampaignPlay(campaign.id, { ...play, progress });
         return { ...result, progress };
@@ -295,7 +307,7 @@ export function createToolContext(
         return result;
       });
     },
-    castExplorationSpell(caster, spell, cast, slotLevel, rng) {
+    castExplorationSpell(caster, spell, cast, slotLevel, rng, metamagic) {
       return inTransaction(() => {
         const live = getCharacterById(caster.id);
         if (!live || live.campaignId !== campaign.id || getCombat(campaign.id)?.active) {
@@ -331,7 +343,7 @@ export function createToolContext(
           return { ok: false as const, error: "Revert to normal form before casting a spell in Wind Walk." };
         }
         const party = getCharacters(campaign.id);
-        const result = resolveExplorationCast(play, live, spell, cast, slotLevel, rng, party);
+        const result = resolveExplorationCast(play, live, spell, cast, slotLevel, rng, party, metamagic);
         if (!result.ok) return result;
         const changed = new Map([[live.id, result.character]]);
         for (const hero of result.recoveredHeroes ?? []) changed.set(hero.id, hero);
@@ -345,7 +357,9 @@ export function createToolContext(
           for (const hero of party.filter(({ id }) => transfer.travels.includes(id))) {
             let wounded = changed.get(hero.id) ?? hero;
             for (const { total } of transfer.teleport.damageRolls) {
-              wounded = damageHero(wounded, total);
+               const protection = wounded.hp > 0 ? consumeEndurance(progress, wounded.id, total) : { progress, absorbed: 0 };
+               progress = protection.progress;
+               wounded = damageHero(wounded, total - protection.absorbed);
               progress = resolveExplorationConcentration(progress, wounded, total, rng)?.progress ?? progress;
             }
             changed.set(hero.id, wounded);
@@ -392,11 +406,11 @@ export function createToolContext(
         return cast;
       });
     },
-    saveExplorationDamage(wounded, damage) {
+     saveExplorationDamage(wounded, damage, before) {
       const result = inTransaction(() => {
         const play = getCampaignPlay(campaign.id);
         const progress = campaignProgress(play);
-        const concentration = resolveExplorationConcentration(progress, wounded, damage);
+         const concentration = resolveExplorationConcentration(progress, wounded, damage, undefined, before);
         if (concentration?.result.ended) {
           saveCampaignPlay(campaign.id, { ...play, progress: { ...concentration.progress, revision: progress.revision + 1 } });
         }
@@ -420,7 +434,7 @@ export function createToolContext(
       const writeCombat = () => {
         if (combat?.active) {
           const original = getCampaignPlay(campaign.id);
-          const play = syncSummonJournal(original, combat);
+           const play = syncExplorationWards(syncSummonJournal(original, combat), combat);
           const progress = campaignProgress(play);
           const participants = new Set(combat.combatants.filter(({ kind }) => kind === "pc").map(({ id }) => id));
           const active = progress.explorationSpells?.filter((effect) => {
@@ -437,7 +451,7 @@ export function createToolContext(
         } else if (combat || currentCombat?.active) {
           const original = getCampaignPlay(campaign.id);
           const closing = combat ?? reconcileSpellConditions({ ...currentCombat!, active: false });
-          const play = syncSummonJournal(original, closing);
+           const play = syncExplorationWards(syncSummonJournal(original, closing), closing);
           if (play !== original) saveCampaignPlay(campaign.id, play);
         }
         syncPartyFromCombat(combat);
@@ -445,7 +459,8 @@ export function createToolContext(
           const closing = combat ?? currentCombat;
           const progress = campaignProgress(getCampaignPlay(campaign.id));
           currentParty = currentParty.map(hero => {
-            const updated = carryInspiration(hero, closing, progress.elapsedMinutes + (progress.activityMinutes ?? 0));
+             const minute = progress.elapsedMinutes + (progress.activityMinutes ?? 0);
+             const updated = carryWildShape(carryInspiration(hero, closing, minute), closing, minute);
             if (updated !== hero) updateCharacter(updated);
             return updated;
           });

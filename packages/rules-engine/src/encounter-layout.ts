@@ -519,7 +519,9 @@ export function canUseTruesight(state: CombatState, observer: Combatant, target:
 }
 
 export function seesFearSource(actor: Combatant, state?: CombatState | null): boolean {
-  if ((!actor.intimidatingPresence && !actor.spellConditions?.length) || !combatConditions(actor, state).includes("frightened")) return false;
+  if (!combatConditions(actor, state).includes("frightened")) return false;
+  if (state && actor.monsterAilments?.some(effect => effect.effect === "quasit_scare" && state.combatants.some(source =>
+    source.id === effect.sourceId && !source.withdrawn && source.hp > 0 && canSeeCombatant(state, actor, source)))) return true;
   if (state && actor.intimidatingPresence?.some(effect => !effect.resisted && state.combatants.some(source =>
     source.id === effect.sourceId && !source.withdrawn && canSeeCombatant(state, actor, source)))) return true;
   if (actor.antimagicSuppressed || !actor.spellConditions) return false;
@@ -690,7 +692,8 @@ export function encounterDestinations(state: CombatState, actor: Combatant, read
   const from = actor.zoneId;
   const threats = !forced && combatConditions(actor, state).includes("frightened")
     ? state.combatants.filter(source => source.zoneId && !source.withdrawn && (
-      actor.intimidatingPresence?.some(effect => !effect.resisted && effect.sourceId === source.id) ||
+       actor.intimidatingPresence?.some(effect => !effect.resisted && effect.sourceId === source.id) ||
+       actor.monsterAilments?.some(effect => effect.effect === "quasit_scare" && effect.sourceId === source.id) ||
       (!actor.antimagicSuppressed && actor.spellConditions?.some(effect => effect.condition === "frightened" &&
         (effect.spell === "fear" || effect.spell === "eyebite") && effect.sourceId === source.id)))) : [];
   const paths = adjacentPaths(layout, from).flatMap((path) => {

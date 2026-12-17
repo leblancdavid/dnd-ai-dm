@@ -1,6 +1,6 @@
 import type { Character } from "@dnd/shared";
 import { INVOCATIONS } from "@dnd/rules-engine";
-import { brutalCriticalDice, hasEvasion, hasFeralInstinct, hasImprovedDivineSmite, hasUncannyDodge, hunterTactics, inspirationDie, protectionAuraFor, rageDamage, weaponAttacksPerAction } from "@dnd/rules-engine";
+import { brutalCriticalDice, hasEvasion, hasFeralInstinct, hasImprovedDivineSmite, hasUncannyDodge, huntersPrey, hunterTactics, inspirationDie, protectionAuraFor, rageDamage, weaponAttacksPerAction } from "@dnd/rules-engine";
 
 export const classAbilityHelp = {
   actionSurge: "Gain one extra action this turn without spending your bonus action. Uses return after a short or long rest.",
@@ -113,7 +113,10 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
       add("Natural Explorer", "Choose a favored terrain in Supplies. Double existing proficiency on related Intelligence and Wisdom checks and gain benefits for travel lasting an hour or longer there.");
       if (level >= 3) add("Primeval Awareness", "Spend a spell slot to sense certain creature types within 1 mile, or 6 miles in favored terrain, for 1 minute per slot level. You learn presence without location or numbers.");
       if (character.martialTraining?.archetype === "hunter") {
-        add("Colossus Slayer", "Your first weapon hit each turn against a creature below its maximum HP deals an extra 1d8 damage, or 2d8 on a critical hit.");
+        const prey = huntersPrey(character);
+        if (prey === "giant_killer") add("Giant Killer", "When a visible Large or larger monster within 5 feet hits or misses you, spend your reaction to attack it.");
+        else if (prey === "horde_breaker") add("Horde Breaker", "Once on your turn, follow a weapon attack with another attack using the same weapon against a different creature within 5 feet of the first target.");
+        else add("Colossus Slayer", "Your first weapon hit each turn against a creature below its maximum HP deals an extra 1d8 damage, or 2d8 on a critical hit.");
         if (hunterTactics(character) === "steel_will") add("Steel Will", "You have advantage on saving throws against being frightened.");
         else if (level >= 7) add("Escape the Horde", "Opportunity attacks against you have disadvantage.");
         if (level >= 11 && character.martialTraining.multiattack === "whirlwind") {
@@ -145,14 +148,15 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
         add("Font of Magic", "You have sorcery points equal to your sorcerer level. A long rest restores all spent points.");
         add("Flexible Casting", "As a bonus action in combat, spend sorcery points to create a spell slot of level 1–5, or spend a slot to regain points equal to its level, up to your maximum. Created slots vanish on a long rest.");
       }
-      if (level >= 3) add("Metamagic", "Learn options in Supplies and choose one on a supported combat spell. Quickened Spell costs 2 points; Distant and Subtle Spell cost 1 each.");
+      if (level >= 3) add("Metamagic", "Learn options in Supplies and choose one when casting a supported spell. Heightened costs 3 points; Quickened costs 2; Distant, Subtle, Careful, and Extended cost 1. Twinned costs 1 point for a cantrip or the slot's level.");
       if (level >= 20) add("Sorcerous Restoration", "A short rest restores up to 4 spent sorcery points.");
       break;
     case "warlock":
       if (level >= 2) add("Eldritch Invocations", "Choose two invocations in Supplies. You can replace one when you level up and choose a third at level 5.");
       for (const key of character.supplies?.invocations?.known ?? []) add(INVOCATIONS[key].name, INVOCATIONS[key].description);
-      if (level >= 3 && !character.supplies?.pactChain) add("Pact of the Tome", "Choose three bonus cantrips from any class in Supplies. Your Book of Shadows lets you cast them with Charisma without spending a spell slot.");
-      if (level >= 3 && !character.supplies?.pactTome) add("Pact of the Chain", "Learn Find Familiar and cast it as a ritual. You can also choose an imp, pseudodragon, quasit, or sprite as a familiar.");
+      if (level >= 3 && !character.supplies?.pactChain && !character.supplies?.pactBlade) add("Pact of the Tome", "Choose three bonus cantrips from any class in Supplies. Your Book of Shadows lets you cast them with Charisma without spending a spell slot.");
+      if (level >= 3 && !character.supplies?.pactTome && !character.supplies?.pactBlade) add("Pact of the Chain", "Learn Find Familiar and cast it as a ritual. You can also choose an imp, pseudodragon, quasit, or sprite as a familiar.");
+      if (level >= 3 && !character.supplies?.pactTome && !character.supplies?.pactChain) add("Pact of the Blade", "Conjure a magical melee weapon as an action with your main hand empty. You are proficient with it.");
       add("Pact Magic", "Your Pact Magic spell slots all share the same level. You regain them after a short or long rest.");
       if (level >= 11) add("Mystic Arcanum", "Cast each of your granted 6th–9th-level arcanum spells once per long rest without spending a Pact Magic slot. A new rank unlocks at levels 11, 13, 15, and 17.");
       if (level >= 20) add("Eldritch Master", classAbilityHelp.eldritchMaster);

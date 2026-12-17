@@ -32,6 +32,7 @@ export default function AttackReactionPanel({
   const [readyTargetId, setReadyTargetId] = useState("");
   const [groupTargets, setGroupTargets] = useState<string[]>([]);
   const [route, setRoute] = useState<string[]>([]);
+  const [empoweredDice, setEmpoweredDice] = useState<number[]>([]);
   const automaticSource = "automatic" in reaction && reaction.automatic && combat
     ? (reaction.triggerSourceId ? combat.combatants.find(({ id }) => id === reaction.triggerSourceId)
       : combat.combatants[combat.turnIndex])?.name : undefined;
@@ -42,6 +43,21 @@ export default function AttackReactionPanel({
       "enemy-finished-spell": "finished casting a spell.",
       "enemy-finished-attack": "finished a weapon attack.",
      }[automatic]}`;
+  if (reaction.kind === "empowered-spell") {
+    const limit = Math.max(1, abilityModifier(target.abilities.cha));
+    return <div className="attack-reaction">
+      <p>{SPELLS[reaction.spell].name}: choose up to {limit} damage {limit === 1 ? "die" : "dice"} to reroll for 1 sorcery point. You must keep the new rolls.</p>
+      {reaction.dice.map((face, index) => <label key={index}>
+        <input type="checkbox" checked={empoweredDice.includes(index)}
+          disabled={disabled || !isOwner || (!empoweredDice.includes(index) && empoweredDice.length >= limit)}
+          onChange={event => setEmpoweredDice(event.target.checked ? [...empoweredDice, index] : empoweredDice.filter(die => die !== index))} />
+        Die {index + 1}: {face}
+      </label>)}
+      <button disabled={disabled || !isOwner || !empoweredDice.length}
+        onClick={() => onRespond({ id: reaction.id, response: "empower-spell", dice: empoweredDice })}>Reroll selected dice</button>
+      <button disabled={disabled} onClick={() => onRespond({ id: reaction.id, response: "pass" })}>Keep damage</button>
+    </div>;
+  }
   if (reaction.kind === "cutting-words") {
     const victim = combat?.combatants.find(actor => actor.id === reaction.victimId);
     const sides = inspirationDie(target.level);
@@ -101,10 +117,11 @@ export default function AttackReactionPanel({
     </section>;
   }
   if (reaction.kind === "retaliation") {
-    return <section className="combat-actions" aria-label="Retaliation">
-      <p>{attackerName} damaged {target.name} within 5 feet. Spend a reaction to make one melee attack?</p>
+    return <section className="combat-actions" aria-label={reaction.giantKiller ? "Giant Killer" : "Retaliation"}>
+      <p>{reaction.giantKiller ? `${attackerName} attacked ${target.name} within 5 feet. Spend a reaction to attack back?`
+        : `${attackerName} damaged ${target.name} within 5 feet. Spend a reaction to make one melee attack?`}</p>
       {isOwner && <button type="button" className="primary-button" disabled={disabled}
-        onClick={() => onRespond({ id: reaction.id, response: "retaliate" })}>Retaliate</button>}
+        onClick={() => onRespond({ id: reaction.id, response: "retaliate" })}>{reaction.giantKiller ? "Use Giant Killer" : "Retaliate"}</button>}
       <button type="button" className="ghost-button" disabled={disabled}
         onClick={() => onRespond({ id: reaction.id, response: "pass" })}>{isOwner ? "Pass" : `Pass for ${target.name}`}</button>
     </section>;

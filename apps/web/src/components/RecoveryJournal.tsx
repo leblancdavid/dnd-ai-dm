@@ -43,8 +43,9 @@ export function CompanionJournal({ companions, revision, now, disabled, onUpdate
 }) {
   return <details open><summary>Magical companions</summary>
     <ul>{companions.map((entry) => <li key={entry.id}><strong>{entry.name}</strong>
-      {entry.kind === "awakened" ? ` · Awakened ${entry.originalKind} · Intelligence 10 · ${entry.language}${
-        (entry.charmedUntilMinute ?? 0) > now ? " · Charmed" : ""}` : ` · ${entry.kind} · ${entry.form} (${entry.spirit}) · ${entry.status}`}
+       {entry.kind === "awakened" ? ` · Awakened ${entry.originalKind} · Intelligence 10 · ${entry.language}${
+         (entry.charmedUntilMinute ?? 0) > now ? " · Charmed" : ""}` : ` · ${entry.kind} · ${entry.form} (${entry.spirit}) · ${entry.status}`}
+       {entry.kind === "familiar" && entry.hp !== undefined && ` · ${entry.hp} HP remaining`}
       {onUpdate && entry.kind !== "awakened" && <form className="journal-controls" onSubmit={(event) => {
         event.preventDefault();
         const action = new FormData(event.currentTarget).get("companion-action");

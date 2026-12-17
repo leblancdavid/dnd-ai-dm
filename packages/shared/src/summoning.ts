@@ -37,10 +37,17 @@ export const SummonCastSchema = z.discriminatedUnion("spell", [
 ]);
 export type SummonCast = z.infer<typeof SummonCastSchema>;
 
+export const FamiliarShapeSchema = z.enum(["true-form", "rat", "raven", "spider", "bat", "centipede", "toad"]);
+export const AlternateFamiliarShapeSchema = FamiliarShapeSchema.exclude(["true-form"]);
+
 export const SummonOrderSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("defend") }),
   z.object({ kind: z.literal("attack"), targetId: id }),
   z.object({ kind: z.literal("move"), zoneId: id }),
+  z.object({ kind: z.literal("help"), targetId: id }),
+  z.object({ kind: z.literal("shapechange"), shape: FamiliarShapeSchema }),
+  z.object({ kind: z.literal("invisibility") }),
+  z.object({ kind: z.literal("scare"), targetId: id }),
 ]);
 const summonFields = {
   id, name: label, hp: z.number().int().min(1).max(1000), instruction: label.optional(),
@@ -53,7 +60,10 @@ export const SummonMemberSchema = z.discriminatedUnion("kind", [
 export type SummonMember = z.infer<typeof SummonMemberSchema>;
 
 export const SummonedCombatantSchema = z.object({
-  spell: SummoningSpellSchema, casterId: id, concentrationId: id.optional(), memberId: id,
+  spell: z.enum([...SUMMONING_SPELLS, "find_familiar"]), casterId: id, concentrationId: id.optional(), memberId: id,
+  familiarSpirit: z.enum(["celestial", "fey", "fiend"]).optional(),
+  familiarShape: AlternateFamiliarShapeSchema.optional(),
+  familiarScareSpent: z.literal(true).optional(),
   expiresRound: z.number().int().positive().safe().optional(),
   object: AnimatedObjectSchema.optional(), order: SummonOrderSchema.optional(), hostile: z.literal(true).optional(),
 });

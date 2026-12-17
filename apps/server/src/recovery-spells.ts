@@ -1,6 +1,7 @@
 import { ChainFamiliarFormSchema, characterSupplies, isExplorationSpellActive, RecoverySpellSchema, type CampaignProgress, type Character,
   type ExplorationSpellCast, type ExplorationSpellEffect, type PartyScenes, type RecoveryAction, type RecoverySpell, type SpellCompanion } from "@dnd/shared";
-import { hasPactChain, healHero, inspirationAtMinute, lifeAtZero, rollAttack, rollDice, samePartyScene, type Rng } from "@dnd/rules-engine";
+import { expireExplorationWildShape, familiarProfile, hasPactChain, hasVoiceOfTheChainMaster, healHero, inspirationAtMinute, lifeAtZero,
+  rollAttack, rollDice, samePartyScene, type Rng } from "@dnd/rules-engine";
 
 const recoveryKeys = new Set<string>(RecoverySpellSchema.options.map(({ shape }) => shape.spell.value));
 const sameName = (left: string, right: string) => left.toLowerCase() === right.toLowerCase();
@@ -35,7 +36,15 @@ export function activeEnhancement(current: CampaignProgress, hero: Character, ab
 
 export function consumeEndurance(current: CampaignProgress, heroId: string, damage: number) {
   const now = current.elapsedMinutes + (current.activityMinutes ?? 0);
-  const effect = current.explorationSpells?.filter((entry) => isExplorationSpellActive(entry, now))
+  const active = (current.explorationSpells ?? []).filter((entry) => isExplorationSpellActive(entry, now));
+  const falseLife = active.find(entry => entry.casterId === heroId && entry.spell === "false_life");
+  if (falseLife?.falseLifeHp && damage > 0) {
+    const absorbed = Math.min(damage, falseLife.falseLifeHp);
+    const falseLifeHp = falseLife.falseLifeHp - absorbed;
+    return { absorbed, progress: { ...current, explorationSpells: current.explorationSpells?.flatMap(entry =>
+      entry !== falseLife ? [entry] : falseLifeHp ? [{ ...entry, falseLifeHp }] : []) } };
+  }
+  const effect = active
     .sort((left, right) => (right.endurancePools?.find((pool) => pool.heroId === heroId)?.hp ?? 0) -
       (left.endurancePools?.find((pool) => pool.heroId === heroId)?.hp ?? 0))[0];
   const temporary = effect?.endurancePools?.find((pool) => pool.heroId === heroId)?.hp ?? 0;
@@ -113,7 +122,12 @@ export function prepareRecovery(progress: CampaignProgress, caster: Character, s
         if (!Number.isSafeInteger(charmedUntilMinute)) return fail("Campaign time limit reached.");
         next = { ...common, kind: "awakened", originalKind: recovery.kind, language: recovery.language, charmedUntilMinute };
       } else if (recovery.spell === "find_familiar") {
-        next = { ...common, kind: "familiar", form: recovery.form, spirit: recovery.spirit, status: "present" };
+        next = { ...common, kind: "familiar", form: recovery.form, spirit: recovery.spirit, status: "present",
+          lastScareDay: existing?.kind === "familiar" ? existing.lastScareDay : undefined,
+          ...(existing?.kind === "familiar" && existing.form === recovery.form && {
+            hp: existing.status === "lost" ? undefined : existing.hp,
+            shape: existing.status === "lost" ? undefined : existing.shape,
+          }) };
       } else {
         next = existing?.kind === "steed" ? { ...existing, status: "present" }
           : { ...common, kind: "steed", form: recovery.form, spirit: recovery.spirit, language: recovery.language, status: "present" };
@@ -148,9 +162,18 @@ export function finishRecoveryClock(hero: Character, previous: CampaignProgress,
       carriedInspiration: inspirationAtMinute(updated, now) } };
   }
   const regrowth = previous.explorationSpells?.find(({ spell, wardTargetId }) => spell === "regenerate" && wardTargetId === hero.id);
-  if (!regrowth?.expiresMinute || regrowth.regenerateStart === undefined) return updated;
+   if (!regrowth?.expiresMinute || regrowth.regenerateStart === undefined) return expireExplorationWildShape(updated, now);
   const minutes = Math.min(now, regrowth.expiresMinute) - Math.max(then, regrowth.regenerateStart);
-  return minutes > 0 ? healHero(updated, minutes * 10) : updated;
+   if (minutes > 0) {
+     const shape = updated.supplies?.carriedWildShape;
+     const start = Math.max(then, regrowth.regenerateStart);
+     const shapedMinutes = shape ? Math.max(0, Math.min(minutes, Math.ceil(shape.minute + shape.rounds / 10) - start - 1)) : 0;
+     if (shapedMinutes > 0) updated = healHero(updated, shapedMinutes * 10);
+     if (minutes > shapedMinutes) {
+       updated = healHero(expireExplorationWildShape(updated, start + shapedMinutes + 1), (minutes - shapedMinutes) * 10);
+     }
+   }
+   return expireExplorationWildShape(updated, now);
 }
 
 export function resolveRecoveryAction(current: CampaignProgress, action: RecoveryAction, party: Character[],
@@ -161,6 +184,29 @@ export function resolveRecoveryAction(current: CampaignProgress, action: Recover
     const companions = current.spellCompanions ?? [];
     const companion = companions.find(({ id }) => id === action.companionId);
     if (!companion) return fail("Choose a recorded companion.");
+    if (action.kind === "familiar-contact") {
+      const caster = party.find(hero => hero.id === options.casterId && hero.id === companion.casterId);
+      if (!caster || caster.hp <= 0 || caster.supplies?.contactMadness || companion.kind !== "familiar" ||
+        companion.status !== "present" || !action.samePlane || !action.sceneConfirmed) {
+        return fail("Only a conscious caster can contact their present familiar on the same plane.");
+      }
+      const voice = hasVoiceOfTheChainMaster(caster);
+      if (!voice && (action.feet === undefined || action.feet > 100)) return fail("Confirm the familiar is within 100 feet.");
+      if (action.mode === "speak" && !voice) return fail("Speaking through a familiar requires Voice of the Chain Master.");
+      if (Boolean(action.words) !== (action.mode !== "senses")) return fail("Supply the declared words only for telepathy or speech.");
+      const name = companion.name;
+      const senses = action.mode === "senses" || action.mode === "speak";
+      const profile = familiarProfile(companion.form);
+      const log = action.mode === "telepathy" ? `${caster.name} communicates telepathically with ${name}: “${action.words}”`
+        : action.mode === "speak" ? `${caster.name} speaks through ${name} in their own voice: “${action.words}”`
+        : `${caster.name} sees and hears through ${name}.`;
+      return { ok: true as const, log: log + (senses
+        ? ` This uses an action and lasts until the start of ${caster.name}’s next turn. Use the familiar’s senses; the caster is blind and deaf to their own surroundings.` : ""),
+        detail: { mode: action.mode, form: companion.form, senses: senses && profile ? {
+          darkvision: profile.darkvision, blindsight: profile.blindsight, devilsSight: profile.devilsSight,
+        } : undefined },
+        progress: current };
+    }
     let replacement: SpellCompanion | undefined;
     let log: string;
     if (action.kind === "harm-awakened") {
@@ -176,7 +222,8 @@ export function resolveRecoveryAction(current: CampaignProgress, action: Recover
       }
       if ((action.action === "dismiss" || action.action === "lost") && companion.status !== "present") return fail("Choose a present spirit.");
       const status = action.action === "recall" ? "present" : action.action === "dismiss" ? "dismissed" : "lost";
-      replacement = action.action === "release" ? undefined : { ...companion, status };
+      replacement = action.action === "release" ? undefined : companion.kind === "familiar" && status === "lost"
+        ? { ...companion, status, hp: undefined } : { ...companion, status };
       log = `${companion.name}: ${replacement ? status : "released from the bond"}.`;
     }
     return { ok: true as const, log, progress: { ...current, revision: current.revision + 1,
