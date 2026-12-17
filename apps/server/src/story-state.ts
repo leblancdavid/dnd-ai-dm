@@ -1,5 +1,5 @@
 import {createHash} from "node:crypto";
-import { campaignConclusion, campaignProgress, type CampaignPlay, type CampaignPlan, type CampaignProgress,
+import { campaignConclusion, campaignProgress, type CampaignPlay, type CampaignPlan, type CampaignProgress, type Character,
   type NarrativeMemory, type StoryStage, type SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
 import { publicAftermath } from "./one-off";
@@ -9,6 +9,7 @@ import { preparedSequence, command, completed, completedIntent, directRequest, i
 import { clauses, contestedActions, deliveryTarget, permissionRequest, reciprocal, recordTransfer, servingQuote, sharedServing, stepEvidence, transfer, transferEvidence } from "./story-operations";
 import { applyFollowUps, branchEffects, climaxArea } from "./story-director";
 import { requestsControl } from "./story-puzzles";
+import { heroStatus } from "./story-benefits";
 
 export const emptyMemory = (): NarrativeMemory => ({ scenes: [], callbacks: [], puzzles: [] });
 export function unverifiedEnding(text: string) {
@@ -741,6 +742,23 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
 }
 export const openAction = (entry: Action) => ["pending", "attempted", "awaiting-roll", "deferred", "interrupted", "pending-effect"].includes(entry.status)
   || (entry.status === "partial" && (!entry.steps?.length || entry.steps.some(s => !s.done)));
+
+/** Only after a recorded climactic defeat. Retain the original evidence,
+ * audience, costs and completed steps; death is neither success nor consent. */
+export function blockAfterDeath(play:CampaignPlay,party:Character[]) {
+  if (play.plan?.length!=="one-off" || play.session.partyScenes?.length ||
+      !party.length || party.some(h=>!h.playerId || heroStatus(h)!=="dead")) return false;
+  const dead=new Set(party.map(h=>h.playerId));
+  let changed=false;
+  for (const action of play.narrative?.actions ?? []) {
+    if (!dead.has(action.playerId) || !openAction(action) ||
+        action.status==="pending-effect" || action.status==="awaiting-roll" || action.pendingCommand) continue;
+    action.status="blocked";
+    changed=true;
+    action.evidence ??= "The hero died before finishing this action.";
+  }
+  return changed;
+}
 
 export function withdrawCheck(play: CampaignPlay) {
   const check = play.session.decision?.skillCheck;

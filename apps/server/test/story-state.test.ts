@@ -10,7 +10,7 @@ import { dependencyPassages, finaleRehearsal, rosterPassages } from "../src/scen
 import { CampaignEncounterReviewError } from "../src/campaign-encounter-review";
 import { inspectControls, inspectPreview, witnessClue } from "../src/story-puzzles";
 import { causalResult, checkSetback, completedIntent, followThrough, helpExchange, inspectionResult, matchesAction, repeatedState } from "../src/story-intent";
-import { objectiveError, preparedEnding, superseded, victoryDecision, witnessTravel } from "../src/story-state";
+import { blockAfterDeath, objectiveError, preparedEnding, superseded, victoryDecision, witnessTravel } from "../src/story-state";
 import type { Character, CombatState } from "@dnd/shared";
 import { advanceDevelopments, availableRoutes, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, pendingBattlePuzzle, unverifiedEnding,
   storyReminder, trackActions, withdrawIntent } from "../src/story-state";
@@ -1603,6 +1603,26 @@ test("custody and compound actions survive reload without transferring ownership
   assert.equal(transfer("Take charge of the boat")?.mode,"control");
   assert.deepEqual(interactions(plan),interactions(savedPlan()));
   function savedPlan() { return CampaignPlanSchema.parse(JSON.parse(JSON.stringify(plan))); }
+});
+
+test("terminal defeat blocks unfinished personal actions without erasing work or settling paid effects",()=>{
+  const {play,progress,memory}=fixture();
+  const dead={hp:0,playerId:"a",life:{status:"dead"}} as Character;
+  const action={actionId:"treat",playerId:"a",location:"Inn",intent:"Examine and treat the wound",witnesses:["a"],
+    status:"partial" as const,evidence:"Ada examined the wound.",steps:[{text:"Examine",done:true},{text:"Treat",done:false}]};
+  memory.actions=[structuredClone(action),{...action,actionId:"cost",status:"pending-effect",pendingCommand:"Pull the lever"}];
+  const error=()=>endingError(play,progress,["climax"],"failed",undefined,"The tide overwhelms the party.",false,{defeat:true});
+  assert.ok(error());
+  assert.equal(blockAfterDeath(play,[dead,{...dead,playerId:"b",life:undefined}]),false);
+  assert.equal(blockAfterDeath(play,[{...dead,playerId:"b"}]),false);
+  assert.equal(blockAfterDeath(play,[dead]),true);
+  assert.equal(blockAfterDeath(play,[dead]),false);
+  assert.deepEqual(memory.actions[0],{...action,status:"blocked"});
+  assert.equal(memory.actions[1].status,"pending-effect");
+  assert.ok(error());
+  memory.actions.pop();
+  assert.equal(error(),null);
+  assert.ok(endingError(play,progress,["climax"],"failed",undefined,"The tide overwhelms the party.",false));
 });
 
 test("matching hospitality requests require one witnessed gift, not a conflict or two transfers",()=>{

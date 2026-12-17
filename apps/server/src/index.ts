@@ -364,7 +364,7 @@ import { arrivalBrief, obstacleDecision, roundBrief } from "./turn-brief";
 import { activePlayMs, setPlayClock } from "./one-off";
 import { availableCover, benefitError, challengeId, heroStatus, saveBenefits, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
 import { inspectionProof } from "./story-round";
-import { pendingRelease, releaseDecision, witnessTravel } from "./story-state";
+import { blockAfterDeath, pendingRelease, releaseDecision, witnessTravel } from "./story-state";
 import { beforeBattle,savePreparation } from "./story-readiness";
 import { bindCustody } from "./story-operations";
 import { checkStoryUpdate, consistencyError, puzzlePromptError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
@@ -1233,8 +1233,10 @@ function insertCombatMessage(message: ChatMessage, combat: CombatState, narrate 
   const outcome = message.toolEvents.find(({ name }) => name === "encounter_aftermath");
   const challenge = (outcome?.result as { challenge?: ReturnType<typeof combatChallenge> } | undefined)?.challenge;
   const encounter=combat.storyEncounter;
+  const result=(outcome?.result as {outcome?:string}|undefined)?.outcome;
+  const blocked= combat.storyClimax && result==="defeat" && blockAfterDeath(play,getCharacters(message.campaignId));
   if (encounter!==undefined && play.plan && !combat.storyClimax && earlierBattles(play.plan).includes(encounter) &&
-      (outcome?.result as {outcome?:string}|undefined)?.outcome==="victory") {
+      result==="victory") {
     const memory=play.narrative ??= emptyMemory();
     if (!memory.defeatedEncounters?.includes(encounter)) (memory.defeatedEncounters ??= []).push(encounter);
     if (!challenge) saveCampaignPlay(message.campaignId,play);
@@ -1243,8 +1245,8 @@ function insertCombatMessage(message: ChatMessage, combat: CombatState, narrate 
     const witnesses = message.privateTo ?? rosterIds(getPlayers(message.campaignId));
     record(play.narrative ??= emptyMemory(), { areaId: challenge.areaId, location: challenge.areaId, witnesses },
       "combat", challenge.subject, challenge.quote);
-    saveCampaignPlay(message.campaignId, play);
   }
+  if (challenge || blocked) saveCampaignPlay(message.campaignId, play);
   message.narration = !narrate || outcome ? [] : env.mock &&
     !hasSharedNarrator(message.campaignId, play)
     ? storyNarration(message.content) : undefined;

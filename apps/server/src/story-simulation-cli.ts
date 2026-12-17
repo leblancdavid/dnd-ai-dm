@@ -21,7 +21,7 @@ import { generateScenario } from "./scenario";
 import { commitsChoice, preparedMove, preparedPassage, resumeOperation, writtenClue } from "./story-puzzles";
 import { branchEffects, climaxArea, combatChallenge, record, retireOpposition } from "./story-director";
 import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
-import { advanceDevelopments, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, objectiveError, openAction, pendingBattlePuzzle, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, trackActions, victoryDecision, withdrawIntent, witnessTravel } from "./story-state";
+import { advanceDevelopments, blockAfterDeath, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, objectiveError, openAction, pendingBattlePuzzle, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, trackActions, victoryDecision, withdrawIntent, witnessTravel } from "./story-state";
 import { buildTools, resolveSkillCheck, type ToolContext } from "./tools";
 import { simulateBattle } from "./combat-simulation";
 import { closingTurn, pendingRelease, releaseDecision } from "./story-state";
@@ -290,6 +290,22 @@ const closingCommands = { abandoned: "Abandon the quest", failed: "End the quest
 const playerSchema = z.object({ objective: z.string(), action: z.string().trim().min(1).max(250),
   tactic:z.enum(["commit","conserve"]).nullish(),
   evidence: z.string(), kind: z.enum(["act","travel","fight","concede"]), destination: z.string().nullish() });
+async function playerChoice(system:string,prompt:string) {
+  const signal=AbortSignal.timeout(90000);
+  const generate=(instructions:string)=>generateWithChatGpt(instructions,prompt,playerSchema,{
+    model:process.env.STORY_PLAYER_MODEL,schemaName:"player_choice",signal,lowReasoning:true});
+  if (env.dmMode!=="chatgpt") return (await generateObject({
+    model:openai.chat(process.env.STORY_PLAYER_MODEL || env.model),system,prompt,schema:playerSchema})).object;
+  try { return await generate(system); }
+  catch (error) {
+    if (!(error instanceof z.ZodError) && !(error instanceof SyntaxError)) throw error;
+    // No submission has been logged or acted on. Retry once against exactly
+    // the same seat's snapshot, with the original deadline and full schema.
+    console.error("Invalid simulated player response; retrying once.",error instanceof z.ZodError
+      ? error.issues.map(i=>i.path.join(".")) : "JSON");
+    return generate(`${system}\nReturn one complete JSON object with objective, action, evidence and kind.`);
+  }
+}
 const privateRequest=(text:string)=>/\b(?:privately|in private|whisper|in confidence|in secret)\b/i.test(text);
 async function introduceOpposition(indexOfEncounter=plan.mainStory.climax!.encounterIndex) {
   const climax = plan.mainStory.climax!;
@@ -420,10 +436,7 @@ async function* playtest(): AsyncGenerator<Beat> {
       history: history.filter(m => !m.privateTo || m.privateTo.includes(players[seat].id)).slice(-10).map(m => m.content), question: handoff, choices,
       privateConversation:privateTrial && !firstWarning && !plan.preparation?.puzzles.some(p=>p.areaId===area.id)
         ? "If someone is present, ask one question privately. The group will reunite immediately afterwards." : undefined });
-    const player = env.dmMode === "chatgpt"
-      ? await generateWithChatGpt(system, prompt, playerSchema, { model: process.env.STORY_PLAYER_MODEL,
-        schemaName: "player_choice", signal: AbortSignal.timeout(90000), lowReasoning: true })
-      : (await generateObject({ model: openai.chat(process.env.STORY_PLAYER_MODEL || env.model), system, prompt, schema: playerSchema })).object;
+    const player = await playerChoice(system,prompt);
     journalSpeech();
     emit({ turn: i, hero: party[seat].name, seatId:players[seat].id, player });
     playerDecisions++;
@@ -625,7 +638,10 @@ async function* playtest(): AsyncGenerator<Beat> {
       emit({ battle: battle.outcome, encounterIndex, rounds: battle.rounds,combatSeed,seatId:players[seat].id,fight:player.action,...evidence });
       if (battle.outcome !== "victory") {
         combatTimeout = battle.outcome === "timeout";
-        if (battle.outcome === "defeat") { defeat = true; ending = "failed"; append("The heroes fall in battle."); }
+        if (battle.outcome === "defeat") {
+          if (early===undefined) blockAfterDeath(play,party);
+          defeat = true; ending = "failed"; append("The heroes fall in battle.");
+        }
         break;
       }
       if (early!==undefined) {
@@ -670,10 +686,7 @@ async function* playtest(): AsyncGenerator<Beat> {
         privateConversation:undefined,
         yourEarlierGoals:[...objectives[partner]].slice(-4)});
       const localSystem=system+" Another hero is also acting. Choose one public local investigation or conversation (kind act).";
-      const other=env.dmMode==="chatgpt"
-        ? await generateWithChatGpt(localSystem,secondPrompt,playerSchema,{model:process.env.STORY_PLAYER_MODEL,
-            schemaName:"player_choice",signal:AbortSignal.timeout(90000),lowReasoning:true})
-        : (await generateObject({model:openai.chat(process.env.STORY_PLAYER_MODEL || env.model),system:localSystem,prompt:secondPrompt,schema:playerSchema})).object;
+      const other=await playerChoice(localSystem,secondPrompt);
       if (other.kind==="act" && !privateRequest(other.action)) {
         emit({turn:++i,hero:party[partner].name,seatId:players[partner].id,player:other});
         playerDecisions++;
