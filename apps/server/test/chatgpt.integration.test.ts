@@ -10,7 +10,8 @@ import { CAMPAIGN_CREATION_STREAM, CampaignPlanSchema, RULESET, ScenarioSchema, 
 import { mockScenario } from "../src/mock-scenario";
 import { sceneBlueprint, turnBrief } from "../src/turn-brief";
 import { checkStoryUpdate, recallScene, rememberScene, uncoveredActions } from "../src/story-memory";
-import { checkDisposition, decisionKey, emptyMemory, endingError, withdrawIntent } from "../src/story-state";
+import { checkDisposition, decisionKey, emptyMemory, endingError, trackActions, withdrawIntent } from "../src/story-state";
+import { inspectionProof } from "../src/story-round";
 import { compileKeyBank } from "../src/story-key-bank";
 import { benefitError, challengeId, recordedOutcomes, saveBenefits } from "../src/story-benefits";
 import { achieved } from "../src/story-director";
@@ -124,6 +125,34 @@ test("a prepared inspection and eligible post-battle command open validated deci
   let draft = "", prompts = 0;
   let memory = emptyMemory();
   const stagedActors:string[]=[];
+  {
+    const single={...brief,oneOffHours:1 as const};
+    const shared=CampaignPlanSchema.parse({...mockScenario(single).blueprint,...single,ruleset:RULESET});
+    const task=shared.mainStory.milestones[0].skillChallenges![0];
+    Object.assign(task,{areaId:"inn",commands:["Examine the frame"],
+      success:"The frame bears fresh scratches around the latch.",setback:"The fog obscures the scratches."});
+    const actions=party.map((h,i)=>({playerId:h.playerId!,characterId:h.id,actionId:`a-${i}`,
+      text:i ? "Read the landing sign" : "Examine the frame",plannedCheck:i ? null : task.check}));
+    const results=[{playerId:actions[0].playerId,skill:task.check.skill,summary:"Passed",success:true,challengeId:"check:0:0"}];
+    const round={actions,results,party:true};
+    const memory=emptyMemory();
+    trackActions(memory,view.location,round,undefined,undefined,false,false,view.witnesses);
+    let spoken="",decisions=0;
+    const tools=buildTools(context,(_,__,update)=>{
+      decisions++;
+      const evidence=inspectionProof(shared,view,memory,round,party);
+      assert.equal(checkDisposition(round,update?.outcomes),null);
+      assert.equal(checkStoryUpdate(update!,spoken,shared,memory,view,[],party,actions.map(a=>a.text),view.witnesses,evidence),null);
+      assert.deepEqual(uncoveredActions(actions,party,spoken,update,memory,evidence),[]);
+      return null;
+    },true,{storyMemory:true,outgoingProse:()=>spoken});
+    await runDmTurn({context,history:[],plan:shared,tools,memory,localCheck:true,skillActions:actions,recordedChecks:results,
+      progress:{currentAreaId:"inn",quests:[],revision:1,areas:[],paths:[],elapsedMinutes:0,exploration:[]},
+      onRequest:()=>assert.fail("Both results were already determined"),onEvent:e=>{if(e.type==="text") spoken+=e.value;}});
+    assert.equal(decisions,1);
+    assert.match(spoken,/fresh scratches/);
+    assert.match(spoken,/Upper steps/);
+  }
   const checks=buildTools(context,()=>assert.fail("Premature decision"),true,{
     stageSkillCheck(id,check) {
       assert.equal(check.dc,13);
@@ -131,6 +160,27 @@ test("a prepared inspection and eligible post-battle command open validated deci
       return null;
     }
   });
+  {
+    const shared=structuredClone(plan);
+    const task=shared.mainStory.milestones[0].skillChallenges![0];
+    const plannedCheck={skill:"investigation" as const,dc:13,reason:"Compare the carved seals."};
+    const text="Compare the carved seals on the box and lid.";
+    Object.assign(task,{areaId:"inn",trigger:"The box and lid bear the same carved seals.",
+      commands:["Compare the carved seals"],check:plannedCheck});
+    const pair=party.map((h,i)=>({playerId:h.playerId!,characterId:h.id,actionId:`seal-${i}`,text,plannedCheck}));
+    const challenge=challengeId(shared,"inn",text,plannedCheck);
+    assert.ok(challenge);
+    const first={playerId:pair[0].playerId,skill:plannedCheck.skill,summary:"Passed",success:true,challengeId:challenge};
+    for (const recordedChecks of [[],[first]]) {
+      const memory=emptyMemory();
+      memory.mechanisms=[{index:0,outcome:"solved",progress:"The lamp is lit."}];
+      trackActions(memory,view.location,{actions:pair,party:true,results:recordedChecks},undefined,undefined,false,false,view.witnesses);
+      await runDmTurn({context,history:[],plan:shared,tools:checks,localCheck:true,skillActions:pair,recordedChecks,memory,
+        progress:{currentAreaId:"inn",quests:[],revision:1,areas:[],paths:[],elapsedMinutes:0,exploration:[]},
+        onRequest:()=>assert.fail("Prepared comparison should stage locally"),onEvent:()=>assert.fail("Missing roll")});
+    }
+    assert.deepEqual(stagedActors,party.map(h=>h.id));
+  }
   {
     const shared=structuredClone(plan);
     const task=shared.mainStory.milestones[0].skillChallenges![0];

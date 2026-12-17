@@ -28,6 +28,13 @@ export function decisionKey(text: string) {
 }
 
 export function checkDisposition(round: SkillCheckRound, entries: StoryUpdate["outcomes"],actors?:string[]) {
+  // Results identify a seat, not an array position. An ambiguous binding
+  // must not let a single die authorize two submissions or an unrelated task.
+  const ids=round.actions.flatMap(a=>a.actionId ? [a.actionId] : []);
+  if (new Set(ids).size!==ids.length || new Set(round.actions.map(a=>a.playerId)).size!==round.actions.length)
+    return "Use distinct action IDs and one submission per acting seat.";
+  if (round.results.some(r=>!round.actions.some(a=>a.playerId===r.playerId)))
+    return "Bind each recorded check to its own submitted action.";
   const disputed = contestedActions(round.actions,actors);
   if (entries?.some(e => disputed.has(e.action) && !["deferred","blocked","abandoned"].includes(e.status)))
     return "Conflicting intentions must be reconciled before either change can take effect.";

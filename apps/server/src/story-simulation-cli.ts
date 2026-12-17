@@ -13,6 +13,7 @@ import { benchmarkParty } from "./combat-benchmark-party";
 import { combatFallback } from "./combat-narration";
 import { runDmTurn } from "./dm";
 import { assessTurn, commitTurn, type ReplayTurn } from "./story-replay";
+import { inspectionProof } from "./story-round";
 import { join } from "node:path";
 import { env } from "./env";
 import { mockScenario } from "./mock-scenario";
@@ -780,9 +781,10 @@ for await (const beat of playtest()) {
     for (let pass = 0; pass <= actions.length; pass++) {
       let roll = false;
       let draft = "";
+      const evidence=privateTo || beat.victory ? undefined : inspectionProof(plan,view,memory,round,party);
       const validate = (note: StoryUpdate) => disposition(note) ??
         checkStoryUpdate(note, draft, plan, memory, view, [...settledPuzzles(memory, play.progress!)], party,
-          actions.map(a => a.text), actions.map(a => a.playerId));
+          actions.map(a => a.text), actions.map(a => a.playerId),evidence);
       const tools = buildTools(context, (input, _, story) => {
         const conscious = players.filter((p,i) => scene.playerIds.includes(p.id) && heroStatus(party[i]) === "standing");
         if (autonomous && (input.playerId && !conscious.some(p => p.id === input.playerId) ||
@@ -799,7 +801,7 @@ for await (const beat of playtest()) {
         if (move) story = { ...story, puzzle: { ...move, hint: story?.puzzle?.hint } };
         const error = validate(story ?? {});
         if (error) return error;
-        const missing = uncoveredActions(actions,party,draft,{...update,...story},memory);
+        const missing = uncoveredActions(actions,party,draft,{...update,...story},memory,evidence);
         if (missing.length) return `Give an observable result for ${missing.join(", ")} naming the actor and submitted object, then cite it in story.outcomes.`;
         if (autonomous && story?.milestone) {
           const {index,stage} = story.milestone;

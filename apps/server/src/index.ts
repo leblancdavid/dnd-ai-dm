@@ -363,6 +363,7 @@ import { runDmTurn, type CombatAftermath, type PartyDecisionResponse } from "./d
 import { arrivalBrief, obstacleDecision, roundBrief } from "./turn-brief";
 import { activePlayMs, setPlayClock } from "./one-off";
 import { availableCover, benefitError, challengeId, heroStatus, saveBenefits, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
+import { inspectionProof } from "./story-round";
 import { beforeBattle,savePreparation } from "./story-readiness";
 import { bindCustody } from "./story-operations";
 import { checkStoryUpdate, consistencyError, puzzlePromptError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
@@ -2085,6 +2086,8 @@ async function runTurnChain(
     const conclusion = campaignConclusion(play, progress);
     const requiredBattle = play.plan?.length === "one-off" && !!play.plan.mainStory.climax?.requiredBattle;
     const battleWon = requiredBattle && wonStoryClimax(campaignId);
+    const roundEvidence=currentScene || restricted || battleWon || skillRound?.followers?.length ? undefined :
+      inspectionProof(play.plan,view,play.narrative,skillRound,party);
     const resolvedPuzzles = progress.exploration.filter(({ kind }) => kind === "puzzle").map(({ index }) => index);
     const storyStages = play.plan ? campaignStoryStages(play.plan, progress) : undefined;
     const situation = JSON.stringify([view.location, storyStages, play.narrative?.world?.map(({ version }) => version),
@@ -2160,7 +2163,7 @@ async function runTurnChain(
       if (mismatch) return mismatch;
       const note = {outcomes:merged,puzzle:move && {...move}};
       const error = objectiveGate(merged) ?? checkStoryUpdate(note, draftText, play.plan, play.narrative, view, resolvedPuzzles, party,
-        skillRound.actions.map(a => a.text),skillRound.actions.map(a => a.playerId));
+        skillRound.actions.map(a => a.text),skillRound.actions.map(a => a.playerId),roundEvidence);
       if (!error) storyUpdate = { ...storyUpdate, outcomes: merged, puzzle:note.puzzle ?? storyUpdate?.puzzle };
       return error;
     } : undefined;
@@ -2200,7 +2203,7 @@ async function runTurnChain(
                 defeat: typeof request === "object" && !!request?.finalDefeat });
             if (error) return { ok: false as const, error };
           }
-          if (finalResolution && skillRound && (uncoveredActions(skillRound.actions, party, draftText, storyUpdate, play.narrative).length ||
+          if (finalResolution && skillRound && (uncoveredActions(skillRound.actions, party, draftText, storyUpdate, play.narrative,roundEvidence).length ||
               skillRound.actions.some((a, i) => a.plannedCheck && !skillRound.results.some((r) => r.playerId === a.playerId) &&
                 !storyUpdate?.outcomes?.some((o) => o.action === i && o.status === "blocked")))) {
             return { ok: false as const, error: "Resolve all submitted actions and outstanding rolls before the ending." };
@@ -2392,7 +2395,7 @@ async function runTurnChain(
         if (story) {
           if (stagedScenes && story.knowledge?.length) return "Record discoveries separately before or after subgroup movement.";
           const error = objectiveGate(story.outcomes) ?? checkStoryUpdate(story, draftText, play.plan, play.narrative, view, resolvedPuzzles, party,
-            skillRound?.actions.map(a => a.text), skillRound?.actions.map(a => a.playerId));
+            skillRound?.actions.map(a => a.text), skillRound?.actions.map(a => a.playerId),roundEvidence);
           if (error) return error;
         }
         if (story?.outcomes?.some((entry) => skillRound?.actions[entry.action] && alreadyDone(skillRound.actions[entry.action])))
@@ -2427,7 +2430,7 @@ async function runTurnChain(
         stagedDecision = input;
         stagedHandoff = handoff;
         if (story?.outcomes?.length && skillRound && !handoff && !stagedScenes && !move && !rejectedEnding &&
-            !unverifiedEnding(draftText) && !uncoveredActions(skillRound.actions, party, draftText, storyUpdate, play.narrative).length)
+            !unverifiedEnding(draftText) && !uncoveredActions(skillRound.actions, party, draftText, storyUpdate, play.narrative,roundEvidence).length)
           releaseThrough(draftText.trimEnd().length);
         return null;
       }, decisionScope === "party", {
@@ -2589,7 +2592,7 @@ async function runTurnChain(
         characterKnowledge = play.characterKnowledge;
       }
     }
-    let missingActors = env.mock ? [] : uncoveredActions(skillRound?.actions ?? [], party, finalResult.text, storyUpdate, play.narrative);
+    let missingActors = env.mock ? [] : uncoveredActions(skillRound?.actions ?? [], party, finalResult.text, storyUpdate, play.narrative,roundEvidence);
     let outcomeMissing = false;
     if (result && !stagedSkillCheck && !openingCombat && (result.missingOutcome || missingActors.length ||
       (!narration.length && (returningToStory || answeredDecision || stagedDecision || skillRound?.results.length)))) {
@@ -2623,7 +2626,7 @@ async function runTurnChain(
         if (storyNarration(outcome.text).length || (leadIn && !result.missingOutcome && storyUpdate?.outcomes?.length)) {
           result.text = [leadIn, outcome.text].filter(Boolean).join("\n\n");
           narration = storyNarration(result.text);
-          missingActors = uncoveredActions(skillRound?.actions ?? [], party, result.text, storyUpdate, play.narrative);
+          missingActors = uncoveredActions(skillRound?.actions ?? [], party, result.text, storyUpdate, play.narrative,roundEvidence);
           outcomeMissing = missingActors.length > 0;
         }
       } catch (error) {
@@ -2660,7 +2663,7 @@ async function runTurnChain(
     }
     const conflict = hold && !openingCombat && !stagedSkillCheck && consistencyError(storyUpdate ?? {},
       storyNarration(finalResult.text).join(" "), play.plan, play.narrative, skillRound?.actions.map(a => a.text) ?? [], party,
-      skillRound?.actions.map(a => a.playerId));
+      skillRound?.actions.map(a => a.playerId),view,roundEvidence);
     if (conflict) {
       broadcast(campaignId, { type: "error", message: "The narrated outcome conflicts with recorded events. The action remains unresolved." });
       return;

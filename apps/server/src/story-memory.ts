@@ -8,7 +8,8 @@ import {preparationClarification} from "./story-readiness";
 import { blockedStations } from "./story-route";
 import { actorMention, preparedSequence, subjectMatch, command, thwarted, checkSetback, causalResult, matchesAction, objectiveCommand, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence, introductionQuestion, introExchange, executesUnconfirmed, nonEvent } from "./story-intent";
 import { climaxArea, direct, localContacts, oppositionAt, record } from "./story-director";
-import { helpAndAsk, helpExchange } from "./story-intent";
+import { helpAndAsk, helpExchange, inspectionKey } from "./story-intent";
+import type { InspectionProof } from "./story-round";
 import { permissionFor, permissionRequest, promisedCollection, witnessedOffer } from "./story-operations";
 import { ambiguousCustody, clauses, conflict, interception, narratedTransfer, nonPossessive, permitsTransfer, receivedFrom, reciprocal, transfer, transferEvidence, witnessedInterception } from "./story-operations";
 
@@ -223,7 +224,8 @@ const recent = (lines: string[], line: string | undefined, limit: number) =>
 
 /** Check the complete draft as well as its excerpts: a short citation can omit "but it jams". */
 export function consistencyError(update: StoryUpdate, spoken: string, plan: CampaignPlan | null,
-  memory: NarrativeMemory | undefined, intents: string[], party: Character[], actorIds: (string | undefined)[] = [], view?:View) {
+  memory: NarrativeMemory | undefined, intents: string[], party: Character[], actorIds: (string | undefined)[] = [], view?:View,
+  proof?:InspectionProof) {
   const mentions = (line: string, subject: string) => ` ${command(line)} `.includes(` ${command(subject)} `);
   // A closing quotation can end the previous actor's paragraph. Keep the
   // next actor's physical result attached to its own citation.
@@ -277,7 +279,7 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
     const partialTransfer = entry.status === "partial" && clauses(intent).length > 1 && transfer(intent);
     if (!partialTransfer && !["resolved","success"].includes(entry.status)) continue;
     const evidence = sentences.filter(s => s.includes(entry.quote) || entry.quote.includes(s)).join(" ");
-    if (!inspectionResult(intent,entry.quote) && !update.puzzle)
+    if (!inspectionResult(intent,entry.quote) && !update.puzzle && !proof?.(entry,intent,actorIds[entry.action]))
       return `Describe what the inspection reveals or rules out for action ${entry.action}, not just scenery.`;
     const route = plan?.mainStory.climax?.routes?.find(r => r.objective && objectiveCommand(intent,r.objective));
     if (!route && !memory?.finale && plan?.mainStory.climax?.routes?.some(({ objective }) =>
@@ -518,7 +520,7 @@ export function puzzlePromptError(plan:CampaignPlan|null|undefined,area:string|n
 
 export function checkStoryUpdate(update: StoryUpdate, text: string, plan: CampaignPlan | null,
   memory: NarrativeMemory | undefined, view: View, resolved: number[], party: Character[] = [], intents: string[] = [],
-  actorIds: (string | undefined)[] = []) {
+  actorIds: (string | undefined)[] = [], proof?:InspectionProof) {
   const { callback, puzzle } = update;
   const spoken = storyNarration(text).join(" ");
   const pending=update.outcomes?.filter(o=>o.status==="pending-effect");
@@ -704,7 +706,7 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
       return "Puzzle evidence is missing. Narrate the exact prepared response once and quote it verbatim.";
     return "Use verbatim spoken excerpts from this turn for story notes. Retry ask_player with zero-based paragraph numbers (0 for the first paragraph) instead of paraphrases. Omit unsupported optional notes.";
   }
-  const contradiction = consistencyError(update, spoken, plan, memory, intents, party, actorIds,view);
+  const contradiction = consistencyError(update, spoken, plan, memory, intents, party, actorIds,view,proof);
   if (contradiction) return contradiction;
   if ([...update.outcomes ?? [], ...update.complete ?? [], ...update.settled ?? []].some(({ quote }) =>
     !meaningfulOutcome(quote, party.map(({ name }) => name)))) return "Quote the action's observable result, not an actor or fragment.";
@@ -906,7 +908,7 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
       const action=actions[outcome.action];
       if (outcome.status!=="resolved" || !action || !view.witnesses.includes(action.playerId) ||
           interpret(action.text).clarify || !passage.join(" ").includes(outcome.quote)) continue;
-      const subject=command(action.text).match(/^(?:inspect|study|examine|read|check|look at) (.+)$/)?.[1];
+      const subject=inspectionKey(action.text)?.subject;
       const findings=plan.areas.find(a=>a.id===view.areaId)?.observations?.filter(o=>
         (o.kind==="read" || (o.kind ?? "inspect")==="inspect") && !o.requires && !superseded(memory,o.finding) &&
         o.subjects.some(s=>command(s)===subject) && outcome.quote.endsWith(`. ${o.finding}`));
@@ -1049,7 +1051,8 @@ export function recallScene(memory: NarrativeMemory, view: View) {
   return { scene, callbacks, puzzles };
 }
 
-export function uncoveredActions(actions: SkillCheckRound["actions"], party: Character[], text: string, update?: StoryUpdate, memory?: NarrativeMemory) {
+export function uncoveredActions(actions: SkillCheckRound["actions"], party: Character[], text: string, update?: StoryUpdate, memory?: NarrativeMemory,
+  proof?:InspectionProof) {
   const spoken = storyNarration(text).join(" ");
   return actions.flatMap(({ playerId, actionId, text: intent }, index) => {
     if (actionId && memory?.actions?.some((a) => a.actionId === actionId && !openAction(a))) return [];
@@ -1059,7 +1062,7 @@ export function uncoveredActions(actions: SkillCheckRound["actions"], party: Cha
       (actorMention(entry.quote, name) || actions.length === 1 &&
         !party.some(h => h !== hero && actorMention(entry.quote, characterNarrationName(h, party)))) &&
       (subjectMatch(intent, entry.quote, entry.status) || actions.length === 1 && update.puzzle?.quote === entry.quote) &&
-      (update.puzzle || !["resolved","success"].includes(entry.status) || inspectionResult(intent,entry.quote)) &&
+      (update.puzzle || !["resolved","success"].includes(entry.status) || inspectionResult(intent,entry.quote) || proof?.(entry,intent,playerId)) &&
       !update.outcomes?.some(other => other !== entry && keyOf(other.quote) === keyOf(entry.quote) &&
         (!entry.together?.includes(other.action) || other.status !== entry.status)) &&
       meaningfulOutcome(entry.quote, party.map(({ name }) => name))) ? [] : [name];

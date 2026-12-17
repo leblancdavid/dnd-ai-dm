@@ -46,13 +46,14 @@ import { sceneCuePrefix, sceneCueStream } from "./scene-cue";
 import { adjacentExits, publicPayoff, revisitedChecks, sceneBlueprint, scenePacket, turnBrief, turnTools } from "./turn-brief";
 import { authoredCheck, compoundInspection, preparedBenefits, heroStatus, inspectionMethod, inspectionSubject, investigationChallenge, recordedOutcomes, accessChallenge, stabilizationTarget } from "./story-benefits";
 import { helpAndAsk } from "./story-intent";
-import { canFinishByNote, decisionStorySchema, expandEvidence, outcomesSchema, recallScene, viewpoint, type StoryUpdate } from "./story-memory";
+import { canFinishByNote, checkStoryUpdate, decisionStorySchema, expandEvidence, outcomesSchema, recallScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
 import { availableRoutes, openAction, pendingBattlePuzzle, pendingDecision, settledPuzzles, superseded, withdrawIntent } from "./story-state";
 import {beforeBattle,preparation,preparationClarification} from "./story-readiness";
 import { actorMention, objectivePassage, command, followThrough, introductionQuestion, introExchange, subjectMatch, thwarted, matchesAction, objectiveCommand, interpret, witnessedResult, spokenQuestion, resemblesObjective, words } from "./story-intent";
 import { bypassDecision, inspectControls, inspectPreview, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, relatedRecollection, selectorTerms, socketClarification, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
-import { climaxArea, heardPuzzleFacts, localContacts, pairedObservations, preparedObservation, puzzleLead, questionLead, witnessedReplies } from "./story-director";
+import { climaxArea, heardPuzzleFacts, localContacts, preparedObservation, puzzleLead, questionLead, witnessedReplies } from "./story-director";
+import { informationRound, proofFor } from "./story-round";
 import { unavailableStations } from "./story-route";
 
 export interface DmTurnResult {
@@ -257,7 +258,7 @@ export async function runDmTurn(args: SkillActions & {
             (parts.length===1 || interpret(parts[1]).verb==="ask") && !/[.!]\s*\S/.test(a.text);
         }
         if (!clarify) return /^(inspect|look|examine|study|read|trace|help|assist|check|search|steady|brace)$/.test(verb);
-        const inspection=compoundInspection(args.plan!,local.id,a.text);
+        const inspection=compoundInspection(args.plan!,local.id,a.text) ?? investigationChallenge(args.plan!,local.id,a.text);
         if (inspection) return inspection.check.skill===a.plannedCheck.skill && inspection.check.dc===a.plannedCheck.dc;
         // An imminent mishap is the deadline of the offered check, not a
         // second action or permission to roll on a hypothetical condition.
@@ -273,13 +274,17 @@ export async function runDmTurn(args: SkillActions & {
           skill:pending.plannedCheck.skill,dc:pending.plannedCheck.dc,reason:pending.plannedCheck.reason})).ok)
         return {text:"",toolEvents:[]};
     }
-    if (!solo && args.memory && !args.recordedChecks?.length && !args.battleWon && args.skillActions.every(a=>
-        !investigationChallenge(args.plan!,local.id,a.text) && !accessChallenge(args.plan!,local.id,a.text))) {
-      const pair=pairedObservations(args.plan,local.id,args.memory,args.skillActions,names,audience);
-      if (pair) {
-        onEvent({type:"text",value:pair.text});
-        const result=await ask.execute(pair.prompt);
-        if (result.ok || !args.resetDraft?.()) return {text:pair.text,toolEvents:[],promptRejected:!result.ok};
+    if (!solo && args.memory && !args.battleWon && (args.recordedChecks?.length ?? 0)<args.skillActions.length) {
+      const round={actions:args.skillActions,results:args.recordedChecks ?? [],party:true};
+      const batch=informationRound(args.plan,local.id,args.memory,round,names,audience);
+      const proof=proofFor(batch,round);
+      if (batch && !checkStoryUpdate(batch.prompt.story,batch.text,args.plan,args.memory,
+          {areaId:local.id,location:local.name,witnesses:audience},[...settled],context.party,
+          args.skillActions.map(a=>a.text),args.skillActions.map(a=>a.playerId),proof) &&
+          !uncoveredActions(args.skillActions,context.party,batch.text,batch.prompt.story,args.memory,proof).length) {
+        onEvent({type:"text",value:batch.text});
+        const result=await ask.execute(batch.prompt);
+        if (result.ok || !args.resetDraft?.()) return {text:batch.text,toolEvents:[],promptRejected:!result.ok};
       }
     }
     if (solo && names[0] && args.memory && !solo.plannedCheck && !args.recordedChecks?.length &&
@@ -343,7 +348,9 @@ export async function runDmTurn(args: SkillActions & {
         const target = command(inspectionSubject(solo.text)).replace(/^\w+ /,"").split(/ (?:for|to find|inspecting for) /)[0]
           .replace(/ from (dry|safe) side$/," from the $1 side");
         const method=inspectionMethod(solo.text);
-        const quote = `${actor} ${earned.success ? "examines" : "cannot finish examining"} the ${target}${method ? `, ${method.precaution}` : /from a safe distance/i.test(solo.text) ? " from a safe distance" : ""}. ${earned.consequence}`;
+        const attempt=verb==="compare" ? (earned.success ? "compares" : "cannot compare") :
+          (earned.success ? "examines" : "cannot finish examining");
+        const quote = `${actor} ${attempt} the ${target}${method ? `, ${method.precaution}` : /from a safe distance/i.test(solo.text) ? " from a safe distance" : ""}. ${earned.consequence}`;
         if (help) {
           const group=help.speaker.endsWith("s") && actorMention(`${local.description} ${local.scene?.obstacle}`,help.speaker) &&
             !args.plan.npcs.some(n=>command(n.name).split(" ")[0]===help.speaker);

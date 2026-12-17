@@ -69,6 +69,20 @@ function investigation(text:string) {
 }
 
 export function investigationChallenge(plan:CampaignPlan,area:string,text:string) {
+  // A comparison can qualify a single authored command with two surfaces.
+  // Require the exact pair in the same local trigger, not two independent
+  // keyword hits or an additional operation after "and".
+  if (/^compare /i.test(text.trim()) && /^[\p{L} -]+[.!]?$/u.test(text.trim())) {
+    const comparison=command(text).match(/^(compare [\p{L} -]+?) on ([\p{L}-]+) and ([\p{L}-]+)$/u);
+    if (!comparison || comparison[2]===comparison[3] || interpret(comparison[1]).clarify ||
+        interpret(text).condition || interpret(text).excluded) return;
+    const [,task,a,b]=comparison;
+    const candidates=plan.mainStory.milestones.flatMap(m=>m.skillChallenges?.filter(c=>
+      c.check.skill==="investigation" && challengeArea(plan,m.areaId,c)===area &&
+      c.commands?.some(label=>command(label)===task) && c.trigger.split(/[.!?;,]/).some(line=>
+        ` ${command(line)} `.includes(` ${a} and ${b} `) && ` ${command(line)} `.includes(` ${task.slice(8)} `))) ?? []);
+    return candidates.length===1 ? candidates[0] : undefined;
+  }
   const target = investigation(text);
   if (!target) return;
   const local=plan.mainStory.milestones.flatMap(m=>m.skillChallenges?.filter(c=>
@@ -193,9 +207,10 @@ export function recordedOutcomes(plan:CampaignPlan,area:string,round:Pick<SkillC
     const actor=names[action];
     const request=directRequest(submission.text).replace(/^I /i,"");
     if (!actor || earned.length!==1 || !task) return;
-    const sharedInspection=pair && compoundInspection(plan,area,submission.text)===task;
-    if (!sharedInspection && interpret(submission.text).clarify) return;
-    if (!sharedInspection && !assisting(plan,area,request,task) && (!task.commands?.some(c=>command(c)===command(request)) ||
+    const boundInspection=pair && compoundInspection(plan,area,submission.text)===task ||
+      interpret(request).verb==="compare" && investigationChallenge(plan,area,submission.text)===task;
+    if (!boundInspection && interpret(submission.text).clarify) return;
+    if (!boundInspection && !assisting(plan,area,request,task) && (!task.commands?.some(c=>command(c)===command(request)) ||
         !/^(?:steady|brace|hold|sort|organize|search|examine|study|trace|inspect|secure|lift|ease|disarm|check|investigate) [\p{L} -]+[.!]?$/iu.test(request))) return;
     const {success,consequence}=earned[0];
     const [verb,...rest]=request.replace(/[.!]$/,"").split(/\s+/);

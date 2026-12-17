@@ -4,6 +4,7 @@ import { benefitError, saveBenefits } from "./story-benefits";
 import { achieved, branchEffects, linkEffects } from "./story-director";
 import { checkStoryUpdate, rememberScene, uncoveredActions, type StoryUpdate, type viewpoint } from "./story-memory";
 import { bindCustody } from "./story-operations";
+import { inspectionProof } from "./story-round";
 import { checkDisposition, objectiveError, settledPuzzles, trackActions } from "./story-state";
 
 // Snapshot at the adjudication boundary: checks have already been rolled,
@@ -21,9 +22,10 @@ export function assessTurn(t:ReplayTurn) {
   const mismatch=checkDisposition(round,update.outcomes,actors) ??
     benefitError(plan,view.areaId,round,update.outcomes) ??
     objectiveError(play,view.areaId,stages,victory,round,update.outcomes,actors);
-  const missing=uncoveredActions(round.actions,party,text,update,memory);
+  const proof=t.privateTurn || victory ? undefined : inspectionProof(plan,view,memory,round,party);
+  const missing=uncoveredActions(round.actions,party,text,update,memory,proof);
   const error=mismatch ?? checkStoryUpdate(update,text,plan,memory,view,[...settledPuzzles(memory,progress)],party,
-    round.actions.map(a=>a.text),round.actions.map(a=>a.playerId));
+    round.actions.map(a=>a.text),round.actions.map(a=>a.playerId),proof);
   return {mismatch,missing,error,accepted:!error && !missing.length && !!t.question};
 }
 

@@ -6,6 +6,8 @@ import { inspectionResult } from "../src/story-intent";
 import { recallScene, rememberScene, viewpoint, type StoryUpdate } from "../src/story-memory";
 import { assessTurn, commitTurn, verifyReplay, type ReplayCase, type ReplayTurn } from "../src/story-replay";
 import { storyReport } from "../src/story-report";
+import { informationRound, inspectionProof } from "../src/story-round";
+import { challengeId, recordedOutcomes } from "../src/story-benefits";
 import { checkDisposition, emptyMemory, endingError, openAction, trackActions, withdrawIntent } from "../src/story-state";
 
 const fixture=(file:string)=>readFileSync(new URL(`fixtures/${file}`,import.meta.url),"utf8");
@@ -18,6 +20,93 @@ function snapshot(title:string) {
 test("13 frozen adjudications preserve the entire saved narrative",()=>{
   assert.equal(new Set(fixed.turns.map(t=>t.title)).size,13);
   for (const {title} of fixed.turns) verifyReplay(snapshot(title));
+});
+
+test("mixed information turns use only pre-turn knowledge and preserve each discovery on reload",()=>{
+  const t=snapshot("opening").before;
+  const {plan,view,party}=t;
+  const area=plan.areas.find(a=>a.id===view.areaId)!;
+  area.description="A painted lamp hangs beside a landing sign.";
+  const [lamp,sign,reply]=area.observations!;
+  const names=party.map(p=>p.name);
+  const attempt=(texts:string[],witnesses:string[]=[])=>{
+    const memory=emptyMemory();
+    const round:SkillCheckRound={party:true,results:[],actions:texts.map((text,i)=>({
+      text,actionId:`seat-${i}`,playerId:view.witnesses[i]}))};
+    if (witnesses.length) memory.ledger=[{areaId:area.id,subject:area.name,kind:"discovery",quote:lamp.finding,witnesses}];
+    trackActions(memory,area.name,round,undefined,undefined,false,false,view.witnesses,names);
+    const before=structuredClone(memory);
+    const batch=informationRound(plan,area.id,memory,round,names,view.witnesses);
+    assert.deepEqual(memory,before);
+    if (!batch) return;
+    const turn={...t,round,memory,text:batch.text,update:batch.prompt.story,question:batch.prompt.question};
+    const verdict=assessTurn(turn);
+    assert.ok(verdict.accepted,JSON.stringify(verdict));
+    return CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(commitTurn(turn,true))))!;
+  };
+  const ask="Ask Mara who changes the panes";
+  const inspect="Inspect the painted lamp";
+  const read="Read the landing sign";
+  for (const texts of [[inspect,ask],[ask,inspect],[ask,read]]) {
+    assert.equal(attempt(texts),undefined);
+    assert.equal(attempt(texts,[view.witnesses[0]]),undefined);
+  }
+  for (const texts of [[ask,read],[read,ask]]) {
+    const result=attempt(texts,view.witnesses)!;
+    assert.equal(result.callbacks[0].quote,reply.finding);
+    assert.deepEqual(new Set(result.ledger?.filter(e=>e.kind==="discovery").map(e=>e.quote)),
+      new Set([lamp.finding,sign.finding,reply.finding]));
+    assert.equal(result.actions?.filter(openAction).length,0);
+  }
+  const survey=attempt(["Inspect the surroundings",read])!;
+  assert.deepEqual(survey.ledger?.filter(e=>e.kind==="discovery").map(e=>e.quote),[sign.finding]);
+  assert.equal(attempt(["Take the lamp",read]),undefined);
+  assert.equal(attempt([inspect,"Read the landing sign and move it"]),undefined);
+});
+
+test("an exact investigation receipt proves a finding without a wording heuristic, never for another seat or roll",()=>{
+  for (const success of [false,true]) for (const checked of [0,1]) {
+    const t=snapshot("opening").before;
+    const {plan,party,round,view}=t;
+    const task=plan.mainStory.milestones[0].skillChallenges![0];
+    Object.assign(task,{areaId:view.areaId,commands:["Examine the frame"],
+      success:"The frame bears fresh scratches around the latch.",setback:"The fog obscures the scratches."});
+    t.memory=emptyMemory();
+    round.actions[checked].text="Examine the frame";
+    round.actions[checked].plannedCheck=task.check;
+    round.actions[1-checked].text="Read the landing sign";
+    const actor=round.actions[checked].playerId;
+    round.results=[{playerId:actor,skill:"investigation",success,challengeId:"check:0:0",summary:success?"Passed":"Failed"}];
+    trackActions(t.memory,view.location,round,undefined,undefined,false,false,view.witnesses);
+    const compile=()=>informationRound(plan,view.areaId!,t.memory,round,party.map(h=>h.name),view.witnesses);
+    const batch=compile()!;
+    t.text=batch.text;
+    t.update=batch.prompt.story;
+    t.question=batch.prompt.question;
+    const entry=t.update.outcomes![checked];
+    assert.equal(entry.status,success?"success":"failure");
+    assert.equal(t.update.outcomes![1-checked].status,"resolved");
+    const proof=inspectionProof(plan,view,t.memory,round,party)!;
+    const text=round.actions[checked].text;
+    assert.ok(proof(entry,text,actor));
+    assert.ok(!proof(entry,text,round.actions[1-checked].playerId));
+    assert.ok(!proof({...entry,quote:entry.quote+" The gate opens."},text,actor));
+    if (success) assert.equal(inspectionResult(text,entry.quote),false);
+    assert.equal(assessTurn(t).accepted,true);
+    const saved=commitTurn(structuredClone(t),true);
+    assert.equal(saved.actions?.find(a=>a.playerId===actor)?.check,round.results[0].summary);
+    assert.equal(saved.benefits?.length ?? 0,Number(success));
+    assert.equal(saved.actions?.find(a=>a.playerId!==actor)?.check,undefined);
+    const roll=round.results[0];
+    for (const invalid of [[],[roll,roll],[{...roll,skill:"stealth" as const}],
+      [{...roll,playerId:round.actions[1-checked].playerId}],[{...roll,challengeId:null}]]) {
+      round.results=invalid;
+      assert.equal(compile(),undefined);
+    }
+    round.results=[roll];
+    t.memory.actions![0].witnesses=[actor];
+    assert.equal(compile(),undefined);
+  }
 });
 
 test("same-named areas keep separate witnessed memories through a reload, including legacy saves",()=>{
@@ -98,6 +187,40 @@ test("fresh batch action counts are reproducible even without valid run summarie
   assert.equal(metrics.simultaneous,46);
   assert.equal(metrics.invalidSimultaneous,5);
   assert.equal(simulationPassed,false);
+});
+
+test("the stalled two-surface comparison needs two actual rolls and one unambiguous local challenge",()=>{
+  const original=turns.find(t=>t.id==="80c4c28:0f986314:19")!;
+  const t=snapshot("opening").before;
+  const {plan,party,view}=t;
+  const task=plan.mainStory.milestones[0].skillChallenges![0];
+  Object.assign(task,{areaId:view.areaId,commands:["Compare the chalk marks","Study the wheel marks","Examine the doorstep chalk"],
+    trigger:"The wheel and doorstep show matching chalk marks; the heroes compare them.",
+    success:"The marks align like a repeated stamp, and Brynja offers a clean rubbing to carry.",
+    setback:"A scuff blurs the doorstep mark; Brynja’s account and Rafi’s directions remain available."});
+  const actions=original.submissions.map(s=>({text:s.text,playerId:s.seat,actionId:s.id,plannedCheck:task.check}));
+  const names=actions.map(a=>party.find(h=>h.playerId===a.playerId)!.name);
+  const id=challengeId(plan,view.areaId!,actions[0].text,task.check);
+  assert.equal(id,"check:0:0");
+  for (const edit of ["wheel and lintel","wheel and doorstep and leave","wheel or doorstep","wheel and doorstep if safe"])
+    assert.equal(challengeId(plan,view.areaId!,actions[0].text.replace("wheel and doorstep",edit),task.check),null);
+  assert.equal(challengeId(plan,"elsewhere",actions[0].text,task.check),null);
+  const first={playerId:original.checks[0].seat,skill:task.check.skill,success:original.checks[0].success,summary:"First",challengeId:id};
+  assert.equal(recordedOutcomes(plan,view.areaId!,{actions,results:[first]},names),undefined);
+  assert.equal(recordedOutcomes(plan,view.areaId!,{actions,results:[first,first]},names),undefined);
+  const second={...first,playerId:actions[1].playerId,summary:"Second"};
+  for (const success of [true,false]) {
+    const round={party:true,actions,results:[{...second,success},{...first,success}]};
+    const compiled=recordedOutcomes(plan,view.areaId!,round,names)!;
+    const update={outcomes:compiled.outcomes};
+    const text=compiled.outcomes[0].quote;
+    assert.equal(compiled.outcomes[1].quote,text);
+    assert.equal(text.split(success ? task.success : task.setback).length,2);
+    assert.ok(assessTurn({...t,round,update,text,memory:emptyMemory()}).accepted);
+  }
+  assert.equal(recordedOutcomes(plan,view.areaId!,{actions,results:[first,{...second,success:false}]},names),undefined);
+  plan.mainStory.milestones[0].skillChallenges!.push(structuredClone(task));
+  assert.equal(challengeId(plan,view.areaId!,actions[0].text,task.check),null);
 });
 
 function historicalRound(t:Historical):SkillCheckRound {
