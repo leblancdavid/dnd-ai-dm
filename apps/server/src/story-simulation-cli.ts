@@ -26,7 +26,7 @@ import { advanceDevelopments, blockAfterDeath, checkDisposition, currentFact, de
 import { buildTools, resolveSkillCheck, type ToolContext } from "./tools";
 import { simulateBattle } from "./combat-simulation";
 import { closingTurn, pendingRelease, releaseDecision, unfinishedReminder } from "./story-state";
-import { battleHandoff, blockedStations, earlierBattles, guardedExit, moveCargo, passageGate, summonedAfter, travelParty, unavailableStations } from "./story-route";
+import { battleHandoff, blockedStations, earlierBattles, guardedExit, localStation, moveCargo, passageGate, summonedAfter, travelParty, unavailableStations } from "./story-route";
 import { encounterLayout, isMonsterKey } from "@dnd/rules-engine";
 import { adjacentExits, arrivalBrief, obstacleDecision, roundBrief } from "./turn-brief";
 import { followThrough, objectiveCommand, repeatedState } from "./story-intent";
@@ -163,7 +163,10 @@ function emit(event:object) {
 if (autonomous) emit({start:{scenario:scenario.title,seats:players.map(p=>p.id),heroes:party.map(h=>h.name),hours:plan.oneOffHours,level:playedLevel,
   encounters:[...earlierBattles(plan),plan.mainStory.climax!.encounterIndex],
   map:{opening:plan.openingAreaId,areas:plan.areas.map(({id,name})=>({id,name})),routes:plan.routes.map(({from,to})=>({from,to})),
-    encounters:plan.encounters.map(e=>e.areaId),summons:earlierBattles(plan).flatMap(encounter=>{
+    encounters:plan.encounters.map(e=>e.areaId),localStations:earlierBattles(plan).flatMap(encounter=>{
+      const local=localStation(plan,encounter);
+      return local ? [{encounter,...local}] : [];
+    }),summons:earlierBattles(plan).flatMap(encounter=>{
       const station=summonedAfter(plan,encounter);
       return station===undefined ? [] : [{encounter,station}];
     })},
@@ -339,7 +342,8 @@ async function* playtest(): AsyncGenerator<Beat> {
   const participation = players.map(() => 0);
   const objectives = players.map(() => new Set<string>());
   let decisionsHere = 0;
-  let privateTrial=process.argv.includes("--private") && partySize>1;
+  const privacyDiagnostic=process.argv.includes("--private") && partySize>1;
+  let privateTrial=privacyDiagnostic;
   let requestedClosure=false;
   // Keep the first public warning in the players' memory across excursions.
   // The scenario quest is often just the opening invitation.
@@ -432,7 +436,8 @@ async function* playtest(): AsyncGenerator<Beat> {
         ["discovery","choice","combat"].includes(e.kind)).slice(0,6).map(e => e.quote),
       history: history.filter(m => !m.privateTo || m.privateTo.includes(players[seat].id)).slice(-10).map(m => m.content), question: handoff, choices,
       privateConversation:privateTrial && !firstWarning && !plan.preparation?.puzzles.some(p=>p.areaId===area.id)
-        ? "If someone is present, ask one question privately. The group will reunite immediately afterwards." : undefined });
+        ? "If someone is present, ask one question privately. The group will reunite immediately afterwards." : undefined,
+      table:privacyDiagnostic ? undefined : "All actions are shared. Speak openly; there is no private DM channel." });
     const player = await playerChoice(system,prompt);
     journalSpeech();
     emit({ turn: i, hero: party[seat].name, seatId:players[seat].id, player });
@@ -675,7 +680,7 @@ async function* playtest(): AsyncGenerator<Beat> {
       continue;
     }
     const acts:Beat["acts"]=[[seat,player.action,""]];
-    const aside=partySize>1 && player.kind==="act" && (privateRequest(player.action) ||
+    const aside=privacyDiagnostic && player.kind==="act" && (privateRequest(player.action) ||
       privateTrial && /^ask\b/i.test(player.action) && !firstWarning && !battleWon &&
       !plan.preparation?.puzzles.some(p=>p.areaId===area.id));
     const partner=eligible.find(j=>j!==seat);
@@ -689,7 +694,7 @@ async function* playtest(): AsyncGenerator<Beat> {
         yourUnfinishedAction:journal(partner),yourEarlierGoals:[...objectives[partner]].slice(-4)});
       const localSystem=system+" Another hero is also acting. Choose one public local investigation or conversation (kind act).";
       const other=await playerChoice(localSystem,secondPrompt);
-      if (other.kind==="act" && !privateRequest(other.action)) {
+      if (other.kind==="act" && (!privacyDiagnostic || !privateRequest(other.action))) {
         emit({turn:++i,hero:party[partner].name,seatId:players[partner].id,player:other});
         playerDecisions++;
         decisionsByKind.act++;

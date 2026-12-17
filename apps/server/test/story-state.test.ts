@@ -18,7 +18,7 @@ import { spokenNames } from "../src/story-narration";
 import { missingSetting, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, resumeOperation, writtenClue } from "../src/story-puzzles";
 import { bindCustody, clauses, conflict, interactions, transfer, waitingHandoff, witnessedPickup } from "../src/story-operations";
 import { availableCover, benefitError, challengeId, preparedBenefits, saveBenefits } from "../src/story-benefits";
-import { localContacts, pairedObservations, retireOpposition, witnessedReplies } from "../src/story-director";
+import { localContacts, pairedObservations, recalledAnswers, retireOpposition, witnessedReplies, witnessedTerms } from "../src/story-director";
 import { objectivePassage } from "../src/story-intent";
 import {beforeBattle,preparation,readyRoute,savePreparation} from "../src/story-readiness";
 import {clarificationDecision,pendingDecision,recoveryDecision,unfinishedReminder} from "../src/story-state";
@@ -2834,6 +2834,49 @@ test("persistent action follows the roll, rejects contradictions and survives in
     { complete: [{ actionId: "act", quote: "Ada slides back." }] });
   assert.equal(resumed.actions?.[0].status, "resolved");
   assert.equal(resumed.actions?.[0].check, "Failed climb");
+});
+
+test("an invitation survives reload but moves a consenting witness only on the agreed journey",()=>{
+  const witnesses=["a","b"];
+  function setup(reply:string) {
+    const {plan,play,memory,progress}=fixture();
+    plan.npcs[0]={...plan.npcs[0],name:"Mara Bell",areaId:"inn",role:"Baker"};
+    plan.preparation!.developments=[];
+    plan.areas[1]={...plan.areas[1],id:"island",name:"Island Landing"};
+    plan.routes=[{from:"inn",to:"island",description:"A boat crosses the channel."}];
+    const text="Ask Mara to accompany the party to Island Landing.";
+    const quote=`Ada asks Mara to accompany the party to Island Landing. Mara says, “${reply}”`;
+    trackActions(memory,plan.areas.find(a=>a.id==="inn")!.name,
+      {actions:[{actionId:"ask",playerId:"a",text}],party:true,results:[]},
+      [{action:0,status:"resolved",quote}],undefined,false,false,witnesses,["Ada"],"inn",plan);
+    assert.ok(!memory.relationships?.some(r=>r.facet==="location"));
+    const before=structuredClone(progress);
+    progress.currentAreaId="island";
+    progress.travelledPaths=[{from:"inn",to:"island"}];
+    play.narrative=CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(memory)));
+    return {play,before};
+  }
+  const yes=setup("I will come with you.");
+  assert.deepEqual(witnessTravel(yes.play,yes.before,witnesses),["Mara travels with the party to Island Landing."]);
+  assert.deepEqual(witnessTravel(yes.play,yes.before,witnesses),[]);
+  for (const answer of ["I will come after sunset.","Let me show you the stores first.","I will tell him."]) {
+    const no=setup(answer);
+    assert.deepEqual(witnessTravel(no.play,no.before,witnesses),[]);
+  }
+  const privateTrip=setup("I'll come.");
+  assert.deepEqual(witnessTravel(privateTrip.play,privateTrip.before,["a"]),[]);
+});
+
+test("earlier answers and terms respect the audience at reunion",()=>{
+  const {memory}=fixture();
+  memory.actions=[{actionId:"ask",playerId:"a",location:"Harbor",intent:"Ask about missing cargo",
+    evidence:"The captain reports missing cargo.",status:"resolved",witnesses:["a"]},
+    {actionId:"promise",playerId:"a",location:"Harbor",intent:"Promise to return the map",
+      evidence:"Ada promises to return the map.",status:"resolved",witnesses:["a"]}];
+  assert.equal(recalledAnswers(memory,"Inn",["a"],"Tell Ben about missing cargo").length,1);
+  assert.deepEqual(recalledAnswers(memory,"Inn",["a","b"],"Tell Ben about missing cargo"),[]);
+  assert.equal(witnessedTerms(memory,["a"])?.exchanges.length,1);
+  assert.equal(witnessedTerms(memory,["a","b"]),undefined);
 });
 
 test("only an explicit joint departure on the travelled leg moves a witness and establishes contact after reload",()=>{

@@ -7,7 +7,7 @@ import { recordDetour } from "./story-route";
 import { preparations,readyRoute } from "./story-readiness";
 import { preparedSequence, command, completed, completedIntent, directRequest, interpret, matchesAction, objectiveCommand, subjectMatch, checkSetback, witnessedResult, confirmsVerb, causalResult, followThrough, helpAndAsk, nonEvent, thwarted } from "./story-intent";
 import { clauses, contestedActions, deliveryTarget, permissionRequest, reciprocal, recordTransfer, servingQuote, sharedServing, stepEvidence, transfer, transferEvidence } from "./story-operations";
-import { applyFollowUps, branchEffects, climaxArea } from "./story-director";
+import { applyFollowUps, branchEffects, climaxArea, witnessedTerms } from "./story-director";
 import { requestsControl } from "./story-puzzles";
 import { heroStatus } from "./story-benefits";
 
@@ -367,6 +367,7 @@ export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, sta
       play.session.partyScenes?.length || !witnesses.length ||
       narrative.mechanisms?.some(m => m.outcome === "bypassed") ||
       narrative.actions?.some(a => a.conflict || openAction(a)) ||
+      witnessedTerms(narrative,witnesses) ||
       narrative.commitments?.some(c=>c.phase==="accepted" || c.phase==="dispatched") ||
       narrative.relationships?.some(r=>["promise","grievance","favor","trade","broken","fulfilled"].includes(r.facet))) return;
   const source = narrative.actions?.find(a => a.actionId === finale.proof!.actionId);
@@ -475,6 +476,38 @@ function departureTrip(change:string) {
     change.match(/^([\p{L}’'-]+(?: [\p{L}’'-]+)?) (?:travels|walks|rides|crosses|carries the [\p{L} -]+?) (?:to|into) (?:the )?([\p{L} -]+?) with the party[.!]$/iu);
 }
 
+/** An invitation and first-person acceptance authorize just the next leg.
+ * No travel, delivery or conversation at the destination has happened yet. */
+function agreedJourney(plan:CampaignPlan,memory:NarrativeMemory,from:string,actor:string,intent:string,quote:string,witnesses:string[]) {
+  if (plan.length!=="one-off" || !actor || !witnesses.length || superseded(memory,quote)) return;
+  const request=intent.trim().match(/^ask ([\p{L}’-]+) to (?:accompany (?:us|the party) to|(?:come|travel|leave|depart) with (?:us|the party) (?:to|for)) (?:the )?([\p{L} -]+?)(, unarmed)?(?:,? (?:and|to) speak to [\p{L} -]+)?[.!]?$/iu);
+  if (!request || /\b(?:if|unless|before|after|instead|or|until|once|later|first|provided|only|pretends?|imagines?|refuses?|declines?|stay|wait|won['’]t|will not|changed my mind|can['’]t come)\b/i.test(`${intent} ${quote}`)) return;
+  const [,name,place,unarmed]=request;
+  const people=plan.npcs.filter(n=>command(n.name.split(" ")[0])===command(name));
+  const places=plan.areas.filter(a=>command(a.name)===command(place));
+  if (people.length!==1 || places.length!==1 || command(actor)===command(name) ||
+      /\b(?:hidden|missing|absent|opposing|dead|disguised)\b/i.test(people[0].role)) return;
+  const npc=plan.npcs.indexOf(people[0]),to=places[0].id;
+  const current=memory.relationships?.find(r=>r.npc===npc && r.facet==="location");
+  if (from===to || (current ? current.areaId : people[0].areaId)!==from ||
+      current && !witnesses.every(id=>current.witnesses.includes(id)) ||
+      !plan.routes.some(r=>r.from===from && r.to===to || r.from===to && r.to===from) ||
+      memory.relationships?.some(r=>r.npc===npc && r.facet==="availability" && r.availability!=="present") ||
+      memory.world?.some(f=>wordsIn(f.subject,name) && /\b(?:location|availability)\b/i.test(f.subject)) ||
+      memory.custody?.some(c=>[command(name),command(people[0].name)].includes(command(c.holder))) ||
+      plan.preparation?.developments?.some((d,i)=>d.npc===npc &&
+        !memory.developments?.some(e=>e.index===i && e.shown))) return;
+  const [asked,...rest]=quote.split(/(?<=[.!?])\s+/);
+  const target=command(asked).replace(/(?:leave|depart|travel|come) with (?:party|us) (?:for|to) /,"accompany party to ")
+    .replace("accompany us to ","accompany party to ");
+  if (target!==`${command(actor)} asks ${command(name)} to accompany party to ${command(place)}`) return;
+  const answer=rest.join(" ").match(/^([^“”"]+?) [“"]([^“”"]+)[”"](?: The journey(?: and conversation)? (?:remains?|is) ahead\.)?$/u);
+  if (!answer || !new RegExp(`\\b${name} (?:[\\p{L} ’'-]+ and )?(?:says|answers|replies)[,:]$`,"iu").test(answer[1])) return;
+  const assent=answer[2].match(/(?:^|[.!] )I(?:['’]ll| will) (?:come|travel|go)( unarmed)?(?: with (?:you|the party))?(?: and (?:tell|speak to) [\p{L} ’'-]+)?(?:, but I can['’]t say [\p{L} ’'-]+)?[.!]$/iu);
+  if (!assent || unarmed && !assent[1]) return;
+  return {npc,from,to,actor};
+}
+
 /** Call only for a successful whole-party travel command. The returned
  * sentences are part of its public log, before any arrival recap. */
 export function witnessTravel(play:CampaignPlay,before:CampaignProgress,witnesses:string[]) {
@@ -487,6 +520,21 @@ export function witnessTravel(play:CampaignPlay,before:CampaignProgress,witnesse
   const memory=play.narrative??=emptyMemory();
   const settled=settledPuzzles(memory,before);
   const lines:string[]=[];
+  const invitations=memory.actions?.filter(a=>a.nextJourney) ?? [];
+  for (const a of invitations) {
+    const trip=a.nextJourney!;
+    delete a.nextJourney;
+    if (invitations.length!==1 || trip.from!==from || trip.to!==to || !a.evidence ||
+        !["resolved","success","partial"].includes(a.status) || !witnesses.includes(a.playerId) ||
+        witnesses.length!==a.witnesses?.length || !witnesses.every(id=>a.witnesses!.includes(id)) ||
+        a.location!==plan.areas.find(p=>p.id===from)?.name ||
+        agreedJourney(plan,memory,from,trip.actor,a.intent,a.evidence,witnesses)?.npc!==trip.npc) continue;
+    const npc=trip.npc;
+    const quote=`${plan.npcs[npc].name.split(" ")[0]} travels with the party to ${plan.areas.find(p=>p.id===to)!.name}.`;
+    memory.relationships=[{npc,facet:"location",areaId:to,quote,witnesses},
+      ...(memory.relationships ?? []).filter(r=>r.npc!==npc || r.facet!=="location")];
+    lines.push(quote);
+  }
   for (const [index,event] of (plan.preparation?.developments ?? []).entries()) {
     const {npc,change,subject}=event;
     if (event.trigger!=="departure" || event.areaId!==from || npc===undefined ||
@@ -530,7 +578,10 @@ export function advanceDevelopments(play: CampaignPlay, before?: CampaignProgres
   const progress = play.progress;
   const minute = progress.elapsedMinutes + (progress.activityMinutes ?? 0);
   const moved = before.currentAreaId !== progress.currentAreaId;
-  if (moved && play.narrative) delete play.narrative.openingWitnesses;
+  if (moved && play.narrative) {
+    delete play.narrative.openingWitnesses;
+    for (const a of play.narrative.actions ?? []) delete a.nextJourney;
+  }
   if (moved && play.plan.length==="one-off" && before.currentAreaId && progress.currentAreaId &&
       !play.session.partyScenes?.length && progress.travelledPaths.some(p=>
         p.from===before.currentAreaId && p.to===progress.currentAreaId || p.to===before.currentAreaId && p.from===progress.currentAreaId))
@@ -765,6 +816,7 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
   outcomes: StoryUpdate["outcomes"], awaiting?: string, combat = false, simulated = false, witnesses?: string[],
   actors?: string[],areaId?:string|null,plan?:CampaignPlan|null) {
   const records = memory.actions ?? [];
+  if (outcomes?.length && areaId) for (const a of records) delete a.nextJourney;
   const contested = contestedActions(round.actions,actors);
   const gift=sharedServing(round.actions.map(a=>a.text));
   if (gift && actors?.length===2 && witnesses && !simulated && !round.results.length &&
@@ -868,7 +920,12 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
     }
     const target=resolved && actor && result && areaId && completed(round,i,result.status) &&
       releaseTarget(text,result.quote,actor,plan?.areas.find(a=>a.id===areaId)?.description);
+    const journey=areaId && plan && actor && result && !combat && !simulated && !contested.has(i) &&
+      round.actions.length===1 && witnesses?.includes(playerId) &&
+      (completed(round,i,status) || status==="partial" && !roll && !round.actions[i].plannedCheck) &&
+      agreedJourney(plan,memory,areaId,actor,text,result.quote,witnesses);
     return [{ actionId, playerId, location, intent: text, status, witnesses: previous?.witnesses ?? witnesses,
+      ...(journey && {nextJourney:journey}),
       ...(target && actor && areaId && {release:{actor,areaId,target}}),
       ...(["pending","attempted","deferred","interrupted"].includes(status) && {
         controlSnapshot:previous?.controlSnapshot ?? controlSnapshot(memory)}),

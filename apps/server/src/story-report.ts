@@ -33,6 +33,7 @@ const edge=z.object({from:line,to:line});
 const trace=z.array(z.object({runId:z.uuid(),planHash:z.string().regex(/^[a-f0-9]{64}$/),ordinal:count,
   start:z.object({scenario:line,seats:heard,heroes:heard,revision:line,combatSeed:count,profile:line,composition:line,
     map:z.object({opening:line,areas:z.array(z.object({id:line,name:line})),routes:z.array(edge),encounters:heard,
+      localStations:z.array(z.object({encounter:count,station:count,prerequisite:count})).optional(),
       summons:z.array(z.object({encounter:count,station:count})).optional()}).optional(),
     encounters:z.array(count).min(1).optional(),hours:count.min(1).max(4),level:count.min(1).max(20)}).optional(),
   speech:z.object({content:line,privateTo:heard.optional(),publicQuestion:line.optional(),addressed:z.record(line,line)}).optional(),
@@ -45,7 +46,7 @@ const trace=z.array(z.object({runId:z.uuid(),planHash:z.string().regex(/^[a-f0-9
   freeze:z.object({index:count,heard,hinted:z.boolean(),seats:z.array(z.object({seat:line,heard}))}).optional(),
   committed:count.optional(),settledStation:count.optional(),index:count.optional(),fight:line.optional(),
   finale:z.object({route:count,proof:z.object({actionId:line,playerId:line,quote:line})}).optional(),
-  travel:edge.extend({carried:z.array(line).optional()}).optional(),passage:edge.extend({encounter:count,grant:z.object({actionId:line,playerId:line,quote:line,witnesses:heard}).optional()}).optional(),
+  travel:edge.extend({carried:z.array(line).optional()}).optional(),passage:edge.extend({encounter:count,station:count.optional(),grant:z.object({actionId:line,playerId:line,quote:line,witnesses:heard}).optional()}).optional(),
   turn:count.optional(),seatId:line.optional(),player:z.object({action:line,kind:line,destination:z.string().nullish()}).optional(),
   beat:line.optional(),text:line.optional(),submissions:z.array(z.object({id:line,seat:line,text:line,planned:z.boolean()})).optional(),
   outcomes:z.array(z.object({action:count,quote:line,status:line})).optional(),
@@ -81,6 +82,7 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
   let encounter=0;
   const map=start.map;
   const settledStations=new Set<number>();
+  const stationSites=new Map<number,{area:string;ordinal:number}>();
   const summons=new Map(map?.summons?.map(s=>[s.encounter,s.station]));
   if (summons.size!==(map?.summons?.length ?? 0) ||
       [...summons.keys()].some(index=>!start.encounters?.slice(0,-1).includes(index) || !map?.encounters[index])) return;
@@ -161,7 +163,10 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
           r.submissions.some(s=>submitted.get(s.seat)!==s.text) ||
           r.outcomes.some(o=>!r.text!.replace(/[*_`]/g,"").replace(/\s+/g," ").includes(o.quote.replace(/\s+/g," ")))) return;
       if (r.committed!==undefined && data[i-1]?.freeze?.index!==r.committed) return;
-      if (r.settledStation!==undefined) settledStations.add(r.settledStation);
+      if (r.settledStation!==undefined) {
+        settledStations.add(r.settledStation);
+        if (location) stationSites.set(r.settledStation,{area:location,ordinal:r.ordinal});
+      }
       if (r.checks.some(c=>{
             const action=r.submissions!.findIndex(s=>s.seat===c.seat);
             return action<0 || r.outcomes!.find(o=>o.action===action)?.status!==(c.success ? "success" : "failure");
@@ -200,7 +205,14 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
         const {grant,encounter:index,from,to}=r.passage;
         if (!start.encounters || start.encounters[encounter]!==index || encounter>=start.encounters.length-1 ||
             !map.encounters[index] || from!==path.from || to!==path.to || r.privateTo) return;
-        if (grant) {
+        if (r.passage.station!==undefined) {
+          const local=map.localStations?.filter(s=>s.encounter===index);
+          const site=stationSites.get(r.passage.station);
+          if (grant || !r.travel || local?.length!==1 || local[0].station!==r.passage.station ||
+              !site || site.area!==from || (stationSites.get(local[0].prerequisite)?.ordinal ?? Infinity)>=site.ordinal ||
+              from!==map.encounters[index] ||
+              to!==map.encounters[start.encounters.at(-1)!] || from===to) return;
+        } else if (grant) {
           const j=r.submissions?.findIndex(s=>s.id===grant.actionId && s.seat===grant.playerId) ?? -1;
           if (r.travel || !r.beat || from!==map.encounters[index] || j<0 || !same(grant.witnesses,start.seats) ||
               !r.checks?.some(c=>c.seat===grant.playerId && c.skill==="persuasion" && c.success) ||
@@ -524,7 +536,7 @@ export function storyReport(logs:string[]) {
   const checks = {
     coverage:plans.size>=100 && matrixRuns===adventures && adventures===runs.length && !badSources && !missingEvidence && revisions.size===1 &&
       runs.every(r=>/^[a-f0-9]{64}$/.test(r.planHash ?? "") && r.turns>0) && !incomplete && !missingReviews && !missingListeners && !metrics.incompleteAudits &&
-      simultaneous>0 && privateTurns>0 && reconnections>0 && new Set(runs.map(r=>r.targetMinutes)).size===4 &&
+      simultaneous>0 && privateTurns===0 && reconnections>0 && new Set(runs.map(r=>r.targetMinutes)).size===4 &&
       (["scenario","profile","composition","combatSeed","partySize","level"] as const).every(key=>new Set(runs.map(r=>r[key])).size>1),
     validation:(metrics.validation ?? 0)>=.995 && !violations,
     routine:!actionErrors && (metrics.unresolvedRoutine ?? 1)<.01 && !missingActions && (metrics.fulfillment ?? 0)>=.8 && (metrics.refusal ?? 1)<.1,
