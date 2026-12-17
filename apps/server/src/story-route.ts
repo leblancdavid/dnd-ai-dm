@@ -9,6 +9,15 @@ const qualified = (sentence:string) =>
 export function passageGate(plan:CampaignPlan,from:string,to:string,settled:Set<number>) {
   const destination=plan.areas.find(a=>a.id===to)?.name.toLowerCase().replace(/^the /,"");
   if (!destination || plan.length!=="one-off") return;
+  // Some saved plans put the zero-based prerequisite on the exit rather
+  // than in the mechanism's response. Match only a definite access rule.
+  const path=plan.routes.find(r=>r.from===from && r.to===to || r.from===to && r.to===from);
+  const gate=path?.description.match(/^(?:the )?[\p{L} ’'-]+ (?:connects(?: both ways)?|opens|is passable|is accessible) (?:only )?(?:once|after) puzzle (\d+) (?:is|has been) (?:solved or bypassed|completed|resolved)[.!]?$/iu);
+  if (gate && !qualified(gate[0])) {
+    const index=Number(gate[1]);
+    const puzzle=plan.preparation?.puzzles[index];
+    if (puzzle && (puzzle.areaId===from || puzzle.areaId===to) && !settled.has(index)) return puzzle;
+  }
   for (const beat of plan.oneOffRoute ?? []) {
     if (beat.kind!=="puzzle" || settled.has(beat.index)) continue;
     const puzzle=plan.preparation?.puzzles[beat.index];

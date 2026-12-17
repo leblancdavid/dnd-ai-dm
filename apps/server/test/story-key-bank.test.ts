@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { CampaignPlanSchema, CampaignPlaySchema, RULESET, type Character, type CampaignPlay } from "@dnd/shared";
 import { applyProgressCommand } from "../src/campaign-progress";
-import { blockedStations, guardedExit, nextBattle } from "../src/story-route";
+import { blockedStations, guardedExit, nextBattle, passageGate } from "../src/story-route";
 import { mockScenario } from "../src/mock-scenario";
 import { rehearsalPuzzles } from "../src/scenario";
 import { alternateEvidence, compileKeyBank, keyBankDraft } from "../src/story-key-bank";
@@ -84,6 +84,23 @@ test("a witnessed bypass prompts only the owner of a uniquely identified unfinis
   assert.equal(memory.actions[0].status,"deferred");
   assert.equal(withdrawIntent(memory,"a",decision.suggestions[0]),"old");
   assert.equal(memory.mechanisms[0].cost,seed.cost);
+});
+
+test("explicit puzzle dependencies close just that exit in both directions",()=>{
+  const brief={length:"one-off",oneOffHours:4,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
+  const path=plan.routes[0];
+  const {from,to}=path;
+  const puzzle=plan.preparation!.puzzles[2]=compileKeyBank({...seed,areaId:from});
+  path.description="The iron door connects both ways once puzzle 2 is solved or bypassed.";
+  for (const [a,b] of [[from,to],[to,from]]) {
+    assert.equal(passageGate(plan,a,b,new Set([0,1])),puzzle);
+    assert.equal(passageGate(plan,a,b,new Set([0,1,2])),undefined);
+  }
+  const other=plan.routes[1];
+  assert.equal(passageGate(plan,other.from,other.to,new Set([0,1])),undefined);
+  path.description="The iron door might open after puzzle 2 is resolved.";
+  assert.equal(passageGate(plan,from,to,new Set([0,1])),undefined);
 });
 
 test("a partial tune cannot open a passage; a recorded battle exposes only the next station",()=>{
@@ -358,8 +375,16 @@ test("a musical exchange commits the first note, persists the second-stage lock 
     puzzle.mechanics.moves!.some(n=>n.at===1 && n.response===m.response))!;
   assert.equal(move(`${first} as the final call`),undefined);
   assert.equal(move(`${wrongFirst.action}, then leave the room`),undefined);
+  const calls=(bell:string)=>`${bell.replace("Ring","Play")} first and ${last.replace("Strike ","")} last.`;
+  assert.deepEqual(move(calls(first)),move(`${first}, then ${last}`));
+  const stopped=move(calls(wrongFirst.action))!;
+  assert.deepEqual(stopped.moves,[puzzle.mechanics.moves!.indexOf(wrongFirst)]);
+  assert.doesNotMatch(preparedPassage(puzzle,stopped,"Iris")!,/strikes the .*gong/);
+  for (const request of [calls(first).replace("Play","Test"),calls(first).replace("last.","last if safe."),
+    calls(first).replace("last.","last?"),calls(first).replace("first and","first and test"),
+    calls(first).replace(/and .+ last/,"and a gong last")]) assert.equal(move(request),undefined,request);
   assert.equal(checkStoryUpdate({},wrongFirst.response,plan,memory,view,[],[hero],["Listen"],["a"])?.includes("recorded move"),true);
-  play(`${wrongFirst.action}, then ${last}`,true);
+  play(calls(wrongFirst.action),true);
   assert.equal(memory.mechanisms?.[0].locked,true);
   assert.equal(memory.mechanisms?.[0].completedSteps,0);
   memory=emptyMemory();
@@ -567,6 +592,9 @@ test("socket selections survive reload and a wrong demonstration cannot borrow t
   const commit="Pull the handle to commit the current setting.";
   assert.equal(move(commit),undefined);
   play(`${right} to preview the light.`);
+  assert.deepEqual(move("Pull the handle to commit."),move(commit));
+  assert.deepEqual(move("Lift the peg to reset it."),move("Lift the peg"));
+  assert.equal(move(`Pull the handle to commit the ${wrong} socket.`),undefined);
   assert.ok(puzzlePromptError(plan,"inn",memory,[],"What next?",[`Pull the handle with the peg in the ${right.split(" ")[5]} socket`]));
   assert.equal(puzzlePromptError(plan,"inn",memory,[],"What next?",["Pull the handle","Lift the peg"]),undefined);
   const repeated=play(`${right} to preview the intake light.`);
@@ -579,6 +607,7 @@ test("socket selections survive reload and a wrong demonstration cannot borrow t
   play(`Move the peg to the ${wrong} socket to preview the intake light.`);
   assert.equal(socketPreview(puzzle,memory.mechanisms![0].setting)?.position,wrong);
   assert.deepEqual(move(`Pull the handle to commit the peg in the ${wrong} socket.`),move(commit));
+  assert.deepEqual(move(`Pull the handle to commit the ${wrong} socket.`),move(commit));
   const chain=move(`${right}, then pull the handle.`)!;
   assert.match(preparedPassage(puzzle,chain,"Ada")!,/^Ada lifts the peg free\. Ada places .*then pulls the handle/);
   assert.equal(play(commit).kind,"test");
@@ -634,6 +663,26 @@ test("a paid fallback after a wrong closing note preserves the full price and th
     assert.equal(rememberScene(memory,view,quote,update,[],plan).mechanisms![0].cost,cost);
     assert.equal(preparedMove(plan,"inn",`${action} and accept The frame splinters.`,new Set(),memory.mechanisms),undefined);
   }
+});
+
+test("a shared opening does not imply a paid bypass or a pending effect",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
+  const puzzle=compileKeyBank({...seed,device:"sockets",result:"The shutter opens quietly.",
+    cost:"The shutter opens with a crash, alerting the guards."});
+  plan.preparation!.puzzles=[puzzle];
+  const view={location:"Inn",areaId:"inn",witnesses:["a"]};
+  const hero={name:"Ada",hp:10,playerId:"a"} as Character;
+  const intent=puzzle.mechanics.steps!.join(", then ");
+  const event=preparedMove(plan,"inn",intent,new Set())!;
+  const quote=preparedPassage(puzzle,event,"Ada")!;
+  const memory=emptyMemory();
+  const update={puzzle:event,outcomes:[{action:0,status:"resolved" as const,quote}]};
+  assert.equal(checkStoryUpdate(update,quote,plan,memory,view,[],[hero],[intent],["a"]),null);
+  assert.match(checkStoryUpdate({}, "The shutter opens.",plan,memory,view,[])!,/recorded move/);
+  const wait="Ada waits. The trigger never occurs.";
+  assert.match(checkStoryUpdate({outcomes:[{action:0,status:"pending-effect",quote:wait}]},wait,
+    plan,memory,view,[],[hero],["Wait for an attack."],["a"])!,/paid bypass/);
 });
 
 test("only committing a wrong preview locks a new board, including across seats and reloads",()=>{

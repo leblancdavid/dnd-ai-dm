@@ -86,10 +86,14 @@ test("live victory narration sees the earned consequence and shared receipts wit
   memory.custody=[{item:"spare lamp",mode:"possession",holder:"ada",quote:"Ada takes the lamp.",witnesses},
     {item:"sealed note",mode:"possession",holder:"ben",quote:"Ben takes the note.",witnesses:["b"]}];
   memory.mechanisms=[{index:0,progress:"The door opens.",outcome:"bypassed",cost:"The windows shatter.",witnesses}];
+  memory.mechanisms.push({index:1,progress:"The hidden sluice opens.",outcome:"solved",witnesses:["b"]});
   objective.aftermath="The unbroken windows shine at sunset.";
   plan.mainStory.climax!.routes![1].consequence="The crowd celebrates the other choice.";
   const packet=()=>publicPayoff(plan,areaId!,memory,party);
   assert.equal(JSON.parse(packet()!).consequence,route.consequence);
+  assert.deepEqual(JSON.parse(packet()!).completedStations,[{
+    location:plan.areas.find(a=>a.id===plan.preparation!.puzzles[0].areaId)!.name,
+    outcome:"bypassed",evidence:"The door opens."}]);
   assert.match(packet()!,/windows shatter/);
   assert.match(packet()!,/tow the ferry/);
   assert.match(packet()!,/sentries fall back/);

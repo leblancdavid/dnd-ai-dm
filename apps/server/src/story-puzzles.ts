@@ -89,6 +89,10 @@ export function controlVocabulary(puzzle:Puzzle) {
           aliases.add(`commit to ${noun}`);
         }
         aliases.add(`sound ${pitch[2]} ${pitch[3]}`);
+        if (/\bfirst and last calls\b/.test(description)) {
+          const role=move.at===0 ? "first" : "last";
+          for (const verb of [pitch[1],"play","sound"]) aliases.add(`${verb} ${instrument} ${role}`);
+        }
         for (const role of move.at===0 ? ["opening","first"] : ["last","final"]) {
           for (const type of ["note","call"]) {
             aliases.add(`commit ${instrument} as ${role} ${type}`);
@@ -259,6 +263,9 @@ function operation(intent: string, puzzle: Puzzle) {
       .replace(/^test the footing of the paths( safely)?( from here)?[.!]?$/i,"test footing$1$2");
   }
   if (puzzle.mechanics?.socketBoard) {
+    if (puzzle.mechanics.socketBoard.reset==="free" && puzzle.mechanics.moves?.some(m=>
+        m.at===1 && m.effect==="test" && !m.locksUntilBypass && command(m.action)==="lift peg"))
+      intent=intent.replace(/^(?:lift|remove) (?:the )?peg(?: to reset(?: it| the board| the selection)?)?[.!]?$/i,"Lift the peg");
     intent=intent.replace(/^physically (?=(?:place|put|move|insert) )/i,"")
       .replace(/^((?:place|put|move|insert|set) (?:the )?peg (?:in|into|to) (?:the )?(?:left|middle|right) socket) (?:and|to) preview (?:the |its )?light(?: on the glass[ -]strip)?[.!]?$/i,"$1")
       .replace(/^try to (?=pull (?:the )?handle\b)/i,"");
@@ -463,11 +470,11 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
     (!restated[4] || restated[4]===selectorTerms(puzzle).destination) &&
     /\bselector\b/i.test(`${puzzle.setup} ${puzzle.mechanics?.orientation}`);
   if (label==="pull handle" && puzzle.mechanics?.socketBoard?.commit==="handle" &&
-      /^pull handle (?:to commit (?:current|selected|active) (?:setting|selection|socket|position)|with peg in (?:its )?current (?:socket|position))$/.test(command(request)))
+      /^pull handle (?:to commit(?: (?:current|selected|active) (?:setting|selection|socket|position))?|with peg in (?:its )?current (?:socket|position))$/.test(command(request)))
     return !!socketPreview(puzzle,setting);
   if (label === "pull handle" && (puzzle.mechanics?.socketBoard || /\bchannel\b/i.test(puzzle.mechanics?.orientation ?? ""))) {
-    const commitSetting = command(request).match(/^pull handle to commit (left|middle|right) setting$/);
-    if (commitSetting) return !!setting && active === commitSetting[1] &&
+    const commitSetting = command(request).match(/^pull handle to commit (left|middle|right) (?:setting|socket)$/);
+    if (commitSetting && setting) return active === commitSetting[1] &&
       puzzle.mechanics?.moves?.some(m => !m.at && m.action === setting && ["test","advance"].includes(m.effect) &&
         command(setting).endsWith(`${active} socket`)) === true;
     if (command(request) === "pull handle to test channel" && freeReset(puzzle)) return true;
@@ -589,7 +596,11 @@ function acceptsBypass(intent: string, action: string, cost: string) {
 function sequence(puzzle: Puzzle, start: number, intent: string, setting?:string) {
   const moves = puzzle.mechanics?.moves;
   if (!moves || interpret(intent).excluded || /[.!]\s*\S/.test(intent)) return;
-  const clauses = operation(intent,puzzle).trim().split(/\s*,\s*(?:(?:and|then)\s+)?|\s+(?:and then|and|then)\s+/i);
+  const request=operation(intent,puzzle).trim();
+  const calls=/\bfirst and last calls\b/i.test(puzzle.mechanics?.orientation ?? "") &&
+    request.match(/^((?:play|sound) (?:the )?(?:low|middle|high) bell first) (?:and|then|and then) (?:the )?((?:low|middle|high) gong last)[.!]?$/i);
+  const clauses = calls ? [calls[1],`play ${calls[2]}`] :
+    request.split(/\s*,\s*(?:(?:and|then)\s+)?|\s+(?:and then|and|then)\s+/i);
   if (!start && command(clauses[0]) === `reset ${command(puzzle.title)}` &&
       freeReset(puzzle) && !interpret(clauses[0]).clarify) clauses.shift();
   if (clauses.length < 2 || clauses.length > 4) return;

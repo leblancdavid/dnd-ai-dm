@@ -509,6 +509,13 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
   actorIds: (string | undefined)[] = []) {
   const { callback, puzzle } = update;
   const spoken = storyNarration(text).join(" ");
+  const pending=update.outcomes?.filter(o=>o.status==="pending-effect");
+  if (plan?.length==="one-off" && pending?.length) {
+    const move=puzzle?.kind==="bypassed" && puzzle.moves?.length===1 &&
+      plan.preparation?.puzzles[puzzle.index]?.mechanics?.moves?.[puzzle.moves[0]];
+    if (!move || move.effect!=="bypass" || !move.pendingCommand || pending.length!==1 || !pending[0].quote.includes(puzzle!.quote))
+      return "Only a paid bypass with a recorded follow-up command can be pending-effect. Mark an unmet trigger blocked or leave an unfinished request deferred.";
+  }
   if (plan?.length==="one-off" && view.areaId) {
     for (const [index,p] of (plan.preparation?.puzzles ?? []).entries()) {
       if (p.areaId!==view.areaId || resolved.includes(index) || !p.mechanics?.moves ||
@@ -753,9 +760,12 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
           const clause=command(sentence);
           return clause.split(" ").length>=3 && ` ${command(spoken)} `.includes(` ${clause} `);
         }).length>=2 ||
-        // A shortened description of an authored opening is still an opening.
+        // A winning move and its paid bypass can open the same door.
+        // Check shortened claims outside the exact recorded response; the
+        // transition below still verifies that response and the price.
         [...command(move.response).matchAll(/\b(\w+) (?:clicks open|swings open|opens)\b/g)].some(([,subject]) =>
-          spoken.split(/(?<=[.!?])\s+/).some(s => new RegExp(`^${subject} (?:clicks open|swings open|opens)\\b`).test(command(s))))) &&
+          (puzzle?.index===index && puzzle.moves?.length ? spoken.replace(puzzle.quote,"") : spoken)
+            .split(/(?<=[.!?])\s+/).some(s => new RegExp(`^${subject} (?:clicks open|swings open|opens)\\b`).test(command(s))))) &&
        !(puzzle?.index === index && (puzzle.moves?.includes(i) ||
         move.locksUntilBypass && puzzle.moves?.some(j=>{
           const recorded=p.mechanics?.moves?.[j];

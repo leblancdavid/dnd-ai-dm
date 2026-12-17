@@ -194,6 +194,15 @@ function withoutAftermath(route:EndingRoute) {
   return {...route,objective:route.objective && {...route.objective,aftermath:undefined}};
 }
 
+function witnessedStations(plan:CampaignPlan,memory:NarrativeMemory|undefined,seats:string[]) {
+  return memory?.mechanisms?.flatMap(m=>{
+    if (!m.outcome || !seats.length || !seats.every(id=>m.witnesses?.includes(id)) || superseded(memory,m.progress)) return [];
+    const station=plan.preparation?.puzzles[m.index];
+    const location=plan.areas.find(a=>a.id===station?.areaId)?.name;
+    return station && location ? [{location,outcome:m.outcome,evidence:m.progress}] : [];
+  });
+}
+
 /** A paid or conditional victory needs narration, not another investigation.
  * Give the narrator the earned route and public receipts instead of the GM's
  * solution, unvisited scenes, hypothetical branches and private motives. */
@@ -212,6 +221,8 @@ export function publicPayoff(plan:CampaignPlan,areaId:string,memory:NarrativeMem
   if (!work.some(a=>a.actionId===proof.actionId && a.playerId===proof.playerId && a.evidence===proof.quote)) return;
   const ledger=memory.ledger?.filter(e=>shared(e.witnesses) && !superseded(memory,e.quote)) ?? [];
   return JSON.stringify({
+    location:plan.areas.find(a=>a.id===areaId)?.name,
+    completedStations:witnessedStations(plan,memory,seats),
     route:finale.route,result:objective.result,consequence:route.consequence,decision:proof.quote,
     costs:memory.mechanisms?.flatMap(m=>m.cost && shared(m.witnesses) ? [m.cost] : []),
     custody:memory.custody?.filter(c=>shared(c.witnesses))
@@ -226,9 +237,9 @@ export function publicPayoff(plan:CampaignPlan,areaId:string,memory:NarrativeMem
     contributions:party.flatMap(h=>{
       const earlier=work.filter(a=>a.playerId===h.playerId && a.actionId!==proof.actionId);
       const action=earlier.find(a=>a.status==="success" || ledger.some(e=>e.quote===a.evidence)) ?? earlier[0];
-      return action ? [{hero:h.name,evidence:action.evidence}] : [];
+      return action ? [{hero:h.name,location:action.location,evidence:action.evidence}] : [];
     }),
-    direction:"Use only public events and this route's direct consequences. Respect current custody over earlier descriptions. Keep defeated opponents out of control; do not assume their survival or death. Show who gained and who paid, and how one earlier choice changes a familiar routine. Keep unproven causes, accusations and motives unresolved. No offstage discoveries, testimony, apologies or fulfillment of promises without evidence. End on a concrete image.",
+    direction:"Use only public events and this route's direct consequences. Keep apparatus at its recorded location and documents limited to witnessed details. Respect current custody over earlier descriptions. Keep defeated opponents out of control; do not assume their survival or death. Show who gained and who paid, and how one earlier choice changes a familiar routine. Keep unproven causes, accusations and motives unresolved. No offstage discoveries, testimony, apologies or fulfillment of promises without evidence. End on a concrete image.",
   });
 }
 
@@ -292,6 +303,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   const pressure = battleWon === false && atClimax && !prerequisite
     ? plan.mainStory.climax?.requiredBattle : undefined;
   const settledHere = resolved.some(i => plan.preparation?.puzzles[i]?.areaId === view.areaId);
+  const stations=direction && witnessedStations(plan,memory,view.witnesses);
   // Supply the authored finding for a descriptive request without treating
   // a partial noun match as authority to resolve the player's action.
   const findings = area?.observations?.flatMap(o => {
@@ -328,6 +340,8 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
     "Use as a lookup, not a script. Of the background developments, only due events are new. Show the remaining effects of past events, never replay the original actions. Mention a settled bypass cost again only when it takes effect.",
     JSON.stringify({
       location: scene?.location ?? area?.name,
+      completedStations:stations?.length ? {receipts:stations,
+        direction:"These results stand. Keep controls and sources at their recorded locations. Do not invent a repair, new control or missing clue. A repeat operation is blocked; explain the existing result."} : undefined,
       changedOpportunity:checkAgain?.length ? {actions:checkAgain,
         direction:"The original incident has already played out. Do not restart it or repeat its check. Address the present task from what is visible now. Do not mention earlier actions or explain how the situation changed."} : undefined,
       contactsHere: contacts.length ? {people:contacts.map(c => c.name),
