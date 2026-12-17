@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { generateObject } from "ai";
@@ -52,6 +52,9 @@ function disconnected():never {
   process.exit(75);
 }
 if (live && env.dmMode==="chatgpt" && !chatGptStatus().connected) disconnected();
+// Prepare private turn storage before starting any live children or spending a turn.
+const capture=prepareOnly ? undefined : process.env.STORY_REPLAY_DIR;
+if (capture) mkdirSync(capture,{recursive:true,mode:0o700});
 const size = z.coerce.number().int().min(1).max(8);
 const partySize = autonomous ? size.parse(process.env.STORY_PARTY_SIZE ?? 2) : 2;
 const sizes = matrix || prepareOnly ? (process.env.STORY_PARTY_SIZES ?? String(partySize)).split(",").map(n => size.parse(n)) : [partySize];
@@ -962,7 +965,6 @@ for await (const beat of playtest()) {
   if (accepted) for (const [index,action] of actions.entries())
     if (deferredIds.has(action.actionId) && update.outcomes?.some(o=>o.action===index && o.status==="deferred"))
       flag("repeatedDeferrals",`Deferred ${action.actionId} again`);
-  const capture=process.env.STORY_REPLAY_DIR;
   const snapshot=capture ? structuredClone(turn) : undefined;
   if (accepted && autonomous && update.milestone) {
     const {index,stage} = update.milestone;
@@ -970,7 +972,7 @@ for await (const beat of playtest()) {
   }
   memory=commitTurn(turn,accepted);
   if (capture) writeFileSync(join(capture,`${runId}-${i}.json`),
-    JSON.stringify({title:beat.title,before:snapshot,accepted,after:memory}),{flag:"wx"});
+    JSON.stringify({title:beat.title,before:snapshot,accepted,after:memory}),{flag:"wx",mode:0o600});
   if (accepted && autonomous && !privateTo && !update.danger && !pendingPrompt?.playerId &&
       !pendingPrompt?.responders && !pendingPrompt?.suggestionChecks?.some(Boolean)) {
     const follow=recoveryDecision(memory,view.witnesses,party.flatMap(h=>h.playerId && heroStatus(h)==="standing" ? [h.playerId] : []),
