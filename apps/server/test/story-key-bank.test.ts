@@ -7,6 +7,7 @@ import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions } 
 import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, unnamedControl, writtenClue } from "../src/story-puzzles";
 import { emptyMemory } from "../src/story-state";
 import { heardPuzzleFacts } from "../src/story-director";
+import { arrivalBrief } from "../src/turn-brief";
 import { commitsChoice, lockedDecision, noteClarification } from "../src/story-puzzles";
 
 const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third:"drain",
@@ -46,6 +47,14 @@ test("an environmental crossing hides the route until chosen and binds evidence 
   draft.preparation.puzzles=[puzzle];
   const plan=CampaignPlanSchema.parse({...draft,...brief,ruleset:RULESET});
   assert.equal(puzzlePlanError(puzzle),null);
+  const arrival=()=>arrivalBrief(plan,emptyMemory(),"inn",["a","b"],true,new Set(),[])!;
+  assert.match(arrival().question,/trail marker and the field journal/);
+  assert.doesNotMatch(arrival().question,/says|left|middle|right/);
+  const local=plan.preparation!.puzzles[0];
+  const clues=local.clues;
+  local.clues="Only one source is available.";
+  assert.doesNotMatch(arrival().question,/trail marker|field journal/);
+  local.clues=clues;
   const step=puzzle.mechanics.steps![0];
   assert.ok(puzzlePromptError(plan,"inn",emptyMemory(),[],"Where next?",[step]));
   assert.equal(puzzlePromptError(plan,"inn",emptyMemory(),[],"Where next?",positions.map(p=>`Follow the ${p} path`)),undefined);

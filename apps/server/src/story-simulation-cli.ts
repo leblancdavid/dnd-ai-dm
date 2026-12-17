@@ -396,7 +396,11 @@ async function* playtest(): AsyncGenerator<Beat> {
       const puzzle = plan.preparation?.puzzles.find((p,index) => p.areaId === id && !settled.has(index) &&
         !memory.mechanisms?.some(m => m.index === index));
       const recap = arrivalBrief(plan,memory,id,players.map(p=>p.id),firstVisit,settled,history);
-      if (recap) append(recap.reminder);
+      if (recap) {
+        append(recap.reminder);
+        publicQuestions.set(history.length-1,recap.question);
+        seatQuestions.set(history.length-1,new Map(players.map(p=>[p.id,recap.question])));
+      }
       if (firstVisit && puzzle && recap) {
         const index = plan.preparation!.puzzles.indexOf(puzzle);
         if (!trials.has(index)) trials.set(index,{area:id,index,heard:heardSoFar()});
@@ -929,8 +933,9 @@ for await (const beat of playtest()) {
     earnedQuote:actions.some(a=>a.actionId===proof?.actionId) ? proof?.quote : undefined}) && preparedEnding(play,play.progress!,
     campaignStoryStages(plan,play.progress!),battleWon,view.witnesses);
   if (closed) automaticCoda=closed;
-  transcript.push({ scene, transition, withdrawals, intents: actions, rolls: round.results, text, question:closed ? undefined : question,
-    options:closed ? undefined : Object.fromEntries(addressed),update, violations });
+  const closingNow=closed || (autonomous && !!ending);
+  transcript.push({ scene, transition, withdrawals, intents: actions, rolls: round.results, text, question:closingNow ? undefined : question,
+    options:closingNow ? undefined : Object.fromEntries(addressed),update, violations });
   const startedMs=Math.round(start-sessionStart), finishedMs=Math.round(performance.now()-sessionStart);
   const durationMs = finishedMs-startedMs;
   const validatedMs = live && !violations.length ? durationMs : null;
@@ -946,7 +951,7 @@ for await (const beat of playtest()) {
     submissions:actions.map((a,j)=>({id:a.actionId,seat:a.playerId,text:beat.acts[j][1],planned:!!a.plannedCheck})),
     tokens: usageReports ? { inputTokens, outputTokens, usageReports } : null,
     validatedMs, durationMs, ...(packetCharacters.length && {packetCharacters}),
-    violations, ...(live && { text, question, rejections, outcomes: update.outcomes,
+    violations, ...(live && { text, question:closingNow ? undefined : question, rejections, outcomes: update.outcomes,
       danger:memory.scenes.find(s=>s.location===view.location)?.danger,
       checks:round.results.map(r=>({seat:r.playerId,skill:r.skill,success:r.success,challenge:r.challengeId})) }) });
   if (usageReports < requests) missingUsage++;
@@ -976,8 +981,8 @@ for await (const beat of playtest()) {
       seatSnapshots.set(update.puzzle.index,snapshot);
     }
     append(text, false, privateTo);
-    if (!closed) seatQuestions.set(history.length-1,addressed);
-    if (!closed && publicQuestion) publicQuestions.set(history.length-1,publicQuestion);
+    if (!closingNow) seatQuestions.set(history.length-1,addressed);
+    if (!closingNow && publicQuestion) publicQuestions.set(history.length-1,publicQuestion);
   }
   else if (autonomous) break;
 }

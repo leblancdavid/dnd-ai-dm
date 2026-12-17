@@ -10,6 +10,7 @@ import { availableRoutes, openAction, pendingBattlePuzzle, settledPuzzles, super
 import { climaxArea, direct, directorBrief, localContacts, puzzleLead, puzzleReturn } from "./story-director";
 import { command, interpret, objectiveCommand } from "./story-intent";
 import { challengeArea } from "./story-benefits";
+import { writtenClue } from "./story-puzzles";
 import { clauses, interactions, transfer } from "./story-operations";
 import { oneOffDirection } from "./one-off";
 
@@ -45,8 +46,18 @@ export function arrivalBrief(plan:CampaignPlan, memory:NarrativeMemory, areaId:s
   const puzzles = plan.preparation?.puzzles.filter((p,i) => p.areaId === areaId && !settled.has(i) &&
     !memory.mechanisms?.some(m => m.index === i));
   const orientation = puzzles?.length === 1 && puzzles[0].mechanics?.orientation;
-  if (orientation && !unverifiedEnding(orientation) && !superseded(memory,orientation))
+  if (orientation && !unverifiedEnding(orientation) && !superseded(memory,orientation)) {
+    const puzzle=puzzles[0];
+    const sources=puzzle.writtenSources;
+    if (sources?.length===2 && !superseded(memory,puzzle.setup) &&
+        sources.every(s=>/^[\p{L} ]{2,40}$/u.test(s) && !memory.world?.some(f=>
+          ` ${command(f.subject)} `.includes(` ${command(s)} `))) &&
+        writtenClue(puzzle,`Read the ${sources.join(" and the ")}`,"Listener")?.second) {
+      const labels=`the ${sources.join(" and the ")}`;
+      return {reminder:orientation,question:`You can read ${labels} here. Do you read them, try a safe test or take another approach?`};
+    }
     return {reminder:orientation,question:"What do you want to examine or try first?"};
+  }
 }
 
 export function adjacentExits(plan: CampaignPlan, id: string) {
