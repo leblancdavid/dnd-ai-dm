@@ -284,6 +284,10 @@ test("a musical exchange commits the first note, persists the second-stage lock 
     assert.equal(move(`Ring the ${pitch} note on the bell only if safe.`),undefined);
     assert.equal(move(`Strike the ${pitch} bell with its mallet and test the gong.`),undefined);
     assert.deepEqual(move(`Say "test" with the ${pitch} pitch and bell.`),move(`Test the ${pitch} bell`));
+    assert.deepEqual(move(`Safely test the ${pitch} bell.`),move(`Test the ${pitch} bell`));
+    assert.deepEqual(move(`Continue the safe test of the ${pitch} bell.`),move(`Test the ${pitch} bell`));
+    assert.deepEqual(move(`Strike the ${pitch} bell while keeping clear of the raised dampers.`),ring);
+    assert.equal(move(`Gently strike the ${pitch} bell while keeping clear of the raised dampers.`),undefined);
     assert.deepEqual(move(`Test the ${pitch}-pitch gong without committing a note.`),move(`Test the ${pitch} gong`));
     assert.equal(move(`Strike the ${pitch} bell if safe.`),undefined);
     assert.equal(move(`Strike the ${pitch} bell to commit the last call.`),undefined);
@@ -312,6 +316,11 @@ test("a musical exchange commits the first note, persists the second-stage lock 
   unsafe.preparation!.puzzles[0].mechanics!.moves!.find(m=>m.action==="Test the high gong")!.locksUntilBypass=true;
   assert.equal(preparedMove(unsafe,"inn","Test the high gong",new Set()),undefined);
   const tune="Play the high, low, then middle notes on the signal instruments.";
+  const gentle="Gently strike the middle bell while keeping clear of the raised dampers.";
+  const clarify=noteClarification(puzzle,gentle,"Iris")!;
+  assert.equal(puzzlePromptError(plan,"inn",memory,[],clarify.question,clarify.suggestions),undefined);
+  assert.equal(checkStoryUpdate({outcomes:[{action:0,status:"blocked",quote:clarify.quote}]},
+    clarify.quote,plan,memory,view,[],[hero],[gentle],["a"]),null);
   const correction=noteClarification(puzzle,tune,"Iris")!;
   assert.equal(move(tune),undefined);
   assert.equal(checkStoryUpdate({outcomes:[{action:0,status:"blocked",quote:correction.quote}]},
@@ -566,8 +575,12 @@ test("socket selections survive reload and a wrong demonstration cannot borrow t
   assert.equal(move("Place the peg to preview the intake light."),undefined);
   assert.equal(move(`${right} to preview the unknown light.`),undefined);
   assert.equal(move(`Pull the handle to commit the ${wrong} setting.`),undefined);
+  assert.equal(move(`Pull the handle to commit the peg in the ${wrong} socket.`),undefined);
   play(`Move the peg to the ${wrong} socket to preview the intake light.`);
   assert.equal(socketPreview(puzzle,memory.mechanisms![0].setting)?.position,wrong);
+  assert.deepEqual(move(`Pull the handle to commit the peg in the ${wrong} socket.`),move(commit));
+  const chain=move(`${right}, then pull the handle.`)!;
+  assert.match(preparedPassage(puzzle,chain,"Ada")!,/^Ada lifts the peg free\. Ada places .*then pulls the handle/);
   assert.equal(play(commit).kind,"test");
   play("Lift the peg");
   assert.equal(move("Pull the handle"),undefined);

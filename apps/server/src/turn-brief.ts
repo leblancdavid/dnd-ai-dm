@@ -414,6 +414,11 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
         ({ index: plan.mainStory.climax?.routes?.indexOf(route), ...(liveAftermath ? withoutAftermath(route) : route) })),
       journal: quest && { title: quest.title, lastUpdate: quest.updates?.filter(({ text }) => !superseded(memory, text)).at(-1)?.text },
       milestone: act && { index, stage: storyStages?.[index], objective: act.objective,
+        fallback: !battleWon && area && act.areaId===area.id && act.clue?.fallback &&
+          !superseded(memory,act.clue.fallback) ? {
+            source:act.clue.fallback,
+            guidance:"Honor this access when the players investigate. Show what they can observe, not a solution or a completed step. Keep any prices conditional."
+          } : undefined,
         evidenceSource: !storyStages?.[index] || storyStages[index] === "lead" ? act.clue?.discovery : undefined },
       localPuzzleReferences: puzzles?.length ? puzzles : undefined,
       resolvedPuzzleIndices: resolved.length ? resolved : undefined,

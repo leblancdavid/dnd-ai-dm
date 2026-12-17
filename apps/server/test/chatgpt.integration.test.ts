@@ -132,11 +132,11 @@ test("a prepared inspection and eligible post-battle command open validated deci
     }
   });
   for (const text of ["Look for a way up to the roof.","Examine the scratches at the doorway and latch.",
-    "Steady the water barrel before it tips."]) {
+    "Steady the water barrel before it tips.","Reassure the courier and ask her to reconsider whether the cart departed."]) {
     stagedActors.length=0;
     const searches=party.map(h=>({playerId:h.playerId!,characterId:h.id,text,
-      plannedCheck:{skill:"perception" as const,dc:13,reason:"Look for signs of a safe route."}}));
-    for (const recordedChecks of [[],[{playerId:players[0].id,skill:"perception" as const,success:false,summary:"No route visible."}]]) {
+      plannedCheck:{skill:text.startsWith("Reassure") ? "persuasion" as const : "perception" as const,dc:13,reason:text}}));
+    for (const recordedChecks of [[],[{playerId:players[0].id,skill:searches[0].plannedCheck.skill,success:false,summary:"Check failed."}]]) {
       await runDmTurn({context,history:[],plan,tools:checks,localCheck:true,skillActions:searches,recordedChecks,
         memory:{...memory,mechanisms:[{index:0,outcome:"solved",progress:"The lamp is lit."}]},
         progress:{currentAreaId:"inn",quests:[],revision:1,areas:[],paths:[],elapsedMinutes:0,exploration:[]},
@@ -423,15 +423,21 @@ test("the turn brief respects puzzle progress and the current group's location",
     exploration: [], storyStages: [null],
   };
   const read = (text: string) => JSON.parse(text.split("\n").at(-1)!);
+  const act=plan.mainStory.milestones[0];
+  act.areaId=puzzle.areaId;
+  act.clue!.fallback="The depth marks are visible from the landing without a roll.";
   const initial = read(turnBrief(plan, progress));
+  assert.equal(initial.milestone.fallback.source,act.clue!.fallback);
   assert.equal(initial.milestone.evidenceSource, plan.mainStory.milestones[0].clue?.discovery);
   assert.equal(initial.localPuzzleReferences[0].title, puzzle.title);
   assert.ok(!JSON.stringify(initial).includes(puzzle.solution));
   const split = read(turnBrief(plan, progress, { location: "an uncharted beach", playerIds: ["p1"] }));
   assert.equal(split.localPuzzleReferences, undefined);
+  assert.equal(split.milestone.fallback,undefined);
   const later = read(turnBrief(plan, { ...progress, storyStages: ["discovery"],
     exploration: [{ kind: "puzzle", index: 0, areaId: puzzle.areaId, text: "Solved" }] }));
   assert.equal(later.milestone.evidenceSource, undefined);
+  assert.equal(later.milestone.fallback.source,act.clue!.fallback);
   assert.deepEqual(later.resolvedPuzzleIndices, [0]);
   assert.ok(!JSON.stringify(later).includes(puzzle.title));
 });

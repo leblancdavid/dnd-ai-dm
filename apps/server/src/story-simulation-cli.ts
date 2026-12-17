@@ -1005,7 +1005,7 @@ for await (const beat of playtest()) {
       flag("stateDrift","Missing mechanism result");
     for (const npc of update.npcs ?? []) if (!saved.relationships?.some(r => r.npc === npc.npc &&
       r.hero === npc.hero && r.facet === npc.facet && r.quote === npc.quote && view.witnesses.every(id => r.witnesses.includes(id))))
-      flag("stateDrift","Missing NPC change or witnesses");
+      flag("stateDrift",`Missing NPC change or witnesses: ${npc.npc}/${npc.facet}/${npc.hero ?? "party"}`);
     for (const record of memory.commitments ?? []) if (!saved.commitments?.some(c => c.subject === record.subject &&
       c.phase === record.phase && c.playerId === record.playerId && c.quote === record.quote))
       flag("stateDrift","Lost negotiation");

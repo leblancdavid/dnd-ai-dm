@@ -1309,6 +1309,18 @@ test("embedded questions discuss operations without performing them", () => {
   assert.equal(check(`${answer} Ada catches the sliding crate.`),null);
 });
 
+test("separate trade receipts survive a simultaneous turn and do not imply collection",()=>{
+  const {plan,memory}=fixture();
+  const view={location:"Inn",areaId:"inn",witnesses:["a","b"]};
+  const offers=["Mara offers Ada a dry cloak.","Mara offers Ben a wool blanket."];
+  const next=rememberScene(memory,view,offers.join("\n\n"),{
+    npcs:offers.map(quote=>({npc:0,facet:"trade",quote}))
+  },[],plan);
+  assert.deepEqual(next.relationships?.map(r=>r.quote),offers.slice().reverse());
+  assert.ok(next.relationships?.every(r=>r.witnesses.includes("a") && r.witnesses.includes("b")));
+  assert.equal(next.custody?.length ?? 0,0);
+});
+
 test("a private speech citation cannot move a local witness or publish their reply",()=>{
   const {plan,memory}=fixture();
   const view={location:"Inn",areaId:"inn",witnesses:["a"]};

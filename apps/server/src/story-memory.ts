@@ -912,7 +912,7 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
       /\b(present|available|returns|arrives|revived)\b/i.test(entry.quote) ? "present" as const : undefined;
     next.relationships = [{ ...entry, areaId, availability, witnesses: view.witnesses }, ...(next.relationships ?? []).filter((item) =>
       item.npc !== entry.npc || item.facet !== entry.facet || item.hero !== entry.hero ||
-      (["knowledge", "favor", "grievance", "promise", "disclosed"].includes(item.facet) && entry.quote !== item.quote))];
+      (["knowledge", "favor", "grievance", "promise", "disclosed", "trade", "fulfilled", "broken"].includes(item.facet) && entry.quote !== item.quote))];
   }
   for (const entry of update.pronunciations ?? []) {
     next.pronunciations = [entry, ...(next.pronunciations ?? []).filter((old) => keyOf(old.name) !== keyOf(entry.name))].slice(0, 48);

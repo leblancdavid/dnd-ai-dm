@@ -237,6 +237,13 @@ export async function runDmTurn(args: SkillActions & {
         if (!a.plannedCheck || args.recordedChecks?.some(r=>r.playerId===a.playerId) ||
             args.memory?.actions?.some(r=>r.actionId===a.actionId && (r.check || !openAction(r)))) return false;
         const {verb,clarify}=interpret(a.text);
+        // The offered check covers the appeal, not the listener's answer.
+        // Never stage a second operation (payment, movement, etc.) with it.
+        if (a.plannedCheck.skill==="persuasion" && /^(reassure|calm|persuade|convince|encourage|appeal)$/.test(verb)) {
+          const parts=clauses(a.text);
+          return parts.length<=2 && parts.every(part=>!interpret(part).clarify && !!interpret(part).object) &&
+            (parts.length===1 || interpret(parts[1]).verb==="ask") && !/[.!]\s*\S/.test(a.text);
+        }
         if (!clarify) return /^(inspect|look|examine|study|read|trace|help|assist|check|search|steady|brace)$/.test(verb);
         // An imminent mishap is the deadline of the offered check, not a
         // second action or permission to roll on a hypothetical condition.

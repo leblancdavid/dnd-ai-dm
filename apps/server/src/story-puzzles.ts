@@ -132,7 +132,8 @@ export function controlVocabulary(puzzle:Puzzle) {
 /** A proposed tune is not permission to choose which calls to perform.
  * Explain the available controls without evaluating the proposed order. */
 export function noteClarification(puzzle:Puzzle,intent:string,actor:string) {
-  if (!/^play (?:the )?(?:low|middle|high)(?:,? (?:then |and )?(?:low|middle|high)){2} notes?(?: on (?:the )?(?:signal )?instruments)?[.!]?$/i.test(intent.trim()) ||
+  const gentle=intent.trim().match(/^(?:gently|lightly|softly) (?:strike|ring) (?:the )?(low|middle|high) bell(?: while (?:keeping|staying) clear of the raised dampers)?[.!]?$/i);
+  if ((!gentle && !/^play (?:the )?(?:low|middle|high)(?:,? (?:then |and )?(?:low|middle|high)){2} notes?(?: on (?:the )?(?:signal )?instruments)?[.!]?$/i.test(intent.trim())) ||
       puzzle.mechanics?.steps?.length!==2 || !/\bfirst and last calls\b/i.test(puzzle.mechanics.orientation ?? "")) return;
   const moves=puzzle.mechanics.moves ?? [];
   for (const pitch of ["low","middle","high"]) {
@@ -141,6 +142,9 @@ export function noteClarification(puzzle:Puzzle,intent:string,actor:string) {
     if (![["ring","bell"],["strike","gong"]].every(([verb,noun],at)=>moves.some(m=>
       m.at===at && (m.effect==="advance" || m.locksUntilBypass) && command(m.action)===`${verb} ${pitch} ${noun}`))) return;
   }
+  if (gentle) return {quote:`${actor} pauses at the ${gentle[1].toLowerCase()} bell. Nothing sounds yet.`,
+    question:"Do you mean a safe test or a committed first call? Say “test” or “ring” and name the bell.",
+    suggestions:["Compare the clues","Ask for a hint"]};
   return {quote:`${actor} cannot play all three notes on the signal instruments. Only the first and last calls are needed. Nothing sounds.`,
     question:"Which pitch do you choose for the bell? Say “test” to listen safely or “ring” to commit.",
     suggestions:["Compare the clues","Ask for a hint"]};
@@ -237,6 +241,7 @@ function listeningTest(intent:string,puzzle:Puzzle) {
   intent=intent.replace(/\b(low|middle|high)[ -]pitch(?:ed)? (bell|gong)\b/i,"$1 $2")
     .replace(/^say [“"]test[”"] with (?:the )?(low|middle|high) pitch and (?:the )?(bell|gong)[.!]?$/i,"test $1 $2 to listen safely");
   const target=intent.match(/^say [“"]test (?:the )?((?:low|middle|high)[ -](?:bell|gong))[.!]?[”"](?: to listen safely)?[.!]?$/i)?.[1]
+    ?? intent.match(/^(?:safely test|(?:continue|complete) (?:the )?safe test of) (?:the )?((?:low|middle|high)[ -](?:bell|gong))[.!]?$/i)?.[1]
     ?? intent.match(/^(?:carry out|do|perform|complete|continue) (?:the )?((?:low|middle|high)[ -](?:bell|gong)) test[.!]?$/i)?.[1]
     ?? intent.match(/^test (?:the )?((?:low|middle|high)[ -](?:bell|gong)) (?:aloud|to listen safely|without committing a note)[.!]?$/i)?.[1];
   if (!target) return;
@@ -262,6 +267,8 @@ function operation(intent: string, puzzle: Puzzle) {
   }
   intent=listeningTest(intent,puzzle) ?? intent;
   if (/\bfirst and last calls\b/i.test(puzzle.mechanics?.orientation ?? "")) {
+    if (puzzle.mechanics?.moves?.some(m=>m.locksUntilBypass && /\bdampers\b/i.test(m.response)))
+      intent=intent.replace(/^((?:ring|strike|test) (?:the )?(?:low|middle|high) (?:bell|gong)) while (?:keeping|staying) clear of the raised dampers[.!]?$/i,"$1");
     intent=intent.replace(/^(?:try to|attempt to|continue trying to|(?:continue|complete) the attempt to) (?=(?:strike|ring|test) )/i,"")
       .replace(/^continue (strik|ring|test)ing /i,(_,stem)=>`${stem.toLowerCase()==="strik" ? "strike" : stem} `)
       .replace(/^((?:ring|strike|test) )(?:the )?(low|middle|high) (?:note|pitch) on (?:the )?(bell|gong)\b/i,"$1$2 $3")
@@ -464,7 +471,7 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
       puzzle.mechanics?.moves?.some(m => !m.at && m.action === setting && ["test","advance"].includes(m.effect) &&
         command(setting).endsWith(`${active} socket`)) === true;
     if (command(request) === "pull handle to test channel" && freeReset(puzzle)) return true;
-    const restatedPeg = command(request).match(/^pull handle (?:with|while) peg (?:is )?in (left|middle|right) socket$/);
+    const restatedPeg = command(request).match(/^pull handle (?:(?:with|while) peg (?:is )?|to commit peg )in (left|middle|right) socket$/);
     if (restatedPeg) return !!setting && active === restatedPeg[1] &&
       /^(?:test|place peg in) \w+ socket$/.test(command(setting)) &&
       puzzle.mechanics?.moves?.some(m => !m.at && m.action === setting && ["test","advance"].includes(m.effect)) === true;
@@ -988,14 +995,20 @@ export function preparedMove(plan: CampaignPlan | null, areaId: string | null, r
       candidates.push({index,kind:"test",...follow});
       return;
     }
+    const reposition=(first:number)=>{
+      const prior=socketPreview(puzzle,physical?.setting);
+      const placement=socketPreview(puzzle,puzzle.mechanics?.moves?.[first]?.action);
+      return puzzle.mechanics?.socketBoard?.reset==="free" && prior && placement && prior.position!==placement.position
+        ? {reposition:"lift" as const} : {};
+    };
     const demo = demonstration(puzzle,intent,at);
     if (demo) {
-      candidates.push({index,moves:demo.moves,quote:demo.quote,kind:"test",reset:at > 0});
+      candidates.push({index,moves:demo.moves,quote:demo.quote,kind:"test",reset:at > 0,...reposition(demo.moves[0])});
       return;
     }
     const chain = sequence(puzzle,at,intent,physical?.setting);
     if (chain) {
-      const result: Event = {index, moves:chain,
+      const result: Event = {index, moves:chain,...reposition(chain[0]),
         kind:puzzle.mechanics!.moves![chain.at(-1)!].locksUntilBypass ? "test" :
           puzzle.mechanics!.moves![chain.at(-1)!].at + 1 === puzzle.mechanics?.steps?.length ? "solved" : "progress",
         quote:chain.map(i => puzzle.mechanics!.moves![i].response).join(" ")};
@@ -1301,6 +1314,13 @@ export function socketFinding(puzzle:Puzzle,event:Event) {
 /** Compose only from validated move coordinates. Keep the exact feedback
  * together so one citation proves both the actor and the ordered effects. */
 export function preparedPassage(puzzle:Puzzle,event:Event,actor:string):string|undefined {
+  if (event.reposition==="lift" && event.moves && event.moves.length>1 &&
+      puzzle.mechanics?.socketBoard?.reset==="free" && socketPreview(puzzle,puzzle.mechanics.moves?.[event.moves[0]]?.action)) {
+    const placement=preparedPassage(puzzle,{...event,reposition:undefined},actor);
+    const passage=`${actor} lifts the peg free. ${placement}`;
+    if (placement && passage.length<=400 && puzzleActionEvidence(puzzle,event,actor,passage)) return passage;
+    return;
+  }
   if (event.inspected) {
     const placement=preparedPassage(puzzle,{...event,inspected:undefined},actor);
     if (!placement) return;
