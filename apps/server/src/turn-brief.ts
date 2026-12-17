@@ -11,6 +11,7 @@ import { climaxArea, direct, directorBrief, localContacts, puzzleLead, puzzleRet
 import { command, directRequest, inspectionKey, interpret, objectiveCommand } from "./story-intent";
 import { challengeArea } from "./story-benefits";
 import { writtenClue } from "./story-puzzles";
+import { blockedStations } from "./story-route";
 import { clauses, interactions, transfer } from "./story-operations";
 import { oneOffDirection } from "./one-off";
 
@@ -43,7 +44,8 @@ export function arrivalBrief(plan:CampaignPlan, memory:NarrativeMemory, areaId:s
     return;
   }
   if (plan.length !== "one-off" || memory.scenes.some(s => s.location === area.name && s.danger)) return;
-  const puzzles = plan.preparation?.puzzles.filter((p,i) => p.areaId === areaId && !settled.has(i) &&
+  const blocked=blockedStations(plan,memory,settled);
+  const puzzles = plan.preparation?.puzzles.filter((p,i) => p.areaId === areaId && !settled.has(i) && !blocked.has(i) &&
     !memory.mechanisms?.some(m => m.index === i));
   const orientation = puzzles?.length === 1 && puzzles[0].mechanics?.orientation;
   if (orientation && !unverifiedEnding(orientation) && !superseded(memory,orientation)) {
@@ -230,8 +232,9 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
        inspectionKey(p.intent)?.subject===target.subject);
     return previous ? [previous.evidence] : [];
   });
+  const blocked=blockedStations(plan,memory,new Set(resolved));
   const puzzles = plan.preparation?.puzzles.flatMap((puzzle, index) =>
-    puzzle.areaId === area?.id && !resolved.includes(index) ? [{ index, title: puzzle.title }] : []);
+    puzzle.areaId === area?.id && !resolved.includes(index) && !blocked.has(index) ? [{ index, title: puzzle.title }] : []);
   if (recalled) {
     // A previous visit establishes discoveries, not where people are standing now.
     if (recalled.scene) {
@@ -391,6 +394,7 @@ export function sceneBlueprint(plan: CampaignPlan, progress: Progress, scene?: P
   for (const area of plan.areas) if (text.includes(area.name.toLowerCase())) focus.add(area.id);
   const settled = settledPuzzles(memory, progress);
   const waiting = pendingBattlePuzzle(plan,settled);
+  const blocked=blockedStations(plan,memory,settled);
   const prep = plan.preparation;
   return {
     ...plan,
@@ -404,7 +408,7 @@ export function sceneBlueprint(plan: CampaignPlan, progress: Progress, scene?: P
       milestones: plan.mainStory.milestones.map((item, i) =>
         i === act || focus.has(item.areaId) ? item : { areaId: item.areaId, objective: item.objective }),
     },
-    encounters: plan.encounters.map((item, i) => waiting && i === plan.mainStory.climax?.encounterIndex
+    encounters: plan.encounters.map((item, i) => memory?.defeatedEncounters?.includes(i) ? {areaId:item.areaId,defeated:true} : waiting && i === plan.mainStory.climax?.encounterIndex
       ? {areaId:item.areaId,waitingFor:waiting.title} : item.areaId === local?.id
       ? encounters[i] : { areaId: item.areaId, kind: item.kind, objective: item.objective, trigger: item.prep?.trigger,
         monsterKeys: i === plan.mainStory.climax?.encounterIndex ? (encounters[i] as typeof item)?.monsterKeys : undefined }),
@@ -413,7 +417,7 @@ export function sceneBlueprint(plan: CampaignPlan, progress: Progress, scene?: P
       ...prep,
       developments: undefined,
       branches: undefined, mysteries: undefined, invitations: undefined, history: prep.history.slice(0, 2),
-      puzzles: prep.puzzles.map((item, index) => settled.has(index) ? { areaId: item.areaId, settled: true } : item.areaId === local?.id ? { ...item, solution: item.mechanics?.moves ? undefined : item.solution,
+      puzzles: prep.puzzles.map((item, index) => settled.has(index) ? { areaId: item.areaId, settled: true } : blocked.has(index) ? {areaId:item.areaId,inaccessible:true} : item.areaId === local?.id ? { ...item, solution: item.mechanics?.moves ? undefined : item.solution,
         mechanics:plan.length==="one-off" && item.mechanics?.moves && item.writtenSources &&
           /^(?:inspect|study|examine|read|compare|review|ask|recall|look at|check) /.test(command(recent)) &&
           !interpret(recent).clarify ? {orientation:item.mechanics.orientation,rule:item.mechanics.rule,bypassCost:item.mechanics.bypassCost}

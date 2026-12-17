@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CampaignPlanSchema, RULESET, type Character } from "@dnd/shared";
+import { CampaignPlanSchema, CampaignPlaySchema, RULESET, type Character, type CampaignPlay } from "@dnd/shared";
+import { applyProgressCommand } from "../src/campaign-progress";
+import { blockedStations, guardedExit, nextBattle } from "../src/story-route";
 import { mockScenario } from "../src/mock-scenario";
 import { alternateEvidence, compileKeyBank, keyBankDraft } from "../src/story-key-bank";
 import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions } from "../src/story-memory";
@@ -14,6 +16,48 @@ const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third
   purpose:"fill the reservoir",result:"The water climbs to the brass rim.",
   bypass:"Use the spare tank",cost:"The last tank of clean water empties."};
 const positions = ["left","middle","right"];
+
+test("a partial tune cannot open a passage; a recorded battle exposes only the next station",()=>{
+  const brief={length:"one-off",oneOffHours:4,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
+  const [from,to]=[plan.routes[0].from,plan.routes[0].to];
+  const destination=plan.areas.find(a=>a.id===to)!.name;
+  const route=plan.oneOffRoute!;
+  const battle=route.find(b=>b.kind==="combat")!.index;
+  const [first,second,third,fourth]=route.filter(b=>b.kind==="puzzle").map(b=>b.index);
+  const puzzles=plan.preparation!.puzzles;
+  puzzles[second]=compileKeyBank({...seed,areaId:from,result:`The door opens into ${destination}.`});
+  puzzles[third]=compileKeyBank({...seed,areaId:to,result:"The screen rises, revealing the final station."});
+  puzzles[fourth]=compileKeyBank({...seed,areaId:to});
+  const fight=plan.encounters[battle];
+  fight.areaId=to;
+  fight.prep!.aftermath="The guards fall, exposing the concealed mechanism.";
+  const memory=emptyMemory();
+  memory.mechanisms=[{index:first,outcome:"solved",progress:"The first lock opens."},
+    {index:second,completedSteps:1,progress:"The first note sounds."}];
+  const play:CampaignPlay={plan,narrative:memory,session:{status:"active",number:1,decision:null},
+    progress:{currentAreaId:from,visitedAreaIds:[from],revision:0,travelledPaths:[],elapsedMinutes:0,exploration:[],quests:[]}};
+  const travel=()=>applyProgressCommand(play,{kind:"travel",revision:0,areaId:to,minutes:10},[]);
+  assert.equal(travel().ok,false);
+  assert.equal(play.progress!.elapsedMinutes,0);
+  assert.equal(nextBattle(plan,memory,new Set([first])),undefined);
+  memory.mechanisms[1].outcome="bypassed";
+  assert.equal(travel().ok,true);
+  const settled=new Set([first,second]);
+  assert.equal(nextBattle(plan,memory,settled),battle);
+  assert.deepEqual([...blockedStations(plan,memory,settled)],[third,fourth]);
+  memory.defeatedEncounters=[battle];
+  const restored=CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(memory)))!;
+  assert.equal(nextBattle(plan,restored,settled),undefined);
+  assert.deepEqual([...blockedStations(plan,restored,settled)],[fourth]);
+  settled.add(third);
+  assert.equal(blockedStations(plan,restored,settled).size,0);
+  fight.areaId=from;
+  fight.prep!.aftermath="The passage is clear.";
+  assert.equal(guardedExit(plan,from,to,emptyMemory()),true);
+  assert.equal(guardedExit(plan,to,from,emptyMemory()),false);
+  assert.equal(guardedExit(plan,from,to,restored),false);
+});
 
 test("a fresh deduction preserves the preview, commitment, price and answer",()=>{
   const input={...seed,device:"sockets",reasoning:"elimination"} as const;

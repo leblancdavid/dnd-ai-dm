@@ -38,6 +38,8 @@ export function restartStory(campaign:Campaign,play:CampaignPlay,players:Player[
         if(seat?.id!==id || seat.campaignId!==data.id) throw Error("Lost seat after restart");
         const hero=db.getCharacterById(seat.characterId);
         if(hero?.playerId!==id || hero.id!==data.heroes[i].id || hero.hp!==data.heroes[i].hp ||
+           hero.life?.status!==data.heroes[i].life?.status || hero.life?.successes!==data.heroes[i].life?.successes ||
+           hero.life?.failures!==data.heroes[i].life?.failures ||
            JSON.stringify(hero.slotsUsed)!==JSON.stringify(data.heroes[i].slotsUsed)) throw Error("Lost hero after restart");
         const page=db.getStoryPage(data.id,seat,data.count+1);
         if(page.messages.some(m=>m.privateTo && !m.privateTo.includes(id))) throw Error("Wrong audience after reconnect");

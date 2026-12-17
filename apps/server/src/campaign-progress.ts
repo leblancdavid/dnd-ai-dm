@@ -22,6 +22,8 @@ import { newId } from "./db";
 import { resolveExplorationConcentration } from "./exploration-spells";
 import { activateSceneWard } from "./construction-spells";
 import { activateTravelEffect } from "./travel-spells";
+import { guardedExit, passageGate } from "./story-route";
+import { settledPuzzles } from "./story-state";
 import { resolveInfluenceAction } from "./influence-spells";
 import { keepsPhysicalResult, resolveEnvironmentAction } from "./environment-spells";
 import { resolvePlanarAction, secretChestLoss, settleSecretChests } from "./planar-spells";
@@ -122,6 +124,10 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
       if (!from || !area || !play.plan?.routes.some(samePath)) {
         return { ok: false, error: "Choose a destination connected to the party's current area." };
       }
+      if (passageGate(play.plan,from,to,settledPuzzles(play.narrative,current)))
+        return {ok:false,error:"The passage is still closed. Finish the mechanism or accept its bypass before travelling through."};
+      if (guardedExit(play.plan,from,to,play.narrative))
+        return {ok:false,error:"The route ahead is still guarded. Resolve the encounter before travelling through."};
       progress.currentAreaId = to;
       progress.marketOpen = undefined;
       progress.elapsedMinutes += command.minutes ?? 0;

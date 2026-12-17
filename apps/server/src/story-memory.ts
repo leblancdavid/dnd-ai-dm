@@ -5,6 +5,7 @@ import { characterNarrationName, storyNarration } from "./story-narration";
 import { currentFact, keyOf, meaningfulOutcome, openAction, superseded } from "./story-state";
 import { isControlRequest, lockedKeys, locksBoard, puzzleActionEvidence, puzzleTransition, socketPreview } from "./story-puzzles";
 import {preparationClarification} from "./story-readiness";
+import { blockedStations } from "./story-route";
 import { actorMention, preparedSequence, subjectMatch, command, thwarted, checkSetback, causalResult, matchesAction, objectiveCommand, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence, introductionQuestion, introExchange, executesUnconfirmed, nonEvent } from "./story-intent";
 import { climaxArea, direct, localContacts, oppositionAt, record } from "./story-director";
 import { helpAndAsk, helpExchange } from "./story-intent";
@@ -762,6 +763,8 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
   }
   if (!puzzle) return null;
   if (!plan?.preparation?.puzzles[puzzle.index]) return "Choose an existing puzzle index.";
+  if (blockedStations(plan,memory,new Set(resolved)).has(puzzle.index))
+    return "This station is not exposed yet. Resolve the obstruction first.";
   const records = memory?.puzzles.filter(({ index }) => index === puzzle.index) ?? [];
   const physical = memory?.mechanisms?.find(({ index }) => index === puzzle.index);
   if (physical?.outcome || resolved.includes(puzzle.index) || records.some(({ outcome }) => outcome)) return "That puzzle is already settled. Continue from its consequences.";

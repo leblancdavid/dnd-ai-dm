@@ -50,6 +50,7 @@ import { actorMention, objectivePassage, command, followThrough, introductionQue
 import { bypassDecision, inspectControls, inspectPreview, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, preparedPassage, relatedRecollection, selectorTerms, socketFinding, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
 import { climaxArea, heardPuzzleFacts, localContacts, pairedObservations, preparedObservation, puzzleLead, questionLead } from "./story-director";
+import { unavailableStations } from "./story-route";
 
 export interface DmTurnResult {
   text: string;
@@ -137,8 +138,9 @@ export async function runDmTurn(args: SkillActions & {
       return {text:"",toolEvents:[]};
   }
   const settled = args.progress ? settledPuzzles(args.memory, args.progress) : new Set<number>();
+  const unavailable=unavailableStations(args.plan,args.memory,settled);
   const local = args.plan?.areas.find(a => args.scene ? a.name === args.scene.location : a.id === args.progress?.currentAreaId);
-  const puzzleScene = !!local && args.plan?.preparation?.puzzles.some((p,i) => p.areaId === local.id && !settled.has(i));
+  const puzzleScene = !!local && args.plan?.preparation?.puzzles.some((p,i) => p.areaId === local.id && !unavailable.has(i));
   const verb = solo && interpret(solo.text).verb;
   const conversational = /^(ask|tell|speak|talk|greet|introduce|thank|offer|promise)$/;
   const conversation = !!args.skillActions?.some(a => conversational.test(interpret(a.text).verb) || introductionQuestion(a.text) || clauses(a.text).some(spokenQuestion) || helpAndAsk(a.text));
@@ -370,7 +372,7 @@ export async function runDmTurn(args: SkillActions & {
     const actor = hero && characterNarrationName(hero,context.party);
     const sources = args.plan.preparation?.puzzles.flatMap((p,index) => {
       const clue = actor && p.areaId === local.id && (access.puzzle===undefined || access.puzzle===index) &&
-        !settled.has(index) && writtenClue(p,access.lookup,actor);
+        !unavailable.has(index) && writtenClue(p,access.lookup,actor);
       return clue && !superseded(args.memory,clue.finding) ? [{index,finding:clue.finding}] : [];
     });
     if (hero && heroStatus(hero) === "standing" && sources?.length === 1) {
@@ -495,7 +497,7 @@ export async function runDmTurn(args: SkillActions & {
       const contacts = localContacts(args.plan,args.memory,{areaId:local.id,location:local.name,
         witnesses:args.scene?.playerIds ?? context.party.flatMap(h=>h.playerId ? [h.playerId] : [])},solo.text);
       const answers = args.plan.preparation?.puzzles.flatMap((p,index) => {
-        if (settled.has(index) || contacts.length !== 1) return [];
+        if (unavailable.has(index) || contacts.length !== 1) return [];
         const fact = witnessClue(p,solo.text,contacts[0].names) ?? relatedRecollection(p,solo.text,contacts[0].names);
         return fact && !superseded(args.memory,fact) ? [{fact,index,here:p.areaId === local.id}] : [];
       });
@@ -523,7 +525,7 @@ export async function runDmTurn(args: SkillActions & {
     if (puzzleScene && !test && !objective && hero && heroStatus(hero) === "standing" && ask &&
         args.localCheck && !solo.plannedCheck && !args.progress?.explorationSpells?.length) {
       const controls = args.plan?.preparation?.puzzles.flatMap((p,i) =>
-        p.areaId === local?.id && !settled.has(i) ? [p] : []) ?? [];
+        p.areaId === local?.id && !unavailable.has(i) ? [p] : []) ?? [];
       const controlIndex = controls.length === 1 ? args.plan!.preparation!.puzzles.indexOf(controls[0]) : -1;
       const physical = args.memory?.mechanisms?.find(m => m.index === controlIndex);
       const audience = args.scene?.playerIds ?? context.party.flatMap(h => h.playerId ? [h.playerId] : []);
@@ -859,7 +861,7 @@ export async function runDmTurn(args: SkillActions & {
           const local = <T extends { areaId: string }>(items: T[] = []) =>
             items.flatMap((item, index) => item.areaId === areaId ? [{ index, ...item }] : []);
           return { area, npcs: local(plan.npcs), encounters: local(plan.encounters), sideStories: local(plan.sideStories),
-            puzzles: local(plan.preparation?.puzzles).filter(p => !settled.has(p.index)), traps: local(plan.preparation?.traps), rewards: local(plan.preparation?.rewards),
+            puzzles: local(plan.preparation?.puzzles).filter(p => !unavailable.has(p.index)), traps: local(plan.preparation?.traps), rewards: local(plan.preparation?.rewards),
             milestones: local(plan.mainStory.milestones) };
         },
       }),
@@ -1005,7 +1007,7 @@ export async function runDmTurn(args: SkillActions & {
       puzzleScene, routine: routine || focused || localRound,
       blueprint: args.plan && local && (routine || localRound || mode === "aftermath") ? [scenePacket(args.plan, local, mode),
         routine && puzzleScene ? `Local puzzles: ${JSON.stringify(args.plan.preparation?.puzzles.flatMap((p,index) =>
-          p.areaId === local.id && !settled.has(index) ? [{index,setup:p.setup,clues:p.clues,orientation:p.mechanics?.orientation}] : []))}. Only share evidence this person can give. Record a revealed puzzle clue as kind clue. Never solve for them.` : "",
+          p.areaId === local.id && !unavailable.has(index) ? [{index,setup:p.setup,clues:p.clues,orientation:p.mechanics?.orientation}] : []))}. Only share evidence this person can give. Record a revealed puzzle clue as kind clue. Never solve for them.` : "",
       ].filter(Boolean).join("\n")
         : args.plan ? campaignBlueprint(args.plan, context.party.length, args.progress, args.scene,
         args.skillActions?.map(a => a.text).join(" ") || recent.slice(-2).map(({ content }) => content).join(" "), args.memory, focused ? "local-result" : mode) : undefined,

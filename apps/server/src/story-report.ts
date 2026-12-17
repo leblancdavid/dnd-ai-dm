@@ -22,7 +22,7 @@ const line=z.string().trim().min(1);
 const heard=z.array(line).min(1);
 const trace=z.array(z.object({runId:z.uuid(),planHash:z.string().regex(/^[a-f0-9]{64}$/),ordinal:count,
   start:z.object({scenario:line,seats:heard,heroes:heard,revision:line,combatSeed:count,profile:line,composition:line,
-    hours:count.min(1).max(4),level:count.min(1).max(20)}).optional(),
+    encounters:z.array(count).min(1).optional(),hours:count.min(1).max(4),level:count.min(1).max(20)}).optional(),
   speech:z.object({content:line,privateTo:heard.optional(),publicQuestion:line.optional(),addressed:z.record(line,line)}).optional(),
   sessionEndMs:count.optional(),openIds:z.array(line).optional(),privateTo:heard.optional(),hintIndex:count.optional(),
   reconnected:heard.optional(),messages:count.optional(),
@@ -36,7 +36,7 @@ const trace=z.array(z.object({runId:z.uuid(),planHash:z.string().regex(/^[a-f0-9
   turn:count.optional(),seatId:line.optional(),player:z.object({action:line,kind:line}).optional(),
   beat:line.optional(),text:line.optional(),submissions:z.array(z.object({id:line,seat:line,text:line,planned:z.boolean()})).optional(),
   outcomes:z.array(z.object({action:count,quote:line,status:line})).optional(),
-  battle:line.optional(),rounds:count.optional(),combatSeed:count.optional(),
+  battle:line.optional(),encounterIndex:count.optional(),rounds:count.optional(),combatSeed:count.optional(),
   exchanges:heard.optional(),transitions:z.array(z.object({actor:line,target:line,before:count,after:count,reaction:z.boolean()})).optional(),
   turns:z.union([count,z.array(z.object({hero:line,round:count,changes:z.array(line)}))]).optional(),
   contributions:z.array(z.object({hero:line,turns:count,hp:count})).optional(),
@@ -65,6 +65,8 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
   const saves=new Set<string>();
   let speechCount=0;
   let expectedBattle:string[]=[];
+  let encounter=0;
+  if (start.encounters && new Set(start.encounters).size!==start.encounters.length) return;
   const hints=new Set<number>();
   let pending:typeof data[number]|undefined;
   let concession:string|undefined;
@@ -157,18 +159,20 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
     }
     if (r.battle) {
       const turns=r.turns;
-      if (!Array.isArray(turns) || !turns.length || !r.transitions?.length || !r.exchanges ||
+      if (expectedBattle.length || !Array.isArray(turns) || !turns.length || !r.transitions?.length || !r.exchanges ||
           turns.some((t,j)=>t.round<(turns[j-1]?.round ?? 1) || t.round>r.rounds!) ||
           r.contributions?.some(c=>turns.filter(t=>t.hero===c.hero).length!==c.turns) ||
           r.transitions.some(t=>(t.before>0)===(t.after>0))) return;
       expectedBattle=r.transitions.map(t=>`${t.reaction ? "As the reaction resolves" : `During ${t.actor}’s turn`}, ${t.target} ${t.after ? "regains consciousness" : "falls"}.`);
       if (!same(r.exchanges,expectedBattle)) return;
-      if (battle || !r.rounds || !r.seatId || !r.fight || data[i-1]?.player?.kind!=="fight" ||
+      if (battle || start.encounters?.[encounter]!==r.encounterIndex ||
+          !r.rounds || !r.seatId || !r.fight || data[i-1]?.player?.kind!=="fight" ||
           data[i-1].seatId!==r.seatId || submitted.get(r.seatId)!==r.fight ||
           r.combatSeed!==run.combatSeed || r.contributions?.length!==run.partySize ||
           !start.heroes.every(hero=>r.contributions!.some(c=>c.hero===hero)) ||
           !r.contributions.some(c=>c.turns) || !["victory","defeat"].includes(r.battle)) return;
-      battle=r.battle;
+      encounter++;
+      if (!start.encounters || encounter===start.encounters.length || r.battle==="defeat") battle=r.battle;
       submitted.clear();
     }
     if (r.ending && !r.termination) {

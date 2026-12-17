@@ -1476,6 +1476,7 @@ const narrativeMemory = z.object({
   })).optional(),
   developments: z.array(z.object({ index: entryIndex, minute: z.number().int().nonnegative(), shown: z.boolean() })).max(8).optional(),
   pronunciations: z.array(z.object({ name: key, sounds: key })).max(48).optional(),
+  defeatedEncounters: z.array(entryIndex).max(16).optional(),
   mechanisms: z.array(z.object({ index: entryIndex, progress: memoryLine, completedSteps: z.number().int().min(0).max(4).optional(),
     setting: memoryLine.optional(), witnesses: z.array(key).optional(), locked:z.boolean().optional(),
     cost: memoryLine.optional(), outcome: z.enum(["solved", "bypassed"]).optional() })).max(8).optional(),

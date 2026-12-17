@@ -108,6 +108,16 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
       Object.assign(run,{turns:3,playerDecisions:5});
       Object.assign(run.performance,{routineActions:2,submissions:4,outcomesByStatus:{resolved:4}});
     }
+    if (i===0) {
+      rows[0].start.encounters=[3,1];
+      const earlier=structuredClone(rows.slice(6,9));
+      earlier[1].encounterIndex=3;
+      rows[7].encounterIndex=1;
+      rows[6].turn++;
+      rows[9].turn++;
+      rows.splice(6,0,...earlier);
+      run.playerDecisions++;
+    }
     rows.forEach((row,ordinal)=>Object.assign(row,{runId,planHash:run.planHash,ordinal}));
     rows.push({matrixRun:{hours,level,runId,status:0,dirty:false,revision:"a".repeat(40),planHash:run.planHash,
       seed:i,partySize:run.partySize,profile:run.profile,composition:run.composition}});
@@ -121,6 +131,7 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
   for (const [from,to] of [['"resolved":2','"deferred":2'],['"status":"resolved"','"status":"blocked"'],
       ['"actionId":"1"','"actionId":"0"'],['"heard":["Two','"heard":["Different'],['"committed":true','"committed":false'],
       ['"action":0','"action":2'],['"tested":true','"tested":"false"'],['"battle":"victory"','"battle":"defeat"'],
+      ['"encounterIndex":3','"encounterIndex":1'],['"encounters":[3,1]','"encounters":[3,1,2]'],
       ['"ordinal":2','"ordinal":3'],['"stage":"resolved"','"stage":"climax"'],['"kind":"test"','"kind":"progress"'],
       ['"seatId":"a"','"seatId":"unknown"'],['"log":','"missingLog":'],
       ['"durationMs":2400','"durationMs":0'],['"requests":1','"requests":0'],

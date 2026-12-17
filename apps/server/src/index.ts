@@ -335,6 +335,7 @@ import { addQuestUpdate, applyProgressCommand } from "./campaign-progress";
 import { combatEvents, combatFallback, combatFalls, combatScene, consistentCombatProse, narrateCombat } from "./combat-narration";
 import { playerCombat, playerExplorationSpell, playerMessage } from "./combat-view";
 import { prepareCombatTravel } from "./combat-travel";
+import { earlierBattles, nextBattle, unavailableStations } from "./story-route";
 import { syncSummonJournal } from "./summon-journal";
 import { settleStoppedTime } from "@dnd/rules-engine";
 import { advanceCounterspellChain, applyAttackReaction, canReact, canReleaseReadiedSpell, counterspellResponseSlots, finishMonsterCounterspell, monsterStats,
@@ -1190,6 +1191,13 @@ function insertCombatMessage(message: ChatMessage, combat: CombatState, narrate 
   message.combatTurn = combatLogTurn(combat);
   const outcome = message.toolEvents.find(({ name }) => name === "encounter_aftermath");
   const challenge = (outcome?.result as { challenge?: ReturnType<typeof combatChallenge> } | undefined)?.challenge;
+  const encounter=combat.storyEncounter;
+  if (encounter!==undefined && play.plan && !combat.storyClimax && earlierBattles(play.plan).includes(encounter) &&
+      (outcome?.result as {outcome?:string}|undefined)?.outcome==="victory") {
+    const memory=play.narrative ??= emptyMemory();
+    if (!memory.defeatedEncounters?.includes(encounter)) (memory.defeatedEncounters ??= []).push(encounter);
+    if (!challenge) saveCampaignPlay(message.campaignId,play);
+  }
   if (challenge) {
     const witnesses = message.privateTo ?? rosterIds(getPlayers(message.campaignId));
     record(play.narrative ??= emptyMemory(), { areaId: challenge.areaId, location: challenge.areaId, witnesses },
@@ -2232,7 +2240,7 @@ async function runTurnChain(
       return player?.characterId ? [{ ...action, characterId: player.characterId, name: player.name }] : [];
     });
     const move = skillActions?.length === 1 && !skillActions[0].plannedCheck && !alreadyDone(skillActions[0])
-      ? preparedMove(play.plan, view.areaId, skillActions[0].text, settledPuzzles(play.narrative, progress), play.narrative?.mechanisms)
+      ? preparedMove(play.plan, view.areaId, skillActions[0].text, unavailableStations(play.plan,play.narrative,settledPuzzles(play.narrative, progress)), play.narrative?.mechanisms)
       : undefined;
     const splitSceneTurns = play.session.splitSceneTurns ?? DEFAULT_SPLIT_SCENE_TURNS;
     const resolvedScenePrompt = Boolean(currentScene && scene === currentScene.location && (answeredDecision || skillRound));
@@ -2379,13 +2387,23 @@ async function runTurnChain(
         },
         storyEncounter: (key) => {
           const matches = play.plan?.encounters.flatMap((e, i) => e.kind === "combat" && e.areaId === view.areaId &&
+            (!requiredBattle || i!==play.plan?.mainStory.climax?.encounterIndex) &&
             [e.monsterKeys, ...(e.prep?.partyVariants ?? []).map(v => v.monsterKeys)]
               .some(keys => [...keys].sort().join(",") === key) ? [i] : []);
+          if (play.plan && matches?.some(i=>earlierBattles(play.plan!).includes(i))) {
+            const done=settledPuzzles(play.narrative,progress);
+            const event=storyUpdate?.puzzle;
+            if (event && (event.kind==="solved" || event.kind==="bypassed")) done.add(event.index);
+            const next=nextBattle(play.plan,play.narrative,done);
+            return next!==undefined && matches.includes(next) ? next : undefined;
+          }
           return matches?.length === 1 ? matches[0] : undefined;
         },
         preparedRosters: play.plan?.encounters.flatMap(({ kind, monsterKeys, prep }) =>
           kind === "combat" ? [monsterKeys, ...(prep?.partyVariants ?? []).map((variant) => variant.monsterKeys)] : []),
-        climaxBlocked: play.plan && !battleWon && pendingBattlePuzzle(play.plan,settledPuzzles(play.narrative,progress))
+        climaxBlocked: play.plan && !battleWon && earlierBattles(play.plan).some(i=>!play.narrative?.defeatedEncounters?.includes(i))
+          ? "Resolve the earlier route encounter before staging the final battle." :
+          play.plan && !battleWon && pendingBattlePuzzle(play.plan,settledPuzzles(play.narrative,progress))
           ? "Finish the prerequisite puzzle or its accepted bypass before staging the final battle." :
           play.plan && !battleWon ? beforeBattle(play.plan,play.narrative)?.question : undefined,
         climaxRosters: climax?.kind === "combat" && climax.areaId === view.areaId
@@ -3316,7 +3334,7 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
         if (decision.suggestionChecks?.[index] || parts.length >= 2) continue;
         const progress = campaignProgress(play);
         const name = characterNarrationName(hero,party);
-        const settled = settledPuzzles(narrative,progress);
+        const settled = unavailableStations(plan,narrative,settledPuzzles(narrative,progress));
         if (plan.length==="one-off" && wonStoryClimax(auth.campaign.id)) {
           const choice = victoryDecision(plan,narrative,campaignStoryStages(plan,progress),progress,true);
           if (choice?.suggestions.includes(intent)) {
