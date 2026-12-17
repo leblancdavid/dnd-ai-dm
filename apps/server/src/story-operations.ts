@@ -64,6 +64,14 @@ export function clauses(text:string) {
   const parsed = interpret(text);
   const placement=interception(text);
   if (placement) return placement;
+  // A present physical action alongside speech belongs to this speaker.
+  // Keep instructions about how to perform a task inside the question.
+  const concurrent=text.match(/^((?:I )?ask [\p{L} ’'-]+? (?:what|who|where|when|why) [\p{L} ’'-]+?) while (catching|steadying|holding|bracing) (the [\p{L} -]+)[.!]?$/iu);
+  if (concurrent && spokenQuestion(concurrent[1]) && !parsed.condition && !parsed.excluded &&
+      !/\b(?:how|should|would|could|to|if|and|or)\b/i.test(text)) {
+    const verb=concurrent[2].toLowerCase().replace(/ing$/,"").replace(/^brac$/,"brace");
+    return [concurrent[1],`${verb} ${concurrent[3]}`];
+  }
   if (spokenQuestion(text) || carefulAccess(text) || parsed.condition || parsed.excluded || /[?;"“”]|[.!]\s*\S/.test(text)) return [text];
   // "Inspect the strip and open shutter" can describe two objects. Never
   // infer a second command from an adjective without an explicit determiner.

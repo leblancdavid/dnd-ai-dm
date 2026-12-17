@@ -232,6 +232,45 @@ test("no deduction family gives away a fixed answer position",()=>{
   }
 });
 
+test("cautious source readings and a later named socket keep their actor and physical state",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
+  const puzzle=compileKeyBank({...seed,title:"The Ferry Selector",device:"sockets"});
+  plan.preparation!.puzzles=[puzzle];
+  const view={location:plan.areas.find(a=>a.id==="inn")!.name,areaId:"inn",witnesses:["a","b"]};
+  const memory=emptyMemory();
+  const party=[{name:"Ada",playerId:"a",hp:10}] as Character[];
+  for (const intent of ["Read the brass plaque while keeping clear of the crack.","Read the logbook beside the selector."]) {
+    const reading=writtenClue(puzzle,intent,"Ada")!;
+    const update={puzzle:{index:0,kind:"clue" as const,quote:reading.finding},
+      outcomes:[{action:0,status:"resolved" as const,quote:reading.quote}]};
+    assert.equal(checkStoryUpdate(update,reading.quote,plan,memory,view,[],party,[intent],["a"]),null);
+    assert.deepEqual(uncoveredActions([{playerId:"a",text:intent}],party,reading.quote,update),[]);
+  }
+  for (const intent of ["Read the logbook beside the tower.","Read the plaque while keeping clear of the crack and pull the handle."])
+    assert.equal(writtenClue(puzzle,intent,"Ada"),undefined);
+  const vague="Choose a socket for the peg";
+  assert.equal(preparedMove(plan,"inn",vague,new Set()),undefined);
+  memory.actions=[{playerId:"a",actionId:"pending",intent:vague,location:view.location,status:"deferred",witnesses:view.witnesses}];
+  const resume=(playerId:string)=>{
+    const action={playerId,actionId:"new",text:"Place the peg in the left socket"};
+    resumeOperation(plan,memory,view,action);
+    return action.actionId;
+  };
+  assert.equal(resume("b"),"new");
+  assert.equal(resume("a"),"pending");
+  const left=preparedMove(plan,"inn","Place the peg in the left socket",new Set())!;
+  const saved=rememberScene(memory,view,left.quote,{puzzle:left},[],plan);
+  const intent="Move the peg to the middle socket and observe the preview.";
+  const event=preparedMove(plan,"inn",intent,new Set(),saved.mechanisms)!;
+  const quote=preparedPassage(puzzle,event,"Ada")!;
+  assert.match(quote,/lifts the peg.*places the peg in the middle socket/);
+  const update={puzzle:event,outcomes:[{action:0,status:"resolved" as const,quote}]};
+  assert.equal(checkStoryUpdate(update,quote,plan,saved,view,[],party,[intent],["a"]),null);
+  assert.equal(commitsChoice(puzzle,event),false);
+  assert.equal(preparedMove(plan,"inn",intent.replace("preview","door"),new Set(),saved.mechanisms),undefined);
+});
+
 test("socket selections survive reload and a wrong demonstration cannot borrow the winning response",()=>{
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
   const draft=mockScenario(brief).blueprint;

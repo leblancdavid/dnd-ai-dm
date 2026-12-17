@@ -4,7 +4,7 @@ import { controlSnapshot, keyOf } from "./story-state";
 import { command, directRequest, inspectionKey, interpret, words, nonEvent, thwarted, objectiveCommand, surveyRequest } from "./story-intent";
 
 type Puzzle = NonNullable<CampaignPlan["preparation"]>["puzzles"][number];
-type Event = NonNullable<StoryUpdate["puzzle"]> & {pin?:string};
+type Event = NonNullable<StoryUpdate["puzzle"]> & {pin?:string; reposition?:boolean};
 const sides = ["left","middle","right"];
 const freeReset = (p:Puzzle)=>p.mechanics?.socketBoard?.reset==="free" || /\breset freely\b/i.test(p.mechanics?.rule ?? "");
 const hasPreview = (p:Puzzle)=>!!p.mechanics?.socketBoard || /\bpreview\w*/i.test(p.mechanics?.rule ?? "");
@@ -159,6 +159,13 @@ export function unboundPreview(puzzle:Puzzle,setting:string,intent:string) {
 export function unnamedControl(puzzle:Puzzle,intent:string,step=0) {
   if (interpret(intent).clarify || /[.!]\s*\S/.test(intent)) return;
   let label=command(operation(intent,puzzle));
+  const moves=puzzle.mechanics?.moves ?? [];
+  if (!step && puzzle.mechanics?.socketBoard && /^(?:choose|select) socket for peg$/.test(label)) {
+    const positions=sides.map(position=>({position,index:moves.findIndex(m=>
+      m.at===0 && !m.locksUntilBypass && (m.effect==="test" && command(m.action)===`test ${position} socket` ||
+        m.effect==="advance" && command(m.action)===`place peg in ${position} socket`))}));
+    if (positions.every(p=>p.index>=0)) return {object:"socket",positions};
+  }
   const functional=label.match(/^(press|test) (\p{L}+) (?:spring )?key(?: (?:identified|indicated) by (?:two |both )?(?:instructions|clues|records))?$/u);
   if (functional && bankSide(puzzle) && circuits(puzzle)?.includes(functional[2]))
     label=`${functional[1]} key`;
@@ -167,7 +174,6 @@ export function unnamedControl(puzzle:Puzzle,intent:string,step=0) {
       !words(label).some(w=>sides.includes(w))) label=`${attributed[1]} key`;
   const [verb,object,...extra]=label.split(" ");
   if (!object || extra.length || !/^(press|test|turn|slide|pull|push|lift|select|ring|strike)$/.test(verb)) return;
-  const moves=puzzle.mechanics?.moves ?? [];
   if (moves.some(m=>m.at===step && command(m.action)===label)) return;
   const positions=moves.flatMap((m,index)=>{
     const [op,position,noun,...rest]=command(m.action).split(" ");
@@ -248,7 +254,7 @@ function operation(intent: string, puzzle: Puzzle) {
     return intent.slice(0,suffix.index);
   if (display === "indicator lamp" && /\bselector\b/.test(publicControls) &&
       /\blamp shows (?:selected position|selection)\b/.test(publicControls)) return intent.slice(0,suffix.index);
-  if (display === "preview" && /\bpreview\w*\b/i.test(puzzle.mechanics?.rule ?? "") ||
+  if (display === "preview" && (puzzle.mechanics?.socketBoard || /\bpreview\w*\b/i.test(puzzle.mechanics?.rule ?? "")) ||
       /\b(?:strip|lamp|indicator|pointer|gauge|display|dial|light)$/.test(display) &&
       ` ${publicControls} `.includes(` ${display} `)) return intent.slice(0,suffix.index);
   return intent;
@@ -591,6 +597,13 @@ export function relatedRecollection(puzzle:Puzzle,intent:string,names:string[]) 
 export function writtenClue(puzzle:Puzzle,intent:string,actor:string) {
   intent=directRequest(intent);
   if (/[?;"“”]|[.!]\s*\S/.test(intent) || interpret(intent).condition || interpret(intent).excluded) return;
+  // Only openly readable sources qualify. Retain the player's precaution
+  // without claiming that the hazard itself is safe or has changed.
+  const cautious=intent.match(/^(read [\p{L} -]+?) while (?:keeping|staying) clear of the ([\p{L}-]+(?: [\p{L}-]+){0,2})[.!]?$/iu);
+  if (cautious) {
+    if (!puzzle.writtenSources || interpret(cautious[1]).clarify || interpret(cautious[2]).clarify) return;
+    intent=cautious[1];
+  }
   const socket=puzzle.mechanics?.socketBoard && command(puzzle.mechanics.orientation ?? "").match(/\bfind (\p{L}+) socket\b/u)?.[1];
   const request = command(intent).replace(/ for (?:clues to )?(\p{L}+) socket(?: assignment| clues)?$/u,
     (suffix,target)=>socket && socket===target ? "" : suffix);
@@ -598,7 +611,9 @@ export function writtenClue(puzzle:Puzzle,intent:string,actor:string) {
   if (read) {
     const setup=` ${command(puzzle.setup)} `;
     const purpose=read[4] ?? read[5];
-    if (read[3] && !setup.includes(` ${read[3]} `) || purpose &&
+    const device=read[3] && puzzle.writtenSources && /\bbeside\b/.test(request) &&
+      command(puzzle.title).split(" ").at(-1)===read[3];
+    if (read[3] && !device && !setup.includes(` ${read[3]} `) || purpose &&
         !command(puzzle.mechanics?.orientation ?? "").includes(`press ${purpose} key`)) return;
     const labels=read[1].split(/ (?:and then|and|then) (?:read )?/);
     const facts=freeEvidence(puzzle);
@@ -611,7 +626,7 @@ export function writtenClue(puzzle:Puzzle,intent:string,actor:string) {
       const readings=sources.map(name=>facts.filter(f=>/^The /i.test(f) && command(f).startsWith(`${name} says `)));
       if (readings.every(group=>group.length===1)) {
         const finding=readings.flat().join(" ");
-        const quote=`${actor} reads the ${labels.join(" and the ")}${read[2] ?? ""}. ${finding}`;
+        const quote=`${actor}${cautious ? " stays back and" : ""} reads the ${labels.join(" and the ")}${read[2] ?? ""}. ${finding}`;
         if (quote.length<=400) return {quote,finding,target:sources[0],second:sources[1]};
       }
     }
@@ -852,6 +867,9 @@ export function preparedMove(plan: CampaignPlan | null, areaId: string | null, i
       const pin = !bypass && bankSide(puzzle) && directPin(intent);
       const result: Event = { index, moves: [i], kind, quote: lamp ?? move.response, ...(bypass && { cost }),
         ...(pin && {pin:`${pin.side} pin${pin.tool ? ` with a ${pin.tool}` : ""}`}) };
+      if (!move.at && puzzle.mechanics?.socketBoard?.reset==="free" && socketPreview(puzzle,physical?.setting) &&
+          socketPreview(puzzle,move.action) && (physical?.setting!==move.action || /^(lift|remove) peg /.test(command(intent))))
+        result.reposition=true;
       if (!puzzleTransition(puzzle, at, result, [intent],physical?.setting)) candidates.push(result);
     });
   });
@@ -1104,6 +1122,13 @@ export function socketFinding(puzzle:Puzzle,event:Event) {
 /** Compose only from validated move coordinates. Keep the exact feedback
  * together so one citation proves both the actor and the ordered effects. */
 export function preparedPassage(puzzle:Puzzle,event:Event,actor:string) {
+  if (event.reposition && event.moves?.length===1 && puzzle.mechanics?.socketBoard?.reset==="free") {
+    const preview=socketPreview(puzzle,puzzle.mechanics.moves?.[event.moves[0]]?.action);
+    if (!preview || event.quote!==preview.finding) return;
+    const line=`${actor} lifts the peg free. ${actor} places the peg in the ${preview.position} socket. ${event.quote}`;
+    if (line.length<=400 && puzzleActionEvidence(puzzle,event,actor,line)) return line;
+    return;
+  }
   if (event.kind==="test" && event.moves?.length===3 && bankSide(puzzle)) {
     const line=`${actor} tests the left key, tests the middle key and tests the right key. ${event.quote}`;
     if (line.length<=400 && puzzleActionEvidence(puzzle,event,actor,line)) return line;

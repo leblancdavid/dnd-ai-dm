@@ -1214,6 +1214,15 @@ test("embedded questions discuss operations without performing them", () => {
     assert.ok(followThrough(text));
   }
   assert.equal(clauses("Ask Rowan about the gate and then open the gate").length,2);
+  assert.equal(clauses("Ask Rowan how to signal while holding the lantern.").length,1);
+  const intent="Ask Rowan what urgent trouble the village faces while catching the sliding crate.";
+  assert.deepEqual(clauses(intent),["Ask Rowan what urgent trouble the village faces","catch the sliding crate"]);
+  const {plan,memory}=fixture();
+  const check=(quote:string)=>checkStoryUpdate({outcomes:[{action:0,status:"resolved",quote}]},quote,plan,memory,
+    {location:"Inn",areaId:"inn",witnesses:["a","b"]},[],[{name:"Ada",playerId:"a",hp:10},{name:"Ben",playerId:"b",hp:10}] as Character[],[intent],["a"]);
+  const answer='Ada asks Rowan what urgent trouble the village faces. Rowan says, “The river is rising.”';
+  assert.ok(check(`${answer} Ben catches the sliding crate.`));
+  assert.equal(check(`${answer} Ada catches the sliding crate.`),null);
 });
 
 test("a blocked delivery cannot erase a local contact; recorded departures supersede initial placement", () => {

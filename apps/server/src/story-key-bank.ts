@@ -34,7 +34,7 @@ function echoPuzzle(seed:z.infer<typeof keyBankDraft>,order:number[],reverse:boo
   const consistent=testimony.filter(row=>row.indexOf(order[0])<row.indexOf(order[2]));
   if (testimony.length!==2 || consistent.length!==1 || consistent[0].some((v,i)=>v!==order[i]))
     throw new Error("The two accounts must uniquely resolve the order.");
-  const clues=`The score says the ${first} note came before the ${last} note, but not necessarily right before it. The diary says exactly one singer remembered correctly: one claimed the ${opening} note came first, the other claimed the ${closing} note came last. Both clues are available without a roll.`;
+  const clues=`The score says the ${first} note came earlier than the ${last} note. The diary says one singer claimed ${opening} came first and another claimed ${closing} came last; exactly one claim is true and the other is false. Both clues are available without a roll.`;
   const steps=[`Ring the ${first} bell`,`Strike the ${last} gong`];
   const moves=["bell","gong"].flatMap((instrument,at)=>{
     const verb=at ? "Strike" : "Ring";
@@ -194,7 +194,7 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>, practice=false
         }),backup(0),{at:1,action:"Pull the handle",effect:"advance",response:result},
           {at:1,action:"Lift the peg",effect:"test",response:"The peg comes free. No socket is selected."},backup(1)]}};
   }
-  const setup = `${pair} sit beside three spring keys. Each pushes the exposed pin beneath it. You can press a pin directly. Backup instructions read: “${bypass.replace(/[.!]$/,"")}. The price: ${cost}”`;
+  const setup = `${pair} sit beside three spring keys. Pressing the exposed pin beneath a key works exactly like pressing that key. Backup instructions read: “${bypass.replace(/[.!]$/,"")}. The price: ${cost}”`;
   const orientation = `To ${purpose.replace(/[.!]$/,"")}, press the ${target} key. Left, middle and right serve ${[...circuits].sort().join(", ")}, one each in unknown order. Light tests are safe. A wrong press locks all keys and pins. Only the backup will work then. Read the ${one} and ${two}.`;
   const clues = evidence(plaque,book);
   const step = `Press the ${answer} key`;

@@ -628,6 +628,10 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
       continue;
     }
     if (parts.length > 1 && !puzzle) {
+      if (hero && parts.length===2 && /^ask\b/i.test(command(parts[0])) &&
+          /\bwhile (?:catching|steadying|holding|bracing)\b/i.test(intent) && entry.status!=="partial" &&
+          !confirmsVerb(parts[1],entry.quote,characterNarrationName(hero,party)))
+        return "Show this speaker performing their own physical action in a separate sentence, or leave that step open.";
       const tokens = words(entry.quote);
       let last = -1;
       for (const [index,part] of parts.entries()) {
