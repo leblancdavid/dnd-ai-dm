@@ -330,7 +330,7 @@ async function* playtest(): AsyncGenerator<Beat> {
       pendingPrompt={...prep,playerId:null,suggestionChecks:prep.suggestions.map(()=>null)};
     }
     const outstanding=(requestedClosure || memory.finale) && recoveryDecision(memory,players.map(p=>p.id),
-      party.flatMap(h=>h.playerId && heroStatus(h)==="standing" ? [h.playerId] : []),true);
+      party.flatMap(h=>h.playerId && heroStatus(h)==="standing" ? [h.playerId] : []),true,[],plan);
     if (outstanding) {
       pendingPrompt=outstanding;
       handoff=outstanding.question;
@@ -932,7 +932,7 @@ for await (const beat of playtest()) {
   if (accepted && autonomous && !privateTo && !update.danger && !pendingPrompt?.playerId &&
       !pendingPrompt?.responders && !pendingPrompt?.suggestionChecks?.some(Boolean)) {
     const follow=recoveryDecision(memory,view.witnesses,party.flatMap(h=>h.playerId && heroStatus(h)==="standing" ? [h.playerId] : []),
-      !!memory.finale,actions.map(a=>a.actionId));
+      !!memory.finale,actions.map(a=>a.actionId),plan,update.puzzle?.index);
     if (follow) {
       pendingPrompt=follow;
       question=handoff=follow.question;

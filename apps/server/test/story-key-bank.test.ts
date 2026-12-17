@@ -8,7 +8,7 @@ import { rehearsalPuzzles } from "../src/scenario";
 import { alternateEvidence, compileKeyBank, keyBankDraft } from "../src/story-key-bank";
 import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions } from "../src/story-memory";
 import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, unnamedControl, writtenClue } from "../src/story-puzzles";
-import { emptyMemory, trackActions } from "../src/story-state";
+import { emptyMemory, recoveryDecision, trackActions, withdrawIntent } from "../src/story-state";
 import { heardPuzzleFacts, preparedObservation } from "../src/story-director";
 import { arrivalBrief } from "../src/turn-brief";
 import { commitsChoice, lockedDecision, noteClarification } from "../src/story-puzzles";
@@ -17,6 +17,32 @@ const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third
   purpose:"fill the reservoir",result:"The water climbs to the brass rim.",
   bypass:"Use the spare tank",cost:"The last tank of clean water empties."};
 const positions = ["left","middle","right"];
+
+test("a witnessed bypass prompts only the owner of a uniquely identified unfinished control",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
+  const area=plan.areas[0];
+  const board=compileKeyBank({...seed,areaId:area.id,device:"sockets"});
+  plan.preparation!.puzzles=[board];
+  const memory=emptyMemory(), witnesses=["a","b"];
+  memory.actions=[{actionId:"old",playerId:"a",location:area.name,witnesses,status:"deferred",
+    intent:"Place the peg in the left socket and inspect the glass-strip preview."}];
+  memory.mechanisms=[{index:0,outcome:"bypassed",progress:seed.result,cost:seed.cost,witnesses:["b"]}];
+  const follow=(index=0)=>recoveryDecision(memory,witnesses,witnesses,false,["new"],plan,index);
+  assert.equal(follow(),undefined);
+  memory.mechanisms[0].witnesses=witnesses;
+  assert.equal(follow(1),undefined);
+  plan.preparation!.puzzles.push(board);
+  assert.equal(follow(),undefined);
+  plan.preparation!.puzzles.pop();
+  const decision=follow()!;
+  assert.equal(decision.playerId,"a");
+  assert.match(decision.question,/already bypassed/);
+  assert.equal(withdrawIntent(memory,"b",decision.suggestions[0]),undefined);
+  assert.equal(memory.actions[0].status,"deferred");
+  assert.equal(withdrawIntent(memory,"a",decision.suggestions[0]),"old");
+  assert.equal(memory.mechanisms[0].cost,seed.cost);
+});
 
 test("a partial tune cannot open a passage; a recorded battle exposes only the next station",()=>{
   const brief={length:"one-off",oneOffHours:4,partyRange:{min:2,max:2}} as const;
@@ -395,7 +421,12 @@ test("cautious source readings and a later named socket keep their actor and phy
   for (const side of positions) {
     const request=`Place the peg in the ${side} socket`;
     const preview=preparedMove(plan,"inn",request,new Set())!;
-    assert.deepEqual(preparedMove(plan,"inn",`${request} and inspect the glass strip's light.`,new Set()),preview);
+    for (const readout of ["and inspect the glass strip's light","and inspect the glass-strip preview",
+      "then check its preview","and look at the preview on the glass strip"]) {
+      const move=preparedMove(plan,"inn",`${request} ${readout}.`,new Set());
+      assert.deepEqual(move,preview);
+      assert.equal(commitsChoice(puzzle,move!),false);
+    }
     assert.equal(preparedMove(plan,"inn",`${request} and inspect the tower's light.`,new Set()),undefined);
     assert.equal(preparedMove(plan,"inn",`${request} and inspect the glass strip's light if safe.`,new Set()),undefined);
     assert.equal(preparedMove(plan,"inn",`${request} and inspect the glass strip's light and pull the handle.`,new Set()),undefined);

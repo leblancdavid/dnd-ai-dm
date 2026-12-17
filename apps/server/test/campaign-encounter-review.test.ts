@@ -3,7 +3,7 @@ import { it } from "node:test";
 import { CampaignPlanSchema, DEFAULT_ONE_OFF_HOURS, RULESET } from "@dnd/shared";
 import { encounterLayout } from "@dnd/rules-engine";
 import { BENCHMARK_PARTY, benchmarkParty } from "../src/combat-benchmark-party";
-import { reviewCampaignEncounters, reviewEncounterRoster } from "../src/campaign-encounter-review";
+import { CampaignEncounterReviewError, reviewCampaignEncounters, reviewEncounterRoster } from "../src/campaign-encounter-review";
 import { mockScenario } from "../src/mock-scenario";
 
 const layout = encounterLayout("close-quarters");
@@ -86,7 +86,13 @@ it("requires a level-three one-off finale to hold up for each party size but all
 
   earlierFight.monsterKeys = ["rat"];
   finale.monsterKeys = ["gray_ooze"];
-  await assert.rejects(reviewCampaignEncounters(plan), /monsterKeys, 2 level-3 heroes: The one-off finale is too easy .*150 adjusted XP .*\d+% first-round wins/);
+  await assert.rejects(reviewCampaignEncounters(plan), (error:Error)=>{
+    assert.ok(error instanceof CampaignEncounterReviewError);
+    assert.match(error.message,/monsterKeys, 2 level-3 heroes: The one-off finale is too easy .*150 adjusted XP .*\d+% first-round wins/);
+    assert.deepEqual(error.replacements,[{encounterIndex:finaleIndex,variantIndex:undefined,monsterKeys:["gray_ooze","gray_ooze"]}]);
+    return true;
+  });
+  assert.deepEqual(finale.monsterKeys,["gray_ooze"]);
 
   finale.monsterKeys = ["gray_ooze", "gray_ooze"];
   variant.monsterKeys = ["zombie"];

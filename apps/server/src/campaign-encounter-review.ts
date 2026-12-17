@@ -36,7 +36,7 @@ export class CampaignEncounterReviewError extends Error {
 
 /** Try the original first, then trim reinforcements without changing the opposition's identities. */
 export function reviewEncounterRoster(
-  scenario: Scenario, proposed: readonly NamedMonsterGroup[], { oneOffClimax = false } = {},
+  scenario: Scenario, proposed: readonly NamedMonsterGroup[], { oneOffClimax = false, allowTrim = true } = {},
 ): RosterReview {
   const party = scenario.party.filter(({ hp }) => hp > 0);
   if (!party.length || !proposed.length) {
@@ -76,6 +76,7 @@ export function reviewEncounterRoster(
     reason = `${percent(result.winRate)} wins, ${percent(result.deathRate)} with a hero death, ${percent(severeBattles)} close or deadly` +
       (result.ratings.unresolved ? `, ${percent(result.ratings.unresolved)} unresolved` : "");
 
+    if (!allowTrim) break;
     // A named foe can be established in the narrative. Only remove unnamed copies.
     let shrink = -1;
     for (const [index, group] of monsters.entries()) {
@@ -136,6 +137,25 @@ async function weakerRosterOptions(scenario: Scenario, original: MonsterGroup[],
   return options;
 }
 
+// Scale a fragile finale using only creatures already in this encounter.
+// The XP estimate is not proof: an extra attacker can also make a safe
+// encounter lethal. Only return an exact roster that survived both reviews.
+async function reinforce(scenario:Scenario, keys:string[], deadline?:AbortSignal) {
+  const candidates=[...new Set(keys)].filter(isMonsterKey).sort((a,b)=>BESTIARY[a].xp-BESTIARY[b].xp);
+  const unsafe=new Set<MonsterKey>();
+  for (let extra=1;keys.length+extra<=6;extra++) {
+    for (const kind of candidates) {
+      if (unsafe.has(kind)) continue;
+      await setImmediate();
+      deadline?.throwIfAborted();
+      const roster=[...keys,...Array<string>(extra).fill(kind)];
+      const trial=reviewEncounterRoster(scenario,groupKeys(roster),{oneOffClimax:true,allowTrim:false});
+      if (trial.monsters) return roster;
+      if (trial.issue==="unsafe") unsafe.add(kind);
+    }
+  }
+}
+
 /** Review prepared opposition before campaign creation, when no actual character sheets exist yet. */
 export type RosterCache=Map<string,{reviewed:RosterReview;alternatives:string[][]}>;
 export async function reviewCampaignEncounters(plan: CampaignPlan, deadline?:AbortSignal, cache:RosterCache=new Map()): Promise<CampaignPlan> {
@@ -150,7 +170,8 @@ export async function reviewCampaignEncounters(plan: CampaignPlan, deadline?:Abo
     const level = campaignActLevel(levelRange, encounter.prep.act - 1, acts);
     const oneOffClimax = plan.length === "one-off" && plan.mainStory.climax?.encounterIndex === index;
     async function check(keys: string[], players: number, variantIndex?: number) {
-      const cacheKey = `${oneOffClimax}|${level}|${players}|${keys.join(",")}`;
+      const keyFor=(roster:string[])=>`${oneOffClimax}|${level}|${players}|${roster.join(",")}`;
+      const cacheKey = keyFor(keys);
       let cached = cache.get(cacheKey);
       if (!cached) {
         // Let the server handle other requests between roster checks.
@@ -162,20 +183,26 @@ export async function reviewCampaignEncounters(plan: CampaignPlan, deadline?:Abo
         };
         const groups = groupKeys(keys);
         const reviewed = reviewEncounterRoster(scenario, groups, { oneOffClimax });
-        const alternatives = reviewed.monsters === null && reviewed.issue === "unsafe"
+        const stronger = reviewed.monsters === null && reviewed.issue === "too-easy" && oneOffClimax
+          ? await reinforce(scenario,keys,deadline) : undefined;
+        const alternatives = stronger ? [stronger] : reviewed.monsters === null && reviewed.issue === "unsafe"
           ? await weakerRosterOptions(scenario, groups, oneOffClimax,deadline)
           : [];
         cached = { reviewed, alternatives };
         cache.set(cacheKey, cached);
+        for (const roster of alternatives)
+          cache.set(keyFor(roster),{reviewed:{monsters:groupKeys(roster),reason:null},alternatives:[]});
       }
       const { reviewed, alternatives } = cached;
       if (!reviewed.monsters) {
         const field = variantIndex === undefined ? "monsterKeys" : `prep.partyVariants[${variantIndex}].monsterKeys`;
         const location = `encounters[${index}].${field}, ${players} level-${level} heroes`;
         if (reviewed.issue === "too-easy") {
+          if (alternatives[0]) replacements.push({encounterIndex:index,variantIndex,monsterKeys:alternatives[0]});
           issues.push(`${location}: ` +
             `The one-off finale is too easy (${reviewed.reason}). ` +
-            "Choose a sturdier foe or add a modest supporting threat that fits the scene. " +
+            (alternatives[0] ? `Tested reinforcements: ${JSON.stringify(alternatives[0])}. ` :
+              "Choose a sturdier foe or add a modest supporting threat that fits the scene. ") +
             "Update the setup and other references to match, keep the required battle, and preserve the party's ways to earn leverage.");
         } else {
           issues.push(`${location}: ${reviewed.reason}. ` +

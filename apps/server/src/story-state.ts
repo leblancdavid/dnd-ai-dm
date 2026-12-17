@@ -7,6 +7,7 @@ import { preparations,readyRoute } from "./story-readiness";
 import { preparedSequence, command, completed, completedIntent, directRequest, interpret, matchesAction, objectiveCommand, subjectMatch, checkSetback, witnessedResult, confirmsVerb, causalResult } from "./story-intent";
 import { clauses, contestedActions, permissionRequest, reciprocal, recordTransfer, stepEvidence, transfer, transferEvidence } from "./story-operations";
 import { applyFollowUps, branchEffects, climaxArea } from "./story-director";
+import { requestsControl } from "./story-puzzles";
 
 export const emptyMemory = (): NarrativeMemory => ({ scenes: [], callbacks: [], puzzles: [] });
 export function unverifiedEnding(text: string) {
@@ -378,7 +379,7 @@ export function pendingDecision(memory:NarrativeMemory|undefined,witnesses:strin
 /** A later outcome can make an earlier request obsolete, but cannot supply
  * consent or credit its owner with another hero's work. Ask before retiring it. */
 export function recoveryDecision(memory:NarrativeMemory|undefined,witnesses:string[],eligible:string[],
-  closing=false, recentIds:string[]=[]) {
+  closing=false, recentIds:string[]=[],plan?:CampaignPlan,changedPuzzle?:number) {
   if (!memory?.actions || !witnesses.length) return;
   const shared=(a:Action)=>a.witnesses?.length===witnesses.length && witnesses.every(id=>a.witnesses!.includes(id));
   const records=memory.actions;
@@ -397,6 +398,21 @@ export function recoveryDecision(memory:NarrativeMemory|undefined,witnesses:stri
     const privateTask=!shared(entry);
     if (privateTask && (!closing || !entry.witnesses?.includes(entry.playerId))) continue;
     const remaining=entry.steps?.find(s=>!s.done)?.text ?? entry.intent;
+    if (!privateTask && plan && (closing || changedPuzzle!==undefined)) {
+      const areas=plan.areas.filter(a=>a.name===entry.location);
+      const matches=areas.length===1 && plan.preparation?.puzzles.flatMap((p,index)=>
+        p.areaId===areas[0].id && requestsControl(p,remaining) ? [index] : []);
+      if (matches && matches.length===1 && (closing || matches[0]===changedPuzzle)) {
+        const saved=memory.mechanisms?.find(m=>m.index===matches[0] && m.outcome &&
+          witnesses.every(id=>m.witnesses?.includes(id)));
+        if (saved) {
+          const state=saved.outcome==="bypassed" ? "bypassed" : "solved";
+          return {playerId:entry.playerId,
+            question:`The mechanism at ${entry.location} was already ${state}. Your request “${remaining.slice(0,140)}” is still open. Do you withdraw it, or is there something else you meant to do?`,
+            suggestions:[withdrawal(entry,records)],suggestionChecks:[null]};
+        }
+      }
+    }
     const operation=(s:string)=>{
       if (interpret(s).condition || /[?;"“”]|[.!]\s*\S/.test(s)) return;
       return command(directRequest(s)).match(/^(?:help .{1,50}? (?:to )?)?(move|open|close|secure|lift|repair|lower|raise|clear|unlock|light|extinguish|pull|press|turn|place|ring|strike) (.+?)(?: (?:to|from|away|into|onto|with|for|at) .+)?$/);

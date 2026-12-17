@@ -251,7 +251,7 @@ function operation(intent: string, puzzle: Puzzle) {
     intent=intent.replace(/^physically (?=(?:place|put|move|insert) )/i,"")
       .replace(/^try to (?=pull (?:the )?handle\b)/i,"");
     if (/\bglass strip\b/i.test(puzzle.mechanics.orientation ?? ""))
-      intent=intent.replace(/^((?:place|put|move|insert|set) (?:the )?peg (?:in|into|to) (?:the )?(?:left|middle|right) socket) and (?:inspect|observe|watch|check|examine) (?:the )?glass strip['’]s (?:light|line|colou?r)[.!]?$/i,"$1");
+      intent=intent.replace(/^((?:place|put|move|insert|set) (?:the )?peg (?:in|into|to) (?:the )?(?:left|middle|right) socket)(?:,? then| and(?: then)?) (?:inspect|observe|watch|check|examine|read|look at) (?:the |its )?(?:glass[ -]strip(?:['’]s)? (?:preview|light|line|colou?r)|preview(?: on the glass[ -]strip)?)[.!]?$/i,"$1");
   }
   intent=listeningTest(intent,puzzle) ?? intent;
   if (/\bfirst and last calls\b/i.test(puzzle.mechanics?.orientation ?? "")) {
@@ -1001,8 +1001,10 @@ export function preparedMove(plan: CampaignPlan | null, areaId: string | null, i
 /** Generic story notes cannot execute a control, including a handle whose
  * prerequisite is no longer met. It must pass through the move validator. */
 export function isControlRequest(plan:CampaignPlan|null, area:string|null|undefined, text:string) {
-  return plan?.preparation?.puzzles.some(p => p.areaId === area &&
-    (keySweep(p,text) || unnamedControl(p,text) || missingSetting(p,text) || p.mechanics?.moves?.some(m => {
+  return plan?.preparation?.puzzles.some(p => p.areaId === area && requestsControl(p,text));
+}
+export function requestsControl(p:Puzzle,text:string) {
+  return !!(keySweep(p,text) || unnamedControl(p,text) || missingSetting(p,text) || p.mechanics?.moves?.some(m => {
       const request = command(namedControl(operation(text,p),p));
       const label = command(m.action);
       if (m.effect === "bypass") return bypassRequest(request,label) || request===label || request.startsWith(`${label} `);
@@ -1012,7 +1014,7 @@ export function isControlRequest(plan:CampaignPlan|null, area:string|null|undefi
       if (/\bsocket\b/.test(label) && /^move peg from \w+ socket /.test(request)) return true;
       if (/\bsocket\b/.test(label) && /^(?:try|test|place|put|move|set|insert) (?:peg (?:in|into|to) )?\w+ (?:socket|hole)(?: |$)/.test(request)) return true;
       return selected(m.action,text,p);
-    })));
+    }));
 }
 
 /** Reuse only one outstanding, unrolled request by the same player in the

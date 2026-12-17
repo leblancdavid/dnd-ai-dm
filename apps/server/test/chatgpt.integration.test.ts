@@ -202,7 +202,8 @@ test("a prepared inspection and eligible post-battle command open validated deci
     target:"water",other:"wind",third:"fire",purpose:"open the sluice",result:"The sluice opens.",
     bypass:"Cut the chain",cost:"The chain falls into the stream."});
   plan.preparation!.puzzles=[tune,board];
-  for (const text of ["Read the letter","Place the peg in the middle socket and inspect the glass strip's light."]) {
+  for (const text of ["Read the letter","Place the peg in the middle socket and inspect the glass strip's light.",
+    "Place the peg in the left socket and inspect the glass-strip preview."]) {
     actions[0].text=text;
     draft="";
     memory=emptyMemory();
@@ -608,6 +609,13 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             delta: JSON.stringify({ beats: dodge < 0 ? [] : [{ action: dodge, prose: "Lookout shifts her weight, ready to duck aside." }] }),
           }, { type: "response.completed", response: { output: [] } });
         }
+        if (body.text?.format.name === "area_discoveries") {
+          const notes=JSON.parse(body.input[0].content);
+          assert.equal(notes.length,1);
+          assert.ok(notes[0].discovery.length>1000);
+          return events({type:"response.output_text.delta",delta:JSON.stringify({notes:["Inspect the shelf to find the original tide records."]})},
+            {type:"response.completed",response:{output:[]}});
+        }
         if (body.text?.format.name === "detour_guidance") {
           assert.ok(body.input[0].content.length > 1000);
           return events({type:"response.output_text.delta",delta:JSON.stringify({detourGuidance:mockScenario(brief).blueprint.detourGuidance})},
@@ -724,7 +732,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
               Reflect.deleteProperty(draft.blueprint.preparation.puzzles[0].mechanics.proof!, "evidence");
               Reflect.deleteProperty(draft.blueprint.preparation,"partyGuidance");
               Reflect.deleteProperty(draft.blueprint.encounters[1].prep,"partyVariants");
-              draft.blueprint.detourGuidance += " Follow the path.".repeat(65);
+               draft.blueprint.detourGuidance += " Follow the path.".repeat(65);
+               draft.blueprint.areas[0].discovery="Inspect the shelf to find the original tide records. ".repeat(22);
            }
           if (draftRequests === 3) delete draft.blueprint.mainStory.climax.requiredBattle;
           if (draftRequests === 4) {

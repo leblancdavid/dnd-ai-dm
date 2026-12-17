@@ -2507,7 +2507,7 @@ async function runTurnChain(
       if (saved.plan?.length==="one-off" && !saved.session.decision && !restricted && !currentScene &&
           !getCombat(campaignId)?.active && !campaignConclusion(saved)) {
         const prompt=recoveryDecision(saved.narrative,view.witnesses,
-          party.flatMap(h=>h.playerId && heroStatus(h)==="standing" ? [h.playerId] : []),true);
+          party.flatMap(h=>h.playerId && heroStatus(h)==="standing" ? [h.playerId] : []),true,[],saved.plan);
         if (prompt && openDecision(saved,prompt,players)) {
           saveCampaignPlay(campaignId,saved);
           broadcastState(campaignId);
@@ -2664,7 +2664,7 @@ async function runTurnChain(
           !stagedDecision.responders && !stagedDecision.suggestionChecks?.some(Boolean)) {
         const follow=recoveryDecision(nextMemory,view.witnesses,
           party.flatMap(h=>h.playerId && heroStatus(h)==="standing" ? [h.playerId] : []),
-          !!nextMemory.finale,skillRound.actions.flatMap(a=>a.actionId ? [a.actionId] : []));
+          !!nextMemory.finale,skillRound.actions.flatMap(a=>a.actionId ? [a.actionId] : []),play.plan,storyUpdate?.puzzle?.index);
         const copy={...play,session:{...play.session}};
         if (follow && openDecision(copy,follow,players)) stagedDecision=follow;
       }
