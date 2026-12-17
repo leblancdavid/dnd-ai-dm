@@ -6,7 +6,7 @@ import { alternateEvidence, compileKeyBank, keyBankDraft } from "../src/story-ke
 import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions } from "../src/story-memory";
 import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, unnamedControl, writtenClue } from "../src/story-puzzles";
 import { emptyMemory, trackActions } from "../src/story-state";
-import { heardPuzzleFacts } from "../src/story-director";
+import { heardPuzzleFacts, preparedObservation } from "../src/story-director";
 import { arrivalBrief } from "../src/turn-brief";
 import { commitsChoice, lockedDecision, noteClarification } from "../src/story-puzzles";
 
@@ -18,6 +18,16 @@ const positions = ["left","middle","right"];
 test("a fresh deduction preserves the preview, commitment, price and answer",()=>{
   const input={...seed,device:"sockets",reasoning:"elimination"} as const;
   const original=compileKeyBank(input);
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
+  plan.preparation!.puzzles=[original];
+  const read=writtenClue(original,"Read the plaque and logbook for the intake socket assignment.","Ada");
+  assert.ok(read?.second);
+  assert.equal(writtenClue(original,"Read the plaque and logbook for the unknown socket assignment.","Ada"),undefined);
+  for (const side of positions) {
+    assert.ok(puzzlePromptError(plan,"inn",emptyMemory(),[],"What now?",[`Put the peg in the ${side} socket`]));
+  }
+  assert.equal(puzzlePromptError(plan,"inn",emptyMemory(),[],"Left, middle or right socket?",[]),undefined);
   const replacement=compileKeyBank(alternateEvidence(input,original)!);
   assert.notEqual(replacement.clues,original.clues);
   assert.deepEqual(replacement.mechanics.moves,original.mechanics.moves);
@@ -310,6 +320,24 @@ test("only committing a wrong preview locks a new board, including across seats 
   }
 });
 
+test("inspection immediately after a solve recalls the witnessed result without operating the device again",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
+  const puzzle=compileKeyBank(seed);
+  plan.preparation!.puzzles=[puzzle];
+  const view={areaId:"inn",location:plan.areas.find(a=>a.id==="inn")!.name,witnesses:["a","b"]};
+  const event=preparedMove(plan,"inn",puzzle.mechanics.steps![0],new Set())!;
+  const memory=rememberScene(emptyMemory(),view,preparedPassage(puzzle,event,"Ben")!,{puzzle:event},[],plan);
+  const inspect=(seats:string[])=>preparedObservation(plan,"inn",memory,"Inspect the result","Ada","new",seats);
+  const observed=inspect(view.witnesses)!;
+  assert.ok(observed.text.includes(seed.result));
+  assert.equal(checkStoryUpdate(observed.prompt.story,observed.text,plan,memory,view,[0],
+    [{name:"Ada",hp:10,playerId:"a"}] as Character[],["Inspect the result"],["a"]),null);
+  assert.equal(inspect(["a","c"]),undefined);
+  memory.scenes[0].recent.push("A different incident has just occurred.");
+  assert.equal(inspect(view.witnesses),undefined);
+});
+
 test("compiled banks survive rewritten instructions and a different audience after a wrong pin",()=>{
   const draft = mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}}).blueprint;
   for (const reasoning of ["adjacency","elimination","testimony","sequence","matching","experiment","allocation","traces"] as const) {
@@ -322,6 +350,9 @@ test("compiled banks survive rewritten instructions and a different audience aft
     const intent = `Press the ${side} pin with a stick`;
     const solve = preparedMove(plan,"inn",intent,new Set())!;
     assert.equal(solve.kind,"solved");
+    assert.equal(preparedMove(plan,"inn",`Fully depress the ${side} pin`,new Set())?.kind,"solved");
+    assert.equal(preparedMove(plan,"inn",`Fully depress the ${side} pin if safe`,new Set()),undefined);
+    assert.equal(preparedMove(plan,"inn",`Lightly depress the ${side} pin`,new Set()),undefined);
     assert.equal(preparedPassage(puzzle,solve,"Ada"),`Ada presses the ${side} pin with a stick. ${seed.result}`);
     const wrong = preparedMove(plan,"inn",`Press the ${positions.find(s=>s!==side)} pin`,new Set())!;
     assert.equal(wrong.kind,"test");

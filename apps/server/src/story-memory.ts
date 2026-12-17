@@ -461,6 +461,16 @@ export function puzzlePromptError(plan:CampaignPlan|null|undefined,area:string|n
     const moves=p.mechanics?.moves?.filter(m=>m.at===at && m.effect!=="bypass") ?? [];
     const answer=moves.find(m=>m.effect==="advance");
     if (!answer) continue;
+    // Preview and advance can have different verbs for equivalent positions.
+    // Compare the entire set of controls, not just the winning verb.
+    if (!at && (p.mechanics?.socketBoard || p.mechanics?.keyBank)) {
+      const positions=["left","middle","right"];
+      const menu=command([question,...suggestions].join(" "));
+      const named=positions.filter(side=>new RegExp(`\\b${side} (?:spring |exposed )?(?:socket|key|pin)\\b`).test(menu));
+      if (named.length && named.length<positions.length &&
+          !/\bleft (?:or |and )?middle (?:or |and )?right\b/.test(menu))
+        return "Ask the players which option they choose. Do not recommend a specific position.";
+    }
     const label=command(answer.action);
     const alternatives=moves.map(m=>command(m.action)).filter(s=>s.split(" ")[0]===label.split(" ")[0]);
     if (alternatives.length<2 || label.split(" ").length<2) continue;

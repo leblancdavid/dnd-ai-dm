@@ -58,6 +58,22 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
   }
   const verb = interpret(intent).verb;
   const shared = (e: { witnesses: string[] }) => audience.length && audience.every(id => e.witnesses.includes(id));
+  // The post-solve suggestion refers to the just-witnessed result, not a
+  // fresh investigation or another operation of the mechanism.
+  if (plan.length==="one-off" && /^(?:inspect|examine|check|look at) result$/.test(command(intent))) {
+    const scene=memory?.scenes.find(shared);
+    const last=scene?.location===area.name && scene.recent.at(-1);
+    const matches=memory?.mechanisms?.filter(m=>m.outcome==="solved" && m.progress &&
+      m.witnesses && shared({witnesses:m.witnesses}) && last && last.includes(m.progress) &&
+      plan.preparation?.puzzles[m.index]?.areaId===areaId && !superseded(memory,m.progress));
+    if (matches?.length!==1) return;
+    const result=matches[0].progress!;
+    const text=`${actor} examines the result and confirms what changed. ${result}`;
+    if (text.length>400 || unverifiedEnding(text)) return;
+    return {text,prompt:{playerId:null,question:`How do you use that result at ${area.name}, or where do you go next?`,
+      suggestions:["Discuss the next step","Look around"],suggestionChecks:[null,null],
+      story:{outcomes:[{action:0,status:"resolved" as const,quote:text}]}}};
+  }
   const known = memory?.ledger?.filter(e => e.areaId === areaId && e.kind === "discovery" && shared(e) && !superseded(memory, e.quote)) ?? [];
   // A broad survey can point out a visible landmark. Never search a container,
   // read a document or reveal a concealed feature on the player's behalf.

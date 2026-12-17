@@ -21,7 +21,7 @@ function circuits(puzzle:Puzzle) {
 }
 function directPin(text:string) {
   if (interpret(text).clarify || /[.!]\s*\S/.test(text)) return;
-  const match = command(text).match(/^(?:press|push|depress|hold) (?:down )?(?:exposed )?(?:(left|middle|right) (?:exposed )?pin|pin (?:under|beneath) (left|middle|right) key)(?: directly| down)?( with (?:my )?(?:finger|thumb|stick|pencil|rod|stylus|dowel))?$/);
+  const match = command(text).match(/^(?:fully )?(?:press|push|depress|hold) (?:down )?(?:exposed )?(?:(left|middle|right) (?:exposed )?pin|pin (?:under|beneath) (left|middle|right) key)(?: directly| fully(?: down)?| down)?( with (?:my )?(?:finger|thumb|stick|pencil|rod|stylus|dowel))?$/);
   if (match) return {side:match[1] ?? match[2],tool:match[3]?.replace(/^ with (?:my )?/,"")};
 }
 const terms = (text: string) => keyOf(text).match(/[\p{L}\p{N}]+/gu)?.filter((word) =>
@@ -584,7 +584,9 @@ export function relatedRecollection(puzzle:Puzzle,intent:string,names:string[]) 
 export function writtenClue(puzzle:Puzzle,intent:string,actor:string) {
   intent=directRequest(intent);
   if (/[?;"“”]|[.!]\s*\S/.test(intent) || interpret(intent).condition || interpret(intent).excluded) return;
-  const request = command(intent);
+  const socket=puzzle.mechanics?.socketBoard && command(puzzle.mechanics.orientation ?? "").match(/\bfind (\p{L}+) socket\b/u)?.[1];
+  const request = command(intent).replace(/ for (?:clues to )?(\p{L}+) socket(?: assignment)?$/u,
+    (suffix,target)=>socket && socket===target ? "" : suffix);
   const read=request.match(/^(?:read|inspect|study|examine|check) (?:both )?([\p{L} ]+?)( aloud)?(?: (?:beside|in|near|at) ([\p{L} ]+)| for clues(?: (?:identifying|to) (\p{L}+) key)?| to (?:identify|locate|find) (\p{L}+) key)?$/u);
   if (read) {
     const setup=` ${command(puzzle.setup)} `;
