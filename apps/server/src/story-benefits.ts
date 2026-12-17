@@ -141,15 +141,33 @@ export function preparedBenefits(plan:CampaignPlan, area:string, actions:SkillCh
   });
 }
 
+// Mixed rolls on one physical task need compatible consequences. Accept
+// incidental noise, delay or spillage, never damage or a change of custody.
+function incidentalSetback(line:string) {
+  const [event,offer,...extra]=line.replace(/[.!]$/,"").split(/;\s*/);
+  if (extra.length || /\b(?:and|but|breaks|snaps|all|last|only|gone|destroyed|injured|gives|hands|takes)\b/i.test(line)) return false;
+  if (offer && !/^[\p{L} ’'-]+ offers [\p{L} ’'-]+$/iu.test(offer)) return false;
+  return /^[\p{L} -]+ (?:splashes|spills|scatters|echoes|rings out|clatters|rattles)(?: (?:across|onto|over|on|through|in) [\p{L} -]+)?$/iu.test(event) ||
+    /^(?:a few |several )?(?:moments|minutes) (?:pass|are lost)$/i.test(event);
+}
+
 /** Compile a complete check round before narration. This path has no mutable
  * tools: the recorded roll, authored consequence and acting seat travel together. */
 export function recordedOutcomes(plan:CampaignPlan,area:string,round:Pick<SkillCheckRound,"actions"|"results">,names:string[]) {
   const effects=preparedBenefits(plan,area,round.actions,round.results);
   if (!effects.length || effects.length!==round.actions.length || effects.length!==round.results.length) return;
   const outcomes:NonNullable<StoryUpdate["outcomes"]>=[];
-  const pair=round.actions.length===2 && effects[0].id===effects[1].id;
-  if (pair && (effects[0].playerId===effects[1].playerId || effects[0].success!==effects[1].success ||
+  const sameTask=round.actions.length===2 && effects[0].id===effects[1].id;
+  if (sameTask && (effects[0].playerId===effects[1].playerId ||
       round.actions[0].text!==round.actions[1].text || !names[0] || !names[1] || names[0]===names[1])) return;
+  const pair=sameTask && effects[0].success===effects[1].success;
+  if (sameTask && !pair) {
+    // Never reorder attempts to manufacture a successful final state.
+    const first=effects.find(e=>e.playerId===round.actions[0].playerId);
+    const second=effects.find(e=>e.playerId===round.actions[1].playerId);
+    if (!first || first.success || !second?.success || !incidentalSetback(first.consequence) ||
+        !/^(?:help [\p{L} ’'-]+ )?(?:steady|brace|hold|settle|secure|lift|repair) /iu.test(round.actions[0].text)) return;
+  }
   for (const [action,submission] of round.actions.entries()) {
     const earned=effects.filter(e=>e.playerId===submission.playerId);
     const task=authoredCheck(plan,area,submission.text);

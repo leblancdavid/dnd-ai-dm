@@ -189,6 +189,10 @@ export function resemblesObjective(text:string, objective:{commands:string[];res
 
 /** A direction for the narrator, not authorization for a state change or a free success. */
 export function spokenQuestion(text:string) {
+  // Calling across is the means of asking, not a separate movement or
+  // a second task. Preserve other coordinated instructions for validation.
+  if (/^(?:i )?(?:call|shout) across to [\p{L} ’'-]+ and ask (?:what|how|why|where|when|who|whether|about) [\p{L} ’'-]+[.!?]?$/iu.test(text.trim()) &&
+      !/\b(?:then|afterwards|while|and .+ and)\b/i.test(text)) return true;
   // Coordinated verbs inside a question are topics, not player operations.
   return /^(?:(?:i|we) )?(?:(?:keep|stay) clear and )?ask [^.!?;,“”"]{1,60} (?:how|what|whether|why|when|where|who|if|about|to explain|to describe|to direct|to show (?:us|me))\b[^.!?;“”"]+[.!?]?$/i.test(text.trim()) &&
     !/\b(?:then|afterwards|and (?:i|we))\b/i.test(text);
@@ -501,6 +505,15 @@ export function inspectionResult(intent: string, quote: string): boolean {
         !/\b(?:broken|locked|barred|empty|sealed|frayed|open|closed|hidden)\b/.test(evidence)) return false;
   }
   const observation = evidence.replace(interpret(intent).object, "");
+  // A traced route or an observed orientation is a concrete finding even
+  // when the narrator omits a perception verb. Require the inspected part.
+  const component=command(intent).match(/ and its (\p{L}+)$/u)?.[1];
+  if (component && subject && !modifier && quote.split(/(?<=[.!?])\s+/).some(sentence=>{
+    const line=command(sentence);
+    return !nonEvent(sentence) && !thwarted(sentence) &&
+      (new RegExp(`\\b${component} faces (?:away from|toward|towards) [\\p{L}]+`,"u").test(line) ||
+       ` ${line} `.includes(` ${subject} `) && /\btraces [\p{L} ]+ from [\p{L} ]+ (?:to|toward|towards) \p{L}+/u.test(line));
+  })) return true;
   if (/\b(?:labels?|lists?|identifies|names|indicates|distinguishes|rules out|matches|points to|explains|confirms|reveals|records|reads|shows)\b/.test(observation)
       && subjectMatch(intent,quote) && words(observation).length >= 5) return true;
   if (/^(?:\p{L}+ ){0,4}(?:examines?|inspects?|checks?|searches|studies|looks?|reads?)\s*(?:at|under|over|carefully)?\s*$/u.test(observation)) return false;

@@ -585,6 +585,9 @@ test("qualified observations and tool-specific finale commands retain their targ
   assert.ok(!inspectionResult(search,"Ada spots old pale color stains on the fountain’s lower glass."));
   assert.ok(!inspectionResult(search,"Ada looks at the fountain’s upper glass. Ben spots stains on a lamp."));
   assert.ok(inspectionResult("Inspect the handcar beside the shovels.","Ben examines the handcar. It has a broad flat bed."));
+  const pair="Examine the pipe and its valve.";
+  assert.ok(inspectionResult(pair,"Ada examines the pipe and its valve. The valve faces toward the kiln."));
+  assert.ok(!inspectionResult(pair,"Ada examines the pipe and its valve. The window faces toward the kiln."));
   const objective = {commands:["Brace the bank","Wedge the snowbank"],result:"The wedge holds the snowbank above the homes."};
   const proof = `Ada braces the bank. ${objective.result}`;
   for (const intent of ["Brace the snowbank.","Brace the snowbank with the wooden wedge.","Brace the bank with the wedge."])
@@ -1351,6 +1354,10 @@ test("embedded questions discuss operations without performing them", () => {
     assert.ok(followThrough(text));
   }
   assert.equal(clauses("Ask Rowan about the gate and then open the gate").length,2);
+  const call="Call across to Rowan and ask what happened to the gate.";
+  assert.deepEqual(clauses(call),[call]);
+  assert.ok(clauses(call.replace("."," and open the gate.")).length>1);
+  assert.ok(clauses(call.replace("and ask","and then ask")).length>1);
   assert.equal(clauses("Ask Rowan how to signal while holding the lantern.").length,1);
   const intent="Ask Rowan what urgent trouble the village faces while catching the sliding crate.";
   assert.deepEqual(clauses(intent),["Ask Rowan what urgent trouble the village faces","catch the sliding crate"]);

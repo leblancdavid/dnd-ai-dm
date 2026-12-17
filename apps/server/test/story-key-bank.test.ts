@@ -36,6 +36,14 @@ test("numbered instruments use the full local route for selection and evidence",
     [{name:"Iris",playerId:"a",hp:10}] as Character[],[request],["a"]);
   assert.equal(validate(text),null);
   assert.ok(validate(text.replace("first","second")));
+  first.title="The Supply Keys";
+  const named="Lightly test the left supply key.";
+  const tap=preparedMove(plan,"inn",named,new Set())!;
+  assert.equal(tap.index,1);
+  assert.equal(tap.kind,"test");
+  assert.equal(commitsChoice(first,tap),false);
+  assert.equal(preparedMove(plan,"inn",named.replace("supply","unknown"),new Set()),undefined);
+  assert.equal(preparedMove(plan,"inn",named.replace("."," if safe."),new Set()),undefined);
   plan.oneOffRoute.pop();
   assert.equal(preparedMove(plan,"inn",text,new Set()),undefined);
 });

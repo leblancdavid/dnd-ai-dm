@@ -272,6 +272,11 @@ function listeningTest(intent:string,puzzle:Puzzle) {
 
 function operation(intent: string, puzzle: Puzzle) {
   intent=directRequest(intent);
+  // Resolve an exact device name before parsing a placement plus preview.
+  // Keep the selected side and any conditions intact.
+  if (puzzle.mechanics?.socketBoard && command(puzzle.title).endsWith(" peg"))
+    intent=intent.replace(/^((?:place|put|move|insert|set|lift|remove) (?:the )?)([\p{L} -]+? peg)\b/iu,
+      (whole,verb,title)=>command(title)===command(puzzle.title) ? `${verb}peg` : whole);
   if (/\btest the footing safely from here\b/i.test(puzzle.mechanics?.orientation ?? "")) {
     if (/\b(?:at|mark|marks) the fork\b/i.test(puzzle.setup))
       intent=intent.replace(/^(test [\p{L} ’'-]+) from the fork[.!]?$/iu,"$1 from here");
@@ -447,6 +452,9 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
     const named=key.match(/^(press|test) (left|middle|right) (\p{L}+) key$/u);
     const functions=circuits(puzzle);
     if (named && functions?.includes(named[3])) return label===`${named[1]} ${named[2]} key`;
+    const test=key.match(/^(?:lightly )?test (left|middle|right) ([\p{L} ]+) key$/u);
+    if (test && command(puzzle.title)===`${test[2]} keys` && label===`test ${test[1]} key`)
+      return !!puzzle.mechanics?.moves?.some(m=>m.action===action && m.effect==="test" && !m.locksUntilBypass);
     if (key === label) return true;
     if (puzzle.mechanics?.keyBank || /\b(?:light test|light selection|select lightly)\b/i.test(`${puzzle.mechanics?.rule} ${puzzle.mechanics?.orientation}`)) {
       const light = key.match(/^(lightly )?(select|test|press) (left|middle|right) (?:spring )?key( lightly)?(?: to inspect (?:it|its response))?$/);

@@ -595,15 +595,23 @@ export async function runDmTurn(args: SkillActions & {
         }
       }
       const compareResult=/^compare (?:the )?result with (?:the )?clues[.!]?$/i.test(solo.text.trim());
-      if (controlIndex >= 0 && args.plan && local && (compareResult || /^(?:compare|review|recall) (?:the )?clues(?: again)?[.!]?$/i.test(solo.text.trim())) &&
+      if (args.plan && local && (compareResult || /^(?:compare|review|recall) (?:the )?clues(?: again)?[.!]?$/i.test(solo.text.trim())) &&
           !args.memory?.scenes.some(s => s.location === local.name && s.danger) &&
           !args.memory?.actions?.some(a => a.conflict && openAction(a))) {
-        const facts = heardPuzzleFacts(args.plan,controlIndex,args.memory,{areaId:local.id,location:local.name,witnesses:audience},history);
-        const result=compareResult && physical?.progress && physical.witnesses && audience.every(id=>physical.witnesses!.includes(id)) &&
-          !superseded(args.memory,physical.progress) && physical.progress;
+        const view={areaId:local.id,location:local.name,witnesses:audience};
+        const heard=controls.flatMap(p=>{
+          const index=args.plan!.preparation!.puzzles.indexOf(p);
+          const facts=heardPuzzleFacts(args.plan!,index,args.memory,view,history);
+          return facts.length ? [{index,facts}] : [];
+        });
+        const source=heard.length===1 ? heard[0] : undefined;
+        const facts=source?.facts ?? [];
+        const device=source && args.memory?.mechanisms?.find(m=>m.index===source.index);
+        const result=compareResult && device?.progress && device.witnesses && audience.every(id=>device.witnesses!.includes(id)) &&
+          !superseded(args.memory,device.progress) && device.progress;
         const quote = `${characterNarrationName(hero,context.party)} ${result ? `compares the result with the clues. ${result}` : "reviews the clues."} ${facts.join(" ")}`;
-        if ((!compareResult || result) && facts.length >= 2 && quote.length <= 400) {
-          const lead = leadFor(controlIndex,quote);
+        if (source && (!compareResult || result) && facts.length >= 2 && quote.length <= 400) {
+          const lead = leadFor(source.index,quote);
           onEvent({type:"text",value:quote});
           const result = await ask.execute({playerId:null,question:lead ?
             `${lead.lead} Do you check that source or test a setting?` : "Which settings fit all the clues, and how would you test one?",
@@ -813,7 +821,7 @@ export async function runDmTurn(args: SkillActions & {
           suggestions:backup ? backup.suggestions : onward ? [`Travel to ${onward.name}`,"Inspect the result"] :
             solved ? ["Inspect the result","Discuss the next step"] :
             music ? ["Compare the clues","Ask for a hint"] :
-            next ? [next.suggestion,selector ? "Pull the signal lever" : socket ? "Pull the handle" : "Try another setting"] :
+            next ? [next.suggestion,selector ? "Pull the signal lever" : socket ? "Pull the handle" : "Inspect the controls"] :
             socket ? ["Pull the handle","Lift the peg"] : selector ? ["Pull the signal lever","Inspect the selector"] :
             ["Compare the result with the clues","Inspect the controls"],suggestionChecks:[null,null],
           story:{puzzle:test,outcomes:[{action:0,status:"resolved",quote:passage}]}});
@@ -840,8 +848,8 @@ export async function runDmTurn(args: SkillActions & {
         `The backup instructions say: “${backup}.” The price: ${mechanic.bypassCost} Do you accept it or step away?` :
         next ? `${next.lead} Do you investigate or try another setting?` : retry
         ? "How do you compare the two results with the evidence nearby?" : "What does this test make you want to try next?",
-        suggestions: locked ? [accept && accept.length<=160 ? accept : "Examine the backup","Step away"] : next ? [next.suggestion,"Try a different setting"] : retry ? ["Compare the marks with the surroundings", "Look for a different approach"] :
-          ["Inspect the surroundings for a clue", "Try a different setting"], suggestionChecks: [null, null],
+        suggestions: locked ? [accept && accept.length<=160 ? accept : "Examine the backup","Step away"] : next ? [next.suggestion,"Inspect the controls"] : retry ? ["Compare the marks with the surroundings", "Look for a different approach"] :
+          ["Inspect the surroundings for a clue", "Inspect the controls"], suggestionChecks: [null, null],
         story: { puzzle: test, outcomes: [{ action: 0, status: "resolved", quote }] } });
       return { text: passage, toolEvents: [], promptRejected: !result.ok };
     }

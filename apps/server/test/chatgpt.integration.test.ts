@@ -183,6 +183,20 @@ test("a prepared inspection and eligible post-battle command open validated deci
       assert.equal(memory.benefits?.length ?? 0,success?1:0);
       results[0].success=!success;
       assert.equal(recordedOutcomes(shared,"inn",round,party.map(h=>h.name)),undefined);
+      if (!success) {
+        for (const setback of ["The frame rattles.","Dust scatters across the floor; Nia offers a cloth."]) {
+          task.setback=setback;
+          const mixed=recordedOutcomes(shared,"inn",round,party.map(h=>h.name))!;
+          assert.deepEqual(mixed.outcomes.map(o=>o.status),["failure","success"]);
+          assert.ok(mixed.outcomes.every(o=>!o.together));
+          assert.equal(checkDisposition(round,mixed.outcomes),null);
+          assert.equal(benefitError(shared,"inn",round,mixed.outcomes),undefined);
+          const draft=mixed.outcomes.map(o=>o.quote).join("\n\n");
+          assert.deepEqual(uncoveredActions(actions,party,draft,mixed),[]);
+          assert.equal(checkStoryUpdate(mixed,draft,shared,memory,view,[],party,[text,text],view.witnesses),null);
+          assert.equal(recordedOutcomes(shared,"inn",{...round,actions:[...actions].reverse()},party.map(h=>h.name).reverse()),undefined);
+        }
+      }
     }
   }
   const tools = buildTools(context, (input, _, update) => {
@@ -244,6 +258,7 @@ test("a prepared inspection and eligible post-battle command open validated deci
     target:"water",other:"wind",third:"fire",purpose:"open the sluice",result:"The sluice opens.",
     bypass:"Cut the chain",cost:"The chain falls into the stream."});
   for (const text of ["Examine the controls","Read the letter","Place the peg in the middle socket and inspect the glass strip's light.",
+    "Place the Water Peg in the middle socket and inspect the glass-strip preview.",
     "Place the peg in the right socket to preview its light on the glass strip.",
     "Place the peg in the left socket and inspect the glass-strip preview."]) {
     plan.preparation!.puzzles=text==="Examine the controls" ? [board] : [tune,board];
