@@ -34,7 +34,7 @@ function echoPuzzle(seed:z.infer<typeof keyBankDraft>,order:number[],reverse:boo
   const consistent=testimony.filter(row=>row.indexOf(order[0])<row.indexOf(order[2]));
   if (testimony.length!==2 || consistent.length!==1 || consistent[0].some((v,i)=>v!==order[i]))
     throw new Error("The two accounts must uniquely resolve the order.");
-  const clues=`The score says the ${first} note came earlier than the ${last} note. The diary says one singer claimed ${opening} came first and another claimed ${closing} came last; exactly one claim is true and the other is false. Both clues are available without a roll.`;
+  const clues=`The score says the ${first} note came before the ${last} note. The diary says exactly one singer was right: one said the ${opening} note came first, the other said the ${closing} note came last. Both clues are available without a roll.`;
   const steps=[`Ring the ${first} bell`,`Strike the ${last} gong`];
   const moves=["bell","gong"].flatMap((instrument,at)=>{
     const verb=at ? "Strike" : "Ring";
@@ -51,11 +51,11 @@ function echoPuzzle(seed:z.infer<typeof keyBankDraft>,order:number[],reverse:boo
       {at,action:bypass,effect:"bypass" as const,response:cost},
     ];
   });
-  return {areaId,title,setup:`A score and a diary lie between the bells and gongs. Backup: ${bypass}. The price: ${cost}`,
+  return {areaId,title,setup:`A score and a diary lie between the bells and gongs. Each set has low, middle and high pitches. A test sounds just the pitch you name. Backup: ${bypass}. The price: ${cost}`,
     writtenSources:["score","diary"],clues,solution:`The diary permits ${testimony.map(row=>row.map(i=>pitches[i]).join(", ")).join(" or ")}. Only ${first}, ${second}, ${last} fits the score. ${steps.join(", then ")}.`,
     fallback:`${bypass}. ${cost}`,hints:{notice:"Compare the score with the diary.",compare:"Try believing each singer in turn. When one is right, the other must be wrong. Which order fits the score?"},
     mechanics:{steps,moves,bypassCost:cost,
-      orientation:`To ${purpose.replace(/[.!]$/,"")}, replay the first and last calls. The tune used low, middle and high once each. Both sets have all three pitches. Say “test” with a pitch and instrument to listen safely. Ring a bell to commit the first note, then strike a gong for the last. A wrong note locks both sets until bypass.`,
+      orientation:`To ${purpose.replace(/[.!]$/,"")}, replay only the first and last calls. The tune used each pitch once. Say “test” with a pitch and instrument to listen safely. Ring a bell to commit the first note, then strike a gong for the last. A wrong note locks both sets until bypass.`,
       rule:"The bell commits the opening call. The gong must answer with the final call. Neither can be undone.",
       misconception:"Pitch is not chronological order.",partialFeedback:"The opening call persists until the answer or bypass.",
       distinguishingTest:"Check the singers’ competing claims against the order in the score.",alternative:`Sound the ${first} bell followed by the ${last} gong.`,

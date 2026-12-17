@@ -49,6 +49,8 @@ test("only fully tested roster substitutions inside the original cast get narrow
 test("a rehearsal can repair named passages without rewriting the cast, controls or outcomes",()=>{
   const draft=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}});
   const handoff=dependencyPassages(draft,["story.climax.routes[0].objective.explanation: The equipment is elsewhere."])!;
+  assert.ok(handoff.schema.safeParse({line0:"a".repeat(210)}).success);
+  assert.ok(!handoff.schema.safeParse({line0:"a".repeat(211)}).success);
   const fixed=handoff.apply(["Use the winch here to lower the line into the water."]);
   const original=draft.blueprint.mainStory.climax.routes![0].objective!;
   const depleted=dependencyPassages(draft,["story.climax.routes[0].objective.result: The bypass already consumed the fuel."])!;
@@ -77,6 +79,24 @@ test("a rehearsal can repair named passages without rewriting the cast, controls
   assert.equal(dependencyPassages(draft,["branches[0].followUps[0].condition: change route"]),undefined);
   assert.deepEqual(updated,before);
   assert.equal(dependencyPassages(draft,["story.endings[0]: edit","story.climax.routes[0].objective.commands: replace"]),undefined);
+});
+
+test("rehearsal groups and quoted area IDs select only existing prose",()=>{
+  const draft=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}});
+  const edit=dependencyPassages(draft,['areas["inn"].scene.consequence: missing transition',
+    "areas[0].arrivals: account for the witness","branches[0]: missing transport","branches[0].detour: repair the anchor",
+    "story.milestones[0].skillChallenges[1].setback: don't assume the door is open"])!;
+  const paths=edit.passages.map(p=>p.path);
+  assert.equal(paths.filter(p=>p.startsWith("areas[0].arrivals.")).length,5);
+  assert.equal(paths.filter(p=>p.startsWith("branches[0].")).length,5);
+  assert.equal(paths.length,12);
+  const line="The latch rattles, drawing the guard's attention.";
+  const updated=edit.apply(edit.passages.map(p=>p.path.endsWith("].setback") ? line : p.text));
+  const expected=structuredClone(draft);
+  expected.blueprint.mainStory.milestones[0].skillChallenges![1].setback=line;
+  assert.deepEqual(updated,expected);
+  for (const path of ['areas["missing"].scene.consequence',"branches[99]","story.milestones[0].skillChallenges[1].check.dc"])
+    assert.equal(dependencyPassages(draft,[path]),undefined);
 });
 
 test("a search for two record entries differs from inspecting two objects or taking one",()=>{

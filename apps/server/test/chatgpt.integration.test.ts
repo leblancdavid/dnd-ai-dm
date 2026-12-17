@@ -548,6 +548,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   let draftRequests = 0;
   let repairs = 0, attemptsAfterRepair = 0, malformedRevision = true, imageAttempts = 0;
   let interruptedAudit=false;
+  let dependencyReviewed=false;
+  const revisedSetback="The loose board cracks loudly, but the markings remain legible.";
   let expectedBrief: { name: string; setting: string; tone: string; premise: string } | { scenarioPrompt: string };
   let narrationRequests = 0;
   let alternateEnding: { status: "failed" | "partial" | "abandoned"; text: string; epilogue: string } | undefined;
@@ -698,6 +700,13 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           return events({type:"response.output_text.delta",delta:JSON.stringify({revisions})},
             {type:"response.completed",response:{output:[]}});
         }
+        if (body.text?.format.name === "missing_alternatives") {
+          const {missing}=JSON.parse(body.input[0].content);
+          assert.deepEqual(missing.map((m:{index:number})=>m.index),[0]);
+          return events({type:"response.output_text.delta",delta:JSON.stringify({
+            alternatives:[mockScenario(brief).blueprint.encounters[0].alternatives],
+          })},{type:"response.completed",response:{output:[]}});
+        }
         if (body.text?.format.name === "missing_endings") {
           const {story}=JSON.parse(body.input[0].content);
           assert.equal(draftRequests,2);
@@ -726,6 +735,13 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           return events({type:"response.output_text.delta",delta:JSON.stringify({commands,explanation})},
             {type:"response.completed",response:{output:[]}});
         }
+        if (body.text?.format.name === "story_passages") {
+          const {passages}=JSON.parse(body.input[0].content);
+          assert.equal(passages.length,1);
+          assert.equal(passages[0].path,"story.milestones[0].skillChallenges[0].setback");
+          return events({type:"response.output_text.delta",delta:JSON.stringify({[passages[0].key]:revisedSetback})},
+            {type:"response.completed",response:{output:[]}});
+        }
         if (body.text?.format.name === "adventure_rehearsal") {
           const draft = JSON.parse(body.input[0].content);
           if (draftRequests===2) assert.equal(draft.story.climax.routes[0].objective.aftermath,
@@ -733,7 +749,12 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           assert.ok(!draft.story.climax.routes[0].objective.commands.includes("Free the bell if Mara agrees"));
           assert.ok(draft.puzzles.length && draft.story.climax.requiredBattle && draft.story.climax.routes.length >= 2);
           assert.ok(draft.route.length && draft.paths.length);
-          return events({type:"response.output_text.delta",delta:JSON.stringify({blockers:[]})},
+          const blockers=[];
+          if (draftRequests===2 && repairs===2) {
+            if (draft.story.milestones[0].skillChallenges[0].setback===revisedSetback) dependencyReviewed=true;
+            else blockers.push("story.milestones[0].skillChallenges[0].setback: Keep the evidence accessible.");
+          }
+          return events({type:"response.output_text.delta",delta:JSON.stringify({blockers})},
             {type:"response.completed",response:{output:[]}});
         }
         if (body.text?.format.name === "hint_audit") {
@@ -773,6 +794,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
            if (++draftRequests === 1) draft.blueprint.mainStory.climax.encounterIndex = 1;
             if (draftRequests === 2) {
               Reflect.deleteProperty(draft.blueprint.mainStory,"endings");
+              Reflect.deleteProperty(draft.blueprint.encounters[0],"alternatives");
               draft.blueprint.mainStory.climax.routes![0].objective!.aftermath = "Show the change at the ferry steps.";
               draft.blueprint.mainStory.climax.routes![0].objective!.commands.push("Free the bell if Mara agrees");
               draft.blueprint.mainStory.climax.routes![0].objective!.commands.unshift("Free the bell if the tide turns");
@@ -987,7 +1009,9 @@ test("connects a local host, refreshes the plan token, and generates and narrate
            assert.match(body.instructions, /## Private turn brief/);
            assert.ok(!body.input[0].tools.some(({ name }: { name: string }) => name === "attack"));
            const blueprint = JSON.parse(body.instructions.split("## Private campaign blueprint\n")[1].split("\n")[0]);
-           assert.deepEqual(blueprint.mainStory.milestones[0].skillChallenges, mockScenario(brief).blueprint.mainStory.milestones[0].skillChallenges);
+           const expectedChecks=mockScenario(brief).blueprint.mainStory.milestones[0].skillChallenges!;
+           expectedChecks[0].setback=revisedSetback;
+           assert.deepEqual(blueprint.mainStory.milestones[0].skillChallenges,expectedChecks);
            assert.deepEqual(blueprint.mainStory.climax.requiredBattle, mockScenario(brief).blueprint.mainStory.climax.requiredBattle);
             assert.deepEqual(blueprint.oneOffRoute, mockScenario(brief).blueprint.oneOffRoute);
              assert.deepEqual(blueprint.encounters[0].monsterKeys, ["zombie"]);
@@ -1237,7 +1261,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   const creationEvents = created.body.trim().split("\n").filter(line => line.trim()).map((line) => JSON.parse(line) as CampaignCreationEvent);
   const progressEvents=creationEvents.slice(0,-1);
   const reviewSteps=progressEvents.filter(e=>e.type==="progress" && (e.stage==="endings" || e.stage==="rehearsing"));
-  assert.deepEqual(reviewSteps,Array.from({length:3},()=>[
+  assert.deepEqual(reviewSteps,Array.from({length:4},()=>[
     {type:"progress",stage:"endings"},{type:"progress",stage:"rehearsing"},
   ]).flat());
   assert.deepEqual(progressEvents.filter(e=>!reviewSteps.includes(e)), [
@@ -1250,6 +1274,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     { type: "progress", stage: "retrying" },
     { type: "progress", stage: "checking" },
     { type: "progress", stage: "retrying" },
+    { type: "progress", stage: "retrying" },
+    { type: "progress", stage: "checking" },
     { type: "progress", stage: "retrying" },
     { type: "progress", stage: "checking" },
     { type: "progress", stage: "saving" },
@@ -1289,6 +1315,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(repairs,2);
   assert.equal(imageAttempts,2);
   assert.equal(interruptedAudit,true);
+  assert.equal(dependencyReviewed,true);
   assert.equal(attemptsAfterRepair,8);
 
   const joined = await app.inject({
