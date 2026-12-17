@@ -151,21 +151,36 @@ export function scenePacket(plan: CampaignPlan, area: CampaignPlan["areas"][numb
 // only. This is deliberately not proof of success or authority to take action.
 function revisitedTask(plan:CampaignPlan,area:string,text:string,prior:NonNullable<NarrativeMemory["actions"]>) {
   const request=interpret(directRequest(text));
+  if (/\b(?:another|new|other|different|second|again|now|instead)\b/i.test(text)) return false;
   if (!/^(?:catch|grab|hold|secure|lift|brace|stop|recover|repair|steady|rescue)$/.test(request.verb)) return false;
   const contains=(line:string,target:string)=>!!target && ` ${line} `.includes(` ${target} `);
   const local=plan.mainStory.milestones.flatMap(m=>m.skillChallenges?.filter(c=>challengeArea(plan,m.areaId,c)===area) ?? []);
-  const matches=local.filter(c=>c.commands?.some(label=>{
-    const {verb,object}=interpret(label);
-    return verb===request.verb && contains(request.object,object);
-  }));
+  // A challenge's own commands establish equivalent verbs and target
+  // descriptions. "Grab the loose coil of rope" can match "Catch the rope"
+  // only when the same challenge also supplies "Grab" as an action.
+  const matches=local.filter(c=>c.commands?.some(label=>interpret(label).verb===request.verb) &&
+    c.commands.some(label=>contains(request.object,interpret(label).object)));
   if (matches.length!==1) return false;
   return prior.some(a=>{
-    const first=interpret(directRequest(a.intent.split(/,?\s+then\s+/i)[0]));
+    const first=interpret(directRequest(a.intent.split(/,?\s+(?:then|and)\s+/i)[0]));
     return matches[0].commands?.some(label=>{
       const {verb,object}=interpret(label);
-      return first.verb===verb && contains(first.object,object) && contains(command(a.evidence ?? ""),object);
+      return first.verb===verb && contains(first.object,object) && contains(request.object,object) &&
+        contains(command(a.evidence ?? ""),object);
     });
   });
+}
+
+export function revisitedChecks(plan:CampaignPlan,area:CampaignPlan["areas"][number],memory:NarrativeMemory|undefined,
+  actions:SkillCheckRound["actions"],immediateSuccess=false) {
+  if (plan.length!=="one-off") return [];
+  const submitted=new Set(actions.map(a=>a.actionId));
+  const prior=memory?.actions?.filter(a=>a.location===area.name && !submitted.has(a.actionId) &&
+    a.check && (a.status==="failure" || a.status==="success") && a.evidence && !superseded(memory,a.evidence));
+  const latest=memory?.scenes[0];
+  const relevant=immediateSuccess ? prior?.filter(a=>a.status==="success" && latest?.location===area.name &&
+    latest.recent.at(-1)?.includes(a.evidence!) && !latest.danger) : prior;
+  return relevant?.length ? actions.flatMap(({text},index)=>revisitedTask(plan,area.id,text,relevant) ? [index] : []) : [];
 }
 
 export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyScenes[number],
@@ -195,10 +210,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   const direction=oneOffDirection(plan,memory,view.witnesses,activePlayMs,battleWon,!!prerequisite,atClimax);
   // A private turn can consume a public opportunity. Flag only the index of
   // the current request, never the previous actor, action, roll or dialogue.
-  const priorChecks=memory?.actions?.filter(a=>a.location===view.location && !submitted.has(a.actionId) &&
-    a.check && (a.status==="failure" || a.status==="success") && a.evidence && !superseded(memory,a.evidence));
-  const checkAgain=direction && priorChecks?.length ? actions.flatMap(({text},index)=>
-    area && revisitedTask(plan,area.id,text,priorChecks) ? [index] : []) : undefined;
+  const checkAgain=direction && area ? revisitedChecks(plan,area,memory,actions) : undefined;
   const repeated=direction && actions.flatMap(a=>{
     const target=inspectionKey(a.text);
     if (!target) return [];

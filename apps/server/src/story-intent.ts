@@ -267,6 +267,9 @@ export function helpExchange(intent:string,quote:string,actor?:string) {
 }
 
 export function followThrough(text: string) {
+  const taskThenAsk=text.match(/^(?:I )?((?:catch|steady|hold|secure|lift|repair|brace) [\p{L} -]+?) (?:and|then) (ask [\p{L} -]+)[.!?]?$/iu);
+  if (taskThenAsk && !interpret(taskThenAsk[1]).clarify && spokenQuestion(taskThenAsk[2]))
+    return `One paragraph. First show HERO performing “${taskThenAsk[1]}” and its result, using the recorded roll's exact status if rolled. Then write “HERO asks ${taskThenAsk[2].slice(4)}.” Give the speaker's direct quoted reply immediately. Use the actual name in place of HERO. Cite the whole paragraph.`;
   const join=text.match(/^(?:I )?join ([\p{L} ’'-]+?) and ask ([\p{L} ’'-]+)[.!?]?$/iu);
   if (join && !interpret(text).condition && !interpret(text).excluded)
     return `Show both steps in order: HERO joins ${join[1]}. HERO asks ${join[2]}. Include the person's spoken reply in the same paragraph.`;

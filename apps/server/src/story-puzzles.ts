@@ -266,6 +266,13 @@ function namedControl(text:string,puzzle:Puzzle) {
 
 function selected(action: string, intent: string, puzzle: Puzzle, setting?:string): boolean {
   const request = namedControl(operation(intent,puzzle),puzzle);
+  const replace=request.match(/^(?:lift|remove) (?:the )?peg(?:,? then| and(?: then)?) (?:place|put|insert|set) (?:it|the peg) (?:in|into) (?:the )?(left|middle|right) socket(?: to preview (?:its |the )?(?:light|colou?r|setting))?(?: without pulling (?:the )?handle)?[.!]?$/i);
+  if (replace) {
+    const board=puzzle.mechanics?.socketBoard;
+    return board?.reset==="free" && !!socketPreview(puzzle,setting) &&
+      !!puzzle.mechanics?.moves?.some(m=>m.at===1 && m.effect==="test" && !m.locksUntilBypass && command(m.action)==="lift peg") &&
+      selected(action,`Place the peg in the ${replace[1]} socket`,puzzle);
+  }
   const previewOnly = request.match(/^([^.!?;"“”]+?)\s*,?\s+(?:without pulling|but (?:do not|don['’]t) pull) (?:the )?(signal lever|lever|handle)[.!]?$/i);
   if (previewOnly) {
     const control = command(previewOnly[2]).replace(/^signal /,"");
@@ -585,7 +592,7 @@ export function writtenClue(puzzle:Puzzle,intent:string,actor:string) {
   intent=directRequest(intent);
   if (/[?;"“”]|[.!]\s*\S/.test(intent) || interpret(intent).condition || interpret(intent).excluded) return;
   const socket=puzzle.mechanics?.socketBoard && command(puzzle.mechanics.orientation ?? "").match(/\bfind (\p{L}+) socket\b/u)?.[1];
-  const request = command(intent).replace(/ for (?:clues to )?(\p{L}+) socket(?: assignment)?$/u,
+  const request = command(intent).replace(/ for (?:clues to )?(\p{L}+) socket(?: assignment| clues)?$/u,
     (suffix,target)=>socket && socket===target ? "" : suffix);
   const read=request.match(/^(?:read|inspect|study|examine|check) (?:both )?([\p{L} ]+?)( aloud)?(?: (?:beside|in|near|at) ([\p{L} ]+)| for clues(?: (?:identifying|to) (\p{L}+) key)?| to (?:identify|locate|find) (\p{L}+) key)?$/u);
   if (read) {

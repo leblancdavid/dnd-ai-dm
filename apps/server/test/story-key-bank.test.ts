@@ -23,6 +23,7 @@ test("a fresh deduction preserves the preview, commitment, price and answer",()=
   plan.preparation!.puzzles=[original];
   const read=writtenClue(original,"Read the plaque and logbook for the intake socket assignment.","Ada");
   assert.ok(read?.second);
+  assert.deepEqual(writtenClue(original,"Read the plaque and logbook for the intake socket clues.","Ada"),read);
   assert.equal(writtenClue(original,"Read the plaque and logbook for the unknown socket assignment.","Ada"),undefined);
   for (const side of positions) {
     assert.ok(puzzlePromptError(plan,"inn",emptyMemory(),[],"What now?",[`Put the peg in the ${side} socket`]));
@@ -290,6 +291,14 @@ test("only committing a wrong preview locks a new board, including across seats 
       memory=JSON.parse(JSON.stringify(rememberScene(memory,view,text,update,[],plan)));
       return commitsChoice(puzzle,event);
     };
+    const replace=(side:string)=>`Lift the peg and place it in the ${side} socket to preview its light without pulling the handle.`;
+    assert.equal(move(replace("right")),undefined);
+    assert.equal(play(wrong),false);
+    for (const side of positions) {
+      assert.equal(play(replace(side)),false);
+      assert.equal(socketPreview(puzzle,memory.mechanisms![0].setting)?.position,side);
+    }
+    assert.equal(move(replace("right").replace("without pulling","and pull")),undefined);
     assert.equal(play(wrong),false);
     const original={text:"Pull the handle",playerId:"a",actionId:"pending"};
     trackActions(memory,view.location,{actions:[original],party:true,results:[]},
@@ -313,6 +322,7 @@ test("only committing a wrong preview locks a new board, including across seats 
     if (!combined) assert.equal(play(wrong),false);
     assert.equal(play(combined ? `${wrong} and pull the handle` : "Pull the handle"),true);
     assert.equal(memory.mechanisms![0].locked,true);
+    assert.equal(move(replace("left")),undefined);
     assert.equal(move("Lift the peg"),undefined);
     assert.equal(move(right),undefined);
     const backup=lockedDecision(puzzle,"Pull the handle","Ben",undefined,true)!;

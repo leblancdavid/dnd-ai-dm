@@ -50,7 +50,7 @@ export const storyUpdateSchema = z.object({
 export type StoryUpdate = z.infer<typeof storyUpdateSchema> & { puzzle?: { reset?: boolean } };
 
 // The wire format can point into the current draft. Only resolved, verbatim evidence is persisted.
-const reference = z.union([quote, index]);
+const reference = z.union([index, quote]).describe("Use the zero-based spoken paragraph number. Only for long or shared paragraphs, copy an exact excerpt. Never summarize.");
 const cited = <T extends z.ZodRawShape>(schema: z.ZodObject<T>) => schema.extend({ quote: reference });
 export const decisionStorySchema = storyUpdateSchema.extend({
   puzzle: cited(storyUpdateSchema.shape.puzzle.unwrap()).optional(),
@@ -66,7 +66,7 @@ export const decisionStorySchema = storyUpdateSchema.extend({
   complete: z.array(cited(storyUpdateSchema.shape.complete.unwrap().element)).max(16).optional(),
   settled: z.array(cited(storyUpdateSchema.shape.settled.unwrap().element)).optional(),
   outcomes: z.array(outcomesSchema.element.extend({
-    quote: z.union([quote, index]).describe("Zero-based spoken paragraph number, or exact shorter excerpt for a shared or long paragraph."),
+    quote: reference,
   })).max(32).optional(),
 });
 

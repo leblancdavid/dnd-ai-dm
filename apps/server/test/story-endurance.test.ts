@@ -9,7 +9,7 @@ import { advanceDevelopments, emptyMemory, endingError, settledPuzzles, trackAct
 import { checkStoryUpdate, rememberScene, type StoryUpdate } from "../src/story-memory";
 import { achieved, branchEffects } from "../src/story-director";
 import { preparedMove } from "../src/story-puzzles";
-import { turnBrief } from "../src/turn-brief";
+import { revisitedChecks, turnBrief } from "../src/turn-brief";
 
 test("a private physical setback cautions a later attempt without sharing its history",()=>{
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
@@ -29,6 +29,16 @@ test("a private physical setback cautions a later attempt without sharing its hi
     return JSON.parse(brief.split("\n").at(-1)!);
   };
   assert.deepEqual(packet("Secure the loose cart away from the edge.").changedOpportunity.actions,[0]);
+  memory.actions[0].status="success";
+  memory.actions[0].intent="Secure the sliding cart and ask about the debt.";
+  memory.actions[0].evidence="Ada secures the cart. A creditor speaks.";
+  assert.deepEqual(packet("Catch the loose cart before it slips.").changedOpportunity.actions,[0]);
+  const attempts=[{playerId:"b",text:"Catch the loose cart before it slips."},{playerId:"a",text:"Ask for help"}];
+  assert.deepEqual(revisitedChecks(plan,area,memory,attempts,true),[]);
+  memory.scenes=[{location:area.name,witnesses:["a"],facts:[],recent:[memory.actions[0].evidence!]}];
+  assert.deepEqual(revisitedChecks(plan,area,memory,attempts,true),[0]);
+  assert.equal(packet("Catch another loose cart").changedOpportunity,undefined);
+  assert.equal(packet("Push the loose cart").changedOpportunity,undefined);
   assert.equal(packet("Secure the gate").changedOpportunity,undefined);
   memory.actions[0].location="Elsewhere";
   assert.equal(packet("Secure the cart").changedOpportunity,undefined);
