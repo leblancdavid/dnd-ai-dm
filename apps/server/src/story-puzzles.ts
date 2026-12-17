@@ -4,7 +4,7 @@ import { controlSnapshot, keyOf } from "./story-state";
 import { command, directRequest, inspectionKey, interpret, words, nonEvent, thwarted, objectiveCommand, surveyRequest } from "./story-intent";
 
 type Puzzle = NonNullable<CampaignPlan["preparation"]>["puzzles"][number];
-type Event = NonNullable<StoryUpdate["puzzle"]> & {pin?:string; reposition?:boolean};
+type Event = NonNullable<StoryUpdate["puzzle"]> & {pin?:string; reposition?:"lift"|"keep"};
 const sides = ["left","middle","right"];
 const freeReset = (p:Puzzle)=>p.mechanics?.socketBoard?.reset==="free" || /\breset freely\b/i.test(p.mechanics?.rule ?? "");
 const hasPreview = (p:Puzzle)=>!!p.mechanics?.socketBoard || /\bpreview\w*/i.test(p.mechanics?.rule ?? "");
@@ -401,7 +401,10 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
       puzzle.mechanics?.moves?.some(m => !m.at && m.action === setting &&
         ["test","advance"].includes(m.effect) && command(setting).endsWith(`${active} socket`)) === true &&
       freeReset(puzzle) && selected(action,`Move peg to ${shift[2]} socket`,puzzle);
-    const placementRequest=puzzle.mechanics?.socketBoard ? command(request).replace(/ socket to preview (?:its |that )?(?:light|setting|colou?r|selection)$/," socket") : command(request);
+    const goal=command(puzzle.mechanics?.orientation ?? "").match(/\bfind (\p{L}+) socket\b/u)?.[1];
+    const placementRequest=puzzle.mechanics?.socketBoard ? command(request)
+      .replace(/ socket to preview (\p{L}+) light$/u,(suffix,name)=>name===goal ? " socket" : suffix)
+      .replace(/ socket to preview (?:its |that )?(?:light|setting|colou?r|selection)$/," socket") : command(request);
     const placement = placementRequest.match(/^(?:place|put|move|set|insert) peg (?:in|into|to) ([\p{L}\p{N}]+) socket(?: to preview (?:its |that )?channel(?: on ([\p{L} ]+))?)?$/u);
     if (placement?.[2] && !` ${command(`${puzzle.setup} ${puzzle.mechanics?.orientation}`)} `.includes(` ${placement[2]} `)) return false;
     if (placement && (label === `place peg in ${placement[1]} socket` || label === `test ${placement[1]} socket`) &&
@@ -867,9 +870,11 @@ export function preparedMove(plan: CampaignPlan | null, areaId: string | null, i
       const pin = !bypass && bankSide(puzzle) && directPin(intent);
       const result: Event = { index, moves: [i], kind, quote: lamp ?? move.response, ...(bypass && { cost }),
         ...(pin && {pin:`${pin.side} pin${pin.tool ? ` with a ${pin.tool}` : ""}`}) };
-      if (!move.at && puzzle.mechanics?.socketBoard?.reset==="free" && socketPreview(puzzle,physical?.setting) &&
-          socketPreview(puzzle,move.action) && (physical?.setting!==move.action || /^(lift|remove) peg /.test(command(intent))))
-        result.reposition=true;
+      const preview=!move.at && puzzle.mechanics?.socketBoard?.reset==="free" && socketPreview(puzzle,move.action);
+      if (preview && socketPreview(puzzle,physical?.setting)) {
+        result.reposition=physical?.setting!==move.action || /^(lift|remove) peg /.test(command(intent)) ? "lift" : "keep";
+        if (result.reposition==="keep") result.quote=`The ${preview.color} line stays lit.`;
+      }
       if (!puzzleTransition(puzzle, at, result, [intent],physical?.setting)) candidates.push(result);
     });
   });
@@ -918,6 +923,10 @@ export function resumeOperation(plan:CampaignPlan|null, memory:NarrativeMemory|u
     if (matches?.length===1) return matches[0];
   };
   const target=!current && !routes?.length && observation(text);
+  // A repeated two-part request may expand the object to its full local
+  // name. Require one inventory match and an unchanged second instruction.
+  const expanded=!control && !routes?.length && area && command(text).match(/^(open|close|lift|inspect|examine) (\p{L}+(?: \p{L}+){1,2}) and ((?:call|look|listen|check|inspect|examine|read) [\p{L} ]+)$/u);
+  const retry=expanded && area?.geography?.objects.split(/[,;.!]/).map(s=>command(s).replace(/^and /,""));
   const matches = memory.actions?.filter(a => {
     if (a.playerId !== action.playerId || a.location !== view.location || a.conflict || a.check ||
         !["attempted","deferred","interrupted"].includes(a.status) ||
@@ -942,6 +951,12 @@ export function resumeOperation(plan:CampaignPlan|null, memory:NarrativeMemory|u
     if (target && a.witnesses && !a.steps?.some(s=>s.done)) {
       if (observation(a.intent)===target && inspectionKey(a.intent)?.kind===inspectionKey(text)?.kind) return true;
       if (surveyRequest(a.intent) && target.subjects.some(s=>` ${command(area!.description)} `.includes(` ${command(s)} `))) return true;
+    }
+    if (expanded && retry && a.status==="deferred" && !/[?;"“”]|[.!]\s*\S/.test(a.intent)) {
+      const [,verb,object,follow]=expanded;
+      const noun=object.split(" ").at(-1)!;
+      if (command(a.intent)===`${verb} ${noun} and ${follow}` && retry.includes(object) &&
+          retry.filter(s=>s.split(" ").includes(noun)).length===1) return true;
     }
     // An explicit retry of the same unanswered request is still the same
     // operation. A fresh audience or an ambiguous legacy record is not.
@@ -1124,8 +1139,10 @@ export function socketFinding(puzzle:Puzzle,event:Event) {
 export function preparedPassage(puzzle:Puzzle,event:Event,actor:string) {
   if (event.reposition && event.moves?.length===1 && puzzle.mechanics?.socketBoard?.reset==="free") {
     const preview=socketPreview(puzzle,puzzle.mechanics.moves?.[event.moves[0]]?.action);
-    if (!preview || event.quote!==preview.finding) return;
-    const line=`${actor} lifts the peg free. ${actor} places the peg in the ${preview.position} socket. ${event.quote}`;
+    if (!preview || event.quote!==(event.reposition==="keep" ? `The ${preview.color} line stays lit.` : preview.finding)) return;
+    const line=event.reposition==="keep"
+      ? `${actor} checks the peg already seated in the ${preview.position} socket. ${event.quote}`
+      : `${actor} lifts the peg free. ${actor} places the peg in the ${preview.position} socket. ${event.quote}`;
     if (line.length<=400 && puzzleActionEvidence(puzzle,event,actor,line)) return line;
     return;
   }
@@ -1228,6 +1245,11 @@ export function puzzleActionEvidence(puzzle:Puzzle,event:Event,actor:string,quot
     return false;
   }
   const operation = event.moves?.length === 1 ? moves[event.moves[0]] : undefined;
+  if (operation && puzzle.mechanics?.socketBoard) {
+    const preview=socketPreview(puzzle,operation.action);
+    if (preview && event.quote===`The ${preview.color} line stays lit.`)
+      return quote===`${actor} checks the peg already seated in the ${preview.position} socket. ${event.quote}`;
+  }
   if (operation?.effect === "test" && operation.at > 0 && /^(lift|remove|withdraw) peg$/.test(command(operation.action)))
     return assertion.split(/[.!?;]+/).some(s => {
       const tokens = words(s);
@@ -1367,7 +1389,9 @@ export function puzzleTransition(puzzle: Puzzle, start: number, event: Event, in
       return choice && competing.every(other => other.effect === "bypass"
         ? !acceptsBypass(intent,other.action,bypassCost) : !selected(other.action,intent,puzzle));
     })) return "Use the specific move attempted. Ask for clarification if the setting is ambiguous.";
-    answers.push(move.response);
+    const held=event.moves.length===1 && puzzle.mechanics?.socketBoard?.reset==="free" &&
+      setting===move.action && !intents.some(s=>/^(lift|remove) peg /.test(command(s))) && socketPreview(puzzle,setting);
+    answers.push(held && event.quote===`The ${held.color} line stays lit.` ? event.quote : move.response);
     if (replaced) at = 0;
     if (move.effect === "advance") {
       if (replaced) at = start; // Repeating the active selection is idempotent.

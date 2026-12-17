@@ -1531,6 +1531,25 @@ test("simultaneous observations persist both discoveries without lending prerequ
   assert.equal(pairedObservations(plan,area.id,memory,actions,["Ada","Ben"],view.witnesses),undefined);
 });
 
+test("a qualified landmark resumes only its owner's matching compound request",()=>{
+  const {plan,memory}=fixture();
+  const area=plan.areas.find(a=>a.id==="inn")!;
+  const view={areaId:area.id,location:area.name,witnesses:["a","b"]};
+  const pending={status:"deferred" as const,intent:"Open the hatch and call down.",location:area.name,witnesses:view.witnesses};
+  memory.actions=["a","b"].map(playerId=>({...pending,playerId,actionId:playerId}));
+  const retry=(text:string)=>{
+    const action={actionId:"new",playerId:"b",text};
+    resumeOperation(plan,memory,view,action);
+    return action.actionId;
+  };
+  const text="Open the floor hatch and call down.";
+  area.geography={entry:"Hall",distances:"Ten feet",elevation:"Flat",sight:"Clear",concealed:"None",hazards:"None",objects:"Bench, table, and floor hatch."};
+  assert.equal(retry(text),"b");
+  assert.equal(retry("Open the floor hatch and look down."),"new");
+  area.geography.objects+=" Roof hatch.";
+  assert.equal(retry(text),"new");
+});
+
 test("only an unambiguous same-audience inspection resumes a survey",()=>{
   const {plan,memory}=fixture();
   const area=plan.areas.find(a=>a.id==="inn")!;

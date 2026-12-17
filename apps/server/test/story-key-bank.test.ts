@@ -298,8 +298,13 @@ test("socket selections survive reload and a wrong demonstration cannot borrow t
   const commit="Pull the handle to commit the current setting.";
   assert.equal(move(commit),undefined);
   play(`${right} to preview the light.`);
+  const repeated=play(`${right} to preview the intake light.`);
+  assert.match(preparedPassage(puzzle,repeated,"Ada")!,/peg already seated.*stays lit/);
+  assert.ok(puzzleTransition(puzzle,0,{...repeated},[right]));
+  assert.equal(move("Place the peg to preview the intake light."),undefined);
+  assert.equal(move(`${right} to preview the unknown light.`),undefined);
   assert.equal(move(`Pull the handle to commit the ${wrong} setting.`),undefined);
-  play(`Move the peg to the ${wrong} socket to preview the setting.`);
+  play(`Move the peg to the ${wrong} socket to preview the intake light.`);
   assert.equal(socketPreview(puzzle,memory.mechanisms![0].setting)?.position,wrong);
   assert.equal(play(commit).kind,"test");
   play("Lift the peg");
