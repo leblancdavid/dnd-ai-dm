@@ -1,5 +1,6 @@
 import type { CampaignPlan, CampaignProgress, Character, ChatMessage, CombatState, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
+import { characterNarrationName } from "./story-narration";
 import { actorMention, causalResult, command, completed, confirmsVerb, directRequest, inspectionKey, interpret, matchesAction as matches, objectiveCommand, surveyRequest, thwarted, witnessedResult, words } from "./story-intent";
 import { currentFact, decisionKey, openAction, superseded, unverifiedEnding } from "./story-state";
 import { freeEvidence, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
@@ -134,7 +135,9 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
       memory?.actions?.some(a=>a.actionId!==actionId && a.location!==area.name) ||
       plan.mainStory.milestones.some(m=>m.skillChallenges?.some(c=>matches(intent,c.commands ?? []))))) return;
   const prerequisite = memory?.world?.find(f => f.quote === requires && shared(f));
-  if ((requires && !prerequisite && !known.some(e => e.quote === requires)) ||
+  const heard=requires && !superseded(memory,requires) && known.some(e=>e.quote===requires ||
+    kind==="ask" && e.quote.split(/(?<=[.!?])\s+/).includes(requires));
+  if ((requires && !prerequisite && !heard) ||
       (kind === "collect" && (!prerequisite || !subjects.some(s => command(s) === subject) ||
         !subjects.some(s => ` ${command(prerequisite.subject)} `.includes(` ${command(s)} `)) ||
         !/\b(?:available|offered|free to take)\b/i.test(prerequisite.quote) || thwarted(prerequisite.quote))) ||
@@ -172,7 +175,8 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
   if (!decisionKey(question) || unverifiedEnding([finding,question,...suggestions].join(" ")) || superseded(memory, finding) ||
       memory?.ledger?.some(e => e.areaId === areaId && ((!recall && e.quote === finding) || e.kind === "branch" || e.kind === "combat")) ||
       memory?.world?.some(f => f !== prerequisite && subjects.some(alias => command(`${f.subject} ${f.quote}`).includes(command(alias))))) return;
-  const action = recall ? "recalls the" : { inspect: "examines the", collect: "takes the", test: "tests the", read: "reads the", ask: "asks" }[kind];
+  const action = recall ? "recalls the" : { inspect: "examines the", collect: "takes the", test: "tests the",
+    read:verb==="read" ? "reads the" : "examines the", ask: "asks" }[kind];
   const lead = speaker ? `${actor} asks ${intent.trim().replace(/^(?:I )?ask /i,"").replace(/[.!]$/,"")}.` :
     `${actor} ${action} ${subject}.`;
   const text = `${lead} ${finding}`;
@@ -189,6 +193,22 @@ export function record(memory: NarrativeMemory, view: View, kind: Entry["kind"],
   if (!item.quote || memory.ledger?.some(e => e.kind === kind && e.subject === item.subject &&
     e.quote === item.quote && same(e.witnesses, view.witnesses))) return;
   memory.ledger = [item, ...memory.ledger ?? []];
+}
+
+/** Mixed turns still need the earned answer even when a teammate's roll
+ * prevents local narration. Never use another submission as evidence. */
+export function witnessedReplies(plan:CampaignPlan,areaId:string,memory:NarrativeMemory,
+  actions:(SkillCheckRound["actions"][number] & {characterId:string})[],party:Character[],audience:string[]) {
+  const snapshot={...memory,actions:memory.actions?.filter(r=>!actions.some(a=>a.actionId===r.actionId &&
+    a.playerId===r.playerId && r.status==="pending" && !r.check && !r.conflict && !r.evidence))};
+  return actions.flatMap((a,index)=>{
+    if (a.plannedCheck || !audience.includes(a.playerId) || !/^ask\b/i.test(a.text)) return [];
+    const hero=party.find(h=>h.playerId===a.playerId && h.id===a.characterId && h.hp>0);
+    if (!hero) return [];
+    const reply=preparedObservation(plan,areaId,snapshot,a.text,characterNarrationName(hero,party),undefined,audience);
+    const story=reply?.prompt.story;
+    return story && "callback" in story && story.callback ? [{index,answer:story.callback.quote}] : [];
+  });
 }
 
 /** Resolve simultaneous, independent observations against the same snapshot.
@@ -238,11 +258,13 @@ export function oppositionAt(plan:CampaignPlan|undefined|null, area:string|null|
     danger=lines[1];
   danger=danger.replace(/^(?:Behind|Beyond|Across) the [\p{L} -]+, /iu,"");
   if (/[;]|[.!?]\s*\S|\bwater\b/i.test(danger)) return;
-  const enemy = command(danger).match(/^(?:armed )?([\p{L} ]+?) (?:is |are )?(?:bars? way|blocks?|blocking|threatens?|threatening|guards?|guarding|attacks?|attacking|charges?|approaches?|advances?|stands? in way|drags?|dragging|refuses?|demands?|holds?|grips?|wields?|raises?|won t let|will attack)\b/u)?.[1];
+  const enemy = command(danger).match(/^(?:armed )?([\p{L} ]+?) (?:is |are )?(?:bars? way|blocks?|blocking|threatens?|threatening|guards?|guarding|attacks?|attacking|charges?|approaches?|advances?|steps? forward|stands? in way|drags?|dragging|refuses?|demands?|holds?|grips?|wields?|raises?|won t let|will attack)\b/u)?.[1];
   const encounter = plan.encounters[climax.encounterIndex];
   const identities=[...encounter?.monsterKeys ?? [],...climax.requiredBattle.identities ?? []].map(command);
   const described=command(climax.requiredBattle.opposition).match(/^(\w+) (?:guards?|blocks?|bars?|will|refuses?|stands?|attacks?|threatens?)\b/)?.[1];
-  if (enemy && (identities.includes(enemy) || enemy===described))
+  const shortName=enemy && command(climax.requiredBattle.opposition).startsWith(`${enemy} and `) &&
+    climax.requiredBattle.identities?.filter(name=>command(name).endsWith(` ${enemy}`)).length===1;
+  if (enemy && (identities.includes(enemy) || enemy===described || shortName))
     return climax.encounterIndex;
 }
 

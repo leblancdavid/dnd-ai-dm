@@ -18,7 +18,7 @@ import { spokenNames } from "../src/story-narration";
 import { missingSetting, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, resumeOperation, writtenClue } from "../src/story-puzzles";
 import { bindCustody, clauses, conflict, interactions, transfer, waitingHandoff, witnessedPickup } from "../src/story-operations";
 import { availableCover, benefitError, challengeId, preparedBenefits, saveBenefits } from "../src/story-benefits";
-import { pairedObservations, retireOpposition } from "../src/story-director";
+import { pairedObservations, retireOpposition, witnessedReplies } from "../src/story-director";
 import { objectivePassage } from "../src/story-intent";
 import {beforeBattle,preparation,readyRoute,savePreparation} from "../src/story-readiness";
 import {pendingDecision,recoveryDecision} from "../src/story-state";
@@ -2038,6 +2038,29 @@ test("only the acting hero's effective outcome can commit the prepared response"
   assert.equal(checkStoryUpdate({puzzle,outcomes},quote,plan,memory,view,[],party,[intent],["a"]),null);
 });
 
+test("a mixed turn carries a witnessed answer from a complete discovery sentence, never a fragment or private clue",()=>{
+  const {plan,memory}=fixture();
+  const area=plan.areas.find(a=>a.id===plan.openingAreaId)!;
+  const text="Ask Mara about the seal";
+  const requires="A seal hangs from the rail.";
+  const finding='Mara says, "That seal belongs to the ferry guild."';
+  area.observations=[{kind:"ask",subjects:["Mara","seal"],commands:[text],requires,finding,
+    question:"Where do you look next?",suggestions:["Inspect the rail","Look around"]}];
+  const actions=[{actionId:"1",playerId:"a",characterId:"ada",text:"Raise the net"},
+    {actionId:"2",playerId:"b",characterId:"ben",text}];
+  const party=[{name:"Ben",id:"ben",hp:10,playerId:"b"}] as Character[];
+  const witnesses=["a","b"];
+  const replies=()=>witnessedReplies(plan,area.id,memory,actions,party,witnesses);
+  assert.deepEqual(replies(),[]);
+  memory.ledger=[{areaId:area.id,kind:"discovery",subject:"Rail",quote:`${requires} The cord is blue.`,witnesses}];
+  assert.deepEqual(replies(),[{index:1,answer:finding}]);
+  memory.ledger[0].witnesses=["b"];
+  assert.deepEqual(replies(),[]);
+  memory.ledger[0].witnesses=witnesses;
+  memory.ledger[0].quote=`The old sign falsely claims: ${requires}`;
+  assert.deepEqual(replies(),[]);
+});
+
 test("an opening reply requires a present witness and stays a first meeting after reload",()=>{
   const {plan,play,memory}=fixture();
   const area=plan.areas.find(a=>a.id===plan.openingAreaId)!;
@@ -2146,6 +2169,18 @@ test("victory retires only the witnessed opponent; saved physical blocks still c
   const other=rememberScene(saved,view,hazard,{danger:hazard},[],plan);
   retireOpposition(plan,other,view);
   assert.equal(other.scenes[0].danger,hazard);
+  const rivals=structuredClone(plan);
+  rivals.mainStory.climax!.requiredBattle!.identities=["Masked warden","Warden's escort"];
+  rivals.mainStory.climax!.requiredBattle!.opposition="The warden and his escort defend the gate.";
+  const threat="The warden steps forward from the gate.";
+  const speech=`Ada takes cover. ${threat} "Stand back!"`;
+  const precise=rememberScene(saved,view,speech,{danger:threat},[],rivals);
+  retireOpposition(rivals,precise,view);
+  assert.equal(precise.scenes[0].danger,undefined);
+  const unsafe=`${threat} The roof starts falling.`;
+  const combined=rememberScene(saved,view,unsafe,{danger:unsafe},[],rivals);
+  retireOpposition(rivals,combined,view);
+  assert.equal(combined.scenes[0].danger,unsafe);
   const intent="Open the salt valve to feed the prepared pump.";
   assert.equal(objectivePassage(intent,objective,"Ben"),`Ben opens the salt valve. ${objective.result}`);
   assert.equal(objectivePassage("Open the prepared salt-water supply valve.",objective,"Ben"),objectivePassage(intent,objective,"Ben"));

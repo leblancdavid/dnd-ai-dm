@@ -247,6 +247,12 @@ function listeningTest(intent:string,puzzle:Puzzle) {
 
 function operation(intent: string, puzzle: Puzzle) {
   intent=directRequest(intent);
+  if (/\btest the footing safely from here\b/i.test(puzzle.mechanics?.orientation ?? "")) {
+    if (/\b(?:at|mark|marks) the fork\b/i.test(puzzle.setup))
+      intent=intent.replace(/^(test [\p{L} ’'-]+) from the fork[.!]?$/iu,"$1 from here");
+    intent=intent.replace(/^test (?:the )?(left|middle|right) path['’]s footing( from here)?[.!]?$/i,"test the footing of the $1 path$2")
+      .replace(/^test the footing of the paths( safely)?( from here)?[.!]?$/i,"test footing$1$2");
+  }
   if (puzzle.mechanics?.socketBoard) {
     intent=intent.replace(/^physically (?=(?:place|put|move|insert) )/i,"")
       .replace(/^((?:place|put|move|insert|set) (?:the )?peg (?:in|into|to) (?:the )?(?:left|middle|right) socket) and preview (?:the |its )?light(?: on the glass[ -]strip)?[.!]?$/i,"$1")
@@ -713,8 +719,10 @@ export function writtenClue(puzzle:Puzzle,intent:string,actor:string) {
   if (read) {
     const setup=` ${command(puzzle.setup)} `;
     const purpose=read[4] ?? read[5];
-    const device=read[3] && puzzle.writtenSources && /\bbeside\b/.test(request) &&
-      (command(puzzle.title).split(" ").at(-1)===read[3] || tune && read[3]==="instruments" &&
+    const title=command(puzzle.title);
+    const device=read[3] && puzzle.writtenSources && /\b(?:beside|at|near)\b/.test(request) &&
+      (title===read[3] || title.split(" ").at(-1)===read[3] ||
+        `${title.split(" ").at(-1)} station`===read[3] || tune && read[3]==="instruments" &&
         /\bbells and gongs\b/i.test(puzzle.setup));
     if (read[3] && !device && !setup.includes(` ${read[3]} `) || purpose &&
         !command(puzzle.mechanics?.orientation ?? "").includes(`press ${purpose} key`)) return;

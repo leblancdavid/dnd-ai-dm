@@ -128,6 +128,10 @@ test("a fresh deduction preserves the preview, commitment, price and answer",()=
   plan.preparation!.puzzles=[original];
   const read=writtenClue(original,"Read the plaque and logbook for the intake socket assignment.","Ada");
   assert.ok(read?.second);
+  const named={...original,title:"The Harbor Signal"};
+  assert.deepEqual(writtenClue(named,"Read the logbook beside the signal station.","Ada"),
+    writtenClue(named,"Read the logbook.","Ada"));
+  assert.equal(writtenClue(named,"Read the logbook beside the toll station.","Ada"),undefined);
   assert.deepEqual(writtenClue(original,"Read the plaque and logbook for the intake socket clues.","Ada"),read);
   assert.equal(writtenClue(original,"Read the plaque and logbook for the unknown socket assignment.","Ada"),undefined);
   for (const side of positions) {
@@ -177,8 +181,11 @@ test("an environmental crossing hides the route until chosen and binds evidence 
   const move=preparedMove(plan,"inn",step,new Set())!;
   assert.deepEqual(preparedMove(plan,"inn",step.replace("Follow","Commit to"),new Set()),move);
   assert.equal(unnamedControl(puzzle,"Test the footing safely from here.")?.positions.length,3);
+  assert.equal(unnamedControl(puzzle,"Test the footing of the paths safely from the fork.")?.positions.length,3);
   for (const position of positions) {
     const tap=preparedMove(plan,"inn",`Test the footing of the ${position} path from here.`,new Set())!;
+    assert.deepEqual(preparedMove(plan,"inn",`Test the ${position} path's footing from the fork.`,new Set()),tap);
+    assert.equal(preparedMove(plan,"inn",`Test the ${position} path's footing from the bridge.`,new Set()),undefined);
     assert.equal(commitsChoice(puzzle,tap),false);
     assert.match(preparedPassage(puzzle,tap,"Iris")!,new RegExp(`Iris tests the ${position} path`));
     const request=`Take the ${position} path to the ${seed.target}.`;
