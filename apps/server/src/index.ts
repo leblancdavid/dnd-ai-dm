@@ -2273,7 +2273,7 @@ async function runTurnChain(
       tools: buildTools(context, (input, handoff, story) => {
         if (aftermath && !currentScene && !handoff && !play.session.partyScenes?.length && !secretActions.length &&
             play.plan && storyStages && input.playerId === null && !input.responders && !input.suggestionAudiences) {
-          input = victoryDecision(play.plan,play.narrative,storyStages,progress,battleWon) ?? input;
+          input = victoryDecision(play.plan,play.narrative,storyStages,progress,battleWon,view.witnesses) ?? input;
         }
         if (move) {
           if (!storyNarration(draftText).join(" ").includes(move.quote)) return `First narrate the recorded response: ${move.quote}`;
@@ -2838,7 +2838,7 @@ async function runTurnChain(
       const nextScene = nextScenes?.[0];
       const promptPlay = { ...play, session: { ...(scenePlay?.session ?? play.session) } };
       const choice = returningToStory && !nextScene && !secretActions.length && play.plan && storyStages &&
-        victoryDecision(play.plan,nextMemory ?? play.narrative,storyStages,updatedProgress ?? progress,battleWon);
+        victoryDecision(play.plan,nextMemory ?? play.narrative,storyStages,updatedProgress ?? progress,battleWon,view.witnesses);
       const { ask_player } = buildTools(context, (input) => {
         if (input.playerId !== null || input.responders || (input.scene && input.scene !== nextScene?.location)) {
           return "Ask one shared question for the heroes in the current scene.";
@@ -3518,7 +3518,11 @@ app.patch("/api/table/progress", async (request, reply) => {
   const recap = command.kind === "travel" && play.plan && !play.session.partyScenes?.length && !ending &&
     arrivalBrief(play.plan,play.narrative ??= emptyMemory(),command.areaId,rosterIds(getPlayers(campaignId)),
       !returning,settledPuzzles(play.narrative,result.progress),returning ? getStoryPage(campaignId,null,STORY_PAGE_SIZE).messages : []);
-  const cue = recap ? [recap.reminder,...(!play.session.decision ? [recap.question] : [])] : [];
+  const choice=returning && !ending && play.plan?.length==="one-off" && !play.session.partyScenes?.length &&
+    !play.session.decision && victoryDecision(play.plan,play.narrative,campaignStoryStages(play.plan,result.progress),
+      result.progress,wonStoryClimax(campaignId),rosterIds(getPlayers(campaignId)));
+  const cue = [...(recap ? [recap.reminder] : []),
+    ...(choice ? [choice.question] : recap && !play.session.decision ? [recap.question] : [])];
   const log = [result.log,...cue].join("\n\n");
   const arrival = command.kind === "travel" ? result.log.replace(/^\*\*Travel\.\*\* /, "") : "";
   const message = dmMessage(campaignId, log, arrival ? [arrival,...cue] : []);

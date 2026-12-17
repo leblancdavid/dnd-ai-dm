@@ -2222,6 +2222,10 @@ test("an objective description cannot relocate an inspected object or substitute
     evidence:"Ada examines the brass trunk. Its lock is intact."}];
   const available=()=>availableRoutes(plan,memory,stages,progress)?.includes(route);
   assert.equal(available(),false);
+  const decision=(ids:string[])=>victoryDecision(plan,memory,stages,progress,true,ids);
+  assert.ok(decision(shared.witnesses)?.question.includes(`the trunk at ${area.name}`));
+  assert.ok(!decision(["a","b","c"])?.question.includes(area.name));
+  assert.deepEqual(decision(shared.witnesses)?.suggestions,["Divert the surge","Ask about other approaches"]);
   const round={party:true,results:[],actions:[{playerId:"a",actionId:"handoff",text:objective.commands[0]}]};
   assert.ok(objectiveError(play,"bell",stages,true,round,
     [{action:0,status:"resolved",quote:`Ada returns the trunk. ${objective.result}`}],["Ada"]));

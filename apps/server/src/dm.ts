@@ -47,7 +47,7 @@ import { canFinishByNote, decisionStorySchema, expandEvidence, outcomesSchema, r
 import { availableRoutes, openAction, pendingBattlePuzzle, pendingDecision, settledPuzzles, superseded, withdrawIntent } from "./story-state";
 import {beforeBattle,preparation,preparationClarification} from "./story-readiness";
 import { actorMention, objectivePassage, command, followThrough, introductionQuestion, introExchange, subjectMatch, thwarted, matchesAction, objectiveCommand, interpret, witnessedResult, spokenQuestion, resemblesObjective, words } from "./story-intent";
-import { bypassDecision, inspectControls, inspectPreview, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, relatedRecollection, selectorTerms, socketFinding, socketPreview, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
+import { bypassDecision, inspectControls, inspectPreview, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, relatedRecollection, selectorTerms, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
 import { climaxArea, heardPuzzleFacts, localContacts, pairedObservations, preparedObservation, puzzleLead, questionLead, witnessedReplies } from "./story-director";
 import { unavailableStations } from "./story-route";
@@ -272,6 +272,9 @@ export async function runDmTurn(args: SkillActions & {
           `${names[0]} withdraws the unfinished request: “${previous.intent}”`;
         const follow=pendingDecision({...copy,actions:copy.actions?.filter(a=>a.actionId!==solo.actionId)},
           audience,cast.map(h=>h.playerId!));
+        const next=cast.find(h=>h.playerId===follow?.playerId);
+        if (follow && next && follow.playerId!==solo.playerId)
+          follow.question=`${characterNarrationName(next,context.party)}, ${follow.question.replace(/^Your /,"your ")}`;
         onEvent({type:"text",value:quote});
         const result=await ask.execute({...(follow ?? {playerId:null,question:"What do you do about the remaining consequences?",
           suggestions:["Review the outcome","Check on the people affected"],suggestionChecks:[null,null]}),
@@ -615,7 +618,8 @@ export async function runDmTurn(args: SkillActions & {
       // readable source only if it identifies one station in this room.
       const readings=access ? [] : args.plan?.preparation?.puzzles.flatMap((p,index)=>{
         if (p.areaId!==local?.id || controls.length>1 && !p.writtenSources) return [];
-        const clue=writtenClue(p,solo.text,characterNarrationName(hero,context.party));
+        const request=stationRequest(args.plan!,index,solo.text);
+        const clue=request && writtenClue(p,request,characterNarrationName(hero,context.party));
         return clue ? [{clue,index,p}] : [];
       }) ?? [];
       const reading=readings.length===1 && !unavailable.has(readings[0].index) ? readings[0] : undefined;

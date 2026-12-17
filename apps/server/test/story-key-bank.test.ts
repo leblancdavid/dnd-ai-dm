@@ -18,6 +18,48 @@ const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third
   bypass:"Use the spare tank",cost:"The last tank of clean water empties."};
 const positions = ["left","middle","right"];
 
+test("numbered instruments use the full local route for selection and evidence",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
+  const first=compileKeyBank(seed);
+  plan.preparation!.puzzles=[compileKeyBank({...seed,title:"Outlet",result:"The channel empties into the lake."}),first];
+  plan.oneOffRoute=[{kind:"puzzle",index:1},{kind:"puzzle",index:0}];
+  const text="Press the left key on the first instrument.";
+  const move=preparedMove(plan,"inn",text,new Set())!;
+  assert.equal(move.index,1);
+  assert.equal(preparedMove(plan,"inn",text,new Set([1])),undefined);
+  assert.equal(preparedMove(plan,"inn",text.replace("first","second"),new Set([1]))?.index,0);
+  assert.equal(preparedMove(plan,"inn",text.replace("left ",""),new Set()),undefined);
+  const quote=preparedPassage(first,move,"Iris")!;
+  const validate=(request:string)=>checkStoryUpdate({puzzle:move,outcomes:[{action:0,status:"resolved",quote}]},quote,
+    plan,emptyMemory(),{areaId:"inn",location:"Inn",witnesses:["a"]},[],
+    [{name:"Iris",playerId:"a",hp:10}] as Character[],[request],["a"]);
+  assert.equal(validate(text),null);
+  assert.ok(validate(text.replace("first","second")));
+  plan.oneOffRoute.pop();
+  assert.equal(preparedMove(plan,"inn",text,new Set()),undefined);
+});
+
+test("only the same witness group and owner can resume a deferred two-step inspection",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
+  const memory=emptyMemory(), witnesses=["a","b"],location="Inn";
+  const text="Lift the cart's loose cover and inspect the cargo.";
+  const actions=[{text,playerId:"a",actionId:"old"}];
+  trackActions(memory,location,{actions,results:[],party:true},[{action:0,status:"deferred",quote:"Iris pauses."}],
+    undefined,false,false,witnesses);
+  const retry=(playerId="a",audience=witnesses)=>{
+    const action={text,playerId,actionId:"new"};
+    resumeOperation(plan,memory,{location,areaId:"inn",witnesses:audience},action);
+    return action.actionId;
+  };
+  assert.equal(retry("b"),"new");
+  assert.equal(retry("a",["a"]),"new");
+  assert.equal(retry(),"old");
+  memory.actions![0].steps![0].done=true;
+  assert.equal(retry(),"new");
+});
+
 test("a witnessed bypass prompts only the owner of a uniquely identified unfinished control",()=>{
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
   const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});

@@ -461,6 +461,16 @@ async function* playtest(): AsyncGenerator<Beat> {
       }
       handoff = before.visitedAreaIds.includes(id) ? "What do you do next, or where do you continue?" : "What do you investigate here?";
       if (recap) handoff = recap.question;
+      if (battleWon && !firstVisit) {
+        const choice=victoryDecision(plan,memory,campaignStoryStages(plan,play.progress),play.progress,true,players.map(p=>p.id));
+        if (choice) {
+          pendingPrompt=choice;
+          handoff=choice.question;
+          const offered=[handoff,...choice.suggestions].join(" ");
+          publicQuestions.set(history.length-1,offered);
+          seatQuestions.set(history.length-1,new Map(players.map(p=>[p.id,offered])));
+        }
+      }
       const prerequisite = pendingBattlePuzzle(plan,settled);
       if (!beforeFinale && !battleWon && id === climaxArea(plan) && prerequisite) {
         const place = plan.areas.find(a => a.id === prerequisite.areaId);
@@ -600,7 +610,7 @@ async function* playtest(): AsyncGenerator<Beat> {
       const index = plan.mainStory.milestones.length - 1;
       play.progress!.storyCheckpoints = [...(play.progress!.storyCheckpoints ?? []).filter(c => c.index !== index),{index,stage:"climax"}];
       append("The defenders fall. The heroes win the battle.");
-      pendingPrompt = victoryDecision(plan,memory,campaignStoryStages(plan,play.progress!),play.progress!,battleWon);
+      pendingPrompt = victoryDecision(plan,memory,campaignStoryStages(plan,play.progress!),play.progress!,battleWon,view.witnesses);
       handoff = pendingPrompt?.question ?? "What do you do now the way is clear?";
       const offered = [handoff,...pendingPrompt?.suggestions ?? []].join(" ");
       publicQuestions.set(history.length-1,offered);

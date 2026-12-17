@@ -3,7 +3,7 @@ import { NpcFacetSchema, RecordQuestUpdateSchema, StoryStageSchema, storyNarrati
   type PartyScenes, type SkillCheckRound } from "@dnd/shared";
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { currentFact, keyOf, meaningfulOutcome, openAction, superseded } from "./story-state";
-import { inspectionPassage, inspectionPreview, isControlRequest, lockedKeys, locksBoard, puzzleActionEvidence, puzzleTransition, socketPreview } from "./story-puzzles";
+import { inspectionPassage, inspectionPreview, isControlRequest, lockedKeys, locksBoard, puzzleActionEvidence, puzzleTransition, socketPreview, stationRequest } from "./story-puzzles";
 import {preparationClarification} from "./story-readiness";
 import { blockedStations } from "./story-route";
 import { actorMention, preparedSequence, subjectMatch, command, thwarted, checkSetback, causalResult, matchesAction, objectiveCommand, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence, introductionQuestion, introExchange, executesUnconfirmed, nonEvent } from "./story-intent";
@@ -801,7 +801,7 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
     !/\b(by|using|because|instead|so|with|through|holds?|matches?|prevents?)\b/i.test(puzzle.alternative)))
     return "Separately explain how the attempted method satisfies the rule.";
   if (prepared.mechanics?.moves && view.areaId !== undefined) {
-    let attempts = intents;
+    let attempts = intents.map(text=>stationRequest(plan,puzzle.index,text) ?? "");
     if (puzzle.kind !== "clue" && (actorIds.length || update.outcomes?.length)) {
       const eligible = update.outcomes?.filter(o => {
         const hero = party.find(h => h.playerId && h.playerId === actorIds[o.action]);
@@ -817,10 +817,10 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
         if (inspectionPreview(prepared,intents[o.action]) &&
             (!hero || !o.quote.startsWith(inspectionPassage(characterNarrationName(hero,party))+" "))) return false;
         return (!hero || assertedEvidence(spoken,o.quote) && puzzleActionEvidence(prepared,puzzle,characterNarrationName(hero,party),o.quote)) &&
-          !puzzleTransition(prepared,physical?.completedSteps ?? 0,{...puzzle},[intents[o.action]],physical?.setting);
+          !!attempts[o.action] && !puzzleTransition(prepared,physical?.completedSteps ?? 0,{...puzzle},[attempts[o.action]],physical?.setting);
       }) ?? [];
       if (eligible.length !== 1) return "Bind the physical response to exactly one present hero's completed action. Do not move controls on a blocked or deferred action.";
-      attempts = [intents[eligible[0].action]];
+      attempts = [attempts[eligible[0].action]];
     }
     const error = puzzleTransition(prepared, physical?.completedSteps ?? 0, puzzle, attempts,physical?.setting);
     if (error) return error;

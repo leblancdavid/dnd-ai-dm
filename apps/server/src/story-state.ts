@@ -149,7 +149,7 @@ function remoteHandoff(plan:CampaignPlan,memory:NarrativeMemory|undefined,label:
       ["resolved","success"].includes(a.status) && a.evidence && !superseded(memory,a.evidence) &&
       !/[“”"]/.test(a.evidence) && a.evidence.split(/(?<=[.!?])\s+/).some(line=>
         ["arrives here","is delivered here","rolls into view"].some(verb=>command(line)===`${item} ${verb}`)))) return;
-  return item;
+  return {item,seen};
 }
 
 export function availableRoutes(plan: CampaignPlan, memory: NarrativeMemory | undefined, stages: (StoryStage | null)[],
@@ -189,16 +189,20 @@ export function availableRoutes(plan: CampaignPlan, memory: NarrativeMemory | un
 /** Present the authored tradeoffs, not an outcome. Conditional and private
  * routes need the narrator's audience-specific treatment. */
 export function victoryDecision(plan:CampaignPlan, memory:NarrativeMemory|undefined, stages:(StoryStage|null)[],
-  progress:Pick<CampaignProgress,"currentAreaId"|"exploration">, won:boolean) {
+  progress:Pick<CampaignProgress,"currentAreaId"|"exploration">, won:boolean, witnesses:string[] = []) {
   if (!won || !plan.mainStory.climax?.requiredBattle || progress.currentAreaId !== climaxArea(plan) ||
       memory?.finale || stages.length !== plan.mainStory.milestones.length || stages.at(-1) !== "climax" ||
       stages.slice(0,-1).some(s => s !== "resolved")) return;
   const routes = availableRoutes(plan,memory,stages,progress);
+  const remote=plan.mainStory.climax.routes?.map(r=>remoteHandoff(plan,memory,r.objective?.commands[0] ?? "")).find(Boolean);
   if (routes?.length===1 && routes[0].objective?.explanation &&
       routes[0].discovery===undefined && routes[0].puzzle===undefined && !superseded(memory,routes[0].objective.explanation) &&
-      !unverifiedEnding(routes[0].objective.explanation) &&
-      plan.mainStory.climax.routes?.some(r=>remoteHandoff(plan,memory,r.objective?.commands[0] ?? ""))) {
-    return {playerId:null,question:`${routes[0].objective.explanation} Do you take this approach or explore another option?`,
+      !unverifiedEnding(routes[0].objective.explanation) && remote) {
+    const reminder=witnesses.length && witnesses.every(id=>remote.seen.witnesses?.includes(id))
+      ? `You saw the ${remote.item} at ${remote.seen.location}. A handoff here needs someone to bring it first. ` : "";
+    const question=`${reminder}${routes[0].objective.explanation} Do you take this approach or explore another option?`;
+    if (question.length>500) return;
+    return {playerId:null,question,
       suggestions:[routes[0].objective.commands[0],"Ask about other approaches"],suggestionChecks:[null,null]};
   }
   if (routes?.length===1 && readyRoute(plan,memory)!==undefined && routes[0].objective?.explanation &&
@@ -264,8 +268,8 @@ export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, sta
   const objective = plan.mainStory.climax.routes?.[finale.route]?.objective;
   const epilogue = publicAftermath(plan,finale.route)?.text;
   if (epilogue && plan.mainStory.climax.routes?.some(r=>{
-    const item=remoteHandoff(plan,narrative,r.objective?.commands[0] ?? "");
-    return item && wordsIn(epilogue,item);
+    const remote=remoteHandoff(plan,narrative,r.objective?.commands[0] ?? "");
+    return remote && wordsIn(epilogue,remote.item);
   })) return;
   if (narrative.relationships?.some(r=>["availability","location"].includes(r.facet) &&
       epilogue && plan.npcs[r.npc] && wordsIn(epilogue,plan.npcs[r.npc].name.split(" ")[0]))) return;

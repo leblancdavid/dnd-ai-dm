@@ -946,12 +946,27 @@ function earlyGong(puzzle:Puzzle,index:number) {
   });
 }
 
-export function preparedMove(plan: CampaignPlan | null, areaId: string | null, intent: string,
+// Number the complete local route, never just the remaining controls.
+// A qualifier identifies a station; it cannot supply a missing choice.
+export function stationRequest(plan:CampaignPlan,index:number,text:string) {
+  const match=text.trim().match(/^((?:press|test|read|examine|inspect|study|check) [\p{L} ’'-]+?) (?:on|at|beside|near) (?:the )?(first|second|third|fourth) (?:instrument|station|mechanism)[.!]?$/iu);
+  if (!match) return text;
+  const puzzles=plan.preparation?.puzzles;
+  const area=puzzles?.[index]?.areaId;
+  if (!puzzles || !area) return;
+  const order=plan.oneOffRoute?.flatMap(b=>b.kind==="puzzle" && puzzles[b.index]?.areaId===area ? [b.index] : []);
+  if (!order || order.length!==puzzles.filter(p=>p.areaId===area).length || new Set(order).size!==order.length) return;
+  if (order[["first","second","third","fourth"].indexOf(match[2].toLowerCase())]===index) return match[1];
+}
+
+export function preparedMove(plan: CampaignPlan | null, areaId: string | null, request: string,
   settled: Set<number>, mechanisms: { index: number; completedSteps?: number; setting?:string; locked?:boolean }[] = []) {
   if (!areaId || !plan?.preparation) return;
   const candidates: Event[] = [];
   plan.preparation.puzzles.forEach((puzzle, index) => {
     if (puzzle.areaId !== areaId || settled.has(index)) return;
+    const intent=stationRequest(plan,index,request);
+    if (!intent) return;
     const physical = mechanisms.find(item => item.index === index);
     const at = physical?.completedSteps ?? 0;
     if (physical?.locked || lockedKeys(puzzle,physical?.setting)) {
@@ -1060,6 +1075,11 @@ export function resumeOperation(plan:CampaignPlan|null, memory:NarrativeMemory|u
     if (matches?.length===1) return matches[0];
   };
   const target=!current && !routes?.length && observation(text);
+  const pair=text.split(/\s+and\s+/i);
+  const inspectionRetry=!control && !routes?.length && pair.length===2 &&
+    /^(?:open|lift|raise|uncover) [\p{L} ’'-]+$/iu.test(pair[0]) &&
+    /^(?:inspect|examine|read|check|look at) [\p{L} ’'-]+[.!]?$/iu.test(pair[1]) &&
+    pair.every(part=>!interpret(part).clarify && !isControlRequest(plan,view.areaId,part));
   // A repeated two-part request may expand the object to its full local
   // name. Require one inventory match and an unchanged second instruction.
   const expanded=!control && !routes?.length && area && command(text).match(/^(open|close|lift|inspect|examine) (\p{L}+(?: \p{L}+){1,2}) and ((?:call|look|listen|check|inspect|examine|read) [\p{L} ]+)$/u);
@@ -1069,6 +1089,8 @@ export function resumeOperation(plan:CampaignPlan|null, memory:NarrativeMemory|u
         !["attempted","deferred","interrupted"].includes(a.status) ||
         !a.witnesses || a.witnesses.length !== view.witnesses.length || !view.witnesses.every(id => a.witnesses!.includes(id)) ||
         a.steps?.some(s=>s.done) || snapshot && a.controlSnapshot && a.controlSnapshot!==snapshot) return false;
+    if (inspectionRetry && a.status==="deferred" && a.controlSnapshot===controlSnapshot(memory) &&
+        text===a.intent && a.steps?.length===2) return true;
     if (approach && a.status==="deferred" && a.controlSnapshot===controlSnapshot(memory) &&
         !interpret(a.intent).clarify && command(a.intent)===`approach ${approach[2]} along ${approach[1]}`) return true;
     if (current && current.kind !== "bypassed") {
