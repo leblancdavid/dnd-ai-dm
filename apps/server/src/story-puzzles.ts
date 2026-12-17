@@ -296,6 +296,14 @@ function operation(intent: string, puzzle: Puzzle) {
       intent=intent.replace(/^((?:take|follow) the (?:left|middle|right) (?:path|trail)) towards? the release[.!]?$/i,"$1");
   }
   if (puzzle.mechanics?.socketBoard) {
+    // Reading the automatic light between two unconditional commands is
+    // already covered by the placement response. Keep the explicit pull.
+    if (puzzle.mechanics.socketBoard.reset==="free" && /\bglass strip\b/i.test(puzzle.mechanics.orientation ?? "")) {
+      const chain=intent.match(/^((?:place|put|move|insert|set) (?:the )?peg (?:in|into|to) (?:the )?(left|middle|right) socket), (?:inspect|read|watch|check) the glass strip, (?:and|then) pull the handle[.!]?$/i);
+      if (chain && puzzle.mechanics.moves?.some(m=>!m.at && !m.locksUntilBypass &&
+          socketPreview(puzzle,m.action)?.position===chain[2].toLowerCase()))
+        intent=`${chain[1]} then pull the handle`;
+    }
     // A named hypothesis never selects the socket or confirms its service.
     const trial=intent.match(/^((?:place|put|move|insert|set) (?:the )?peg (?:in|into|to) (?:the )?(left|middle|right) socket) to test (?:the )?(\p{L}+) setting[.!]?$/iu);
     if (trial && puzzle.mechanics.socketBoard.reset==="free" &&

@@ -716,6 +716,19 @@ test("cautious source readings and a later named socket keep their actor and phy
   assert.equal(resume("a"),"pending");
   const left=preparedMove(plan,"inn","Place the peg in the left socket",new Set())!;
   const saved=rememberScene(memory,view,left.quote,{puzzle:left},[],plan);
+  for (const side of positions) {
+    const place=`Move the peg to the ${side} socket`;
+    const staged=`${place}, inspect the glass strip, and pull the handle`;
+    const run=(s:string)=>preparedMove(plan,"inn",s,new Set());
+    const chain=run(staged)!;
+    assert.deepEqual(chain,run(`${place} then pull the handle`));
+    assert.equal(chain.moves?.length,2);
+    assert.ok(chain.quote.includes(run(place)!.quote));
+    assert.ok(preparedPassage(puzzle,chain,"Ada"));
+    assert.equal(run(`${staged} if correct.`),undefined);
+    assert.equal(run(staged.replace("glass strip","gauge")),undefined);
+    assert.equal(run(staged.replace("and pull","and consider pulling")),undefined);
+  }
   for (const label of [seed.target,seed.other,seed.third]) {
     const trial=`Place the peg in the left socket to test the ${label} setting.`;
     const repeat=preparedMove(plan,"inn",trial,new Set(),saved.mechanisms)!;
