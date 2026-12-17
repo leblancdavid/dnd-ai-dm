@@ -125,6 +125,10 @@ export function applyCheckFloor(roll: D20Result, minimumTotal?: number): D20Resu
     ? { ...roll, rolledTotal: roll.total, total: minimumTotal } : roll;
 }
 
+export function resolveAbilityCheck(roll: D20Result, dc: number): CheckResult {
+  return { ...roll, dc, success: roll.total >= dc, criticalSuccess: false, criticalFailure: false };
+}
+
 export function abilityCheck(args: {
   modifier: number;
   dc: number;
@@ -136,10 +140,7 @@ export function abilityCheck(args: {
 }): CheckResult {
   const { modifier, dc, mode = "normal", rng = defaultRng, minimumFace } = args;
   const roll = applyCheckFloor(rollD20(modifier, mode, rng, minimumFace, args.lucky), args.minimumTotal);
-  const criticalSuccess = roll.natural === 20;
-  const criticalFailure = roll.rolledTotal === undefined && (roll.effectiveFace ?? roll.natural) === 1;
-  const success = criticalSuccess || (!criticalFailure && roll.total >= dc);
-  return { ...roll, dc, success, criticalSuccess, criticalFailure };
+  return resolveAbilityCheck(roll, dc);
 }
 
 export interface SavingThrowResult extends D20Result {
@@ -149,7 +150,7 @@ export interface SavingThrowResult extends D20Result {
 
 /**
  * A d20 saving throw against a DC. Saves have no automatic critical success or
- * failure: only the total matters, unlike ability checks.
+ * failure: only the total matters.
  */
 export function savingThrow(args: {
   modifier: number;

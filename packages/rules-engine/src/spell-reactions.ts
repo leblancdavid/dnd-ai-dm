@@ -1,4 +1,5 @@
-import type { Character, Combatant, CombatReactionInput, CombatState, DamageReactionContinuation, PendingCombatReaction } from "@dnd/shared";
+import { characterSupplies, type Character, type Combatant, type CombatReactionInput, type CombatState, type DamageReactionContinuation,
+  type PendingCombatReaction, type ReactionMetamagic } from "@dnd/shared";
 import {
   auraOfProtectionBonus, automaticallyFailsCombatSave, canReact, canTargetCombatant, combatSavingThrow, combatTurn, damageForSavingThrow,
   checkGroupFocus, damageSaveMode, describeDamageEffects, isCombatTarget, randomId, resolveCombatDamage, useLegendaryResistance,
@@ -6,28 +7,44 @@ import {
 import { antimagicAt, canSeeCombatant, encounterEffectDistance, isSilenced, prismaticBarrier } from "./encounter-layout";
 import { breakInvisibility, combatConditions, reconcileSpellConditions } from "./spell-conditions";
 import { defaultRng, rollDice, type Rng } from "./dice";
-import { characterSpells, SPELLS, spellSaveDC, spendSpellSlot } from "./spells";
+import { characterSpells, shieldSpellSlots, SPELLS, spellSaveDC, spendSpellSlot } from "./spells";
 import { combatSpellSlotLevels } from "./combat-options";
 import { globeBlocks, lifeShellBlocks, sphereAround } from "./defensive-magic";
 import { hasHalflingLuck } from "./lineages";
 import { monsterStats } from "./bestiary";
 import { revealCombatant } from "./stealth";
 import { huntersPrey, isBerserker } from "./martial";
+import { canUseMetamagic, METAMAGIC, metamagicCost } from "./sorcery";
 
 type MagicReaction = Extract<PendingCombatReaction, { kind: "hellish-rebuke" | "feather-fall" }>;
 const fail = (error: string) => ({ ok: false as const, error });
 const replace = (state: CombatState, target: Combatant) => ({ ...state,
   combatants: state.combatants.map((actor) => actor.id === target.id ? target : actor) });
-export function canReachReactionTarget(state: CombatState, caster: Combatant, target: Combatant) {
-  return (encounterEffectDistance(state, caster, target) ?? 0) <= 60 && !sphereAround(state, caster) && !sphereAround(state, target) &&
+export function canReachReactionTarget(state: CombatState, caster: Combatant, target: Combatant, range = 60) {
+  return (encounterEffectDistance(state, caster, target) ?? 0) <= range && !sphereAround(state, caster) && !sphereAround(state, target) &&
     !antimagicAt(state, target.zoneId) &&
     !prismaticBarrier(state, caster.zoneId, target.zoneId, 6);
 }
 
-export function spellReactionSlots(state: CombatState, actor: Combatant, character: Character, spell: "hellish_rebuke" | "feather_fall") {
-  return canReact(actor) && !actor.rage && !actor.wildShape && !isSilenced(state, actor) && !antimagicAt(state, actor.zoneId) &&
-    !combatConditions(actor).includes("feebleminded") && !state.timeStop && characterSpells(character).some(({ key }) => key === spell)
-    ? combatSpellSlotLevels(character, SPELLS[spell]) : [];
+type ReactionSpell = "shield" | "hellish_rebuke" | "feather_fall";
+
+export function spellReactionSlots(state: CombatState, actor: Combatant, character: Character, spell: ReactionSpell, metamagic?: ReactionMetamagic) {
+  if (!canReact(actor) || actor.rage || actor.wildShape || (isSilenced(state, actor) && metamagic !== "subtle") ||
+      antimagicAt(state, actor.zoneId) || combatConditions(actor).includes("feebleminded") || state.timeStop ||
+      (metamagic && !canUseMetamagic(character, SPELLS[spell], metamagic))) return [];
+  if (spell === "shield") return actor.shielded ? [] : shieldSpellSlots(character);
+  return characterSpells(character).some(({ key }) => key === spell) ? combatSpellSlotLevels(character, SPELLS[spell]) : [];
+}
+
+export function spendReactionSpell(state: CombatState, actor: Combatant, caster: Character, spell: ReactionSpell,
+  slotLevel: number, metamagic?: ReactionMetamagic) {
+  if (!spellReactionSlots(state, actor, caster, spell, metamagic).includes(slotLevel)) return fail("That reaction slot or Metamagic option is unavailable.");
+  const spent = spendSpellSlot(caster, slotLevel);
+  if (!spent.ok || !metamagic) return spent;
+  const supplies = characterSupplies(spent.character);
+  return { ...spent, character: { ...spent.character, supplies: { ...supplies, revision: supplies.revision + 1,
+    sorceryPointsSpent: (supplies.sorceryPointsSpent ?? 0) + metamagicCost(metamagic, slotLevel),
+  } } };
 }
 
 export function offerHellishRebuke(before: CombatState, after: CombatState, sourceId: string, targetId: string, character: Character) {
@@ -119,13 +136,23 @@ export function offerDamageEvents(
   return state;
 }
 
-export function offerFeatherFall(state: CombatState, caster: Character, falling: Extract<MagicReaction, { kind: "feather-fall" }>["falling"]) {
+export function validFeatherFall(state: CombatState, caster: Character, falling: Extract<MagicReaction, { kind: "feather-fall" }>["falling"]) {
   const reactor = state.combatants.find(({ id }) => id === caster.id);
-  const fallingIds = new Set(falling.map(({ targetId }) => targetId));
-  if (state.pendingReaction || !validFalls(state, falling) || !caster.playerId || !reactor ||
-    !spellReactionSlots(state, reactor, caster, "feather_fall").length ||
-    !state.combatants.some((actor) => fallingIds.has(actor.id) && canReachReactionTarget(state, reactor, actor))) return fail("Choose an eligible Feather Fall caster and falling creatures in the encounter.");
-  return { ok: true as const, state: { ...state, pendingReaction: { kind: "feather-fall" as const, id: randomId(), targetId: reactor.id, falling } } };
+  return reactor && validFalls(state, falling) && caster.playerId && ([undefined, "distant", "subtle"] as const).some(metamagic =>
+    spellReactionSlots(state, reactor, caster, "feather_fall", metamagic).length && featherFallTargets(state, reactor, falling, metamagic).length);
+}
+
+export function offerFeatherFall(state: CombatState, caster: Character, falling: Extract<MagicReaction, { kind: "feather-fall" }>["falling"]) {
+  if (state.pendingReaction || !validFeatherFall(state, caster, falling)) {
+    return fail("Choose an eligible Feather Fall caster and falling creatures in the encounter.");
+  }
+  return { ok: true as const, state: { ...state, pendingReaction: { kind: "feather-fall" as const, id: randomId(), targetId: caster.id, falling } } };
+}
+
+export function featherFallTargets(state: CombatState, caster: Combatant, falling: Extract<MagicReaction, { kind: "feather-fall" }>["falling"],
+  metamagic?: ReactionMetamagic) {
+  const range = metamagic === "distant" ? 120 : 60;
+  return state.combatants.filter(target => falling.some(fall => fall.targetId === target.id) && canReachReactionTarget(state, caster, target, range));
 }
 
 export function landCreature(state: CombatState, target: Combatant, feet: number, rng: Rng, reduction = 0, deferFocus = false) {
@@ -220,11 +247,10 @@ export function prepareMagicReaction(state: CombatState, caster: Character, prom
   const feather = prompt.kind === "feather-fall";
   const key: "feather_fall" | "hellish_rebuke" = feather ? "feather_fall" : "hellish_rebuke";
   if (input.response === "pass") return { ok: true as const, actor, key, caster: undefined };
-  const spent = spellReactionSlots(state, actor, caster, key).includes(input.slotLevel) ? spendSpellSlot(caster, input.slotLevel) : undefined;
-  if (!spent?.ok) return fail("That reaction slot is unavailable.");
+   const spent = spendReactionSpell(state, actor, caster, key, input.slotLevel, input.metamagic);
+   if (!spent.ok) return spent;
   if (prompt.kind === "feather-fall") {
-    const eligible = state.combatants.filter((target) => prompt.falling.some(({ targetId }) => targetId === target.id) &&
-      canReachReactionTarget(state, actor, target));
+     const eligible = featherFallTargets(state, actor, prompt.falling, input.metamagic);
     const protectedIds = new Set(input.protectedIds ?? eligible.slice(0, 5).map(({ id }) => id));
     if (!protectedIds.size || protectedIds.size > 5 || (input.protectedIds && protectedIds.size !== input.protectedIds.length) ||
       [...protectedIds].some((id) => !eligible.some((target) => target.id === id))) return fail("Choose up to five falling creatures in range.");
@@ -244,12 +270,17 @@ export function resolveMagicReaction(state: CombatState, caster: Character, prom
 ) {
   const prepared = prepareMagicReaction(state, caster, prompt, input);
   if (!prepared.ok) return prepared;
-  const { actor, key, caster: updatedCaster, protectedIds, rebuke } = prepared;
-  let next: CombatState = { ...state, pendingReaction: undefined };
-  const summary = [`${actor.name} ${updatedCaster ? `casts ${SPELLS[key].name}${interrupted ? ", but Counterspell stops it" : ""}`
-    : `passes on ${SPELLS[key].name}`}.`];
-  if (updatedCaster) next = replace(next, { ...revealCombatant(breakInvisibility(actor)),
-    reactionSpent: prompt.kind === "feather-fall" || !prompt.refresh });
+   const { actor, key, caster: updatedCaster, protectedIds, rebuke } = prepared;
+   let next: CombatState = { ...state, pendingReaction: undefined };
+   const metamagic = input.response === "cast" ? input.metamagic : undefined;
+   const casting = `${SPELLS[key].name}${metamagic ? ` with ${METAMAGIC[metamagic].name}` : ""}`;
+   const summary = [`${actor.name} ${updatedCaster ? `casts ${casting}${interrupted ? ", but Counterspell stops it" : ""}`
+     : `passes on ${SPELLS[key].name}`}.`];
+   if (updatedCaster) {
+     const visible = breakInvisibility(actor);
+     next = replace(next, { ...(metamagic === "subtle" ? visible : revealCombatant(visible)),
+       reactionSpent: prompt.kind === "feather-fall" || !prompt.refresh });
+   }
   if (prompt.kind === "feather-fall") {
     const falling = prompt.falling.flatMap(({ targetId, feet }) => {
       if (interrupted || !protectedIds?.has(targetId)) return [{ targetId, feet }];

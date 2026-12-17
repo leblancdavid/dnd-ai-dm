@@ -129,7 +129,7 @@ import {
   describeAmbush,
   syncHeroVitality,
   removeAid,
-  endRage, relieveExhaustion, spendFrenzyAttack,
+   endRage, relieveExhaustion, spendFrenzyAttack, spendWildShapePounce, wildShapePounceVictim,
   describeAcidArrow,
   formatModifier,
   heal,
@@ -140,6 +140,7 @@ import {
   isMonsterKey,
   characterSpells,
   characterWeapon,
+  dropPactWeapon,
   throwableWeapon,
   netCanRestrain,
   spendAmmunition,
@@ -218,6 +219,7 @@ import {
   skillCheckModifier,
   ancestryHistory,
   canUseMetamagic,
+  readyMetamagicSpell,
   canEmpowerSpell,
   canUseExplorationMetamagic,
   distantExplorationRange,
@@ -290,7 +292,7 @@ import {
   spendKi,
   explorationJumpLimits,
   supportsCombatSpell,
-  kiRemaining,
+   kiRemaining, hasMissileCatchingHand, heroThrownProjectile, missileTargets,
   stunningStrikeDC,
   resolveStunningStrike,
   isOpenHand, openHandPushes, resolveOpenHand,
@@ -330,7 +332,7 @@ import type { resolveSummonJournal } from "./summon-journal";
 import type { resolvePlanarAction } from "./planar-spells";
 import type { resolveRecoveryAction } from "./recovery-spells";
 import type { HeroMissilesCast } from "@dnd/shared";
-import { applyCheckFloor } from "@dnd/rules-engine";
+import { applyCheckFloor, resolveAbilityCheck } from "@dnd/rules-engine";
 import { canReact, counterspellSlots, magicMissileProtection, offerAttackReaction, offerCounterspellPrompt,
    offerMissileShield, resolveSpellRays, validRepellingBeams, type D20Result } from "@dnd/rules-engine";
 import { combatDamageOffer, heroAttackReaction } from "./combat-reactions";
@@ -478,13 +480,10 @@ export function finishSkillRoll(
 ) {
   const bonus = inspiration?.total ?? 0;
   const modifier = roll.modifier + bonus;
-  const criticalSuccess = roll.natural === 20;
-  const criticalFailure = roll.rolledTotal === undefined && (roll.effectiveFace ?? roll.natural) === 1;
   const revised = inspiration ? applyCheckFloor({ ...roll, modifier, total: (roll.rolledTotal ?? roll.total) + bonus,
-    rolledTotal: undefined }, roll.rolledTotal === undefined ? undefined : roll.total) : roll;
-  const check = { ...revised, dc, criticalSuccess, criticalFailure, success: criticalSuccess || (!criticalFailure && revised.total >= dc) };
-   const natural = check.effectiveFace !== undefined ? ` (${glibCheck ? "Glibness" : "Reliable Talent"}: ${check.effectiveFace})`
-     : check.criticalSuccess || check.criticalFailure ? ` (natural ${check.natural})` : "";
+     rolledTotal: undefined }, roll.rolledTotal === undefined ? undefined : roll.total) : roll;
+  const check = resolveAbilityCheck(revised, dc);
+  const natural = check.effectiveFace !== undefined ? ` (${glibCheck ? "Glibness" : "Reliable Talent"}: ${check.effectiveFace})` : "";
   const bonusNote = inspiration ? ` (includes ${bonus} Bardic Inspiration)` : "";
   const label = "tool" in input ? `${ABILITY_LABELS[input.ability]} (${input.tool})` : SKILL_LABELS[input.skill];
   return {
@@ -548,12 +547,12 @@ export function buildTools(
     stageScenes?: (scenes: PartyScenes) => string | null;
     stageSkillCheck?: (characterId: string, check: SkillCheck, changedCircumstances?: string) => string | null;
     stageToolCheck?: (characterId: string, check: ToolCheck, changedCircumstances?: string) => string | null;
-     weaponAttack?: { reckless?: boolean; opportunity?: boolean; interactive?: boolean; damageId?: string; smiteSlot?: number; offhand?: true; thrown?: true; frenzy?: true; volleyZoneId?: string; whirlwind?: true; hordeBreaker?: true;
+      weaponAttack?: { reckless?: boolean; opportunity?: boolean; interactive?: boolean; damageId?: string; smiteSlot?: number; offhand?: true; thrown?: true; frenzy?: true; pounce?: true; volleyZoneId?: string; whirlwind?: true; hordeBreaker?: true;
        stunningStrike?: true; monkStrike?: MonkStrike; readied?: true; retaliation?: true; giantKiller?: true; missile?: ReturnType<typeof characterWeapon>;
       openHand?: OpenHandTechnique; quiveringPalm?: true;
       inspiration?: { id: string; spend: boolean } };
     spellAttack?: { interactive: boolean; damageId?: string; inspiredRoll?: D20Result };
-    defendedAttack?: { attack: D20Result; uncannyDodge: boolean };
+     defendedAttack?: { attack: D20Result; uncannyDodge: boolean; deflect?: Character };
      empoweredDamage?: { roll: Roll; spent: boolean; group?: EmpoweredSpellPrompt["group"] };
     missileCast?: HeroMissilesCast;
     counteredCast?: "continue" | "interrupted";
@@ -1342,8 +1341,8 @@ export function buildTools(
           );
         }
          const turn = combatTurn(combat);
-          const bonusAttack = turn.pendingAttack ? turn.pendingAttack.frenzy || turn.pendingAttack.offhand
-            : options?.weaponAttack?.frenzy || options?.weaponAttack?.offhand;
+           const bonusAttack = turn.pendingAttack ? turn.pendingAttack.frenzy || turn.pendingAttack.offhand || turn.pendingAttack.pounce
+             : options?.weaponAttack?.frenzy || options?.weaponAttack?.offhand || options?.weaponAttack?.pounce;
           if (!reactionAttack && !controlAllows(combat, bonusAttack ? "bonus-action" : turn.pendingAttack?.damage ? "roll-attack-damage" :
            turn.pendingAttack ? "finish-inspired-attack" : "attack", targetId)) return fail("The spell controlling this turn prevents this attack.");
         const pending = turn.pendingAttack;
@@ -1376,11 +1375,17 @@ export function buildTools(
          if (offhand && (opportunity || attacker.wildShape)) return fail("This attack cannot use an offhand weapon.");
           const budget = inspirationChoice || finishingDamage ? { ...turn, pendingAttack: undefined } : turn;
           const volleyZoneId = inspirationChoice || finishingDamage ? pending?.volleyZoneId : options?.weaponAttack?.volleyZoneId;
-          const whirlwind = inspirationChoice || finishingDamage ? pending?.whirlwind : options?.weaponAttack?.whirlwind;
+           const whirlwind = inspirationChoice || finishingDamage ? pending?.whirlwind : options?.weaponAttack?.whirlwind;
+           const pounce = inspirationChoice || finishingDamage ? pending?.pounce : options?.weaponAttack?.pounce;
+           if (pounce && (reactionAttack || monkStrike || offhand || frenzy || hordeBreaker || volleyZoneId || whirlwind ||
+               pending?.thrown || options?.weaponAttack?.thrown || options?.weaponAttack?.reckless)) {
+             return fail("Pounce is a separate bonus-action bite.");
+           }
           if ((volleyZoneId || whirlwind) && (reactionAttack || monkStrike || offhand || frenzy || pending?.thrown || options?.weaponAttack?.thrown || (volleyZoneId && whirlwind))) {
             return fail("Choose a single Hunter Multiattack with your main hand.");
           }
-          const spent = hordeBreaker ? { ok: true as const, turn: { ...budget, hordeBreaker: undefined, hordeBreakerSpent: true as const } }
+           const spent = pounce ? spendWildShapePounce({ ...combat, turn: budget }, target)
+             : hordeBreaker ? { ok: true as const, turn: { ...budget, hordeBreaker: undefined, hordeBreakerSpent: true as const } }
             : volleyZoneId ? spendVolleyShot({ ...combat, turn: budget }, character, target, volleyZoneId)
             : whirlwind ? spendWhirlwindStrike({ ...combat, turn: budget }, character, target)
             : reactionAttack ? { ok: true as const, turn } : frenzy
@@ -1395,16 +1400,20 @@ export function buildTools(
           const requested = hordeBreaker ? horde?.thrown : inspirationChoice || finishingDamage ? pending?.thrown : options?.weaponAttack?.thrown;
           const thrown = requested || (!missile && !frenzy && !retaliating && !focusedMelee && !monkStrike && projectile?.automatic &&
             projectile.remaining > 0 ? true : undefined);
-          if (thrown && (!projectile || monkStrike || opportunity || focusedMelee || (!resumed && projectile.remaining < 1))) {
-            return fail("Choose a throwable weapon still in hand.");
-          }
+           if (thrown && (!projectile || monkStrike || opportunity || focusedMelee || (!resumed && projectile.remaining < 1))) {
+             return fail("Choose a throwable weapon still in hand.");
+           }
+           const pactThrow = thrown && projectile?.pact;
+           if (pactThrow && (!combat.layout || !attacker.zoneId || !target.zoneId)) {
+             return fail("Throwing a pact weapon requires a positioned encounter.");
+           }
           if (offhand && attacker.thrownOffhand && !resumed) return fail("The offhand weapon has already been thrown.");
-          const heldWeapon = characterWeapon(character, attacker, Boolean(monkStrike), offhand, thrown);
+           const heldWeapon = characterWeapon(character, attacker, Boolean(monkStrike), offhand, thrown, pounce);
           const needsFreeHand = heldWeapon.twoHanded && combat.combatants.some(({ grapple }) => grapple?.sourceId === attacker.id);
            const weapon = missile ?? ((focusedMelee && heldWeapon.range) ||
              ((frenzy || (retaliating && !options?.weaponAttack?.giantKiller)) && (heldWeapon.range || needsFreeHand))
              ? characterWeapon(character, attacker, true) : heldWeapon);
-           const beast = !missile && !weapon.range ? wildShapeStats(attacker) : undefined;
+            const beast = !missile && !weapon.range && !pounce ? wildShapeStats(attacker) : undefined;
            const charge = beast && !reactionAttack ? chargeOnHit(combat, attacker, beast, target) : undefined;
            if (beast?.grapple && !beast.grapple.allowAttackWhileFull && target.grapple?.sourceId !== attacker.id &&
              combat.combatants.filter(({ grapple }) => grapple?.sourceId === attacker.id).length >= beast.grapple.capacity) {
@@ -1479,6 +1488,14 @@ export function buildTools(
            return fail("Antilife Shell blocks that melee attack.");
          }
           const defended = options?.defendedAttack;
+           const deflectable = !reactionAttack || readied;
+           const heroAmmunition = deflectable && !offhand && !thrown && weapon.ammunition ? true : undefined;
+           const deflectableThrow = deflectable && thrown && heroThrownProjectile(character, attacker, offhand) ? true : undefined;
+          const deflect = defended?.deflect;
+          if (deflect && ((!heroAmmunition && !deflectableThrow) || deflect.id !== target.id || deflect.className !== "monk" ||
+              deflect.level < 3 || target.wildShape || !target.reactionSpent)) {
+            return fail("Deflect Missiles requires a ranged weapon hit against an eligible monk.");
+          }
           const ammo = !pending && !defended && !opportunityHit && weapon.ammunition
             ? spendAmmunition(character, weapon, combat.combatants.some(({ grapple }) => grapple?.sourceId === attacker.id)) : undefined;
           if (ammo && !ammo.ok) return fail(ammo.error);
@@ -1491,13 +1508,15 @@ export function buildTools(
            return ok(`Sanctuary protects ${target.name} from ${attacker.name}'s attack.`, { save: ward });
          }
 
-          if (ammo?.character) ctx.saveCharacter(ammo.character);
-          if (thrown && !resumed) attacking = offhand ? { ...attacking, thrownOffhand: true }
+           if (ammo?.character) ctx.saveCharacter(ammo.character);
+           // Keep the pact form available to defense and damage continuations until the throw resolves.
+           if (thrown && !pactThrow && !resumed) attacking = offhand ? { ...attacking, thrownOffhand: true }
             : { ...attacking, thrownMain: (attacking.thrownMain ?? 0) + 1 };
           const rolled = defended?.attack ?? opportunityHit?.attack ?? pending?.attack ??
             rollD20(weapon.attackBonus + spellRollModifier(combat, attacker, ctx.rng), mode, ctx.rng, undefined, hasHalflingLuck(character.lineage));
-          if (weapon.range && (windWallDeflects(combat, attacker, target, weapon.name) ||
-            prismaticBarrier(combat, attacker.zoneId, target.zoneId, weapon.magical ? 2 : 1))) {
+           if (weapon.range && (windWallDeflects(combat, attacker, target, weapon.name) ||
+             prismaticBarrier(combat, attacker.zoneId, target.zoneId, weapon.magical ? 2 : 1))) {
+            if (pactThrow) attacking = dropPactWeapon(combat, attacking, attacker.zoneId!);
            ctx.saveCombat({ ...combat, turn: reactionAttack ? turn : { ...spent.turn, ...hordeTrigger, attackedHostile: turn.attackedHostile || attacker.kind !== target.kind },
              combatants: combat.combatants.map((candidate) => candidate.id === attacker.id
                  ? breakSanctuary(breakInvisibility(clearMockery(revealCombatant({
@@ -1508,7 +1527,7 @@ export function buildTools(
          if (!reactionAttack && !pending && !defended && attacking.inspiration) {
           ctx.saveCombat({
             ...combat,
-             turn: { ...turn, pendingAttack: { id: randomId(), targetId, attack: rolled, monkStrike, offhand, thrown, frenzy, volleyZoneId, whirlwind, hordeBreaker } },
+              turn: { ...turn, pendingAttack: { id: randomId(), targetId, attack: rolled, monkStrike, offhand, thrown, frenzy, pounce, volleyZoneId, whirlwind, hordeBreaker } },
              combatants: combat.combatants.map((candidate) => candidate.id === attacking.id ? breakSanctuary(clearMockery(attacking)) : candidate),
           });
           return ok(`${attacker.name} rolls ${rolled.total}. Choose whether to spend Bardic Inspiration before resolving the attack.`, { pendingInspiration: true, attack: rolled });
@@ -1529,7 +1548,8 @@ export function buildTools(
                ? { ...breakSanctuary(clearMockery(attacking)), ...(inspiration && { inspiration: undefined }) } : candidate),
            };
            const defense = offerAttackReaction(ready, attacking, target, attackRoll, offerDefense,
-             { heroWeapon: { interactive: Boolean(interactive), monkStrike, offhand, thrown, frenzy, volleyZoneId, criticalThreshold, readied, hordeBreaker } }, criticalThreshold);
+              { heroWeapon: { interactive: Boolean(interactive), monkStrike, offhand, thrown, frenzy, pounce, volleyZoneId,
+                criticalThreshold, readied, hordeBreaker, ammunition: heroAmmunition, deflectableThrow } }, criticalThreshold);
            if (defense) {
              ctx.saveCombat(defense.state);
              return ok(defense.log!, { attack: attackRoll, pendingDefense: true, ...(inspiration && { inspiration }) });
@@ -1565,12 +1585,12 @@ export function buildTools(
              hit: { attack: attackRoll, critical: naturalCritical || criticalOnHit } } });
            return ok(`${attacker.name} hits ${target.name} with ${weaponName}. Roll for damage.`, { attack: attackRoll, pendingDamage: true });
         }
-         if (!opportunity && interactive && !finishingDamage && hit) {
+          if (!opportunity && interactive && !finishingDamage && hit && !deflect) {
           const dice = sneakAttackDice(character, combat, attacking, target, Boolean(weapon.finesse || (!thrown && weapon.longRange)), attackRoll.mode);
           ctx.saveCombat({
             ...combat,
             turn: { ...turn, pendingAttack: {
-                id: randomId(), targetId, attack: attackRoll, monkStrike, offhand, thrown, frenzy, volleyZoneId, whirlwind, hordeBreaker,
+                 id: randomId(), targetId, attack: attackRoll, monkStrike, offhand, thrown, frenzy, pounce, volleyZoneId, whirlwind, hordeBreaker,
                 damage: { expression: damage, critical: naturalCritical || criticalOnHit, sneakDice: dice,
                   ...(defended?.uncannyDodge && { uncannyDodge: true }) },
             } },
@@ -1591,7 +1611,7 @@ export function buildTools(
         if (kiCost && !monk) return fail("Not enough ki points are available.");
          const outcome = resolveRolledAttack(attackRoll, ac, damage, ctx.rng, criticalOnHit,
            { criticalThreshold, rerollWeaponDice: weapon.rerollWeaponDice });
-         const label = hordeBreaker ? " (Horde Breaker)" : whirlwind ? " (Whirlwind Attack)" : volleyZoneId ? " (Volley)" : frenzy ? " (Frenzy)" : offhand ? " (offhand)" : flurry ? " (Flurry of Blows)"
+          const label = pounce ? " (Pounce)" : hordeBreaker ? " (Horde Breaker)" : whirlwind ? " (Whirlwind Attack)" : volleyZoneId ? " (Volley)" : frenzy ? " (Frenzy)" : offhand ? " (offhand)" : flurry ? " (Flurry of Blows)"
            : monkStrike === "martial-arts" ? " (Martial Arts)" : reason ? ` (${reason})` : "";
         const cleared = consumeAttackAdvantages(combat, attacker, target);
         const afterAttack = parry ? { ...cleared, reactionSpent: true } : cleared;
@@ -1628,10 +1648,24 @@ export function buildTools(
          const dealt = Math.floor((Math.max(sizeDamage < 0 ? 1 : 0, (outcome.damage?.total ?? 0) + sizeDamage) +
             (chargeDamage?.total ?? 0) + (sneakAttack?.total ?? 0) + (brutalCritical?.total ?? 0) + (savageAttacks?.total ?? 0) +
             (huntersMark?.total ?? 0) + (colossusSlayer?.total ?? 0)) * multiplier);
-         const aftermath = resolveCombatDamage(afterAttack, dealt, outcome.critical, ctx.rng, weapon.damageType, combat, !weapon.magical,
-            [...(radiantDamage ? [{ amount: radiantDamage, type: "radiant" as const }] : []),
-                ...(curse ? [{ amount: curse.total, type: "necrotic" as const }] : []),
-                ...(poison?.amount ? [{ amount: poison.amount, type: "poison" as const }] : [])],
+          const reduction = deflect && outcome.hit
+            ? rollDice(1, 10, abilityModifier(deflect.abilities.dex) + deflect.level, ctx.rng) : undefined;
+          let remainingReduction = Math.max(0, reduction?.total ?? 0);
+          const reduce = (amount: number) => {
+            const applied = Math.min(remainingReduction, amount);
+            remainingReduction -= applied;
+            return amount - applied;
+          };
+          const primary = reduce(dealt);
+          const radiant = reduce(radiantDamage);
+          const necrotic = reduce(curse?.total ?? 0);
+          const caught = Boolean(reduction && deflect && primary + radiant + necrotic === 0 &&
+            hasMissileCatchingHand(combat, deflect, target));
+          const aftermath = resolveCombatDamage(afterAttack, primary, outcome.critical, ctx.rng, weapon.damageType, combat, !weapon.magical,
+             [...(radiant ? [{ amount: radiant, type: "radiant" as const }] : []),
+                 ...(necrotic ? [{ amount: necrotic, type: "necrotic" as const }] : []),
+                 ...(poison?.amount ? [{ amount: poison.amount, type: "poison" as const,
+                   ...(beast?.paralyticOnZero === "poison" && { paralyticPoison: true as const }) }] : [])],
              false, defended?.uncannyDodge || pending?.damage?.uncannyDodge);
         const { target: damaged, concentration, fortitude, damage: appliedDamage } = aftermath;
         const stunning = stunningStrike && stunningDc !== null
@@ -1641,11 +1675,17 @@ export function buildTools(
           const knockdown = outcome.hit && beast ? attackKnockdown(combat, target, affected, beast,
             ctx.rng ?? defaultRng, saveModifierFor, charge) : undefined;
           const fallen = knockdown?.fell ? { ...affected, conditions: [...affected.conditions, "prone"] } : affected;
-          const wounded = outcome.hit && beast ? applyNaturalHold(combat, attacking, fallen, beast) : fallen;
+           const wounded = outcome.hit && beast ? applyNaturalHold(combat, attacking, fallen, beast) : fallen;
+           const pounceReady = beast?.pounce && beast.alternateMelee?.[0] && charge && outcome.hit &&
+             !attacker.wildShape?.magic && !spent.turn.slowed && !spent.turn.bonusActionUsed && !spent.turn.bonusSpell &&
+             wildShapePounceVictim(wounded);
+           const paralyzed = Boolean(poison?.amount && wounded.venom?.paralyzedUntilRound === combat.round + 600 &&
+             wounded.venom !== target.venom && wounded.life?.status === "stable");
           const gripped = wounded !== fallen;
           const retaliation = outcome.hit && !weapon.range ? retaliateFireShield(combat, target, attacking, ctx.rng) : undefined;
-           const attackerAfter = breakSanctuary(breakInvisibility(clearMockery(revealCombatant({
-             ...consumeTrueStrike(combat, retaliation?.attacker ?? attacking, target),
+           const afterThrow = pactThrow ? dropPactWeapon(combat, attacking, target.zoneId!) : attacking;
+            const attackerAfter = breakSanctuary(breakInvisibility(clearMockery(revealCombatant({
+              ...consumeTrueStrike(combat, retaliation?.attacker ?? afterThrow, target),
              ...(thrown && sacred && { sacredWeapon: undefined }),
             ...(palm && pending && { quiveringPalm: { id: pending.id, targetId, expiresRound: combat.round + character.level * 14400 } }),
           ...(inspiration && { inspiration: undefined }),
@@ -1661,7 +1701,8 @@ export function buildTools(
           ...combat,
           ...(opportunity && { pendingReaction: undefined }),
            turn: reactionAttack ? (sneakAttack && current?.id === attacker.id ? { ...turn, heroSneakAttackSpent: true } : turn)
-             : { ...spent.turn, ...hordeTrigger, ...(beast && { chargeFrom: undefined }), attackedHostile: turn.attackedHostile || attacker.kind !== target.kind,
+              : { ...spent.turn, ...hordeTrigger, ...(beast && { chargeFrom: undefined }), attackedHostile: turn.attackedHostile || attacker.kind !== target.kind,
+               ...(pounceReady && { pounceTargetId: target.id }),
              ...(readiesMartialArts && { martialArtsReady: true }),
              ...(readiesOffhand && { offhandReady: true }),
              ...(sneakAttack && { heroSneakAttackSpent: true }),
@@ -1673,9 +1714,13 @@ export function buildTools(
         if (colossusSlayer) nextCombat.turn = { ...nextCombat.turn!, colossusSlayers: [...(turn.colossusSlayers ?? []), attacker.id] };
         const technique = openHand ? resolveOpenHand(nextCombat, attackerAfter, wounded, openHand,
           8 + character.proficiencyBonus + abilityModifier(character.abilities.wis), saveModifierFor, ctx.rng) : undefined;
-        if (monk) ctx.saveCharacter(monk);
-        if (smiting?.ok) ctx.saveCharacter(smiting.character);
-         ctx.saveCombat(offerDamage(darkOnesBlessing(combat, technique?.state ?? nextCombat, character), attacker.id, [{ targetId, damage: appliedDamage }]));
+         if (monk) ctx.saveCharacter(monk);
+         if (smiting?.ok) ctx.saveCharacter(smiting.character);
+         if (caught && deflect && kiRemaining(deflect) && canTakeCombatAction(wounded) && missileTargets(nextCombat, wounded).length) {
+            nextCombat.pendingReaction = { kind: "return-missile", id: randomId(), attackerId, targetId, next: readied ? "readied-attack" : "hero-turn",
+             ...(deflectableThrow && { thrownHand: offhand ? "offhand" : "weapon" }) };
+         }
+          ctx.saveCombat(offerDamage(darkOnesBlessing(combat, technique?.state ?? nextCombat, character), attacker.id, [{ targetId, damage: appliedDamage }]));
 
         const inspirationNote = inspiration ? ` (includes ${inspiration.total} from Bardic Inspiration)` : "";
          const bonuses = [
@@ -1702,16 +1747,22 @@ export function buildTools(
            : parry ? `MISS. ${target.name} parries the blow.` : "MISS.";
           const beastEffects = [
             knockdown?.fell ? `${target.name} falls prone.` : knockdown ? `${target.name} stays standing.` : "",
-            gripped ? `${target.name} is grappled${beast?.grapple?.restrains ? " and restrained" : ""}.` : "",
+             gripped ? `${target.name} is grappled${beast?.grapple?.restrains ? " and restrained" : ""}.` : "",
+             pounceReady ? `${attacker.name} can use a bonus action to bite ${target.name}.` : "",
+             paralyzed ? `${target.name} is stable, poisoned, and paralyzed.` : "",
+             reduction ? `Deflect Missiles reduces damage by up to ${reduction.total}${caught ? "; projectile caught" : ""}.` : "",
           ].filter(Boolean).join(" ");
-          return ok(`${attacker.name} attacks ${target.name} with ${weaponName}${label}: ${outcome.attack.total}${inspirationNote}${target.kind === "pc" ? ` vs AC ${outcome.targetAc}` : ""} — ${result}${beastEffects ? ` ${beastEffects}` : ""}${technique?.summary ? ` ${technique.summary}` : ""}${retaliation?.summary ?? ""}`,
+           const landingZone = pactThrow && combat.layout?.zones.find(zone => zone.id === target.zoneId);
+           return ok(`${attacker.name} attacks ${target.name} with ${weaponName}${label}: ${outcome.attack.total}${inspirationNote}${target.kind === "pc" ? ` vs AC ${outcome.targetAc}` : ""} — ${result}${beastEffects ? ` ${beastEffects}` : ""}${technique?.summary ? ` ${technique.summary}` : ""}${retaliation?.summary ?? ""}${landingZone ? ` The pact weapon lands in ${landingZone.name}.` : ""}`,
           {
             attack: outcome,
             ...(technique && { openHand: { choice: openHand, save: technique.save, legendaryResistance: technique.legendaryResistance,
               events: technique.events } }),
              ...(palm && { quiveringPalm: true }),
              ...(chargeDamage && { chargeDamage }),
-             ...(poison && { poison }),
+              ...(poison && { poison }),
+              ...(paralyzed && { paralyzed }),
+              ...(reduction && { deflection: { roll: reduction, caught } }),
              ...(knockdown && { knockdown }),
              ...(gripped && { grapple: wounded.grapple }),
             ...(finishingDamage || inspirationChoice ? { attackAlreadyRolled: true } : {}),
@@ -2132,10 +2183,15 @@ export function buildTools(
              }
              const baseSpell = atWillSpell || spellForCaster(character, SPELLS[spellKey]);
              const explorationMetamagic = metamagic && !ctx.combat?.active && (explorationSpell || explorationCantrip);
-             const spell = metamagic && !explorationMetamagic ? canUseMetamagic(character, baseSpell, metamagic, false, slotLevel) : baseSpell;
-             if (!spell || (metamagic && !explorationMetamagic && (!ctx.combat?.active || wishDuplicate || options?.readySpell || options?.releasedSpell ||
+              let spell: Spell | undefined = baseSpell;
+              if (metamagic && !explorationMetamagic) {
+                spell = options?.readySpell || options?.releasedSpell
+                  ? readyMetamagicSpell(character, baseSpell, metamagic, options?.releasedSpell)
+                  : canUseMetamagic(character, baseSpell, metamagic, false, slotLevel);
+              }
+             if (!spell || (metamagic && !explorationMetamagic && (!ctx.combat?.active || wishDuplicate ||
                 explorationSpell || explorationCantrip || dispelAreaInput || moveSpiritualWeapon))) {
-              return fail("Choose a learned Metamagic option you can afford for a supported on-turn combat spell.");
+               return fail("Choose a learned Metamagic option you can afford and use with this spell.");
             }
               const castSpell = metamagic ? spell : SPELLS[castKey];
               if (familiarId && (!ctx.combat?.active || metamagic || wishDuplicate || explorationSpell || explorationCantrip)) {
@@ -2152,6 +2208,8 @@ export function buildTools(
             const readyCastDistance = options?.readySpell?.enemyCastsWithinFeet;
             const readyAttackDistance = options?.readySpell?.enemyAttacksWithinFeet;
             const released = options?.releasedSpell;
+            const readiedMetamagic = metamagic === "distant" || metamagic === "subtle" ? metamagic : undefined;
+            const releasedMetamagic = released ? readiedMetamagic : undefined;
             const castVerb = released ? "releases" : "casts";
             if ((readyTrigger || released) && (wishDuplicate || !ReadiedSpellKeySchema.safeParse(spellKey).success)) {
               return fail("Choose a supported single-target spell to Ready.");
@@ -2425,7 +2483,9 @@ export function buildTools(
           (spell.resolution === "ward" && spell.key !== "true_strike"));
          const target = targetId ?? (!readyTrigger && defaultSelf ? character.id : null);
          const holdingFlame = spell.key === "produce_flame" && target === character.id;
-         if (released && target === character.id && spell.resolution !== "heal") return fail("Choose another creature for the held spell.");
+         if (released && target === character.id && spell.resolution !== "heal" && spell.resolution !== "ward") {
+           return fail("Choose another creature for the held spell.");
+         }
          if (!readyTrigger && needsTarget && !target) {
           return fail(
             `Choose a target for ${spell.name}. Available ids: ${validTargetIds()}.`,
@@ -2493,11 +2553,12 @@ export function buildTools(
         }
 
          if (readyTrigger && combat && spellcaster && spentTurn) {
-           const offered = !options?.counteredCast && offerCounterspellPrompt(combat, spellcaster, {
+           const unnoticeable = isSubtleCastingUnnoticeable(spell, metamagic);
+           const offered = !options?.counteredCast && !unnoticeable && offerCounterspellPrompt(combat, spellcaster, {
              spell: spellKey, slotLevel: slotUsed, spellTargetId: character.id,
              heroCast: { targetIds: [character.id], readyTrigger, readyEnemyTurnWithinFeet: readyDistance,
                readyEnemyEntersWithinFeet: readyEntryDistance, readyEnemyCastsWithinFeet: readyCastDistance,
-               readyEnemyAttacksWithinFeet: readyAttackDistance },
+               readyEnemyAttacksWithinFeet: readyAttackDistance, metamagic },
            }, (candidate) => {
              const observer = findCharacter(candidate.id);
              return Boolean(observer?.playerId && counterspellSlots(observer).length);
@@ -2513,15 +2574,24 @@ export function buildTools(
              slotLevel: slotUsed || undefined, readiedTrigger: readyTrigger, readiedEnemyTurnWithinFeet: readyDistance,
              readiedEnemyEntersWithinFeet: readyEntryDistance,
              readiedEnemyCastsWithinFeet: readyCastDistance,
-             readiedEnemyAttacksWithinFeet: readyAttackDistance,
+             readiedEnemyAttacksWithinFeet: readyAttackDistance, readiedMetamagic,
            };
-           const actor = revealCombatant(breakInvisibility({ ...spellcaster, concentration }));
+           const exposed = breakInvisibility({ ...spellcaster, concentration });
+           const actor = unnoticeable ? exposed : revealCombatant(exposed);
            ctx.saveCombat(reconcileSpellConditions({ ...combat, turn: spentTurn, combatants: combat.combatants.map((entry) =>
              entry.id === actor.id ? interrupted ? actor : { ...actor, readiedAttack: undefined, readiedMove: undefined } : entry) }));
-           if (spentCaster) ctx.saveCharacter({ ...(findCharacter(character.id) ?? character), slotsUsed: spentCaster.slotsUsed });
+           if (spentCaster || readiedMetamagic) {
+             const current = findCharacter(character.id) ?? character;
+             const supplies = characterSupplies(current);
+             ctx.saveCharacter({ ...current, slotsUsed: spentCaster?.slotsUsed ?? current.slotsUsed,
+               ...(readiedMetamagic && { supplies: { ...supplies, revision: supplies.revision + 1,
+                 sorceryPointsSpent: (supplies.sorceryPointsSpent ?? 0) + METAMAGIC[readiedMetamagic].cost } }),
+             });
+           }
            return ok(interrupted ? `${character.name}'s ${spell.name} is interrupted.`
-             : `${character.name} casts ${spell.name} and holds it: “${readyTrigger}”`,
-           { spell: spellKey, slotLevel: slotUsed, ...(interrupted ? { interrupted } : { readied: true }) });
+             : `${character.name} casts ${spell.name}${readiedMetamagic ? ` with ${METAMAGIC[readiedMetamagic].name}` : ""} and holds it: “${readyTrigger}”`,
+           { spell: spellKey, slotLevel: slotUsed, ...(readiedMetamagic && { metamagic: readiedMetamagic, sorceryPointsSpent: 1 }),
+             ...(interrupted ? { interrupted } : { readied: true }) });
          }
 
           const damageHits: { targetId: string; damage?: number }[] = [];
@@ -2560,7 +2630,7 @@ export function buildTools(
                       (hostile && !["heal", "restore", "revive", "stabilize"].includes(spell.resolution)) ||
                      (zoneSpell && Boolean(spell.damage || spell.condition || spell.areaEffect?.spell === "wall_of_fire")));
                    const visibleActor = breakInvisibility(harmful ? breakSanctuary(actor) : actor, newInvisibility);
-                   const revealed = (metamagic === "subtle" ? false : hasVerbalComponent(spell, character)) ||
+                   const revealed = (!released && metamagic !== "subtle" && hasVerbalComponent(spell, character)) ||
                      spell.resolution === "attack" ? revealCombatant(visibleActor) : visibleActor;
                  const defender = target && combat ? combat.combatants.find(({ id }) => id === target) : undefined;
                  if (spell.resolution !== "attack" || holdingFlame || options?.counteredCast === "interrupted") return revealed;
@@ -2577,7 +2647,8 @@ export function buildTools(
              let reconciled = reconcileSpellConditions(combat ? darkOnesBlessing(combat, visible, character) : visible);
              if (attackFocus && damageHits.length) {
                const focus = checkGroupFocus(reconciled, heroDamageHits(reconciled, damageHits), 0, ctx.rng ?? defaultRng,
-                 findCharacter, character.id, { sourceId: character.id, spell: spell.key, slotLevel: castLevel, readied: released });
+                  findCharacter, character.id, { sourceId: character.id, spell: spell.key, slotLevel: castLevel, readied: released,
+                    readiedMetamagic: releasedMetamagic });
                reconciled = focus.state;
                if (focus.log) summary += ` ${focus.log}`;
              }
@@ -2593,7 +2664,7 @@ export function buildTools(
               }
               const empowered = options?.empoweredDamage?.spent ? options.empoweredDamage.roll : undefined;
              const empoweredCost = empowered ? METAMAGIC.empowered.cost : 0;
-             const sorceryCost = (metamagic ? metamagicCost(metamagic, slotUsed) : 0) + empoweredCost;
+            const sorceryCost = (metamagic && !released ? metamagicCost(metamagic, slotUsed) : 0) + empoweredCost;
              if (spentCaster || sorceryCost) {
               const current = findCharacter(character.id) ?? character;
               const supplies = characterSupplies(current);
@@ -2607,7 +2678,8 @@ export function buildTools(
                summary += ` Empowered Spell uses the new damage roll: ${empowered.rolls.join(", ")} (1 sorcery point).`;
                extra = { ...extra, empoweredSpell: true, sorceryPointsSpent: sorceryCost };
              }
-             if (metamagic) {
+              if (metamagic) {
+                if (released) return ok(summary, { ...extra, metamagic });
                 const { name } = METAMAGIC[metamagic];
                const cost = metamagicCost(metamagic, slotUsed);
                return ok(`${summary} ${name} costs ${cost} sorcery ${cost === 1 ? "point" : "points"}.`, { ...extra, metamagic, sorceryPointsSpent: sorceryCost });
@@ -2618,15 +2690,16 @@ export function buildTools(
            const castLevel = wishDuplicate || atWillSpell ? spell.level : slotUsed;
             const carefulGroupIds = spell.group ? carefulIds : undefined;
             const beforeDamage = combat;
-             const offerEmpowered = beforeDamage && !released && !wishDuplicate && (!spell.group || spell.key === "acid_splash") &&
-             !options?.empoweredDamage && character.playerId && canEmpowerSpell(caster, spell.key, metamagic, castLevel);
-            const queueEmpowered = (roll: Roll, attack?: D20Result, uncannyDodge?: boolean, group?: EmpoweredSpellPrompt["group"]) => {
+             const offerEmpowered = beforeDamage && !wishDuplicate && (!spell.group || spell.key === "acid_splash" || spell.key === "magic_missile") &&
+             !options?.empoweredDamage && character.playerId && canEmpowerSpell(caster, spell.key, metamagic, castLevel, released);
+            const queueEmpowered = (roll: Roll, detail?: Pick<EmpoweredSpellPrompt, "attack" | "uncannyDodge" | "group" | "missiles">) => {
              const pendingReaction: EmpoweredSpellPrompt = {
                kind: "empowered-spell", id: randomId(), attackerId: caster.id, targetId: caster.id,
-               spell: spell.key, slotLevel: castLevel, metamagic, recipientId: target ?? undefined, zoneId,
-                heightenedTargetId, carefulIds, attack, group, ...(uncannyDodge && { uncannyDodge: true }), dice: roll.rolls,
+                spell: spell.key, slotLevel: castLevel, metamagic, readied: released, recipientId: detail?.missiles ? undefined : target ?? undefined,
+                zoneId, heightenedTargetId, carefulIds, ...detail, dice: roll.rolls,
              };
-              ctx.saveCombat({ ...beforeDamage!, turn: { ...combatTurn(beforeDamage!), pendingAttack: undefined }, pendingReaction });
+              ctx.saveCombat({ ...beforeDamage!, pendingReaction,
+                ...(!released && { turn: { ...combatTurn(beforeDamage!), pendingAttack: undefined } }) });
              return ok(`${caster.name} rolls ${roll.rolls.join(", ")} for ${spell.name} damage. Choose whether to use Empowered Spell.`,
                { spell: spell.key, pendingEmpoweredSpell: true });
            };
@@ -2671,7 +2744,7 @@ export function buildTools(
         if (upcastDamageType && !areaUpcastDamageTypes(spell, castLevel).includes(upcastDamageType)) {
           return fail(`${spell.name} cannot add upcast dice to ${upcastDamageType} damage at that slot level.`);
         }
-           const slotNote = atWillSpell ? " Cast at will without a spell slot."
+           const slotNote = released ? "" : atWillSpell ? " Cast at will without a spell slot."
              : arcanum ? " Spent this Mystic Arcanum until the next long rest."
            : slotUsed > 0
                ? ` Spent a level ${slotUsed} slot (${slotsRemaining} remaining).${thiefOfFiveFates ? " Thief of Five Fates is spent until the next long rest." : ""}`
@@ -2680,10 +2753,11 @@ export function buildTools(
          const inspiredRoll = options?.spellAttack?.inspiredRoll;
          if (combat && !released && !inspiredRoll && !options?.spellAttack?.damageId && !options?.defendedAttack && !options?.missileCast) {
            const source = currentCombatant(combat)!;
-            const grouped = spellUsesAttackSequence(spell) || spell.key === "magic_missile";
-           const hurlingStoredFlame = spell.key === "produce_flame" && source.produceFlameExpiresRound !== undefined;
-           const direct = !spell.group && !holdingFlame && !hurlingStoredFlame && !control && target && spell.resolution === "attack" &&
-             (spellDamageExpression(spell, caster.level, castLevel) || spell.key === "ray_of_enfeeblement");
+             const grouped = spellUsesAttackSequence(spell) || spell.key === "magic_missile" || (spell.key === "jump" && spell.twinned);
+            const hurlingStoredFlame = spell.key === "produce_flame" && source.produceFlameExpiresRound !== undefined;
+            const direct = !spell.group && !holdingFlame && !hurlingStoredFlame && !control && target &&
+              (spell.key === "jump" || (spell.resolution === "attack" &&
+                (spellDamageExpression(spell, caster.level, castLevel) || spell.key === "ray_of_enfeeblement")));
            const targets = grouped ? focusedDarts
              ? Array<string>(spellTargetCount(spell, caster.level, castLevel)).fill(targetId!) : targetIds!
              : direct ? [target!] : [];
@@ -2906,9 +2980,14 @@ export function buildTools(
             if (spellUsesAttackSequence(spell)) {
               const invalid = validateSpellGroupTargets(combat, caster, spell, castLevel, group, undefined, released);
              if (invalid) return fail(invalid);
-               const result = resolveSpellRays(combat, caster, { spell: SpellAttackSequenceKeySchema.parse(spell.key), slotLevel: castLevel, targetIds: group,
-                 ...(advantage && { advantage: true }), ...(wishDuplicate && { wish: true }), readied: released, repellingBeams },
-                saveModifierFor, ctx.rng, offerDefense, offerDamage);
+              const castingState = spentTurn ? { ...combat, turn: spentTurn } : combat;
+              const empoweredDiceUsed = !wishDuplicate && caster.playerId &&
+                canEmpowerSpell(caster, spell.key, metamagic, castLevel, released) ? 0 : undefined;
+              const result = resolveSpellRays(castingState, caster, {
+                spell: SpellAttackSequenceKeySchema.parse(spell.key), slotLevel: castLevel, targetIds: group,
+                ...(advantage && { advantage: true }), ...(wishDuplicate && { wish: true }), readied: released,
+                readiedMetamagic: releasedMetamagic, repellingBeams, empoweredDiceUsed,
+              }, saveModifierFor, ctx.rng, offerDefense, offerDamage);
              const steps = [...result.targets.map(({ summary }) => summary), result.reactionLog].filter(Boolean).join(" ");
               return finish(`${caster.name} ${castVerb} ${spell.name}.${slotNote}${steps ? ` ${steps}` : ""}`,
                { spell: spell.key, slotLevel: slotUsed, targets: result.targets }, result.state);
@@ -2939,8 +3018,11 @@ export function buildTools(
                 missileProtection, released, findCharacter, savedGroup && empowered ? {
                   kind: "group", spell: "acid_splash", sourceId: caster.id, slotLevel: castLevel, selected: savedGroup.selected,
                   targets: savedGroup.affected, dice: empowered.roll.rolls, completed: [],
-                } : undefined, { familiar, offerDamageRoll: offerEmpowered ? (roll, affected) => {
-                  pendingDamage = queueEmpowered(roll, undefined, undefined, { selected: group, affected });
+                  } : undefined, { familiar, readiedMetamagic: releasedMetamagic, dartDamage: spell.key === "magic_missile" ? empowered?.roll : undefined,
+                 offerDamageRoll: offerEmpowered ? (roll, affected) => {
+                   pendingDamage = spell.key === "magic_missile"
+                     ? queueEmpowered(roll, { missiles: { targetIds: group, protection: missileProtection ?? [] } })
+                     : queueEmpowered(roll, { group: { selected: group, affected } });
                 } : undefined });
             if (pendingDamage) return pendingDamage;
            if (!result.ok) return fail(result.error);
@@ -3122,14 +3204,14 @@ export function buildTools(
         }
 
            if ((spell.key === "darkvision" || spell.key === "see_invisibility" || spell.key === "freedom_of_movement" ||
-             spell.key === "true_seeing") && combat && target) {
+             spell.key === "true_seeing" || spell.key === "jump") && combat && target) {
              if (spell.key === "true_seeing" && ((!componentsConfirmed && !wishDuplicate) || explorationSpell || findCombatant(target)!.hp <= 0)) {
               return fail("Confirm the 25 gp eye ointment and choose a willing, conscious recipient.");
             }
            const warded = findCombatant(target)!;
-           const rounds = spell.key === "darkvision" ? 4800 : 600;
+            const rounds = spell.key === "darkvision" ? 4800 : spell.key === "jump" ? 10 : 600;
             const affected = applyTimedEffect(warded, spell.key, warded.id, combat.round + extendedRounds(rounds, metamagic));
-           return finish(`${caster.name} casts ${spell.name} on ${warded.name}.${slotNote}`,
+            return finish(`${caster.name} ${castVerb} ${spell.name} on ${warded.name}.${slotNote}`,
              { spell: spell.key, slotLevel: slotUsed, targetId: target },
              { ...combat, combatants: combat.combatants.map((actor) => actor.id === target ? affected : actor) });
          }
@@ -3140,7 +3222,7 @@ export function buildTools(
               return fail("Choose an unarmored hero for Mage Armor.");
             }
             const protectedHero = applyTimedEffect(warded, "mage_armor", warded.id, combat.round + extendedRounds(4800, metamagic), undefined, ac);
-           return finish(`${caster.name} casts Mage Armor on ${warded.name}.${slotNote}`,
+            return finish(`${caster.name} ${castVerb} Mage Armor on ${warded.name}.${slotNote}`,
              { spell: spell.key, slotLevel: slotUsed, targetId: target },
              { ...combat, combatants: combat.combatants.map((actor) => actor.id === target ? protectedHero : actor) });
          }
@@ -3354,8 +3436,8 @@ export function buildTools(
            }
             const outcome = resolveRolledAttack(rolled, ac, damageExpression, ctx.rng, criticalOnHit,
               { damageRoll: options?.empoweredDamage?.roll });
-            if (offerEmpowered && outcome.damage) return queueEmpowered(outcome.damage, rolled,
-              defended?.uncannyDodge || combat?.turn?.pendingAttack?.damage?.uncannyDodge);
+             if (offerEmpowered && outcome.damage) return queueEmpowered(outcome.damage, { attack: rolled,
+               uncannyDodge: defended?.uncannyDodge || combat?.turn?.pendingAttack?.damage?.uncannyDodge ? true : undefined });
            const defense = defender?.kind === "monster" ? "" : ` vs AC ${ac}`;
            if (!outcome.hit) {
             if (combat && current && defender) {
@@ -3446,7 +3528,8 @@ export function buildTools(
           }
            if (offerEmpowered) return queueEmpowered(damage);
            if (combat && defender?.kind === "pc" && directDamageSpell(spell)) {
-            const result = resolveDirectPlayerSave(combat, caster, defender, spell, castLevel, damage, saveModifierFor, findCharacter, ctx.rng, released);
+             const result = resolveDirectPlayerSave(combat, caster, defender, spell, castLevel, damage, saveModifierFor, findCharacter,
+               ctx.rng, released, undefined, releasedMetamagic);
             const details = { spell: spell.key, slotLevel: slotUsed, targetId: defender.id };
             if (result.waiting) return finish(`${caster.name} casts ${spell.name}. ${defender.name} must save.${slotNote}`,
               details, result.waiting);

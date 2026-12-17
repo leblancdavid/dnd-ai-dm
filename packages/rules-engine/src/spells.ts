@@ -126,7 +126,7 @@ export interface Spell {
 export function supportsCombatSpell(spell: Spell): boolean {
   return (spell.castingTime === "action" || spell.castingTime === "bonus action") && spell.resolution !== "utility" &&
     spell.resolution !== "revive" && spell.key !== "spiritual_weapon" && !SustainedSpellKeySchema.safeParse(spell.key).success &&
-     (!spell.exploration || ["true_seeing", "mage_armor", "false_life"].includes(spell.key)) &&
+    (!spell.exploration || ["true_seeing", "mage_armor", "false_life", "jump"].includes(spell.key)) &&
     (!spell.concentration || spell.resolution === "ward" || spell.resolution === "condition" || spell.key === "ray_of_enfeeblement") &&
     (Boolean(spell.directionalArea) || spell.range === "self" || !spell.range.startsWith("self"));
 }
@@ -844,7 +844,7 @@ export const SPELLS: Record<SpellKey, Spell> = {
   },
   jump: {
     key: "jump", name: "Jump", level: 1, school: "transmutation", classes: ["druid", "ranger", "sorcerer", "wizard"],
-    range: "touch", duration: "1 minute", castingTime: "action", resolution: "utility",
+    range: "touch", duration: "1 minute", castingTime: "action", resolution: "ward",
     exploration: { spell: "jump", castingMinutes: 0, durationMinutes: 1, targetLabel: "Hero whose jump distance triples" },
     description: "Triple the distance a touched creature can jump. Running jumps still need a 10-foot run-up, and every foot jumped still costs movement.",
   },
@@ -2941,8 +2941,8 @@ export function spellDamageRoll(
   return rollExpression(expression, rng);
 }
 
-export function spellDartRolls(spell: Spell, casterLevel: number, slotLevel: number, rng: Rng) {
-  const damageRoll = spellDamageRoll(spell, casterLevel, slotLevel, rng)!;
+export function spellDartRolls(spell: Spell, casterLevel: number, slotLevel: number, rng: Rng, savedDamage?: Roll) {
+  const damageRoll = savedDamage ?? spellDamageRoll(spell, casterLevel, slotLevel, rng)!;
   const expression = spell.damage!;
   const { count, modifier } = parseDice(expression)!;
   const { sides } = damageRoll;

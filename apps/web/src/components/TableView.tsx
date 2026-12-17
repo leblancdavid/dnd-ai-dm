@@ -1198,7 +1198,7 @@ export default function TableView({ session, onLeave }: Props) {
   const combatDialog = !paused && !resolving && combat && !damagePrompt && (pendingReaction && reactionTarget && ownsReaction ? (
     <PromptDialog key={pendingReaction.id} title={reactionTitle} error={error}
       onDismiss={dismissActionPrompt} dismissLabel="Close prompt">
-      <AttackReactionPanel reaction={pendingReaction} target={reactionTarget} combatant={reactingCombatant} combat={combat} difficulty={difficulty}
+       <AttackReactionPanel key={pendingReaction.id} reaction={pendingReaction} target={reactionTarget} combatant={reactingCombatant} combat={combat} difficulty={difficulty}
         auraBonus={auraOfProtectionBonus(combat, reactingCombatant ?? null)}
         resistanceAvailable={resistanceAvailable}
          attackerName={(("attackerId" in pendingReaction) && combat?.combatants.find(({ id }) => id === pendingReaction.attackerId)?.name) ||
@@ -1906,7 +1906,7 @@ export default function TableView({ session, onLeave }: Props) {
                </section>
              )}
             {!resolving && pendingReaction && reactionTarget && isDm && !ownsReaction && (
-              <AttackReactionPanel
+               <AttackReactionPanel
                 key={pendingReaction.id}
                 reaction={pendingReaction}
                 target={reactionTarget}

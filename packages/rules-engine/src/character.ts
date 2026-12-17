@@ -208,28 +208,56 @@ export function pactWeaponOptions(hero: Pick<Character, "className" | "level" | 
   });
 }
 
-/** A matching offhand copy stays reserved. Thrown gear is gathered when the encounter ends. */
+type WeaponKey = (typeof WeaponKeySchema.options)[number];
+const thrownPactWeapons: ReadonlySet<WeaponKey> =
+  new Set(["dagger", "handaxe", "javelin", "light_hammer", "spear", "trident"]);
+
+export function isThrowablePactWeapon(key: WeaponKey) {
+  return thrownPactWeapons.has(key);
+}
+
+/** A matching offhand copy stays reserved. Ordinary thrown gear is gathered when the encounter ends. */
 export function throwableWeapon(character: Pick<Character, "supplies">, actor?: WeaponActor, offhand = false) {
   const gear = character.supplies?.equipment;
-  const key = offhand ? gear?.offhand : gear?.weapon;
-  if (!gear || !key || actor?.wildShape || (!offhand && actor?.pactWeapon) ||
-    !["dagger", "handaxe", "javelin", "light_hammer", "spear", "trident", "dart", "net"].includes(key)) return;
-  const remaining = offhand ? Number(!actor?.thrownOffhand)
+  const pact = !offhand && actor?.pactWeapon;
+  const key = pact || (offhand ? gear?.offhand : gear?.weapon);
+  if (!gear || !key || actor?.wildShape || (pact && actor?.antimagicSuppressed) ||
+      (!isThrowablePactWeapon(key) && key !== "dart" && key !== "net")) return;
+  const remaining = pact ? 1 : offhand ? Number(!actor?.thrownOffhand)
     : gearQuantity(gear, key) - Number(key === gear.offhand) - (actor?.thrownMain ?? 0);
-  return { key, remaining, automatic: "alwaysThrown" in WEAPONS[key], range: key === "net" ? 5 : key === "javelin" ? 30 : 20,
+  return { key, remaining, pact: Boolean(pact), automatic: "alwaysThrown" in WEAPONS[key], range: key === "net" ? 5 : key === "javelin" ? 30 : 20,
     longRange: key === "net" ? 15 : key === "javelin" ? 120 : 60 };
 }
 
-export function returnedMissile(hero: Character, projectile: { name: string; damageType: DamageType }): ReturnType<typeof characterWeapon> {
+export function returnedMissile(hero: Character, projectile: {
+  name: string; damageType: DamageType; weaponDie?: number;
+}): ReturnType<typeof characterWeapon> {
   const martial = canUseMartialArts(hero);
   const die = martial ? martialArtsDie(hero.level) : 4;
-  const sides = /^(Spear|Javelin)$/.test(projectile.name) ? Math.max(6, die) : die;
+  const sides = Math.max(die, projectile.weaponDie ?? (/^(Spear|Javelin)$/.test(projectile.name) ? 6 : 0));
   const modifier = abilityModifier(hero.abilities.dex);
   const name = /crossbow/i.test(projectile.name) ? "bolt" : /bow/i.test(projectile.name) ? "arrow"
     : projectile.name === "Sling" ? "sling bullet" : projectile.name.toLowerCase();
   return { name: `Caught ${name}`, damageType: projectile.damageType, damage: `1d${sides}`,
     range: 20, longRange: 60, ability: "dex", modifier, magical: false, heavyDisadvantage: false, rerollWeaponDice: false,
     attackBonus: modifier + hero.proficiencyBonus - (hero.supplies?.resurrectionPenalty ?? 0) };
+}
+
+const ammunitionNames = {
+  arrow: "Arrow", "crossbow-bolt": "Bolt", "sling-bullet": "Sling bullet", "blowgun-needle": "Needle",
+} satisfies Record<NonNullable<WeaponPreset["ammunition"]>, string>;
+
+export function heroAmmunitionProjectile(hero: Character, actor: Combatant) {
+  const weapon = characterWeapon(hero, actor);
+  const ammunition = weapon.ammunition;
+  return ammunition && { name: ammunitionNames[ammunition], damageType: weapon.damageType, ammunition };
+}
+
+export function heroThrownProjectile(hero: Character, actor: Combatant, offhand?: boolean) {
+  const projectile = throwableWeapon(hero, actor, offhand);
+  if (!projectile || projectile.pact || projectile.key === "net") return;
+  const weapon: WeaponPreset = WEAPONS[projectile.key];
+  return { name: weapon.name.replace(" (one-handed)", ""), damageType: weapon.damageType, weaponDie: parseDice(weapon.damage)?.sides };
 }
 
 function martialArtsDie(level: number) {
@@ -242,26 +270,30 @@ export function characterWeapon(
   unarmed = false,
   offhand = false,
   thrown = false,
+  pounce = false,
 ) {
-  const form = wildShapeStats(actor ?? { wildShape: character.supplies?.carriedWildShape });
-  const naturalDamage = form && (form.harmless || form.damage === "1" ?
+  const beast = wildShapeStats(actor ?? { wildShape: character.supplies?.carriedWildShape });
+  const form = pounce && beast?.pounce ? beast.alternateMelee?.[0] : beast;
+  const harmless = !pounce && beast?.harmless;
+  const naturalDamage = form && (harmless || form.damage === "1" ?
     { count: 1, sides: 1, modifier: 0 } : parseDice(form.damage));
   if (form && naturalDamage) {
     const weapon: WeaponPreset = {
-      name: form.harmless ? "No effective attack" : form.meleeName ?? "Natural Attack",
+      name: harmless ? "No effective attack" : form.meleeName ?? "Natural Attack",
       damage: `${naturalDamage.count}d${naturalDamage.sides}`,
       damageType: form.damageType, ability: "str", reach: form.meleeReach,
-      ...(form.harmless ? { fixedDamage: 0 } : form.damage === "1" ? { fixedDamage: 1 } : {}),
+      ...(harmless ? { fixedDamage: 0 } : form.damage === "1" ? { fixedDamage: 1 } : {}),
     };
     return { ...weapon, modifier: naturalDamage.modifier, attackBonus: form.attackBonus - (character.supplies?.resurrectionPenalty ?? 0),
       magical: false, heavyDisadvantage: false, rerollWeaponDice: false };
   }
   const equipment = character.supplies?.equipment;
   const conjured = actor ? actor.pactWeapon : equipment && character.supplies?.conjuredPactWeapon?.weapon;
-  const pactWeapon = !offhand && !thrown && !actor?.antimagicSuppressed ? conjured : undefined;
+  const pactWeapon = !offhand && !actor?.antimagicSuppressed ? conjured : undefined;
   const equipped = pactWeapon ?? (offhand ? equipment?.offhand : equipment?.weapon);
   const projectile = throwableWeapon(character, actor, offhand);
-  if ((!thrown && projectile && projectile.remaining <= 0) || (equipment?.startingKit && !equipped)) unarmed = true;
+  if ((!thrown && projectile && projectile.remaining <= 0) ||
+      ((equipment?.startingKit || (equipment?.weapon === null && hasPactBlade(character))) && !equipped)) unarmed = true;
   const martialArts = canUseMartialArts(character);
   const martialArtsSides = martialArtsDie(character.level);
   const twoHandedGrip = pactWeapon ? (actor ? actor.pactWeaponTwoHanded : character.supplies?.conjuredPactWeapon?.twoHanded) : equipment?.twoHandedGrip;

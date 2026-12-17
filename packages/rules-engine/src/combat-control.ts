@@ -4,7 +4,7 @@ import { applySpellCondition, auraOfProtectionBonus, automaticallyFailsCombatSav
   combatCheckMode, combatSaveMode, combatSavingThrow, combatTurn, currentCombatant, isCombatTarget, killCombatant, randomId, resolveCombatDamage, spendCombatAction,
   spellRollModifier, useLegendaryResistance } from "./combat";
 import { combatConditions, hasFreedomOfMovement, hasTimedCombatEffect, reconcileSpellConditions } from "./spell-conditions";
-import { encounterDestinations, encounterEffectDistance, isSilenced } from "./encounter-layout";
+import { canHearInCombat, encounterDestinations, encounterEffectDistance } from "./encounter-layout";
 import { defaultRng, attackHits, rollD20, rollDice, rollDie, type D20Result, type Rng } from "./dice";
 import { monsterStats } from "./bestiary";
 import { hasHalflingLuck } from "./lineages";
@@ -64,7 +64,7 @@ export function resolveControlCast(state: CombatState, caster: Character, spell:
     };
     const conditions = combatConditions(target);
     const stats = monsterStats(target);
-    if ((spell.key === "command" || spell.key === "divine_word") && (conditions.includes("deafened") || isSilenced(state, target))) {
+    if ((spell.key === "command" || spell.key === "divine_word") && !canHearInCombat(state, target)) {
       return result("cannot hear the spell.");
     }
     if (spell.key === "command" && (stats?.creatureType === "undead" || conditions.includes("feebleminded"))) {

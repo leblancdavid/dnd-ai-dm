@@ -1,4 +1,4 @@
-import { characterSupplies, TwinnedAttackCantripSchema, type Character, type CombatState, type CombatTurn, type FlexibleCastingInput, type Metamagic, type SpellKey } from "@dnd/shared";
+import { characterSupplies, ReadiedMetamagicSchema, ReadiedSpellKeySchema, TwinnedAttackCantripSchema, type Character, type CombatState, type CombatTurn, type FlexibleCastingInput, type Metamagic, type SpellKey } from "@dnd/shared";
 import { abilityModifier } from "./dice";
 import { spellRangeFeet, spellTargetCount, spendSpellSlot, supportsCombatSpell, type Spell } from "./spells";
 
@@ -27,7 +27,7 @@ export function validMetamagic(hero: Pick<Character, "className" | "level" | "su
 const distantSpells = new Set<SpellKey>([
   "acid_splash", "chill_touch", "dancing_lights", "fire_bolt", "light", "minor_illusion", "poison_spray", "ray_of_frost", "shocking_grasp",
   "blindness_deafness", "darkness", "darkvision", "enlarge_reduce", "fog_cloud", "hold_person", "invisibility",
-  "mage_armor", "magic_missile", "scorching_ray", "shatter", "sleep", "spider_climb", "true_strike", "web",
+    "jump", "mage_armor", "magic_missile", "scorching_ray", "shatter", "sleep", "spider_climb", "true_strike", "web", "feather_fall",
 ]);
 const carefulSpells = new Set<SpellKey>(["burning_hands", "thunderwave", "shatter"]);
 const heightenedSpells = new Set<SpellKey>([
@@ -35,7 +35,7 @@ const heightenedSpells = new Set<SpellKey>([
 ]);
 const extendedSpells = new Set<SpellKey>([
   "blindness_deafness", "blur", "dancing_lights", "darkness", "darkvision", "enlarge_reduce", "expeditious_retreat", "false_life",
-  "fog_cloud", "gust_of_wind", "hold_person", "invisibility", "light", "mage_armor", "minor_illusion", "mirror_image",
+  "fog_cloud", "gust_of_wind", "hold_person", "invisibility", "jump", "light", "mage_armor", "minor_illusion", "mirror_image",
   "see_invisibility", "sleep", "spider_climb", "web",
 ]);
 
@@ -46,10 +46,10 @@ export function carefulSpellLimit(character: Pick<Character, "abilities">) {
 const subtleMaterials: Partial<Record<SpellKey, boolean>> = {
   acid_splash: false, chill_touch: false, fire_bolt: false, poison_spray: false, ray_of_frost: false, shocking_grasp: false,
   blindness_deafness: false, blur: false, burning_hands: false, color_spray: true, darkness: true, darkvision: true,
-  enlarge_reduce: true, expeditious_retreat: false, false_life: true, fog_cloud: false, hold_person: true, invisibility: true,
+  enlarge_reduce: true, expeditious_retreat: false, false_life: true, fog_cloud: false, hold_person: true, invisibility: true, jump: true,
   mage_armor: true, magic_missile: false, mirror_image: false, misty_step: false, scorching_ray: false,
   see_invisibility: true, shatter: true, sleep: true, thunderwave: false, web: true,
-  dancing_lights: true, light: true, minor_illusion: true, true_strike: false,
+   dancing_lights: true, light: true, minor_illusion: true, true_strike: false, shield: false, feather_fall: true,
 };
 
 const extendedExploration = new Set<SpellKey>([
@@ -61,15 +61,20 @@ const distantExploration = new Set<SpellKey>([
 ]);
 const subtleExploration: Partial<Record<SpellKey, boolean>> = {
   alter_self: false, charm_person: false, comprehend_languages: true, detect_magic: false, detect_thoughts: true,
-  disguise_self: false, enhance_ability: true, false_life: subtleMaterials.false_life, jump: true, knock: false,
+  disguise_self: false, enhance_ability: true, false_life: subtleMaterials.false_life, jump: subtleMaterials.jump, knock: false,
   levitate: true, mage_armor: subtleMaterials.mage_armor, mage_hand: false, mending: true, prestidigitation: false,
   silent_image: true, suggestion: true,
 };
 
-export function canEmpowerSpell(hero: Character, spell: SpellKey, option?: Metamagic, slotLevel = 0) {
+export function canEmpowerSpell(hero: Character, spell: SpellKey, option?: Metamagic, slotLevel = 0, paid = false) {
   return metamagicLimit(hero) > 0 && hero.supplies?.metamagic?.includes("empowered") &&
-    sorceryPointsRemaining(hero) >= METAMAGIC.empowered.cost + (option ? metamagicCost(option, slotLevel) : 0) &&
-    ["acid_splash", "fire_bolt", "chill_touch", "ray_of_frost", "shocking_grasp", "poison_spray", "burning_hands", "thunderwave", "shatter"].includes(spell);
+    sorceryPointsRemaining(hero) >= METAMAGIC.empowered.cost + (option && !paid ? metamagicCost(option, slotLevel) : 0) &&
+    ["acid_splash", "fire_bolt", "chill_touch", "ray_of_frost", "shocking_grasp", "poison_spray", "magic_missile",
+      "burning_hands", "thunderwave", "shatter", "scorching_ray"].includes(spell);
+}
+
+export function empoweredDiceLimit(hero: Pick<Character, "abilities">) {
+  return Math.max(1, abilityModifier(hero.abilities.cha));
 }
 
 export function distantExplorationRange(spell: Spell) {
@@ -111,7 +116,7 @@ export function extendedMinutes(minutes: number, option?: Metamagic) {
 
 const twinnedSpells = new Set<SpellKey>([
   ...TwinnedAttackCantripSchema.options,
-  "poison_spray", "mage_armor", "darkvision", "spider_climb", "invisibility", "hold_person", "blindness_deafness", "enlarge_reduce",
+  "poison_spray", "mage_armor", "darkvision", "spider_climb", "invisibility", "hold_person", "blindness_deafness", "enlarge_reduce", "jump",
 ]);
 
 export function metamagicCost(option: Metamagic, slotLevel: number) {
@@ -119,8 +124,10 @@ export function metamagicCost(option: Metamagic, slotLevel: number) {
 }
 
 export function metamagicSpell(spell: Spell, option: Metamagic, slotLevel = spell.level): Spell | undefined {
-  const sustainedExtension = spell.key === "gust_of_wind" && option === "extended";
-  if (option === "empowered" || spell.level > 2 || (!sustainedExtension && !supportsCombatSpell(spell))) return;
+   const sustainedExtension = spell.key === "gust_of_wind" && option === "extended";
+   const reactionOption = (spell.key === "feather_fall" && option === "distant") ||
+     ((spell.key === "shield" || spell.key === "feather_fall") && option === "subtle");
+   if (option === "empowered" || spell.level > 2 || (!reactionOption && !sustainedExtension && !supportsCombatSpell(spell))) return;
   if (option === "twinned") {
     if (!twinnedSpells.has(spell.key) || spellTargetCount(spell, 1, slotLevel) !== 1) return;
     return { ...spell, group: { kind: "selected", count: 2 }, extraTargetsOnUpcast: undefined, twinned: true };
@@ -151,6 +158,12 @@ export function canUseMetamagic(hero: Character, spell: Spell, option: Metamagic
   return metamagicLimit(hero) > 0 && Boolean(hero.supplies?.metamagic?.includes(option)) &&
     (paid ? (hero.supplies?.sorceryPointsSpent ?? 0) >= cost : sorceryPointsRemaining(hero) >= cost)
     ? metamagicSpell(spell, option, slotLevel) : undefined;
+}
+
+export function readyMetamagicSpell(hero: Character, spell: Spell, option: Metamagic, paid = false) {
+  if (ReadiedSpellKeySchema.safeParse(spell.key).success && ReadiedMetamagicSchema.safeParse(option).success) {
+    return canUseMetamagic(hero, spell, option, paid);
+  }
 }
 
 export function castMetamagic(turn: CombatTurn | undefined, spell: SpellKey, readied?: boolean) {

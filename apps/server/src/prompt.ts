@@ -221,7 +221,7 @@ function combatBlock(combat: CombatState | null, players: Player[]): string {
     ...lines,
     ...(combat.layout
       ? [
-          `Positioned paths: ${combat.layout.paths.map(({ from, to, feet, difficult, blocksLineOfEffect }) => `${from} ↔ ${to} (${feet} ft${difficult ? ", difficult terrain" : ""}${blocksLineOfEffect ? ", blocks direct attacks and spells" : ""})`).join(", ")}. Players move with their combat controls.`,
+           `Positioned paths: ${combat.layout.paths.map(({ from, to, feet, difficult, jumpable, blocksLineOfEffect }) => `${from} ↔ ${to} (${feet} ft${jumpable ? ", jump or fly" : ""}${difficult ? ", difficult terrain" : ""}${blocksLineOfEffect ? ", blocks direct attacks and spells" : ""})`).join(", ")}. Players move with their combat controls.`,
           ...combat.layout.zones.flatMap(({ id, halfCover, threeQuartersCover, obscured }) => [
             ...(halfCover || threeQuartersCover ? [`Zone ${id} grants ${threeQuartersCover ? "three-quarters" : "half"} cover against sources in other zones.`] : []),
             ...(obscured ? [`Zone ${id} is heavily obscured.`] : []),

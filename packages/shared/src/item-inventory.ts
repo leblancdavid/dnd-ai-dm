@@ -4,6 +4,7 @@ import itemIndex from "./srd-item-index.generated.json" with { type: "json" };
 
 export const COMMON_HEALING_POTION_ID = "potion-of-healing-common";
 export const HEALERS_KIT = "equipment:healers-kit";
+export const THIEVES_TOOLS = "equipment:thieves-tools";
 export const HealingPotionTierSchema = z.enum(["greater", "superior", "supreme"]);
 export const HEALING_POTIONS = {
   greater: { dice: 4, bonus: 4 },

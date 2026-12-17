@@ -1,6 +1,6 @@
 import type { Ability, Character, Combatant, CombatState, MonsterAilment, PendingCombatReaction, RestorableCondition, SpellCondition } from "@dnd/shared";
 import { applyTimedEffect, auraOfProtectionBonus, automaticallyFailsCombatSave, canConcentrate, combatSaveMode, combatSavingThrow, dancingLightsRange,
-  randomId, removeAid, rollCantripSource, useLegendaryResistance } from "./combat";
+  randomId, removeAid, rollCantripSource, useLegendaryResistance, wildShapePounceVictim } from "./combat";
 import { monsterStats, wildShapeStats } from "./bestiary";
 import { savingThrow, type Rng, type RollMode, type SavingThrowResult } from "./dice";
 import { saveReroll } from "./class-features";
@@ -16,6 +16,8 @@ import { countedControlSave } from "./combat-control";
 import { reconcileCombatSummons } from "./summoning";
 import { reconcileDefensiveMagic } from "./defensive-magic";
 import { nimbusSpellAdvantage } from "./paladin";
+import { reconcileDroppedPactWeapons } from "./pact-weapon";
+import { reconcileGazeLinks } from "./gaze-of-two-minds";
 
 export function hasFreedomOfMovement(actor: Pick<Combatant, "timedEffects" | "antimagicSuppressed">): boolean {
   return hasTimedCombatEffect(actor, "freedom_of_movement");
@@ -226,6 +228,12 @@ export function reconcileSpellConditions(state: CombatState, atTurnStart = false
     }) };
   }
   state = reconcileSpellForms(state);
+  if (state.turn?.jumpRunUp) {
+    const actor = state.combatants[state.turnIndex];
+    if (actor?.zoneId !== state.turn.jumpRunUp.zoneId || actor.hp <= 0 || actor.withdrawn || combatConditions(actor).includes("prone")) {
+      state = { ...state, turn: { ...state.turn, jumpRunUp: undefined } };
+    }
+  }
   if (state.turn?.chargeFrom) {
     const actor = state.combatants[state.turnIndex];
     if (!actor?.zoneId || actor.zoneId === state.turn.chargeFrom || !(wildShapeStats(actor) ?? monsterStats(actor))?.charge) {
@@ -259,6 +267,16 @@ export function reconcileSpellConditions(state: CombatState, atTurnStart = false
       ? { ...actor, moonbeamSuppressed: undefined } : actor) };
   }
   state = dispelLightsInDarkness(state);
+  state = reconcileDroppedPactWeapons(state);
+  state = reconcileGazeLinks(state);
+  if (state.turn?.pounceTargetId) {
+    const actor = state.combatants[state.turnIndex];
+    if (actor?.kind === "pc" && !actor.wildShape?.magic && (!wildShapeStats(actor)?.pounce || actor.hp <= 0 ||
+        state.turn.bonusActionUsed || state.turn.bonusSpell ||
+        !state.combatants.some(target => target.id === state.turn?.pounceTargetId && wildShapePounceVictim(target)))) {
+      state = { ...state, turn: { ...state.turn, pounceTargetId: undefined } };
+    }
+  }
   if (!state.combatants.some((actor) => actor.spellConditions?.length ||
      (actor.concentration && (linkedConditions.has(actor.concentration.spell) || actor.concentration.spell === "branding_smite")))) {
     return reconcileTemporaryHp(reconcileTurnControl(state));

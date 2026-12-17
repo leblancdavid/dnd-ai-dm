@@ -16,7 +16,8 @@ export const INVOCATIONS = {
   book_of_ancient_secrets: { name: "Book of Ancient Secrets", description: "Add two 1st-level rituals to your Book of Shadows, then copy written rituals up to half your warlock level, rounded up." },
   thief_of_five_fates: { name: "Thief of Five Fates", description: "Cast Bane using a Pact Magic slot once per long rest." },
   eyes_of_the_rune_keeper: { name: "Eyes of the Rune Keeper", description: "Read writing in any language." },
-  voice_of_the_chain_master: { name: "Voice of the Chain Master", description: "Communicate telepathically and perceive through your familiar on the same plane. While using its senses, you can speak through it in your own voice." },
+   voice_of_the_chain_master: { name: "Voice of the Chain Master", description: "Communicate telepathically and perceive through your familiar on the same plane. While using its senses, you can speak through it in your own voice." },
+   gaze_of_two_minds: { name: "Gaze of Two Minds", description: "Touch a willing humanoid and use their senses until the end of your next turn. Use an action to maintain the connection across any distance on the same plane." },
 } satisfies Record<Invocation, { name: string; description: string }>;
 
 const explorationOnlyInvocationSpells: Partial<Record<Invocation, SpellKey>> = {
@@ -66,6 +67,11 @@ export function hasEyesOfTheRuneKeeper(hero: Pick<Character, "className" | "leve
 
 export function hasVoiceOfTheChainMaster(hero: Pick<Character, "className" | "level" | "supplies">) {
   return hasPactChain(hero) && Boolean(hero.supplies?.invocations?.known.includes("voice_of_the_chain_master"));
+}
+
+export function hasGazeOfTwoMinds(hero: Pick<Character, "className" | "level" | "supplies">) {
+  return hero.className === "warlock" && invocationLimit(hero.level) > 0 &&
+    Boolean(hero.supplies?.invocations?.known.includes("gaze_of_two_minds"));
 }
 
 export function validInvocations(hero: SpellPreparer & Pick<Character, "skills">) {

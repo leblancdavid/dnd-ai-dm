@@ -8,6 +8,9 @@ export function playerCombat(combat: CombatState | null, heroId?: string | null)
   const pending = combat.pendingReaction;
   return {
     ...combat,
+    ...(combat.layout?.tasks && { layout: { ...combat.layout,
+      tasks: combat.layout.tasks.map(task => ({ ...task, dc: undefined })),
+    } }),
     ...((combat.turn?.metamagic?.heightenedTargetId || combat.turn?.metamagic?.carefulIds) && {
       turn: { ...combat.turn, metamagic: { ...combat.turn.metamagic, heightenedTargetId: undefined, carefulIds: undefined } },
     }),

@@ -13,10 +13,10 @@ import {
    pushFromArea, spellAreaOrigins, spellAreaTargets, updateGrapples, useLegendaryResistance, type AttackReactionOffer, type DamageEffects,
 } from "./combat";
 import { defaultRng, resolveRolledAttack, rollD20, savingThrow, type D20Result, type Rng, type Roll } from "./dice";
-import { encounterCoverBonus, encounterEffectDistance, isSilenced } from "./encounter-layout";
+import { canHearInCombat, encounterCoverBonus, encounterEffectDistance, isSilenced } from "./encounter-layout";
 import {
   spellAttackBonus, spellcastingModifier, spellDamageExpression, spellDamageRoll, spellDartRolls, spellHealingRoll,
-  spellForCaster, spellRangeFeet, spellSaveDC, spellTargetCount, SPELLS, type Spell,
+  characterSpells, spellForCaster, spellRangeFeet, spellSaveDC, spellTargetCount, spellUsesAttackSequence, wishCanDuplicate, SPELLS, type Spell,
 } from "./spells";
 import { revealCombatant, updateHiding } from "./stealth";
 import { breakInvisibility, combatConditions, reconcileSpellConditions } from "./spell-conditions";
@@ -26,7 +26,8 @@ import { blessedHealerBonus, discipleOfLifeBonus, hasLifeDomain, healingRollAmou
 import { curseSpellDamage } from "./combat-control";
 import { globeBlocks, sanctuaryDefense } from "./defensive-magic";
 import { familiarTouchBlocker, partySide } from "./summoning";
-import { carefulGroupSave, heightenedSave } from "./sorcery";
+import { canEmpowerSpell, canUseMetamagic, carefulGroupSave, castMetamagic, empoweredDiceLimit, heightenedSave, METAMAGIC,
+  metamagicCost, metamagicSpell, readyMetamagicSpell } from "./sorcery";
 import type { DamageReactionOffer } from "./spell-reactions";
 import { applyAreaHazards } from "./battlefield-hazards";
 import { hasRepellingBlast } from "./invocations";
@@ -130,12 +131,55 @@ export function validRepellingBeams(state: CombatState, caster: Character, spell
     beams.length === targetIds?.length);
 }
 
+export function unprotectedMissileTargetIds(targetIds: string[], protection: SpellGroupProtection) {
+  return targetIds.filter(id => !protection.some(ward => ward.targetId === id));
+}
+
+export function rayMetamagic(state: CombatState, cast: SpellRays) {
+  return cast.readiedMetamagic ?? castMetamagic(state.turn, cast.spell, cast.readied);
+}
+
+export function raySpell(state: CombatState, caster: Character, cast: SpellRays) {
+  const base = spellForCaster(caster, SPELLS[cast.spell]);
+  const option = rayMetamagic(state, cast);
+  return cast.readiedMetamagic ? cast.readied && readyMetamagicSpell(caster, base, cast.readiedMetamagic, true)
+    : option ? metamagicSpell(base, option, cast.slotLevel) : base;
+}
+
+export function validPendingRays(state: CombatState, cast: SpellRays, casterId: string, caster?: Character) {
+  if (!caster || caster.id !== casterId || !validRepellingBeams(state, caster, cast.spell, cast.targetIds, cast.repellingBeams) ||
+      (cast.repellingBeams && cast.readied)) return false;
+  const spell = raySpell(state, caster, cast);
+  if (!spell || !spellUsesAttackSequence(spell) || (spell.twinned && (cast.wish || new Set(cast.targetIds).size !== cast.targetIds.length))) return false;
+  const option = rayMetamagic(state, cast);
+  if (option && !canUseMetamagic(caster, SPELLS[cast.spell], option, true, cast.slotLevel)) return false;
+  if (cast.readied) {
+    if (cast.wish || !state.combatants.some(actor => actor.id === casterId && actor.kind === "pc" && actor.reactionSpent)) return false;
+  } else if (currentCombatant(state)?.id !== casterId ||
+      (option === "quickened" ? !state.turn?.bonusSpell : (state.turn?.surgeAction ?? state.turn?.action) !== (spell.level ? "leveled-spell" : "cantrip")) ||
+      !characterSpells(caster).some(({ key }) => key === (cast.wish ? "wish" : cast.spell))) return false;
+  if (cast.wish) {
+    if (!wishCanDuplicate(spell) || cast.slotLevel !== spell.level || !caster.slotsUsed[8]) return false;
+  } else if (spell.level === 0 ? cast.slotLevel !== 0 : cast.slotLevel < spell.level || !caster.slotsUsed[cast.slotLevel - 1]) return false;
+  const used = cast.empoweredDiceUsed;
+  if (used !== undefined) {
+    if (!caster.playerId || cast.wish || (!spell.twinned && cast.spell !== "scorching_ray") || used > empoweredDiceLimit(caster)) return false;
+    const paid = caster.supplies?.sorceryPointsSpent ?? 0;
+    const castCost = option ? metamagicCost(option, cast.slotLevel) : 0;
+    if (used === 0 ? !canEmpowerSpell(caster, cast.spell, option, cast.slotLevel, true)
+      : !caster.supplies?.metamagic?.includes("empowered") || paid < castCost + METAMAGIC.empowered.cost) return false;
+  }
+  return cast.targetIds.length <= spellTargetCount(spell, caster.level, cast.slotLevel) &&
+    cast.targetIds.every(id => id !== casterId && state.combatants.some(actor => actor.id === id));
+}
+
 export function resolveSpellRays(
   state: CombatState, caster: Character, cast: SpellRays, saveModifier: (target: Combatant, ability: Ability) => number,
   rng: Rng = defaultRng, offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer,
-  resumed?: { attack: D20Result; uncannyDodge: boolean } | { attack: D20Result; beforeDefense: true },
+  resumed?: { attack: D20Result; uncannyDodge: boolean; damageRoll?: Roll } | { attack: D20Result; beforeDefense: true },
 ) {
-  const spell = spellForCaster(caster, SPELLS[cast.spell]);
+  const spell = raySpell(state, caster, cast);
+  if (!spell) return { state, targets: [] as TargetResult[], reactionLog: undefined };
   const twinnedCantrip = TwinnedAttackCantripSchema.safeParse(cast.spell).success;
   const melee = spell.attackType === "melee";
   const damage = spellDamageExpression(spell, caster.level, cast.slotLevel)!;
@@ -158,7 +202,7 @@ export function resolveSpellRays(
     }
     const saved = index === 0 ? resumed : undefined;
     const distance = encounterEffectDistance(next, source, target);
-    if (!saved && (cast.repellingBeams || twinnedCantrip) && (combatTargetBlocker(next, source, target, spell) ||
+    if (!saved && (cast.repellingBeams || twinnedCantrip || rayMetamagic(state, cast)) && (combatTargetBlocker(next, source, target, spell) ||
       (distance ?? 0) > (spellRangeFeet(spell) ?? 0))) {
       targets.push({ ...result, summary: `${target.name} is no longer in reach of ${spell.name}.` });
       continue;
@@ -193,7 +237,16 @@ export function resolveSpellRays(
       break;
     }
     const attack = resolveRolledAttack(rolled, ac + parry, damage, rng,
-      conditionCriticalOnHit(target, attackDistance ?? Infinity));
+      conditionCriticalOnHit(target, attackDistance ?? Infinity), { damageRoll: defended?.damageRoll });
+    if (attack.damage && !defended?.damageRoll && cast.empoweredDiceUsed !== undefined &&
+        cast.empoweredDiceUsed < empoweredDiceLimit(caster)) {
+      next = { ...next, pendingReaction: { kind: "empowered-spell", id: randomId(), attackerId: source.id, targetId: source.id,
+        spell: cast.spell, slotLevel: cast.slotLevel, metamagic: rayMetamagic(state, cast), readied: cast.readied,
+        rays: remainingCast(index), recipientId: target.id, attack: rolled, dice: attack.damage.rolls,
+        uncannyDodge: defended?.uncannyDodge ? true : undefined } };
+      reactionLog = `${source.name} rolls ${attack.damage.rolls.join(", ")} for ${spell.name} against ${target.name}. Choose whether to reroll damage.`;
+      break;
+    }
     const deferFocus = target.kind === "pc" && offerDamage?.findHero;
     const hit = resolveCombatDamage(consumeAttackAdvantages(next, source, target), attack.damage?.total ?? 0, attack.critical, rng, spell.damageType, next,
       false, attack.hit ? curseSpellDamage(target, source.id, attack.critical, rng) : undefined, false, defended?.uncannyDodge,
@@ -221,7 +274,7 @@ export function resolveSpellRays(
       fortitude: hit.fortitude, absorbed: hit.absorbed, pushedFeet: push?.feet, summary });
     if (deferFocus && hit.damage > 0 && hit.target.concentration) {
       const focus = checkGroupFocus(next, [{ targetId: id, damage: hit.damage }], 0, rng, deferFocus, source.id,
-        { sourceId: source.id, spell: cast.spell, slotLevel: cast.slotLevel, readied: cast.readied,
+        { sourceId: source.id, spell: cast.spell, slotLevel: cast.slotLevel, readied: cast.readied, readiedMetamagic: cast.readiedMetamagic,
           rays: remainingCast(index) });
       next = focus.state;
       if (focus.log) targets[targets.length - 1].summary += ` ${focus.log}`;
@@ -250,7 +303,8 @@ export function resolveSpellGroup(
   saveModifier: (target: Combatant, ability: Ability) => number, advantage = false, rng: Rng = defaultRng, zoneId?: string,
   condition?: "blinded" | "deafened" | "enlarged" | "reduced", missileProtection?: SpellGroupProtection, readied?: true,
   findHero?: (id: string) => Character | null | undefined, saved?: GroupCast,
-  options?: { offerDamageRoll?: (roll: Roll, affectedIds: string[]) => void; familiar?: Combatant },
+  options?: { offerDamageRoll?: (roll: Roll, affectedIds: string[]) => void; dartDamage?: Roll;
+    familiar?: Combatant; readiedMetamagic?: GroupCast["readiedMetamagic"] },
 ) {
   const error = validateSpellGroupTargets(state, caster, spell, slotLevel, targetIds, zoneId, readied, options?.familiar);
   if (error) return { ok: false as const, error };
@@ -264,14 +318,14 @@ export function resolveSpellGroup(
   };
   const stopped: TargetResult[] = [];
   const source = spellGroupCaster(state, caster.id, readied)!;
+  const readiedMetamagic = saved?.readiedMetamagic ?? options?.readiedMetamagic;
   const protection = spell.group?.kind === "darts" ? missileProtection ?? magicMissileProtection(state, source, targetIds, saveModifier, rng) : undefined;
   if (protection) for (const { targetId, blockedBy } of protection) {
     const target = state.combatants.find(({ id }) => id === targetId)!;
     stopped.push({ targetId, name: target.name, hp: target.hp, summary: `${blockedBy} protects ${target.name}.` });
   }
   const selected = targetIds;
-  const selectedIds = saved?.targets ?? targetIds.filter((id) => {
-    if (protection) return !protection.some(({ targetId }) => targetId === id);
+  const selectedIds = saved?.targets ?? (protection ? unprotectedMissileTargetIds(targetIds, protection) : targetIds.filter((id) => {
     const target = state.combatants.find((actor) => actor.id === id)!;
     const globe = globeBlocks(state, options?.familiar?.zoneId ?? source.zoneId, target.zoneId, spell.level);
     const ward = !globe && !spell.areaRadiusFeet && partySide(source) !== partySide(target) && spell.resolution !== "heal"
@@ -280,7 +334,7 @@ export function resolveSpellGroup(
     stopped.push({ targetId: id, name: target.name, hp: target.hp,
       summary: `${globe ? "Globe of Invulnerability" : "Sanctuary"} protects ${target.name}.` });
     return false;
-  });
+  }));
   if (!selectedIds.length) return { ok: true as const, state, damageRoll: null, healing: null, targets: stopped };
   const primaryId = targetIds[0];
   targetIds = selectedIds;
@@ -288,7 +342,7 @@ export function resolveSpellGroup(
   const focusAfter = (next: CombatState, targets: TargetResult[]) => {
     if (!interactive) return next;
     const focus = checkGroupFocus(next, heroDamageHits(next, targets), 0, rng, findHero, caster.id,
-      { sourceId: caster.id, spell: spell.key, slotLevel, readied });
+      { sourceId: caster.id, spell: spell.key, slotLevel, readied, readiedMetamagic });
     if (focus.log && targets.length) targets[targets.length - 1].summary += ` ${focus.log}`;
     return focus.state;
   };
@@ -339,7 +393,7 @@ export function resolveSpellGroup(
         targetId: id, name, hp, summary: `${name}'s speed increases by 10 feet.`,
       })) };
   }
-  if (spell.key === "mage_armor" || spell.key === "darkvision") {
+  if (spell.key === "mage_armor" || spell.key === "darkvision" || spell.key === "jump") {
     const spellKey = spell.key;
     const armorClasses = new Map<string, number>();
     if (spellKey === "mage_armor") for (const id of targetIds) {
@@ -349,8 +403,9 @@ export function resolveSpellGroup(
       armorClasses.set(id, armorClass);
     }
     const affected = new Set(targetIds);
+    const expiresRound = state.round + (spellKey === "jump" ? 10 : 4800);
     const combatants = state.combatants.map(actor => affected.has(actor.id)
-      ? applyTimedEffect(actor, spellKey, actor.id, state.round + 4800, undefined, armorClasses.get(actor.id)) : actor);
+      ? applyTimedEffect(actor, spellKey, actor.id, expiresRound, undefined, armorClasses.get(actor.id)) : actor);
     const targets = combatants.filter(actor => affected.has(actor.id)).map(({ id, name, hp }) => ({
       targetId: id, name, hp, summary: `${name} gains ${spell.name}.`,
     }));
@@ -383,13 +438,17 @@ export function resolveSpellGroup(
     const targets = targetIds.map((id) => state.combatants.find((candidate) => candidate.id === id)!);
     const resolved = dc === null ? null : resolveConditionSpell(state, actor, spell, targets, dc, saveModifier,
       saveModifier(actor, "con"), rng, condition, undefined, spell.key === "compulsion"
-        ? (target) => !combatConditions(target).includes("deafened") && !isSilenced(state, target) && !isSilenced(state, actor) : undefined,
+         ? (target) => canHearInCombat(state, target) && !isSilenced(state, actor) : undefined,
       findHero, slotLevel);
     if (!resolved) return { ok: false as const, error: `${spell.name}'s condition could not be applied.` };
     return { ok: true as const, ...resolved, targets: [...stopped, ...resolved.targets], damageRoll: null, healing: null };
   }
   if (spell.group?.kind === "darts" && spell.damage) {
-    const { damageRoll, rolls } = spellDartRolls(spell, caster.level, slotLevel, rng);
+    const { damageRoll, rolls } = spellDartRolls(spell, caster.level, slotLevel, rng, options?.dartDamage);
+    if (options?.offerDamageRoll && targetIds.some(id => !state.combatants.find(actor => actor.id === id)?.shielded)) {
+      options.offerDamageRoll(damageRoll, targetIds);
+      return { ok: true as const, state, targets: stopped, damageRoll: null, healing: null };
+    }
     const allocations = new Map<string, { count: number; total: number }>();
     const dartRolls = targetIds.map((targetId, index) => {
       const target = state.combatants.find((actor) => actor.id === targetId)!;
@@ -428,7 +487,7 @@ export function resolveSpellGroup(
   let completed: GroupCast["completed"] | undefined;
   if (interactive && damageRoll && dc !== null && (spell.key === "chain_lightning" || spell.key === "acid_splash" || spell.key === "poison_spray")) {
     const step: GroupCast = saved ?? { kind: "group", spell: spell.key, sourceId: caster.id, slotLevel,
-      selected, targets: targetIds, dice: damageRoll.rolls, completed: [], readied };
+      selected, targets: targetIds, dice: damageRoll.rolls, completed: [], readied, readiedMetamagic };
     const saves = collectAreaSaves(state, step, rng, findHero, target =>
       groupDamageCheck(state, source, target, spell, primaryId, dc, saveModifier(target, spell.saveAbility!)));
     if (saves.waiting) return { ok: true as const, state: saves.waiting.state, targets: stopped, damageRoll: null, healing: null };

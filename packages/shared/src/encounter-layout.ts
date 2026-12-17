@@ -8,6 +8,23 @@ export const EncounterPresetSchema = z.enum([
 export type EncounterPreset = z.infer<typeof EncounterPresetSchema>;
 
 const zoneId = z.string().min(1).max(80);
+export const EncounterTaskKindSchema = z.enum(["lock", "trap", "sleight-of-hand", "use-object"]);
+export const ENCOUNTER_TASK_LABELS = {
+  lock: "Open lock", trap: "Disarm trap", "sleight-of-hand": "Sleight of Hand", "use-object": "Use Object",
+} satisfies Record<z.infer<typeof EncounterTaskKindSchema>, string>;
+export const EncounterTaskInputSchema = z.object({
+  kind: EncounterTaskKindSchema,
+  name: z.string().trim().min(1).max(80),
+  zoneId,
+  dc: z.number().int().min(1).max(30).optional(),
+}).refine(({ kind, dc }) => kind === "use-object" ? dc === undefined : dc !== undefined,
+  "Set a DC for checks; Use Object tasks require no roll.");
+export type EncounterTaskInput = z.infer<typeof EncounterTaskInputSchema>;
+const EncounterTaskSchema = EncounterTaskInputSchema.safeExtend({
+  id: zoneId,
+  completed: z.literal(true).optional(),
+});
+
 export const EncounterLayoutSchema = z.object({
   zones: z.array(z.object({
     id: zoneId,
@@ -29,12 +46,14 @@ export const EncounterLayoutSchema = z.object({
     difficult: z.boolean().optional(),
     climb: z.literal(true).optional(),
     swim: z.literal(true).optional(),
-    fly: z.literal(true).optional(),
+     fly: z.literal(true).optional(),
+     jumpable: z.literal(true).optional(),
     burrow: z.literal(true).optional(),
     blocksLineOfEffect: z.boolean().optional(),
   })).min(1).max(60),
   partyStart: zoneId,
   enemyStart: zoneId,
+  tasks: z.array(EncounterTaskSchema).max(12).optional(),
 }).superRefine((layout, ctx) => {
   const ids = new Set(layout.zones.map(({ id }) => id));
   const paths = new Set(layout.paths.map(({ from, to }) => JSON.stringify([from, to].sort())));
@@ -46,9 +65,17 @@ export const EncounterLayoutSchema = z.object({
     ctx.addIssue({ code: "custom", message: "Encounter paths and starts must reference distinct, defined zones." });
     return;
   }
-  if (layout.paths.some(({ climb, swim, fly, burrow }) => [climb, swim, fly, burrow].filter(Boolean).length > 1)) {
-    ctx.addIssue({ code: "custom", path: ["paths"], message: "A path can require only one of climbing, swimming, flying, or burrowing." });
+  if (layout.tasks && (new Set(layout.tasks.map(task => task.id)).size !== layout.tasks.length ||
+      layout.tasks.some(task => !ids.has(task.zoneId)))) {
+    ctx.addIssue({ code: "custom", path: ["tasks"], message: "Encounter tasks need unique IDs and defined zones." });
+    return;
   }
+   if (layout.paths.some(({ climb, swim, fly, burrow }) => [climb, swim, fly, burrow].filter(Boolean).length > 1)) {
+    ctx.addIssue({ code: "custom", path: ["paths"], message: "A path can require only one of climbing, swimming, flying, or burrowing." });
+   }
+   if (layout.paths.some(({ jumpable, fly, blocksLineOfEffect }) => jumpable && (!fly || blocksLineOfEffect))) {
+     ctx.addIssue({ code: "custom", path: ["paths"], message: "A jumpable path must be an open gap marked for flight." });
+   }
   const connected = new Set([layout.partyStart]);
   for (const _zone of layout.zones) {
     for (const { from, to } of layout.paths) {

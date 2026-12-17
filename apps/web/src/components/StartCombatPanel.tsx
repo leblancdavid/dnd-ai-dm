@@ -2,6 +2,9 @@ import { useId, useState } from "react";
 import {
   DEFAULT_COMBAT_APPROACH_FEET,
   EncounterPresetSchema,
+  EncounterTaskInputSchema,
+  EncounterTaskKindSchema,
+  ENCOUNTER_TASK_LABELS,
   encounterOpeningLine,
   encounterMonsters,
   plannedPartySize,
@@ -10,6 +13,7 @@ import {
   type Character,
   type CombatState,
   type EncounterPreset,
+  type EncounterTaskInput,
   type AmbushSide,
   type PartyScenes,
 } from "@dnd/shared";
@@ -70,6 +74,11 @@ export default function StartCombatPanel({
   const [approachFeet, setApproachFeet] = useState<Record<string, string>>({});
   const [awareScenes, setAwareScenes] = useState<Record<string, boolean>>({});
   const [layout, setLayout] = useState<EncounterPreset | "">("close-quarters");
+  const [tasks, setTasks] = useState<EncounterTaskInput[]>([]);
+  const [taskKind, setTaskKind] = useState<EncounterTaskInput["kind"]>("lock");
+  const [taskName, setTaskName] = useState("");
+  const [taskZone, setTaskZone] = useState("");
+  const [taskDc, setTaskDc] = useState("15");
   const [starting, setStarting] = useState(false);
   const [selectedEncounter, setSelectedEncounter] = useState("");
   const [balance, setBalance] = useState(true);
@@ -106,7 +115,12 @@ export default function StartCombatPanel({
   const range = plan?.partyRange;
   const rosterSize = range ? plannedPartySize(range, partySize) : partySize;
   const selected = selectedEncounter !== "" ? plan?.encounters[Number(selectedEncounter)] : undefined;
-  const previewLayout = previewOpen && layout ? encounterLayout(layout) : undefined;
+  const selectedLayout = layout ? encounterLayout(layout) : undefined;
+  const previewLayout = previewOpen ? selectedLayout : undefined;
+  const taskDraft = EncounterTaskInputSchema.safeParse({
+    kind: taskKind, name: taskName, zoneId: taskZone || selectedLayout?.partyStart,
+    dc: taskKind === "use-object" ? undefined : Number(taskDc),
+  });
   const previewCombat: CombatState | undefined = previewLayout && {
     active: false, layout: previewLayout, round: 1, turnIndex: 0,
     combatants: party.map(({ id, name, playerId, hp, maxHp, ac }) => ({
@@ -150,13 +164,16 @@ export default function StartCombatPanel({
         monsters,
         balance,
         reason: reason.trim() || undefined,
-        layout: layout || undefined,
+         layout: layout || undefined,
+         ...(tasks.length && { tasks }),
         ...(approaches.length && { approaches }),
         ...(ambushBy ? { ambushBy } : heroIds.length || monsterIndices.length ? { surprise: { heroIds, monsterIndices } } : {}),
       });
       setCounts({});
       setNames({});
-      setReason("");
+       setReason("");
+       setTasks([]);
+       setTaskName("");
       setApproachFeet({});
       setAwareScenes({});
       setSurprised([]);
@@ -281,6 +298,8 @@ export default function StartCombatPanel({
         <span>Encounter layout</span>
         <select value={layout} onChange={(event) => {
           setLayout(event.target.value ? EncounterPresetSchema.parse(event.target.value) : "");
+          setTasks([]);
+          setTaskZone("");
         }}>
           <option value="close-quarters">Close quarters · 10 ft between sides</option>
           <option value="open-approach">Open approach · 40 ft between sides</option>
@@ -297,6 +316,40 @@ export default function StartCombatPanel({
           <option value="">Theater of the mind · no measured positions</option>
         </select>
       </label>
+      {selectedLayout && <details>
+        <summary>Encounter tasks</summary>
+        <p className="muted small">Add visible tasks that heroes can attempt when they reach the zone. A Thief can use Fast Hands to attempt one as a bonus action.</p>
+        <label className="field">Task
+          <select value={taskKind} onChange={event => setTaskKind(EncounterTaskKindSchema.parse(event.target.value))}>
+            {EncounterTaskKindSchema.options.map(kind => <option key={kind} value={kind}>{ENCOUNTER_TASK_LABELS[kind]}</option>)}
+          </select>
+        </label>
+        <label className="field">Object or task name
+          <input value={taskName} maxLength={80} onChange={event => setTaskName(event.target.value)} />
+        </label>
+        <label className="field">Zone
+          <select value={taskZone || selectedLayout.partyStart} onChange={event => setTaskZone(event.target.value)}>
+            {selectedLayout.zones.map(zone => <option key={zone.id} value={zone.id}>{zone.name}</option>)}
+          </select>
+        </label>
+        {taskKind !== "use-object" && <label className="field">Check DC
+          <input type="number" min={1} max={30} step={1} value={taskDc} onChange={event => setTaskDc(event.target.value)} />
+        </label>}
+        <button type="button" className="ghost-button" disabled={disabled || starting || !taskDraft.success || tasks.length >= 12}
+          onClick={() => {
+            if (!taskDraft.success) return;
+            setTasks([...tasks, taskDraft.data]);
+            setTaskName("");
+          }}>Add task</button>
+        <ul>
+          {tasks.map((task, index) => <li key={index}>
+            {task.name} · {ENCOUNTER_TASK_LABELS[task.kind]} · {selectedLayout.zones.find(zone => zone.id === task.zoneId)?.name}
+            <button type="button" className="ghost-button" disabled={starting} onClick={() => setTasks(tasks.filter((_, i) => i !== index))}>
+              Remove {task.name}
+            </button>
+          </li>)}
+        </ul>
+      </details>}
       {distantScenes.length > 0 && <fieldset>
         <legend>Travel to {scenes?.[0]?.location}</legend>
         <p className="muted small">Estimate the route in feet. Give heroes a travel choice only if they can see or hear the fight, or have received a warning.</p>

@@ -214,7 +214,7 @@ export function validFamiliarOrder(actor: Combatant, order: NonNullable<NonNulla
 }
 
 const familiarTouchSpells = new Set([
-  "darkvision", "invisibility", "light", "longstrider", "mage_armor", "magic_weapon",
+  "darkvision", "invisibility", "jump", "light", "longstrider", "mage_armor", "magic_weapon",
   "protection_from_evil_and_good", "shocking_grasp", "spider_climb", "guidance", "resistance", "spare_the_dying",
 ]);
 

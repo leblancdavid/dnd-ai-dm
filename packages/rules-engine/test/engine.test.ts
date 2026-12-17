@@ -5249,14 +5249,13 @@ describe("modifiers", () => {
 });
 
 describe("checks and attacks", () => {
-  it("treats a natural 20 as a success and a natural 1 as a failure", () => {
-    const crit = abilityCheck({ modifier: -5, dc: 30, rng: seq(0.99) });
-    expect(crit.natural).toBe(20);
-    expect(crit.success).toBe(true);
-
-    const fumble = abilityCheck({ modifier: 50, dc: 1, rng: seq(0) });
-    expect(fumble.natural).toBe(1);
-    expect(fumble.success).toBe(false);
+  it("compares the ability check total to the DC even on natural 1s and 20s", () => {
+    expect(abilityCheck({ modifier: 0, dc: 25, rng: seq(0.99) })).toMatchObject({
+      natural: 20, total: 20, success: false, criticalSuccess: false,
+    });
+    expect(abilityCheck({ modifier: 8, dc: 5, rng: seq(0) })).toMatchObject({
+      natural: 1, total: 9, success: true, criticalFailure: false,
+    });
   });
 
   it("uses advantage and disadvantage", () => {

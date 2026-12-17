@@ -4,6 +4,7 @@ import { canTakeCombatAction, combatTurn, currentCombatant, pendingCombatReactio
 import { isThief } from "./martial";
 import { controlAllows } from "./combat-control";
 import { antimagicAt } from "./encounter-layout";
+import { pactWeaponWithinReach } from "./pact-weapon";
 
 type Change = Extract<CombatActionInput, { kind: "change-weapon" }>;
 type Weapon = NonNullable<Equipment["weapon"]>;
@@ -71,29 +72,41 @@ export function changeCombatWeapon(state: CombatState, hero: Character, hand: Ch
   return { ok: true as const, state: next, character, spendAction, label };
 }
 
-export function changePactWeapon(state: CombatState, hero: Character, weapon?: Weapon) {
+type PactWeaponChange = { kind: "conjure-pact-weapon"; weapon: Weapon } | { kind: "dismiss-pact-weapon" | "retrieve-pact-weapon" };
+
+export function changePactWeapon(state: CombatState, hero: Character, change: PactWeaponChange) {
   const actor = currentCombatant(state);
   const turn = combatTurn(state);
   const fail = (error: string) => ({ ok: false as const, error });
-  const kind = weapon ? "conjure-pact-weapon" : "dismiss-pact-weapon";
   if (!state.active || actor?.id !== hero.id || !hasPactBlade(hero) || !canTakeCombatAction(actor) || actor.wildShape ||
-    !controlAllows(state, kind) || turn.pendingAttack || pendingCombatReaction(state) || actor.readiedAttack) {
+    !controlAllows(state, change.kind) || turn.pendingAttack || pendingCombatReaction(state) || actor.readiedAttack) {
     return fail("You cannot change your pact weapon now.");
   }
+  const drop = actor.pactWeaponDrop;
+  const retrieving = change.kind === "retrieve-pact-weapon";
+  if (retrieving && (!drop || !pactWeaponWithinReach(state, actor, drop.zoneId))) {
+    return fail("Move within 5 feet of your dropped pact weapon to retrieve it.");
+  }
+  if (retrieving && drop && antimagicAt(state, drop.zoneId)) return fail("Antimagic Field suppresses the dropped pact weapon.");
+  const weapon = change.kind === "conjure-pact-weapon" ? change.weapon : retrieving ? drop?.weapon : undefined;
   const profile = weapon ? weaponForEquipment(hero, weapon) : undefined;
   if (weapon) {
     if (actor.pactWeapon) return fail("Dismiss your current pact weapon first.");
-    if (antimagicAt(state, actor.zoneId)) return fail("Antimagic Field prevents conjuring a pact weapon.");
+    if (antimagicAt(state, actor.zoneId)) return fail("Antimagic Field prevents using a pact weapon.");
     if (!pactWeaponOptions(hero).includes(weapon)) return fail("Choose a melee weapon that fits your free hands.");
     if (profile?.twoHanded && state.combatants.some(target => target.grapple?.sourceId === actor.id)) {
       return fail("Release your grapple first.");
     }
-  } else if (!actor.pactWeapon) return fail("You do not have a pact weapon to dismiss.");
-  const spent = weapon ? spendCombatAction(turn) : { ok: true as const, turn };
+  } else if (!actor.pactWeapon && !drop) return fail("You do not have a pact weapon to dismiss.");
+  const spendAction = change.kind === "conjure-pact-weapon" || (retrieving && Boolean(turn.objectInteractionUsed));
+  const spent = spendAction ? spendCombatAction(turn) : { ok: true as const, turn };
   if (!spent.ok) return fail(spent.error);
-  const changed: Combatant = { ...actor, pactWeapon: weapon, pactWeaponTwoHanded: undefined,
-    weaponReach: profile?.reach === 10 ? 10 : undefined };
-  return { ok: true as const, state: { ...state, turn: spent.turn,
-    combatants: state.combatants.map(candidate => candidate.id === actor.id ? changed : candidate) },
-    label: profile ? `conjures a pact weapon (${profile.name})` : "dismisses their pact weapon" };
+  const changed: Combatant = { ...actor, pactWeapon: weapon, pactWeaponTwoHanded: undefined, pactWeaponDrop: undefined,
+    weaponReach: profile?.reach === 10 || (!actor.pactWeapon && !weapon && actor.weaponReach === 10) ? 10 : undefined };
+  const next: CombatState = { ...state,
+    turn: retrieving ? { ...spent.turn, objectInteractionUsed: true } : spent.turn,
+    combatants: state.combatants.map(candidate => candidate.id === actor.id ? changed : candidate) };
+  return { ok: true as const, spendAction, state: next,
+    label: retrieving ? `retrieves the pact weapon (${profile!.name})`
+      : profile ? `conjures a pact weapon (${profile.name})` : "dismisses their pact weapon" };
 }

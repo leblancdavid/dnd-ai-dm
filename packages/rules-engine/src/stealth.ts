@@ -2,10 +2,11 @@ import { HEAVY_ARMOR_STRENGTH, type Character, type Combatant, type CombatState 
 import { monsterStats, wildShapeStats } from "./bestiary";
 import { incapacitatingConditions } from "./class-features";
 import { abilityModifier, rollD20, type D20Result, type Rng } from "./dice";
-import { canSeeCombatant, canSupremeSneak, encounterIllumination, isHiddenFrom, seesFearSource, suffersSunlightSensitivity } from "./encounter-layout";
+import { canHearInCombat, canSeeCombatant, canSupremeSneak, encounterIllumination, isHiddenFrom, seesFearSource, suffersSunlightSensitivity } from "./encounter-layout";
 import { reliableTalentMinimum, skillCheckModifier } from "./skills";
 import { combatConditions } from "./spell-conditions";
 import { hasHalflingLuck } from "./lineages";
+import { gazeSenseObserver } from "./gaze-of-two-minds";
 
 export function revealCombatant(combatant: Combatant, observerId?: string): Combatant {
   if (!combatant.hiding) return combatant;
@@ -72,12 +73,17 @@ function camouflageAdvantage(actor: Combatant, state?: CombatState) {
     (stats?.stoneCamouflage && zone?.rocky));
 }
 
-export function rollMonsterStealth(actor: Combatant, rng?: Rng, state?: CombatState) {
+export function monsterStealthProfile(actor: Combatant, state?: CombatState) {
   const stats = monsterStats(actor);
   const advantage = camouflageAdvantage(actor, state);
   const disadvantage = impairedStealth(actor, state);
   const mode = advantage === disadvantage ? "normal" : advantage ? "advantage" : "disadvantage";
   const modifier = state && inShadowForStealth(state, actor) ? 6 : stats?.stealth ?? abilityModifier(stats?.dex ?? 10);
+  return { modifier, mode } as const;
+}
+
+export function rollMonsterStealth(actor: Combatant, rng?: Rng, state?: CombatState) {
+  const { modifier, mode } = monsterStealthProfile(actor, state);
   return rollD20(modifier, mode, rng);
 }
 
@@ -122,13 +128,14 @@ export function updateHiding(state: CombatState): CombatState {
 }
 
 function searchContext(state: CombatState, observer: Combatant) {
-  const keenNonvisual = hasKeenPerception(observer);
-  const canHear = !combatConditions(observer).includes("deafened");
+  const senses = gazeSenseObserver(state, observer);
+  const keenNonvisual = hasKeenPerception(senses);
+  const canHear = canHearInCombat(state, observer);
   const candidates = state.combatants.filter((target) => target.hp > 0 && !target.withdrawn && isHiddenFrom(target, observer));
   const visible = candidates.filter((target) => canSeeCombatant(state, observer, revealCombatant(target)));
   const sightBased = !keenNonvisual && visible.length > 0 && (visible.length === candidates.length || !canHear);
-  const keenSight = sightBased && (wildShapeStats(observer) ?? monsterStats(observer))?.keenSenses?.includes("sight") &&
-    !combatConditions(observer).includes("blinded");
+  const keenSight = sightBased && (wildShapeStats(senses) ?? monsterStats(senses))?.keenSenses?.includes("sight") &&
+    !combatConditions(senses).includes("blinded");
   const keen = keenNonvisual || Boolean(keenSight);
   const disadvantaged = impairedStealth(observer, state) || (sightBased && suffersSunlightSensitivity(state, observer));
   return { candidates: keenNonvisual || canHear ? candidates : visible,
@@ -138,6 +145,10 @@ function searchContext(state: CombatState, observer: Combatant) {
 export function rollSearchCheck(state: CombatState, observer: Combatant, rng?: Rng, modifier = passivePerception(observer) - 10,
   minimumFace?: number) {
   return rollD20(modifier, searchContext(state, observer).mode, rng, minimumFace, hasHalflingLuck(observer.lineage));
+}
+
+export function monsterSearchProfile(state: CombatState, observer: Combatant) {
+  return { modifier: passivePerception(observer) - 10, mode: searchContext(state, observer).mode };
 }
 
 export function searchForHidden(state: CombatState, observer: Combatant, rng?: Rng, modifier?: number, minimumFace?: number) {

@@ -22,6 +22,9 @@ export { atWillInvocationSpells, hasEyesOfTheRuneKeeper, hasRepellingBlast, hasT
   INVOCATIONS, invocationLimit, isAtWillExplorationSpell, validInvocations } from "./invocations";
 export { favorsTerrain, naturalExplorerTravel, rangerTrainingLimit, validRangerTraining } from "./ranger";
 export * from "./weapon-changes";
+export * from "./pact-weapon";
+export * from "./gaze-of-two-minds";
+export { hasGazeOfTwoMinds } from "./invocations";
 export * from "./market";
 export * from "./load";
 export * from "./encounter-layout";

@@ -1,12 +1,14 @@
 import { useState } from "react";
 import { classAbilityHelp } from "../class-ability-help";
 import RuleHelp, { SpellHelp } from "./RuleHelp";
-import { ABILITY_LABELS, MAX_READIED_PATHS, type CampaignDifficulty, type Character, type Combatant, type CombatReactionInput, type CombatState, type PendingCombatReaction } from "@dnd/shared";
-import { SHIELD_AC_BONUS, SPELLS, canReachReactionTarget, characterWeapon, combatSpellSlotLevels, counterspellResponseSlots, formatModifier,
-  canReleaseReadiedSpell, combatTargetBlocker, encounterEffectDistance, hasImprovedDivineSmite, heroDifficultyClass,
-  weaponDistanceLimit, saveReroll, missileTargets, abilityModifier,
+import { ABILITY_LABELS, ENCOUNTER_TASK_LABELS, MAX_READIED_PATHS, ReactionMetamagicSchema, type ReactionMetamagic,
+  type CampaignDifficulty, type Character, type Combatant, type CombatReactionInput, type CombatState, type PendingCombatReaction } from "@dnd/shared";
+import { SHIELD_AC_BONUS, SPELLS, characterWeapon, counterspellResponseSlots, formatModifier,
+   canReleaseReadiedSpell, combatTargetBlocker, encounterEffectDistance, hasImprovedDivineSmite, heroDifficultyClass,
+   weaponDistanceLimit, saveReroll, missileTargets, abilityModifier, throwableWeapon,
   readiedMovementPaths, remainingSlots, spellForCaster, spellRangeFeet, spellTargetCount, validateSpellGroupTargets,
-   inspirationDie, pendingEndSave, pendingGreaseSave, savingThrowModifier, shieldSpellSlots } from "@dnd/rules-engine";
+    inspirationDie, pendingEndSave, pendingGreaseSave, savingThrowModifier, featherFallTargets, METAMAGIC, spellReactionSlots,
+   empoweredDiceLimit, readyMetamagicSpell, unprotectedMissileTargetIds } from "@dnd/rules-engine";
 import DivineSmiteControls from "./DivineSmiteControls";
 import StunningStrikeControl from "./StunningStrikeControl";
 
@@ -29,10 +31,33 @@ export default function AttackReactionPanel({
 }: Props) {
   const [chosenSlot, setChosenSlot] = useState(0);
   const [protectedChoice, setProtected] = useState<string[]>();
-  const [readyTargetId, setReadyTargetId] = useState("");
+   const [readyTargetId, setReadyTargetId] = useState("");
+   const [throwReadyWeapon, setThrowReadyWeapon] = useState(false);
   const [groupTargets, setGroupTargets] = useState<string[]>([]);
   const [route, setRoute] = useState<string[]>([]);
-  const [empoweredDice, setEmpoweredDice] = useState<number[]>([]);
+   const [empoweredDice, setEmpoweredDice] = useState<number[]>([]);
+   const [chosenMetamagic, setChosenMetamagic] = useState<ReactionMetamagic>();
+   const reactionSpell = reaction.kind === "shield" || reaction.kind === "magic-missile-shield" ? "shield"
+     : reaction.kind === "feather-fall" ? "feather_fall" : reaction.kind === "hellish-rebuke" ? "hellish_rebuke" : undefined;
+   const castOptions = isOwner && combat && combatant && reactionSpell
+     ? [undefined, ...ReactionMetamagicSchema.options].flatMap(metamagic => {
+       const slots = spellReactionSlots(combat, combatant, target, reactionSpell, metamagic);
+       const falling = reaction.kind === "feather-fall" ? featherFallTargets(combat, combatant, reaction.falling, metamagic) : undefined;
+       return slots.length && (!falling || falling.length) ? [{ metamagic, slots, falling }] : [];
+     }) : [];
+   const castChoice = castOptions.find(choice => choice.metamagic === chosenMetamagic) ?? castOptions[0];
+   const metamagic = castChoice?.metamagic;
+   const metamagicControl = (castOptions.length > 1 || metamagic) && <label className="field">
+     <span>Casting option</span>
+     <select value={metamagic ?? ""} disabled={disabled} onChange={event => {
+       setChosenMetamagic(ReactionMetamagicSchema.safeParse(event.target.value).data);
+       setProtected(undefined);
+     }}>
+       {castOptions.map(({ metamagic: option }) => <option key={option ?? "none"} value={option ?? ""}>
+         {option ? `${METAMAGIC[option].name} · 1 sorcery point` : "No Metamagic"}
+       </option>)}
+     </select>
+   </label>;
   const automaticSource = "automatic" in reaction && reaction.automatic && combat
     ? (reaction.triggerSourceId ? combat.combatants.find(({ id }) => id === reaction.triggerSourceId)
       : combat.combatants[combat.turnIndex])?.name : undefined;
@@ -44,15 +69,24 @@ export default function AttackReactionPanel({
       "enemy-finished-attack": "finished a weapon attack.",
      }[automatic]}`;
   if (reaction.kind === "empowered-spell") {
-    const limit = Math.max(1, abilityModifier(target.abilities.cha));
+     const used = reaction.rays?.empoweredDiceUsed ?? 0;
+     const limit = empoweredDiceLimit(target) - used;
+     const rayTarget = reaction.rays && combat?.combatants.find(actor => actor.id === reaction.recipientId);
+    const missiles = reaction.missiles;
+    const recipients = missiles && unprotectedMissileTargetIds(missiles.targetIds, missiles.protection)
+      .map(id => combat?.combatants.find(actor => actor.id === id));
     return <div className="attack-reaction">
-      <p>{SPELLS[reaction.spell].name}: choose up to {limit} damage {limit === 1 ? "die" : "dice"} to reroll for 1 sorcery point. You must keep the new rolls.</p>
-      {reaction.dice.map((face, index) => <label key={index}>
-        <input type="checkbox" checked={empoweredDice.includes(index)}
-          disabled={disabled || !isOwner || (!empoweredDice.includes(index) && empoweredDice.length >= limit)}
-          onChange={event => setEmpoweredDice(event.target.checked ? [...empoweredDice, index] : empoweredDice.filter(die => die !== index))} />
-        Die {index + 1}: {face}
-      </label>)}
+       <p>{SPELLS[reaction.spell].name}{rayTarget ? ` against ${rayTarget.name}` : ""}: choose up to {limit} damage {limit === 1 ? "die" : "dice"} to reroll{used ? " from your remaining allowance" : " for 1 sorcery point"}. You must keep the new rolls.</p>
+      {reaction.dice.map((face, index) => {
+        const recipient = recipients?.[index];
+        if (recipients && !recipient) return null;
+        return <label key={index}>
+          <input type="checkbox" checked={empoweredDice.includes(index)}
+            disabled={disabled || !isOwner || Boolean(recipient?.shielded) || (!empoweredDice.includes(index) && empoweredDice.length >= limit)}
+            onChange={event => setEmpoweredDice(event.target.checked ? [...empoweredDice, index] : empoweredDice.filter(die => die !== index))} />
+          {recipient ? `Dart ${index + 1} · ${recipient.name}` : `Die ${index + 1}`}: {face}{recipient?.shielded ? " (blocked by Shield)" : ""}
+        </label>;
+      })}
       <button disabled={disabled || !isOwner || !empoweredDice.length}
         onClick={() => onRespond({ id: reaction.id, response: "empower-spell", dice: empoweredDice })}>Reroll selected dice</button>
       <button disabled={disabled} onClick={() => onRespond({ id: reaction.id, response: "pass" })}>Keep damage</button>
@@ -61,12 +95,27 @@ export default function AttackReactionPanel({
   if (reaction.kind === "cutting-words") {
     const victim = combat?.combatants.find(actor => actor.id === reaction.victimId);
     const sides = inspirationDie(target.level);
+    const attack = reaction.departure ? "opportunity attack" : reaction.legendaryAttack ? "legendary attack" : "attack";
     return <section className="combat-action-fields" aria-label="Cutting Words">
-      <p>{attackerName} rolls {reaction.attack.total} to hit {victim?.name ?? "an ally"}.</p>
+       <p>{reaction.damageRoll ? `${attackerName} rolls ${reaction.damageRoll.total} damage against ${victim?.name ?? "an ally"} (${attack}).` :
+         reaction.netEscape ? `${attackerName} rolls ${reaction.attack.total} on a Strength check to escape a net.` :
+         reaction.grappleEscape ? `${attackerName} rolls ${reaction.attack.total} to escape ${victim?.name ?? "an ally"}’s grapple.` :
+          reaction.stealthCheck === "search" ? `${attackerName} rolls ${reaction.attack.total} on a Perception check to Search.` :
+          reaction.stealthCheck === "hide" ? `${attackerName} rolls ${reaction.attack.total} on a Stealth check to Hide.` :
+            `${attackerName} rolls ${reaction.attack.total} to hit ${victim?.name ?? "an ally"} (${attack}).`}</p>
       {isOwner && <button type="button" className="primary-button" disabled={disabled}
         onClick={() => onRespond({ id: reaction.id, response: "cutting-words" })}>Use Cutting Words (1d{sides})</button>}
       <button type="button" className="ghost-button" disabled={disabled}
         onClick={() => onRespond({ id: reaction.id, response: "pass" })}>{isOwner ? "Pass" : `Pass for ${target.name}`}</button>
+    </section>;
+  }
+  if (reaction.kind === "gaze-consent") {
+    return <section className="combat-action-fields" aria-label="Gaze of Two Minds">
+      <p>{attackerName} asks to use {target.name}’s senses. Accepting spends the Warlock’s action and does not spend your reaction.</p>
+      {isOwner && <button type="button" className="primary-button" disabled={disabled}
+        onClick={() => onRespond({ id: reaction.id, response: "accept-gaze" })}>Accept link</button>}
+      <button type="button" className="ghost-button" disabled={disabled}
+        onClick={() => onRespond({ id: reaction.id, response: "pass" })}>{isOwner ? "Decline" : `Decline for ${target.name}`}</button>
     </section>;
   }
   if (reaction.kind === "protection") {
@@ -83,8 +132,10 @@ export default function AttackReactionPanel({
     reaction.kind === "maneuver-inspiration" || reaction.kind === "spell-check-inspiration") {
     const response = reaction.kind === "death-save-inspiration" ? "inspire-save"
       : reaction.kind === "ray-inspiration" ? "inspire-ray" : "inspire-check";
-    const ray = reaction.kind === "ray-inspiration" ? reaction.cast : undefined;
-    const recipient = combat?.combatants.find(actor => actor.id === ray?.targetIds[0]);
+     const ray = reaction.kind === "ray-inspiration" ? reaction.cast : undefined;
+     const recipient = combat?.combatants.find(actor => actor.id === ray?.targetIds[0]);
+     const task = reaction.kind === "check-inspiration" && reaction.skill === "encounter-task"
+       ? combat?.layout?.tasks?.find(task => task.id === reaction.taskId) : undefined;
     return <section className="combat-actions" aria-label="Bardic Inspiration">
       {reaction.kind === "death-save-inspiration"
         ? <p>Death save: {reaction.roll.total} (natural {reaction.roll.natural}). Add your die? A natural 1 or 20 keeps its special effect.</p>
@@ -97,8 +148,9 @@ export default function AttackReactionPanel({
           ? (combatant?.grapple && "engulfed" in combatant.grapple && combatant.grapple.engulfed ? "Strength"
             : reaction.attempt.skill === "acrobatics" ? "Acrobatics" : "Athletics") + " to escape"
           : `Athletics to ${reaction.attempt.kind === "hold-grapple" ? "hold" : reaction.attempt.kind}`} {attackerName}: {reaction.roll.total}. Add your die?</p>
-        : reaction.kind === "check-inspiration"
-        ? <p>{{ stealth: "Stealth", perception: "Perception", medicine: "Medicine" }[reaction.skill]} roll: {reaction.roll.total}. Add your die before learning the result?</p>
+         : reaction.kind === "check-inspiration"
+         ? <p>{task ? `${ENCOUNTER_TASK_LABELS[task.kind]}: ${task.name}` :
+           { stealth: "Stealth", perception: "Perception", medicine: "Medicine", "encounter-task": "Encounter task" }[reaction.skill]} roll: {reaction.roll.total}. Add your die before learning the result?</p>
         : <p>{SPELLS[reaction.cast.spell].name}{recipient && ` against ${recipient.name}`}: {reaction.attack.total}.
           {reaction.cast.targetIds.length === 1 ? " Final attack." : ` Attacks left after this roll: ${reaction.cast.targetIds.length - 1}.`}</p>}
       {isOwner && <button type="button" className="primary-button" disabled={disabled}
@@ -194,13 +246,18 @@ export default function AttackReactionPanel({
   }
   if (reaction.kind === "ready-attack" || reaction.kind === "ready-spell") {
     const holding = reaction.kind === "ready-spell" ? combatant?.concentration : undefined;
-    const spell = holding?.readiedTrigger ? spellForCaster(target, SPELLS[holding.spell]) : undefined;
-    const spellReaction = reaction.kind === "ready-spell";
-    const weapon = characterWeapon(target, combatant);
+     const base = holding?.readiedTrigger ? spellForCaster(target, SPELLS[holding.spell]) : undefined;
+     const spell = base && holding?.readiedMetamagic ? readyMetamagicSpell(target, base, holding.readiedMetamagic, true) : base;
+     const spellReaction = reaction.kind === "ready-spell";
+     const projectile = !spellReaction && combatant ? throwableWeapon(target, combatant) : undefined;
+     const canThrow = Boolean(projectile && projectile.remaining > 0 && (!projectile.pact || (combat?.layout && combatant?.zoneId)));
+     const thrown = canThrow && (throwReadyWeapon || projectile?.automatic);
+     const weapon = characterWeapon(target, combatant, false, false, thrown);
     const canRespond = combat && combatant && isOwner && (!spellReaction || (spell && canReleaseReadiedSpell(combat, combatant)));
     const range = spell ? spellRangeFeet(spell) ?? 0 : combat && combatant ? weaponDistanceLimit(combat, combatant, weapon) : 0;
     const targets = canRespond ? combat.combatants.filter((candidate) =>
-      (candidate.id !== combatant.id || spell?.resolution === "heal") && !combatTargetBlocker(combat, combatant, candidate, spell) &&
+       (candidate.id !== combatant.id || spell?.resolution === "heal" || spell?.resolution === "ward") &&
+       !combatTargetBlocker(combat, combatant, candidate, spell) &&
       (encounterEffectDistance(combat, combatant, candidate) ?? 0) <= range) : [];
     const selected = targets.find(({ id }) => id === readyTargetId);
     const group = spell?.group;
@@ -211,8 +268,13 @@ export default function AttackReactionPanel({
       ? validateSpellGroupTargets(combat, target, spell, castLevel, allocations, undefined, true) : undefined;
     return <section className="combat-actions" aria-label={spellReaction ? "Readied spell" : "Readied attack"}>
       {automaticSummary && <p>{automaticSummary}</p>}
-      {spell && <div className="rule-help-row"><strong>{spell.name}</strong> <SpellHelp spell={spell} /></div>}
-      <p>{target.name}’s trigger happened: “{holding?.readiedTrigger ?? combatant?.readiedAttack?.trigger}”</p>
+       {spell && <div className="rule-help-row"><strong>{spell.name}</strong> <SpellHelp spell={spell} /></div>}
+       <p>{target.name}’s trigger happened: “{holding?.readiedTrigger ?? combatant?.readiedAttack?.trigger}”</p>
+       {isOwner && canThrow && !projectile?.automatic && <label>
+         <input type="checkbox" checked={throwReadyWeapon} disabled={disabled}
+           onChange={event => { setThrowReadyWeapon(event.target.checked); setReadyTargetId(""); }} />
+         Throw the equipped weapon
+       </label>}
       {isOwner && !group && <label className="field"><span>Target for readied {spellReaction ? "spell" : "attack"}</span>
         <select value={selected?.id ?? ""} onChange={(event) => setReadyTargetId(event.target.value)} disabled={disabled}>
           <option value="">Choose a target</option>
@@ -235,7 +297,8 @@ export default function AttackReactionPanel({
       {isOwner && <button className="primary-button" type="button" disabled={disabled || !canRespond || (group ? Boolean(groupProblem) : !selected)}
          onClick={() => {
            if (group) onRespond({ id: reaction.id, response: "ready-spell", targetIds: allocations });
-           else if (selected) onRespond({ id: reaction.id, response: reaction.kind, targetId: selected.id });
+            else if (selected) onRespond(spellReaction ? { id: reaction.id, response: "ready-spell", targetId: selected.id }
+              : { id: reaction.id, response: "ready-attack", targetId: selected.id, ...(thrown && { thrown: true }) });
          }}>
          {spellReaction ? `Release ${spell?.name ?? "spell"}` : "Make readied attack"}
       </button>}
@@ -247,17 +310,18 @@ export default function AttackReactionPanel({
   if (reaction.kind === "feather-fall" || reaction.kind === "hellish-rebuke") {
     const feather = reaction.kind === "feather-fall";
     const spell = SPELLS[feather ? "feather_fall" : "hellish_rebuke"];
-    const slots = isOwner ? combatSpellSlotLevels(target, spell) : [];
+     const slots = castChoice?.slots ?? [];
     const slot = slots.includes(chosenSlot) ? chosenSlot : slots[0];
     const falling = feather ? reaction.falling.flatMap(({ targetId, feet }) => {
-      const creature = combat?.combatants.find(({ id }) => id === targetId);
-      return combat && combatant && creature && canReachReactionTarget(combat, combatant, creature) ? [{ creature, feet }] : [];
+       const creature = castChoice?.falling?.find(({ id }) => id === targetId);
+       return creature ? [{ creature, feet }] : [];
     }) : [];
     const selected = protectedChoice ?? falling.slice(0, 5).map(({ creature }) => creature.id);
     return <section className="combat-actions" aria-label={`${spell.name} reaction`}>
       <div className="rule-help-row"><strong>{spell.name}</strong> <SpellHelp spell={spell} /></div>
       <p>{feather ? "Choose up to five falling creatures in reach." : `${attackerName} just dealt damage to ${target.name}.`}</p>
-      {isOwner && <>
+       {isOwner && <>
+         {metamagicControl}
         {falling.map(({ creature, feet }) => <label key={creature.id}>
           <input type="checkbox" checked={selected.includes(creature.id)} disabled={disabled || selected.length >= 5 && !selected.includes(creature.id)}
             onChange={(event) => setProtected(event.target.checked ? [...selected, creature.id] : selected.filter((id) => id !== creature.id))} />
@@ -268,7 +332,8 @@ export default function AttackReactionPanel({
           {slots.map((level) => <option key={level} value={level}>Level {level}</option>)}
         </select></label>
         <button type="button" className="primary-button" disabled={disabled || !slot || feather && !selected.length}
-          onClick={() => slot && onRespond({ id: reaction.id, response: "cast", slotLevel: slot, protectedIds: feather ? selected : undefined })}>Cast {spell.name}</button>
+           onClick={() => slot && onRespond({ id: reaction.id, response: "cast", slotLevel: slot, metamagic,
+             protectedIds: feather ? selected : undefined })}>Cast {spell.name}</button>
       </>}
       <button type="button" className="ghost-button" disabled={disabled}
         onClick={() => onRespond({ id: reaction.id, response: "pass" })}>Pass</button>
@@ -392,7 +457,7 @@ export default function AttackReactionPanel({
   const missiles = reaction.kind === "magic-missile-shield";
   const shield = reaction.kind === "shield" || missiles;
   const label = shield ? "Shield reaction" : "Uncanny Dodge";
-  const slots = isOwner && shield ? shieldSpellSlots(target) : [];
+   const slots = castChoice?.slots ?? [];
   const slot = slots.includes(chosenSlot) ? chosenSlot : slots[0];
   const critical = !missiles && reaction.attack.natural >= (reaction.heroWeapon?.criticalThreshold ?? 20);
   const stillHits = !missiles && reaction.attack.total >= reaction.targetAc + SHIELD_AC_BONUS;
@@ -415,7 +480,8 @@ export default function AttackReactionPanel({
       </p>
       {isOwner && shield && (
         <>
-          <p className="muted small">{missiles ? "Shield blocks the darts targeting you." : `Shield adds +${SHIELD_AC_BONUS} AC against this attack and until your next turn.`}</p>
+           <p className="muted small">{missiles ? "Shield blocks the darts targeting you." : `Shield adds +${SHIELD_AC_BONUS} AC against this attack and until your next turn.`}</p>
+           {metamagicControl}
           <label className="field">
             <span>Spell slot</span>
             <select value={slot ?? ""} disabled={disabled || !slots.length} onChange={(event) => setChosenSlot(Number(event.target.value))}>
@@ -428,7 +494,8 @@ export default function AttackReactionPanel({
       {isOwner && !shield && <p className="muted small">Use your reaction to halve this attack’s damage.</p>}
       <div className="decision-actions">
         {slot !== undefined && (
-          <button className="primary-button" type="button" disabled={disabled} onClick={() => onRespond({ id: reaction.id, response: "cast", slotLevel: slot })}>
+           <button className="primary-button" type="button" disabled={disabled}
+             onClick={() => onRespond({ id: reaction.id, response: "cast", slotLevel: slot, metamagic })}>
             Cast Shield
           </button>
         )}

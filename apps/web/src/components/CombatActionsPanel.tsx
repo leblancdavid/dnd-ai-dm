@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useState, type FormEvent, type 
 import ControlSpellFields from "./ControlSpellFields";
 import SummonCombatPanel from "./SummonCombatPanel";
 import type { ControlCast } from "@dnd/shared";
-import { ABILITY_LABELS, EnergyDamageTypeSchema, MetamagicSchema, characterSupplies, combatantReadiness, type Character, type CombatActionInput, type Combatant, type CombatState, type DamageType, type EnergyDamageType, type Metamagic, type RestorableCondition } from "@dnd/shared";
+import { ABILITY_LABELS, ENCOUNTER_TASK_LABELS, THIEVES_TOOLS, EnergyDamageTypeSchema, MetamagicSchema, characterSupplies, combatantReadiness, type Character, type CombatActionInput, type Combatant, type CombatState, type DamageType, type EnergyDamageType, type Metamagic, type RestorableCondition } from "@dnd/shared";
 import {
   actionSurgeRemaining,
   activeSpiritualWeapon,
@@ -10,9 +10,11 @@ import {
   areaUpcastDamageTypes,
   canUseMartialArts,
   canUseMetamagic,
+  readyMetamagicSpell,
   metamagicCost,
   hasRepellingBlast,
-  hasPactBlade,
+   hasPactBlade,
+   gazeTouchTargets, hasGazeOfTwoMinds, linkedGazeTarget,
   pactWeaponOptions,
   hordeBreakerTargets,
   changePactWeapon,
@@ -38,7 +40,7 @@ import {
   combatActionTargets,
   combatConditions,
   stillnessOptions, isOpenHand, isDevotion,
-  isBerserker, intimidationTargets, spendFrenzyAttack,
+  isBerserker, intimidationTargets, spendFrenzyAttack, spendWildShapePounce,
   combatSpellSlotLevels,
   combatTargetBlocker,
   combatTurn,
@@ -368,11 +370,14 @@ export default function CombatActionsPanel({
    const spells = availableSpells.filter(({ key }) => key !== "mass_heal");
   const bonusCategory = category === "Bonus actions";
    const classCategory = category === "Class abilities";
-   const pactBlade = hasPactBlade(character);
-   const pactForms = classCategory && pactBlade ? pactWeaponOptions(character) : [];
-   const pactChoice = pactForms.find(form => form === pactForm) ?? pactForms[0];
-   const pactAction = classCategory && pactBlade && (actor?.pactWeapon || pactChoice)
-     ? changePactWeapon(combat, character, actor?.pactWeapon ? undefined : pactChoice) : undefined;
+    const pactBlade = hasPactBlade(character);
+    const pactForms = classCategory && pactBlade ? pactWeaponOptions(character) : [];
+    const pactChoice = pactForms.find(form => form === pactForm) ?? pactForms[0];
+    const conjurePact = pactChoice ? changePactWeapon(combat, character, { kind: "conjure-pact-weapon", weapon: pactChoice }) : undefined;
+    const dismissPact = classCategory && (actor?.pactWeapon || actor?.pactWeaponDrop) ?
+      changePactWeapon(combat, character, { kind: "dismiss-pact-weapon" }) : undefined;
+    const retrievePact = classCategory && actor?.pactWeaponDrop ?
+      changePactWeapon(combat, character, { kind: "retrieve-pact-weapon" }) : undefined;
   const bonusSpells = spells.filter(({ castingTime }) => castingTime === "bonus action");
   const stabilize = choice === "stabilize";
   const shove = choice === "shove";
@@ -405,9 +410,10 @@ export default function CombatActionsPanel({
      candidate.key === "bane" && thiefOfFiveFates && supplies.thiefOfFiveFatesSpent ? "Thief of Five Fates spent until long rest"
        : !combat.layout && (spellUsesZones(candidate) || candidate.key === "light") ? "requires positioned combat"
       : candidate.key === "shillelagh" && !shillelaghWeapon(character) ? "equip a club or quarterstaff" : null;
-   const spellBlocker = spell && (metamagic && !modifiedSpell ? "not enough sorcery points"
+    const spellBlocker = spell && (metamagic && !modifiedSpell ? "not enough sorcery points"
      : silenced && hasVerbalComponent(spell, character) && metamagic !== "subtle" ? "choose Subtle Spell to cast inside Silence"
-     : spellSetupProblem(spell));
+      : spellSetupProblem(spell));
+    const readyMetamagic = metamagic === "distant" || metamagic === "subtle" ? metamagic : undefined;
    const slots = spell && !atWill ? combatSpellSlotLevels(character, spell).filter(level =>
      metamagic !== "twinned" || Boolean(baseSpell && canUseMetamagic(character, baseSpell, metamagic, false, level))) : [];
     const lostSlot = Boolean(hasPlan && spell && !atWill && chosenSlot && !slots.includes(chosenSlot));
@@ -507,7 +513,8 @@ export default function CombatActionsPanel({
   </>;
   const equippedWeapon = characterWeapon(character, actor ?? undefined);
    const offhandWeapon = characterWeapon(character, actor ?? undefined, false, true);
-  const projectile = choice === "attack" || offhand ? throwableWeapon(character, actor ?? undefined, offhand) : undefined;
+   const availableProjectile = choice === "attack" || offhand ? throwableWeapon(character, actor ?? undefined, offhand) : undefined;
+   const projectile = availableProjectile?.pact && !combat.layout ? undefined : availableProjectile;
   const hand = offhand ? "offhand" : "main";
   const thrown = projectile && projectile.remaining > 0 && (throwHand === hand || projectile.automatic) ? true : undefined;
   const heldTarget = actor && combat.combatants.find(({ grapple }) => grapple?.sourceId === actor.id);
@@ -869,8 +876,8 @@ export default function CombatActionsPanel({
     return <div className="combat-actions">
       <h2>{control.kind === "command" ? `Command: ${control.word}` : `Confusion: rolled ${control.roll}`}</h2>
       {control.kind === "command" && control.word === "drop" && <p>Drop what you are holding, then end your turn.</p>}
-      {directions.map(({ zoneId, name }) => <button key={zoneId} type="button" className="ghost-button" disabled={disabled}
-        onClick={() => moveTo(zoneId)}>Move to {name}</button>)}
+       {directions.map(({ zoneId, name, jumping }) => <button key={zoneId} type="button" className="ghost-button" disabled={disabled}
+         onClick={() => moveTo(zoneId)}>{jumping ? "Jump" : "Move"} to {name}</button>)}
       {forcedTarget && !turn.action && isCombatTarget(forcedTarget) && <button type="button" className="ghost-button" disabled={disabled}
         onClick={() => onAction({ kind: "attack", turnId: turn.id, targetId: forcedTarget.id })}>Make one melee attack against {forcedTarget.name}</button>}
       {rollResult}
@@ -880,6 +887,7 @@ export default function CombatActionsPanel({
   }
 
   const canUseRelentless = character.className === "barbarian" && character.level >= 11;
+  const pounceTarget = turn.pounceTargetId && combat.combatants.find(({ id }) => id === turn.pounceTargetId);
   const canFrenzy = isBerserker(character) && !actor?.wildShape;
   const startRage = () => {
     onAction({ kind: "rage", turnId: turn.id, ...(canUseRelentless && { relentless }), ...(canFrenzy && { frenzy: enterFrenzy }) });
@@ -1030,7 +1038,12 @@ export default function CombatActionsPanel({
             {turn.volley && <p className="small">Volley targets attacked: {turn.volley.targetIds.length}</p>}
           </div>
         )}
-        {category === "Attacks" && actor && !actor.wildShape && supplies.equipment?.startingKit &&
+         {(category === "Attacks" || bonusCategory) && pounceTarget && spendWildShapePounce(combat, pounceTarget).ok &&
+           <button type="button" className="ghost-button" disabled={disabled}
+             onClick={() => onAction({ kind: "attack", turnId: turn.id, targetId: pounceTarget.id, pounce: true })}>
+             Pounce: bite {pounceTarget.name} · bonus action
+           </button>}
+         {category === "Attacks" && actor && !actor.wildShape && supplies.equipment?.startingKit &&
           <details className="combat-action-fields" onToggle={event => setShowWeapons(event.currentTarget.open)}>
             <summary>Change weapons · {turn.objectInteractionUsed ? "free interaction used" : "free interaction available"}</summary>
             {showWeapons && <>
@@ -1083,13 +1096,16 @@ export default function CombatActionsPanel({
          {!planning && category === "Spells" && spell && !atWill && ReadiedSpellKeySchema.safeParse(spell.key).success &&
           <details className="combat-action-fields">
             <summary>Ready selected spell</summary>
-            <p className="small">Cast {spell.name} now and hold it with concentration. Choose {spell.group ? "targets" : "a target"} when you release it.</p>
+             <p className="small">Cast {spell.name} now and hold it with concentration. Choose {spell.group ? "targets" : "a target"} when you release it.</p>
+             {metamagic && !readyMetamagic && <p className="small">Choose Distant Spell, Subtle Spell, or no Metamagic to Ready this spell.</p>}
             {readyTriggerField}
             <button type="button" className="ghost-button"
-              disabled={readyDisabled || Boolean(actor?.rage) || !readyPreparation.trigger || (spell.level > 0 && !slotLevel)}
+               disabled={readyDisabled || Boolean(actor?.rage) || !readyPreparation.trigger || Boolean(spellBlocker) ||
+                 (spell.level > 0 && !slotLevel) || Boolean(metamagic && (!baseSpell || !readyMetamagic ||
+                   !readyMetamagicSpell(character, baseSpell, readyMetamagic)))}
               onClick={() => {
                 const key = ReadiedSpellKeySchema.parse(spell.key);
-                void onAction({ kind: "ready-spell", turnId: turn.id, ...readyPreparation, spell: key, slotLevel });
+                 void onAction({ kind: "ready-spell", turnId: turn.id, ...readyPreparation, spell: key, slotLevel, metamagic: readyMetamagic });
               }}>
               Ready {spell.name}
             </button>
@@ -1226,7 +1242,17 @@ export default function CombatActionsPanel({
           {potionAlly ? `Give ${name} to ${potionAlly.name}` : `Drink ${name}`} (action)
         </DescribedAction>
       ))}
-      {(category === "Support & items" || bonusCategory) && isThief(character) && !actor?.wildShape &&
+       {(category === "Support & items" || (bonusCategory && isThief(character))) && actor && !actor.wildShape &&
+         combat?.layout?.tasks?.filter(task => !task.completed && task.zoneId === actor.zoneId).map(task => {
+           const toolsNeeded = (task.kind === "lock" || task.kind === "trap") &&
+             !supplies.inventory?.some(stack => stack.item === THIEVES_TOOLS && stack.quantity > 0);
+           return <DescribedAction key={task.id} description={toolsNeeded ? "Requires thieves’ tools." : bonusCategory ? "Fast Hands · bonus action" : "Action"}
+             disabled={disabled || toolsNeeded || (bonusCategory ? bonusUsed : !actionAvailable)}
+             onClick={() => onAction({ kind: "encounter-task", taskId: task.id, turnId: turn.id, ...(bonusCategory && { fastHands: true }) })}>
+             {ENCOUNTER_TASK_LABELS[task.kind]}: {task.name}
+           </DescribedAction>;
+         })}
+       {(category === "Support & items" || bonusCategory) && isThief(character) && !actor?.wildShape &&
         remainingKitUses(supplies.inventory) > 0 && allies.map(ally => (
           <button key={ally.id} type="button" className="ghost-button" disabled={disabled || bonusUsed}
             onClick={() => onAction({ kind: "stabilize", turnId: turn.id, targetId: ally.id, useKit: true, fastHands: true })}>
@@ -1288,22 +1314,47 @@ export default function CombatActionsPanel({
        ) : !clericChanneling && !druidWildShape && !pactBlade && !["fighter", "paladin", "barbarian", "bard", "monk"].includes(character.className) && (
         <p className="small">No class actions available here.</p>
        ))}
-       {classCategory && pactBlade && <fieldset className="combat-action-fields">
+        {classCategory && actor && hasGazeOfTwoMinds(character) && <fieldset className="combat-action-fields">
+          <legend>Gaze of Two Minds</legend>
+          {actor.gaze ? <>
+            <p className="small">Borrowing {combat.combatants.find(target => target.id === actor.gaze?.targetId)?.name ?? "an ally"}’s senses.</p>
+            <button type="button" className="ghost-button" disabled={disabled || !linkedGazeTarget(combat, actor) || !spendCombatAction(turn).ok}
+              onClick={() => onAction({ kind: "maintain-gaze", turnId: turn.id })}>Maintain link · action</button>
+            <button type="button" className="ghost-button" disabled={disabled}
+              onClick={() => onAction({ kind: "end-gaze", turnId: turn.id })}>End link</button>
+          </> : <>
+            <p className="small">Touch a willing humanoid hero to borrow their senses until the end of your next turn.</p>
+            {gazeTouchTargets(combat, character).map(target => <button type="button" className="ghost-button" key={target.id} disabled={disabled}
+              onClick={() => onAction({ kind: "gaze-of-two-minds", turnId: turn.id, targetId: target.id })}>
+              Ask {target.name} · action if accepted
+            </button>)}
+          </>}
+        </fieldset>}
+        {classCategory && pactBlade && <fieldset className="combat-action-fields">
          <legend>Pact of the Blade</legend>
-         {actor?.pactWeapon ? <>
-           <p className="small">Pact weapon: {gearName(actor.pactWeapon)}</p>
-           <button type="button" disabled={disabled || planning || !pactAction?.ok}
-             onClick={() => onAction({ kind: "dismiss-pact-weapon", turnId: turn.id })}>Dismiss pact weapon</button>
-         </> : pactChoice ? <>
-           <label className="field">Weapon form
+          {actor?.pactWeapon && <p className="small">Pact weapon: {gearName(actor.pactWeapon)}</p>}
+          {actor?.pactWeaponDrop && <>
+            <p className="small">Dropped {gearName(actor.pactWeaponDrop.weapon)} · {
+              combat.layout?.zones.find(zone => zone.id === actor.pactWeaponDrop?.zoneId)?.name}</p>
+            <button type="button" disabled={disabled || planning || !retrievePact?.ok}
+              onClick={() => onAction({ kind: "retrieve-pact-weapon", turnId: turn.id })}>
+              Retrieve pact weapon · {retrievePact?.ok && retrievePact.spendAction ? "action" : "object interaction"}
+            </button>
+            {retrievePact && !retrievePact.ok && !planning && <p className="small">{retrievePact.error}</p>}
+          </>}
+          {dismissPact && <button type="button" disabled={disabled || planning || !dismissPact.ok}
+              onClick={() => onAction({ kind: "dismiss-pact-weapon", turnId: turn.id })}>Dismiss pact weapon</button>
+          }
+          {!actor?.pactWeapon && (pactChoice ? <>
+            <label className="field">Weapon form
              <select value={pactChoice} onChange={event => setPactForm(pactForms.find(form => form === event.target.value))}>
                {pactForms.map(form => <option key={form} value={form}>{gearName(form)}</option>)}
              </select>
            </label>
-           <button type="button" disabled={disabled || planning || !pactAction?.ok}
-             onClick={() => onAction({ kind: "conjure-pact-weapon", turnId: turn.id, weapon: pactChoice })}>Conjure pact weapon · action</button>
-         </> : <p className="small">Stow your weapons under Attacks to free your main hand.</p>}
-         {pactAction && !pactAction.ok && !planning && <p className="small">{pactAction.error}</p>}
+            <button type="button" disabled={disabled || planning || !conjurePact?.ok}
+              onClick={() => onAction({ kind: "conjure-pact-weapon", turnId: turn.id, weapon: pactChoice })}>Conjure pact weapon · action</button>
+            {conjurePact && !conjurePact.ok && !planning && <p className="small">{conjurePact.error}</p>}
+          </> : <p className="small">Stow your weapons under Attacks to free your main hand.</p>)}
        </fieldset>}
       {druidWildShape && (classCategory || actor?.wildShape) && (
         <WildShapeControls character={character} actor={actor ?? undefined} showTransform={classCategory}
@@ -1761,7 +1812,8 @@ export default function CombatActionsPanel({
          {projectile && projectile.remaining > 0 && <label className="small">
            {!projectile.automatic && <input type="checkbox" checked={Boolean(thrown)}
              onChange={(event) => setThrowHand(event.target.checked ? hand : undefined)} />}
-            {" "}Throw · {actor && submerged(combat, actor) ? projectile.range : `${projectile.range}/${projectile.longRange}`} ft. · {projectile.remaining} available until combat ends
+             {" "}Throw · {actor && submerged(combat, actor) ? projectile.range : `${projectile.range}/${projectile.longRange}`} ft. · {
+               projectile.pact ? "lands in the target’s zone" : `${projectile.remaining} available until combat ends`}
          </label>}
          {projectile && projectile.remaining <= 0 && <p className="small">All copies thrown. Using an unarmed strike until combat ends.</p>}
          {category === "Attacks" && !shove && !grapple && actor && underwaterDisadvantage(combat, actor, weapon) &&
@@ -2160,7 +2212,7 @@ export default function CombatActionsPanel({
         )}
          {!planning && category === "Defense & movement" && zone && (
           <button className="primary-button" type="button" disabled={disabled || !path}
-            onClick={() => path && moveTo(path.zoneId)}>Move</button>
+             onClick={() => path && moveTo(path.zoneId)}>{path?.jumping ? "Jump" : "Move"}</button>
         )}
          {!planning && <button className="ghost-button combat-end-turn" type="button" disabled={disabled}
           onClick={() => onAction({ kind: "end-turn", turnId: turn.id })}>

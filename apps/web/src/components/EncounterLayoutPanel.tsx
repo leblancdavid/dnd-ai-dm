@@ -1,6 +1,6 @@
 import { Fragment, useState } from "react";
 import type { Combatant, CombatState } from "@dnd/shared";
-import { SPELLS, encounterDestinations, encounterIllumination, isDifficultArea, zoneDarkness, zoneObscured } from "@dnd/rules-engine";
+import { SPELLS, encounterDestinations, encounterIllumination, gearName, isDifficultArea, zoneDarkness, zoneObscured } from "@dnd/rules-engine";
 import type { CombatTargetPreview } from "./CombatActionsPanel";
 import CombatantToken from "./CombatantToken";
 import FieldMark from "./FieldMark";
@@ -58,6 +58,10 @@ function ZoneNotes({ combat, zone, targets, characterLabel }: {
     <>
       <strong><FieldMark kind={zoneMark(combat, zone)} />{zone.name}</strong>
       {terrain.length > 0 && <p className="muted small">{terrain.join(" · ")}</p>}
+      {combat.layout?.tasks?.filter(task => task.zoneId === zone.id).map(task =>
+        <p key={task.id} className="small">{task.name}{task.completed ? " (completed)" : ""}</p>)}
+      {combat.combatants.map(actor => actor.pactWeaponDrop?.zoneId === zone.id &&
+        <p key={actor.id} className="small">{characterLabel(actor)}’s dropped pact weapon: {gearName(actor.pactWeaponDrop.weapon)}</p>)}
       {targets?.kind === "creature" ? <ZoneTokens occupants={occupants} targets={targets} characterLabel={characterLabel} /> : occupants.length ? (
         <ul className="zone-occupant-list" role="list">{occupants.map((combatant) => (
           <li key={combatant.id}><CombatantToken combatant={combatant} />{characterLabel(combatant)}{combatant.hp <= 0 && " (down)"}</li>
@@ -230,11 +234,11 @@ export default function EncounterLayoutPanel({
       <details>
         <summary>Paths and distances</summary>
         <ul>
-          {layout.paths.map(({ from, to, feet, difficult, climb, swim, fly, burrow, blocksLineOfEffect }, index) => (
+           {layout.paths.map(({ from, to, feet, difficult, climb, swim, fly, jumpable, burrow, blocksLineOfEffect }, index) => (
             <li key={index}>{zones.get(from)} ↔ {zones.get(to)} · {feet} ft
               {climb ? " · climb" : ""}
               {swim ? " · swim" : ""}
-              {fly ? " · flight only" : ""}
+               {jumpable ? " · jump or fly" : fly ? " · flight only" : ""}
               {burrow ? " · burrow only" : ""}
               {difficult || isDifficultArea(combat, from) || isDifficultArea(combat, to) ? " · difficult terrain" : ""}
               {blocksLineOfEffect || burrow ? " · blocks direct attacks and spells" : ""}</li>

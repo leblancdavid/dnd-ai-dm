@@ -1,6 +1,6 @@
 import { characterSupplies, type Character, type Combatant, type CombatState, type PartyScenes } from "@dnd/shared";
 import { abilityModifier, proficiencyBonus, type RollMode } from "./dice";
-import { encounterDistance, encounterEffectDistance } from "./encounter-layout";
+import { canHearInCombat, encounterDistance, encounterEffectDistance } from "./encounter-layout";
 import { combatConditions, removeHarmReduction } from "./spell-conditions";
 import { remainingSlots, spellSlotsFor } from "./spells";
 import { healHero, isDying, lifeAtZero } from "./vitality";
@@ -344,7 +344,7 @@ export function samePartyScene(caster: Character, target: Character, scenes?: Pa
 
 export function inspirationTargets(state: CombatState, source: Combatant): Combatant[] {
   return state.combatants.filter((target) => target.kind === "pc" && target.id !== source.id &&
-    target.hp > 0 && !target.withdrawn && !target.inspiration && !combatConditions(target).includes("deafened") &&
+    target.hp > 0 && !target.withdrawn && !target.inspiration && canHearInCombat(state, target) &&
     (encounterDistance(state, source, target) ?? 0) <= 60);
 }
 
