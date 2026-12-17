@@ -338,6 +338,9 @@ function namedControl(text:string,puzzle:Puzzle) {
   if (!title || /[?;"“”]|[.!]\s*\S/.test(text) || interpret(text).clarify) return text;
   const request = command(text);
   if (title.endsWith(" shutter") && request === "pull shutter handle") return "pull handle";
+  const device=puzzle.mechanics?.socketBoard && title.match(/(?:^| )(selector|board|panel|console|mechanism)$/)?.[1];
+  if (device && request.startsWith(`pull ${device} handle`))
+    return request.replace(`pull ${device} handle`,"pull handle");
   if (puzzle.mechanics?.socketBoard && title.endsWith(" peg")) {
     const board=title.slice(0,-4)+" board";
     if (request.startsWith(`pull ${board} handle`)) return request.replace(`pull ${board} handle`,"pull handle");
@@ -1297,10 +1300,11 @@ export function preparedPassage(puzzle:Puzzle,event:Event,actor:string):string|u
   if (event.kind==="bypassed" && event.moves?.length===1 && event.cost===event.quote) {
     const move = puzzle.mechanics?.moves?.[event.moves[0]];
     const operation = move?.effect==="bypass" && !move.pendingCommand &&
-      move.action.match(/^(Open|Use|Pull|Press|Turn|Break|Release|Cut|Lift|Remove) ((?:the )?[\p{L} -]+)$/iu);
+      move.action.match(/^(Open|Use|Pull|Press|Turn|Break|Release|Cut|Lift|Remove|Force|Pry|Push|Smash|Drop|Lower|Raise|Ring|Strike|Take|Cross) ((?:the )?[\p{L} -]+)$/iu);
     if (operation && !interpret(operation[0]).clarify) {
       const verb = operation[1].toLowerCase();
-      const line = `${actor} ${verb}${verb==="press" ? "es" : "s"} ${operation[2]}. ${event.quote}`;
+      const active=verb==="pry" ? "pries" : verb+(/(?:ss|sh)$/.test(verb) ? "es" : "s");
+      const line = `${actor} ${active} ${operation[2]}. ${event.quote}`;
       if (line.length<=400) return line;
     }
   }

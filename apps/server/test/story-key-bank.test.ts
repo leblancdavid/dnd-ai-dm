@@ -520,6 +520,52 @@ test("socket selections survive reload and a wrong demonstration cannot borrow t
   assert.ok(checkStoryUpdate({},"Ada sees the green line fade as the peg is removed.",plan,memory,view,[0]));
 });
 
+test("a shortened device name commits the saved position and prose alone cannot invent a lock",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
+  const puzzle=compileKeyBank({...seed,title:"The Water Selector",device:"sockets"});
+  plan.preparation!.puzzles=[puzzle];
+  const view={areaId:"inn",location:"Inn",witnesses:["a","b"]};
+  const placement=preparedMove(plan,"inn",puzzle.mechanics.steps![0],new Set())!;
+  const memory=rememberScene(emptyMemory(),view,placement.quote,{puzzle:placement},[],plan);
+  const pull="Pull the selector handle.";
+  const move=(s:string)=>preparedMove(plan,"inn",s,new Set(),memory.mechanisms);
+  assert.equal(move(pull)?.kind,"solved");
+  assert.equal(move("Pull the other selector handle."),undefined);
+  assert.equal(move("Pull the selector handle if safe."),undefined);
+  const falseLock="Ben pulls the selector handle, and the board locks with a hard click.";
+  assert.match(checkStoryUpdate({},falseLock,plan,memory,view,[])!,/recorded wrong pull/);
+  assert.equal(checkStoryUpdate({},"The board locks if you pull at the wrong position.",plan,memory,view,[]),null);
+  const hero={name:"Ben",hp:10,playerId:"b"} as Character;
+  const event=move(pull)!;
+  const quote=preparedPassage(puzzle,event,"Ben")!;
+  assert.equal(checkStoryUpdate({puzzle:event,outcomes:[{action:0,status:"resolved",quote}]},
+    quote,plan,memory,view,[],[hero],[pull],["b"]),null);
+});
+
+test("a paid fallback after a wrong closing note preserves the full price and the actor",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
+  const view={areaId:"inn",location:"Inn",witnesses:["a","b"]};
+  const cost="The frame splinters, and the players lose a treasured instrument.";
+  for (const [action,active] of [["Force the case","forces the case"],["Pry open the cover","pries open the cover"]]) {
+    const puzzle=compileKeyBank({...seed,device:"echoes",bypass:action,cost});
+    plan.preparation!.puzzles=[puzzle];
+    const memory=emptyMemory();
+    const wrong=puzzle.mechanics.moves!.find(m=>m.at===1 && m.locksUntilBypass)!;
+    memory.mechanisms=[{index:0,completedSteps:1,locked:true,setting:wrong.action,progress:wrong.response}];
+    const intent=`${action} and accept ${cost}`;
+    const event=preparedMove(plan,"inn",intent,new Set(),memory.mechanisms)!;
+    const quote=preparedPassage(puzzle,event,"Ben")!;
+    assert.equal(quote,`Ben ${active}. ${cost}`);
+    const hero={name:"Ben",hp:10,playerId:"b"} as Character;
+    const update={puzzle:event,outcomes:[{action:0,status:"resolved" as const,quote}]};
+    assert.equal(checkStoryUpdate(update,quote,plan,memory,view,[],[hero],[intent],["b"]),null);
+    assert.equal(rememberScene(memory,view,quote,update,[],plan).mechanisms![0].cost,cost);
+    assert.equal(preparedMove(plan,"inn",`${action} and accept The frame splinters.`,new Set(),memory.mechanisms),undefined);
+  }
+});
+
 test("only committing a wrong preview locks a new board, including across seats and reloads",()=>{
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
   const draft=mockScenario(brief).blueprint;

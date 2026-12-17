@@ -758,6 +758,10 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
     const apparatus = plan?.preparation?.puzzles[saved.index];
     if (!apparatus || apparatus.areaId !== view.areaId || saved.outcome || resolved.includes(saved.index) ||
         puzzle?.index === saved.index && puzzle.moves?.length) continue;
+    if (apparatus.mechanics?.socketBoard?.wrongCommit==="lock" && !saved.locked &&
+        spoken.split(/(?<=[.!?])\s+/).some(line=>!nonEvent(line) && !/\b(?:if|would|could|might|when|unless)\b/i.test(line) &&
+          /\b(?:board|selector|peg|handle|sockets?|panel|mechanism)(?: and (?:the )?(?:peg|handle))? (?:locks?(?: up)?|(?:is|are|has|have) (?:now |just )?locked)\b/i.test(line)))
+      return "A board can lock only on a recorded wrong pull. Use the saved peg position and the prepared handle response.";
     const preview = socketPreview(apparatus,saved.setting);
     if (!preview || !/\bglass strip\b/i.test(apparatus.mechanics?.orientation ?? "")) continue;
     for (const line of spoken.toLowerCase().split(/[.!?;]+/)) {
