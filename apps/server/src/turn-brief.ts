@@ -147,6 +147,27 @@ export function scenePacket(plan: CampaignPlan, area: CampaignPlan["areas"][numb
 }
 
 /** Index the existing prep, without inferring an arrival, discovery or puzzle attempt. */
+// Match a physical task to one authored challenge for continuity guidance
+// only. This is deliberately not proof of success or authority to take action.
+function revisitedTask(plan:CampaignPlan,area:string,text:string,prior:NonNullable<NarrativeMemory["actions"]>) {
+  const request=interpret(directRequest(text));
+  if (!/^(?:catch|grab|hold|secure|lift|brace|stop|recover|repair|steady|rescue)$/.test(request.verb)) return false;
+  const contains=(line:string,target:string)=>!!target && ` ${line} `.includes(` ${target} `);
+  const local=plan.mainStory.milestones.flatMap(m=>m.skillChallenges?.filter(c=>challengeArea(plan,m.areaId,c)===area) ?? []);
+  const matches=local.filter(c=>c.commands?.some(label=>{
+    const {verb,object}=interpret(label);
+    return verb===request.verb && contains(request.object,object);
+  }));
+  if (matches.length!==1) return false;
+  return prior.some(a=>{
+    const first=interpret(directRequest(a.intent.split(/,?\s+then\s+/i)[0]));
+    return matches[0].commands?.some(label=>{
+      const {verb,object}=interpret(label);
+      return first.verb===verb && contains(first.object,object) && contains(command(a.evidence ?? ""),object);
+    });
+  });
+}
+
 export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyScenes[number],
   memory?: NarrativeMemory, party: Character[] = [], battleWon?: boolean, actions: SkillCheckRound["actions"] = [], compact = false,
   activePlayMs?:number) {
@@ -172,6 +193,12 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
     routes.length > 1 && !routes.some(r => r.objective && objectiveCommand(submissions,r.objective));
   const visible = (witnesses: string[]) => view.witnesses.length > 0 && view.witnesses.every((id) => witnesses.includes(id));
   const direction=oneOffDirection(plan,memory,view.witnesses,activePlayMs,battleWon,!!prerequisite,atClimax);
+  // A private turn can consume a public opportunity. Flag only the index of
+  // the current request, never the previous actor, action, roll or dialogue.
+  const priorChecks=memory?.actions?.filter(a=>a.location===view.location && !submitted.has(a.actionId) &&
+    a.check && (a.status==="failure" || a.status==="success") && a.evidence && !superseded(memory,a.evidence));
+  const checkAgain=direction && priorChecks?.length ? actions.flatMap(({text},index)=>
+    area && revisitedTask(plan,area.id,text,priorChecks) ? [index] : []) : undefined;
   const repeated=direction && actions.flatMap(a=>{
     const target=inspectionKey(a.text);
     if (!target) return [];
@@ -238,6 +265,8 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
     "Use as a lookup, not a script. Of the background developments, only due events are new. Show the remaining effects of past events, never replay the original actions. Mention a settled bypass cost again only when it takes effect.",
     JSON.stringify({
       location: scene?.location ?? area?.name,
+      changedOpportunity:checkAgain?.length ? {actions:checkAgain,
+        direction:"The original incident has already played out. Do not restart it or repeat its check. Address the present task from what is visible now. Do not mention earlier actions or explain how the situation changed."} : undefined,
       contactsHere: contacts.length ? {people:contacts.map(c => c.name),
         guidance:"Use their prepared roles. Resolve a direct search here. A blocked handoff does not make the recipient absent. Do not send the party back to the person who sent them."} : undefined,
       proposedOnly: operations.some(o => o.target || o.ordered || o.requestedTransfer) ? operations : undefined,

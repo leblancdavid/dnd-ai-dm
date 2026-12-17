@@ -315,7 +315,7 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
             (m.effect==="test" || m.effect==="advance" && puzzle.mechanics!.steps!.length>1));
         return preview?.action===action;
       }
-      const press = key.match(/^(?:fully press (left|middle|right) key|press (left|middle|right) (?:spring )?key (?:fully|down))$/);
+      const press = key.match(/^(?:fully (?:press|depress) (left|middle|right) key|(?:press|depress) (left|middle|right) (?:spring )?key (?:fully|down))$/);
       if (press) return label === `press ${press[1] ?? press[2]} key`;
     }
     return false;
@@ -779,6 +779,18 @@ function neutralLamp(puzzle:Puzzle,index:number) {
 
 /** Recognize only explicit, unambiguous choices. Observations and creative
  * methods still go through normal adjudication. */
+// A sweep is only a sequence of authored, reversible tests. Never substitute
+// a selection, full press or inferred pin response for a missing test.
+function keySweep(puzzle:Puzzle,intent:string) {
+  if (!bankSide(puzzle) || !/^(?:I )?(?:lightly )?test (?:each (?:spring )?key|all (?:three )?(?:spring )?keys)(?: lightly)?(?: and (?:observe|watch|see) which pins? moves?)?[.!]?$/i.test(intent.trim())) return;
+  const table=puzzle.mechanics!.moves ?? [];
+  const moves=sides.map(side=>table.findIndex(m=>!m.at && m.effect==="test" && !m.locksUntilBypass &&
+    command(m.action)===`test ${side} key`));
+  if (moves.includes(-1)) return;
+  const quote=moves.map(i=>table[i].response).join(" ");
+  if (quote.length<=300) return {moves,quote};
+}
+
 export function preparedMove(plan: CampaignPlan | null, areaId: string | null, intent: string,
   settled: Set<number>, mechanisms: { index: number; completedSteps?: number; setting?:string; locked?:boolean }[] = []) {
   if (!areaId || !plan?.preparation) return;
@@ -794,6 +806,11 @@ export function preparedMove(plan: CampaignPlan | null, areaId: string | null, i
         const event:Event = {index,kind:"bypassed",moves:[i],quote:move.response,cost};
         if (!puzzleTransition(puzzle,at,event,[intent],physical?.setting)) candidates.push(event);
       });
+      return;
+    }
+    const sweep = at===0 && keySweep(puzzle,intent);
+    if (sweep) {
+      candidates.push({index,kind:"test",...sweep});
       return;
     }
     const follow = at === 0 && previewFollowUp(puzzle,physical?.setting,intent);
@@ -836,7 +853,7 @@ export function preparedMove(plan: CampaignPlan | null, areaId: string | null, i
  * prerequisite is no longer met. It must pass through the move validator. */
 export function isControlRequest(plan:CampaignPlan|null, area:string|null|undefined, text:string) {
   return plan?.preparation?.puzzles.some(p => p.areaId === area &&
-    (unnamedControl(p,text) || missingSetting(p,text) || p.mechanics?.moves?.some(m => {
+    (keySweep(p,text) || unnamedControl(p,text) || missingSetting(p,text) || p.mechanics?.moves?.some(m => {
       const request = command(namedControl(operation(text,p),p));
       const label = command(m.action);
       if (m.effect === "bypass") return bypassRequest(request,label) || request===label || request.startsWith(`${label} `);
@@ -1078,6 +1095,10 @@ export function socketFinding(puzzle:Puzzle,event:Event) {
 /** Compose only from validated move coordinates. Keep the exact feedback
  * together so one citation proves both the actor and the ordered effects. */
 export function preparedPassage(puzzle:Puzzle,event:Event,actor:string) {
+  if (event.kind==="test" && event.moves?.length===3 && bankSide(puzzle)) {
+    const line=`${actor} tests the left key, tests the middle key and tests the right key. ${event.quote}`;
+    if (line.length<=400 && puzzleActionEvidence(puzzle,event,actor,line)) return line;
+  }
   if (event.kind==="bypassed" && event.moves?.length===1 && event.cost===event.quote) {
     const move = puzzle.mechanics?.moves?.[event.moves[0]];
     const operation = move?.effect==="bypass" && !move.pendingCommand &&
@@ -1239,6 +1260,13 @@ export function puzzleTransition(puzzle: Puzzle, start: number, event: Event, in
   if (!moves || !steps) return null;
   if (lockedKeys(puzzle,setting) && event.kind !== "clue" && event.kind !== "bypassed")
     return "The controls are locked. Offer the backup and its price; wait for explicit acceptance.";
+  if (!start && event.kind==="test" && event.moves?.length===3 && bankSide(puzzle)) {
+    const sweep=intents.length===1 && keySweep(puzzle,intents[0]);
+    if (!sweep || event.quote!==sweep.quote || event.moves.some((m,i)=>m!==sweep.moves[i]) ||
+        event.reset || event.steps || event.cost || event.alternative || event.pin)
+      return "Use exactly the three reversible spring tests requested by one hero.";
+    return null;
+  }
   if (!start && event.kind === "test" && event.moves?.length === 1 && intents.length === 1) {
     const follow = previewFollowUp(puzzle,setting,intents[0]);
     if (follow) {

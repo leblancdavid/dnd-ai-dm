@@ -396,6 +396,21 @@ test("reversible tests, near miss, paid bypass and final press use the normal sa
   const answer = puzzle.mechanics.steps![0];
   const position = answer.split(" ")[2];
   assert.equal(move(`Fully press the ${position} spring key.`)?.kind,"solved");
+  for (const side of ["left","middle","right"]) {
+    assert.deepEqual(move(`Fully depress the ${side} key.`),move(`Press the ${side} key`));
+  }
+  const sweep="Lightly test each key and observe which pin moves.";
+  const tests=move(sweep)!;
+  const quote=preparedPassage(puzzle,tests,"Ada")!;
+  assert.ok(quote);
+  const update={puzzle:tests,outcomes:[{action:0,status:"resolved" as const,quote}]};
+  assert.equal(checkStoryUpdate(update,quote,plan,memory,view,[],party,[sweep],["a"]),null);
+  const after=rememberScene(memory,view,quote,update,[],plan);
+  assert.equal(after.mechanisms?.[0]?.setting,undefined);
+  assert.ok(after.puzzles[0].attempts.includes(tests.quote));
+  assert.ok(checkStoryUpdate(update,quote,plan,memory,view,[],party,["Test the left key"],["a"]));
+  assert.equal(move("Test each key then fully depress the left key."),undefined);
+  assert.equal(preparedMove(plan,"inn",sweep,new Set(),[{index:0,locked:true}]),undefined);
   for (const request of ["Lightly select the left spring key to inspect its response.","Press the left spring key lightly.","Lightly test the left key."]) {
     assert.deepEqual(move(request),move("Test the left key"),request);
   }

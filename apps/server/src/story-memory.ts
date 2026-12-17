@@ -880,7 +880,10 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
     };
     const moves=plan?.preparation?.puzzles[event.index]?.mechanics?.moves;
     const finalMove=moves?.[event.moves?.at(-1) ?? -1];
-    const lastMove=event.kind==="test" && !finalMove?.locksUntilBypass ? moves?.[event.moves?.[0] ?? -1] : finalMove;
+    // A sweep of spring tests records feedback but leaves no key selected.
+    const sweep=event.kind==="test" && event.moves?.length===3 &&
+      event.moves.every(i=>moves?.[i]?.effect==="test" && !moves[i].locksUntilBypass);
+    const lastMove=sweep ? undefined : event.kind==="test" && !finalMove?.locksUntilBypass ? moves?.[event.moves?.[0] ?? -1] : finalMove;
     if (event.kind === "progress" || event.kind === "solved" || event.kind === "bypassed" || event.kind === "test" && lastMove) {
       const prior = memory?.mechanisms?.find(({ index }) => index === event.index);
       const done = prior?.completedSteps ?? 0;

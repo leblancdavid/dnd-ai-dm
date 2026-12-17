@@ -11,6 +11,29 @@ import { achieved, branchEffects } from "../src/story-director";
 import { preparedMove } from "../src/story-puzzles";
 import { turnBrief } from "../src/turn-brief";
 
+test("a private physical setback cautions a later attempt without sharing its history",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,ruleset:RULESET,...brief});
+  const area=plan.areas[0];
+  const task=plan.mainStory.milestones[0].skillChallenges![0];
+  Object.assign(task,{areaId:area.id,commands:["Secure the cart","Catch the wheel"]});
+  const party=[{name:"Ada",playerId:"a"},{name:"Ben",playerId:"b"}] as Character[];
+  const memory=emptyMemory();
+  memory.actions=[{actionId:"old",playerId:"a",location:area.name,witnesses:["a"],status:"failure",
+    check:"private roll",intent:"Secure the sliding cart, then privately ask about the debt.",
+    evidence:"The cart rolls past Ada. A creditor retrieves it."}];
+  const packet=(text:string)=>{
+    const brief=turnBrief(plan,{currentAreaId:area.id,quests:[],revision:0,areas:[],paths:[],elapsedMinutes:0,
+      exploration:[]},undefined,memory,party,false,[{actionId:"new",playerId:"b",text}],true);
+    assert.doesNotMatch(brief,/creditor|private roll|sliding cart|the debt/);
+    return JSON.parse(brief.split("\n").at(-1)!);
+  };
+  assert.deepEqual(packet("Secure the loose cart away from the edge.").changedOpportunity.actions,[0]);
+  assert.equal(packet("Secure the gate").changedOpportunity,undefined);
+  memory.actions[0].location="Elsewhere";
+  assert.equal(packet("Secure the cart").changedOpportunity,undefined);
+});
+
 test("a public finale credits meaningful work rather than a withdrawal or a private success",()=>{
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
   const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,ruleset:RULESET,...brief});
