@@ -101,6 +101,20 @@ test("a musical exchange commits the first note, persists the second-stage lock 
     memory=JSON.parse(JSON.stringify(rememberScene(memory,view,quote,update,[],plan)));
   }
   const [first,last]=puzzle.mechanics.steps!;
+  assert.equal(writtenClue(puzzle,"Read the diary beside the instruments.","Iris")?.target,"diary");
+  for (const pitch of ["high","low","middle"]) {
+    const intent=`Test the ${pitch} gong`;
+    const tap=move(intent)!;
+    assert.match(preparedPassage(puzzle,tap,"Iris")!,/Iris tests the .* gong/);
+    assert.ok(puzzleTransition(puzzle,0,{...tap,steps:[0]},[intent]));
+    assert.ok(puzzleTransition(puzzle,0,tap,["Test the low bell"]));
+    play(intent,false);
+    assert.equal(memory.mechanisms?.length ?? 0,0);
+    assert.equal(move(last),undefined);
+  }
+  const unsafe=structuredClone(plan);
+  unsafe.preparation!.puzzles[0].mechanics!.moves!.find(m=>m.action==="Test the high gong")!.locksUntilBypass=true;
+  assert.equal(preparedMove(unsafe,"inn","Test the high gong",new Set()),undefined);
   const tune="Play the high, low, then middle notes on the signal instruments.";
   const correction=noteClarification(puzzle,tune,"Iris")!;
   assert.equal(move(tune),undefined);
@@ -111,6 +125,8 @@ test("a musical exchange commits the first note, persists the second-stage lock 
   assert.deepEqual(move(`Complete the committed ${instrument} note.`),move(first));
   play(`Play a committed ${instrument} note.`,true);
   assert.equal(memory.mechanisms?.[0].completedSteps,1);
+  play("Test the high gong",false);
+  assert.equal(memory.mechanisms?.[0].setting,first);
   assert.equal(move(`Complete the committed ${instrument} note.`),undefined);
   memory=emptyMemory();
   assert.equal(move(`Play a soft test on the ${instrument}.`)?.kind,"test");
@@ -251,6 +267,7 @@ test("cautious source readings and a later named socket keep their actor and phy
   for (const intent of ["Read the logbook beside the tower.","Read the plaque while keeping clear of the crack and pull the handle."])
     assert.equal(writtenClue(puzzle,intent,"Ada"),undefined);
   const vague="Choose a socket for the peg";
+  assert.deepEqual(unnamedControl(puzzle,"Place the peg in a socket to preview the glass strip."),unnamedControl(puzzle,vague));
   assert.equal(preparedMove(plan,"inn",vague,new Set()),undefined);
   memory.actions=[{playerId:"a",actionId:"pending",intent:vague,location:view.location,status:"deferred",witnesses:view.witnesses}];
   const resume=(playerId:string)=>{
@@ -305,6 +322,8 @@ test("socket selections survive reload and a wrong demonstration cannot borrow t
   const commit="Pull the handle to commit the current setting.";
   assert.equal(move(commit),undefined);
   play(`${right} to preview the light.`);
+  assert.ok(puzzlePromptError(plan,"inn",memory,[],"What next?",[`Pull the handle with the peg in the ${right.split(" ")[5]} socket`]));
+  assert.equal(puzzlePromptError(plan,"inn",memory,[],"What next?",["Pull the handle","Lift the peg"]),undefined);
   const repeated=play(`${right} to preview the intake light.`);
   assert.match(preparedPassage(puzzle,repeated,"Ada")!,/peg already seated.*stays lit/);
   assert.ok(puzzleTransition(puzzle,0,{...repeated},[right]));

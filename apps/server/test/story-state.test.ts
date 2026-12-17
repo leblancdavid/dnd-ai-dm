@@ -1212,6 +1212,17 @@ test("objective proof requires the cause as well as the result, including paraph
   ]) assert.equal(checkStoryUpdate({outcomes:[{action:0,status:"resolved",quote}]},quote,plan,memory,view,[],party,[intent],["a"]),null);
 });
 
+test("only an expressly shared question can share the reply citation",()=>{
+  const actors=["Ada","Ben"].map(name=>({name,text:"Ask about the immediate problem"}));
+  const note={outcomes:[0,1].map(action=>({action,status:"resolved" as const,quote:0}))};
+  const quote="Ben and Ada ask about the immediate problem. Mara replies, “The tide is turning.”";
+  const shared=expandEvidence(note,quote,actors)!;
+  assert.deepEqual(shared.outcomes?.map(o=>o.together),[[0,1],[0,1]]);
+  assert.equal(expandEvidence(note,'Ada asks about the immediate problem. Mara replies, “Ben should wait.”',actors)?.outcomes?.[0].together,undefined);
+  actors[0].text="Ask about the immediate problem privately";
+  assert.equal(expandEvidence(note,quote,actors)?.outcomes?.[0].together,undefined);
+});
+
 test("embedded questions discuss operations without performing them", () => {
   for (const text of ["Ask Rowan how to brace the snowbank and open the gate under his control.",
     "Promise Adela we'll help and ask what she knows about safely opening the railway gate."]) {

@@ -160,7 +160,7 @@ export function unnamedControl(puzzle:Puzzle,intent:string,step=0) {
   if (interpret(intent).clarify || /[.!]\s*\S/.test(intent)) return;
   let label=command(operation(intent,puzzle));
   const moves=puzzle.mechanics?.moves ?? [];
-  if (!step && puzzle.mechanics?.socketBoard && /^(?:choose|select) socket for peg$/.test(label)) {
+  if (!step && puzzle.mechanics?.socketBoard && /^(?:(?:choose|select) socket for peg|(?:place|put|insert|set) peg (?:in|into) socket(?: to preview (?:glass strip|light))?)$/.test(label)) {
     const positions=sides.map(position=>({position,index:moves.findIndex(m=>
       m.at===0 && !m.locksUntilBypass && (m.effect==="test" && command(m.action)===`test ${position} socket` ||
         m.effect==="advance" && command(m.action)===`place peg in ${position} socket`))}));
@@ -620,7 +620,8 @@ export function writtenClue(puzzle:Puzzle,intent:string,actor:string) {
     const setup=` ${command(puzzle.setup)} `;
     const purpose=read[4] ?? read[5];
     const device=read[3] && puzzle.writtenSources && /\bbeside\b/.test(request) &&
-      command(puzzle.title).split(" ").at(-1)===read[3];
+      (command(puzzle.title).split(" ").at(-1)===read[3] || tune && read[3]==="instruments" &&
+        /\bbells and gongs\b/i.test(puzzle.setup));
     if (read[3] && !device && !setup.includes(` ${read[3]} `) || purpose &&
         !command(puzzle.mechanics?.orientation ?? "").includes(`press ${purpose} key`)) return;
     const labels=read[1].split(/ (?:and then|and|then) (?:read )?/);
@@ -826,6 +827,23 @@ function keySweep(puzzle:Puzzle,intent:string) {
   if (quote.length<=300) return {moves,quote};
 }
 
+// The order governs committed calls, not listening. Only allow the
+// compiler's complete, explicitly safe set of soft taps before the bell.
+function earlyGong(puzzle:Puzzle,index:number) {
+  const m=puzzle.mechanics;
+  const move=m?.moves?.[index];
+  if (!move || !/^test (low|middle|high) gong$/.test(command(move.action)) ||
+      !/^Ring the (?:low|middle|high) bell$/i.test(m?.steps?.[0] ?? "") ||
+      !/\b(?:listen safely|tests are safe)\b/i.test(m?.orientation ?? "")) return false;
+  return ["low","middle","high"].every(pitch=>{
+    const matches=m?.moves?.filter(candidate=>command(candidate.action)===`test ${pitch} gong`);
+    if (matches?.length!==1) return false;
+    const [tap]=matches;
+    return tap.at===1 && tap.effect==="test" && !tap.locksUntilBypass && !tap.pendingCommand &&
+      tap.response===`A soft ${pitch} note sounds. The dampers stay raised.`;
+  });
+}
+
 export function preparedMove(plan: CampaignPlan | null, areaId: string | null, intent: string,
   settled: Set<number>, mechanisms: { index: number; completedSteps?: number; setting?:string; locked?:boolean }[] = []) {
   if (!areaId || !plan?.preparation) return;
@@ -869,7 +887,7 @@ export function preparedMove(plan: CampaignPlan | null, areaId: string | null, i
     }
     puzzle.mechanics?.moves?.forEach((move, i) => {
       const lamp = at === 0 ? neutralLamp(puzzle,i) : undefined;
-      if (move.at !== at && !lamp && !reselect(puzzle,at,i)) return;
+      if (move.at !== at && !lamp && !reselect(puzzle,at,i) && (at!==0 || !earlyGong(puzzle,i))) return;
       const bypass = move.effect === "bypass";
       const cost = puzzle.mechanics!.bypassCost;
       if (bypass ? !acceptsBypass(intent, move.action, cost) : !selected(move.action, intent,puzzle,physical?.setting)) return;
@@ -1145,6 +1163,14 @@ export function socketFinding(puzzle:Puzzle,event:Event) {
 /** Compose only from validated move coordinates. Keep the exact feedback
  * together so one citation proves both the actor and the ordered effects. */
 export function preparedPassage(puzzle:Puzzle,event:Event,actor:string) {
+  if (event.kind==="test" && event.moves?.length===1) {
+    const tap=puzzle.mechanics?.moves?.[event.moves[0]];
+    if (tap?.effect==="test" && !tap.locksUntilBypass && tap.attempt && tap.response===event.quote &&
+        /^test (low|middle|high) (bell|gong)$/.test(command(tap.action))) {
+      const line=`${actor} ${tap.attempt} ${event.quote}`;
+      if (line.length<=400 && puzzleActionEvidence(puzzle,event,actor,line)) return line;
+    }
+  }
   if (event.reposition && event.moves?.length===1 && puzzle.mechanics?.socketBoard?.reset==="free") {
     const preview=socketPreview(puzzle,puzzle.mechanics.moves?.[event.moves[0]]?.action);
     if (!preview || event.quote!==(event.reposition==="keep" ? `The ${preview.color} line stays lit.` : preview.finding)) return;
@@ -1377,6 +1403,12 @@ export function puzzleTransition(puzzle: Puzzle, start: number, event: Event, in
     return "Use the exact submitted move sequence.";
   for (const index of event.moves) {
     const move = moves[index];
+    if (!start && event.moves.length===1 && earlyGong(puzzle,index)) {
+      if (event.kind!=="test" || event.quote!==move.response || event.steps || event.reset || event.alternative ||
+          event.cost || intents.length!==1 || !selected(move.action,intents[0],puzzle))
+        return "Use only the requested soft test without committing a note.";
+      return null;
+    }
     const lamp = start === 0 && event.moves.length === 1 && neutralLamp(puzzle,index);
     if (lamp) {
       if (event.kind !== "test" || event.quote !== lamp || event.cost || event.alternative || event.steps ||

@@ -173,6 +173,19 @@ export function expandEvidence(note: z.infer<typeof decisionStorySchema>, draft:
     }
     outcomes.push({ ...entry, quote });
   }
+  // Two identical questions can have one audible reply. Require both
+  // speakers as the grammatical subject, not just a mention in the answer.
+  if (actors.length===2 && outcomes.length===2 && outcomes[0].action!==outcomes[1].action &&
+      outcomes.every(o=>o.action<2 && !o.together && o.status==="resolved" && o.quote===outcomes[0].quote) &&
+      actors[0].text===actors[1].text && /^ask [\p{L} ’'-]+[.?]?$/iu.test(actors[0].text) &&
+      !/\b(?:and|then|while|if|privately|alone)\b/i.test(actors[0].text)) {
+    const [a,b]=actors.map(actor=>command(actor.name));
+    const request=command(actors[0].text);
+    const line=outcomes[0].quote;
+    if (a && b && a!==b && [a+" and "+b,b+" and "+a].some(pair=>command(line.split(/[.!?]/)[0])===`${pair} ${request}`) &&
+        /\b(?:says|answers|replies)\W+[“"][^“”"]{8,}[”"]/i.test(line))
+      for (const outcome of outcomes) outcome.together=[0,1];
+  }
   const parsed = storyUpdateSchema.safeParse(references ? { ...rest, outcomes } : rest);
   if (!parsed.success) reject?.(`Invalid citation in ${parsed.error.issues[0].path.join(".")}. Use paragraph indices 0 to ${paragraphs.length - 1} or a short verbatim excerpt.`);
   return parsed.data;
@@ -463,7 +476,7 @@ export function puzzlePromptError(plan:CampaignPlan|null|undefined,area:string|n
     if (!answer) continue;
     // Preview and advance can have different verbs for equivalent positions.
     // Compare the entire set of controls, not just the winning verb.
-    if (!at && (p.mechanics?.socketBoard || p.mechanics?.keyBank)) {
+    if (p.mechanics?.socketBoard || !at && p.mechanics?.keyBank) {
       const positions=["left","middle","right"];
       const menu=command([question,...suggestions].join(" "));
       const named=positions.filter(side=>new RegExp(`\\b${side} (?:spring |exposed )?(?:socket|key|pin)\\b`).test(menu));
@@ -919,7 +932,9 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
     // A sweep of spring tests records feedback but leaves no key selected.
     const sweep=event.kind==="test" && event.moves?.length===3 &&
       event.moves.every(i=>moves?.[i]?.effect==="test" && !moves[i].locksUntilBypass);
-    const lastMove=sweep ? undefined : event.kind==="test" && !finalMove?.locksUntilBypass ? moves?.[event.moves?.[0] ?? -1] : finalMove;
+    const listening=event.kind==="test" && event.moves?.length===1 && finalMove?.effect==="test" &&
+      !finalMove.locksUntilBypass && /^test (low|middle|high) (bell|gong)$/.test(command(finalMove.action));
+    const lastMove=sweep || listening ? undefined : event.kind==="test" && !finalMove?.locksUntilBypass ? moves?.[event.moves?.[0] ?? -1] : finalMove;
     if (event.kind === "progress" || event.kind === "solved" || event.kind === "bypassed" || event.kind === "test" && lastMove) {
       const prior = memory?.mechanisms?.find(({ index }) => index === event.index);
       const done = prior?.completedSteps ?? 0;
