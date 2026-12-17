@@ -25,7 +25,7 @@ import { closingTurn } from "./story-state";
 import { encounterLayout, isMonsterKey } from "@dnd/rules-engine";
 import { adjacentExits, arrivalBrief, obstacleDecision, roundBrief } from "./turn-brief";
 import { followThrough, objectiveCommand, repeatedState } from "./story-intent";
-import { authoredCheck, availableCover, benefitError, challengeId, heroStatus, preparedBenefits, saveBenefits } from "./story-benefits";
+import { authoredCheck, availableCover, benefitError, challengeId, heroStatus, preparedBenefits, saveBenefits, stabilizationTarget, recordedStabilization } from "./story-benefits";
 import {beforeBattle,savePreparation} from "./story-readiness";
 import { bindCustody } from "./story-operations";
 import { journalHash, restartStory } from "./story-restart";
@@ -758,6 +758,9 @@ for await (const beat of playtest()) {
               return "Honor the offered skill and difficulty.";
             const hero = party.find(h => h.id === id)!;
             const result = resolveSkillCheck(hero, check);
+            const stabilized=plan.length==="one-off" && recordedStabilization(
+              stabilizationTarget(party,submitted,scene.playerIds),check,result.check.success);
+            if (stabilized) party[party.findIndex(h=>h.id===stabilized.id)]=stabilized;
             round.results.push({ playerId: submitted.playerId, skill: check.skill, success: result.check.success, summary: result.summary,
               challengeId:challengeId(plan,beat.area,submitted.text,check) });
             roll = true;

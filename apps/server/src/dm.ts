@@ -41,7 +41,7 @@ import { npcNameCandidates } from "./npc-names";
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { sceneCuePrefix, sceneCueStream } from "./scene-cue";
 import { adjacentExits, revisitedChecks, sceneBlueprint, scenePacket, turnBrief, turnTools } from "./turn-brief";
-import { authoredCheck, preparedBenefits, heroStatus, inspectionMethod, inspectionSubject, investigationChallenge, recordedOutcomes, accessChallenge } from "./story-benefits";
+import { authoredCheck, preparedBenefits, heroStatus, inspectionMethod, inspectionSubject, investigationChallenge, recordedOutcomes, accessChallenge, stabilizationTarget } from "./story-benefits";
 import { helpAndAsk } from "./story-intent";
 import { canFinishByNote, decisionStorySchema, expandEvidence, outcomesSchema, recallScene, viewpoint, type StoryUpdate } from "./story-memory";
 import { availableRoutes, openAction, pendingBattlePuzzle, pendingDecision, settledPuzzles, superseded, withdrawIntent } from "./story-state";
@@ -127,6 +127,15 @@ export async function runDmTurn(args: SkillActions & {
   const offeredTools = turnTools(args.tools as Record<string, unknown>, !!context.combat?.active, context.party, args.progress);
   if (args.scene) delete offeredTools.remember;
   const solo = args.skillActions?.length === 1 ? args.skillActions[0] : undefined;
+  if (solo && args.plan?.length==="one-off" && args.localCheck && !context.combat?.active &&
+      !args.recordedChecks?.length && !args.conclusion && !args.aftermath &&
+      !args.memory?.actions?.some(a=>a.actionId===solo.actionId && (a.check || a.conflict || !openAction(a)))) {
+    const patient=stabilizationTarget(context.party,solo,args.scene?.playerIds);
+    const check=offeredTools.request_skill_check as {execute(input:unknown):Promise<{ok:boolean}>}|undefined;
+    if (patient && check && (await check.execute({characterId:solo.characterId,skill:"medicine",dc:10,
+        reason:`Stabilize ${patient.name} at zero hit points`})).ok)
+      return {text:"",toolEvents:[]};
+  }
   const settled = args.progress ? settledPuzzles(args.memory, args.progress) : new Set<number>();
   const local = args.plan?.areas.find(a => args.scene ? a.name === args.scene.location : a.id === args.progress?.currentAreaId);
   const puzzleScene = !!local && args.plan?.preparation?.puzzles.some((p,i) => p.areaId === local.id && !settled.has(i));
@@ -518,7 +527,15 @@ export async function runDmTurn(args: SkillActions & {
       const controlIndex = controls.length === 1 ? args.plan!.preparation!.puzzles.indexOf(controls[0]) : -1;
       const physical = args.memory?.mechanisms?.find(m => m.index === controlIndex);
       const audience = args.scene?.playerIds ?? context.party.flatMap(h => h.playerId ? [h.playerId] : []);
-      const blocked = controlIndex>=0 && audience.includes(solo.playerId) &&
+      const prices=controls.length>1 && audience.includes(solo.playerId) ? controls.flatMap(p=>{
+        const index=args.plan!.preparation!.puzzles.indexOf(p);
+        const saved=args.memory?.mechanisms?.find(m=>m.index===index);
+        if (saved && !audience.every(id=>saved.witnesses?.includes(id))) return [];
+        const price=bypassDecision(p,solo.text,characterNarrationName(hero,context.party),saved?.completedSteps);
+        return price && !controls.some(other=>other!==p && other.mechanics?.moves?.some(move=>
+          command(solo.text).startsWith(command(move.action)))) ? [price] : [];
+      }) : [];
+      const blocked = prices.length===1 ? prices[0] : controlIndex>=0 && audience.includes(solo.playerId) &&
         (!physical || audience.every(id=>physical.witnesses?.includes(id))) &&
         (lockedDecision(controls[0],solo.text,characterNarrationName(hero,context.party),physical?.setting,physical?.locked) ??
           bypassDecision(controls[0],solo.text,characterNarrationName(hero,context.party),physical?.completedSteps) ??

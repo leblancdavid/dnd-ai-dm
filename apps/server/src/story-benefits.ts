@@ -1,5 +1,5 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
-import { lifeAtZero } from "@dnd/rules-engine";
+import { lifeAtZero, stabilizeHero } from "@dnd/rules-engine";
 import { carefulAccess, command, directRequest, helpAndAsk, interpret, matchesAction } from "./story-intent";
 import type { StoryUpdate } from "./story-memory";
 
@@ -174,4 +174,20 @@ export function availableCover(memory:NarrativeMemory | undefined, area:string |
 
 export function heroStatus(hero:Character) {
   return hero.hp > 0 ? hero.supplies?.contactMadness ? "incapacitated" : "standing" : lifeAtZero(hero)?.status ?? "unconscious";
+}
+
+// A generic Medicine roll (diagnosis, poison, etc.) is not first aid.
+// Resolve only a direct request naming one other hero in the same scene.
+export function stabilizationTarget(party:Character[],action:SkillCheckRound["actions"][number] & {characterId:string},audience?:string[]) {
+  const match=action.text.trim().match(/^(?:I )?(?:try (?:again )?to )?(?:stabili[sz]e|(?:give|administer|apply) first aid to) ([\p{L} ’'-]+?)(?: again)?[.!]?$/iu);
+  if (!match) return;
+  const present=party.filter(h=>h.playerId && (!audience || audience.includes(h.playerId)));
+  const medic=present.find(h=>h.id===action.characterId && h.playerId===action.playerId);
+  const targets=present.filter(h=>h.name.toLowerCase()===match[1].toLowerCase());
+  if (medic && heroStatus(medic)==="standing" && targets.length===1 && targets[0].id!==medic.id &&
+      heroStatus(targets[0])==="dying") return targets[0];
+}
+
+export function recordedStabilization(target:Character|undefined,check:{skill:string;dc:number},success:boolean) {
+  if (target && check.skill==="medicine" && check.dc===10 && success) return stabilizeHero(target) ?? undefined;
 }

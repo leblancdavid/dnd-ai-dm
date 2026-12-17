@@ -101,6 +101,8 @@ test("a musical exchange commits the first note, persists the second-stage lock 
     memory=JSON.parse(JSON.stringify(rememberScene(memory,view,quote,update,[],plan)));
   }
   const [first,last]=puzzle.mechanics.steps!;
+  assert.deepEqual(move('Say "test low bell."'),move("Test the low bell"));
+  assert.equal(move('Say "ring low bell."'),undefined);
   assert.equal(writtenClue(puzzle,"Read the diary beside the instruments.","Iris")?.target,"diary");
   for (const pitch of ["high","low","middle"]) {
     const intent=`Test the ${pitch} gong`;
@@ -267,6 +269,9 @@ test("cautious source readings and a later named socket keep their actor and phy
   for (const intent of ["Read the logbook beside the tower.","Read the plaque while keeping clear of the crack and pull the handle."])
     assert.equal(writtenClue(puzzle,intent,"Ada"),undefined);
   const vague="Choose a socket for the peg";
+  assert.deepEqual(unnamedControl(puzzle,"Choose a socket and place the peg to preview its setting."),unnamedControl(puzzle,vague));
+  assert.deepEqual(preparedMove(plan,"inn","Choose the left socket to preview.",new Set()),
+    preparedMove(plan,"inn","Place the peg in the left socket",new Set()));
   assert.deepEqual(unnamedControl(puzzle,"Place the peg in a socket to preview the glass strip."),unnamedControl(puzzle,vague));
   assert.equal(preparedMove(plan,"inn",vague,new Set()),undefined);
   memory.actions=[{playerId:"a",actionId:"pending",intent:vague,location:view.location,status:"deferred",witnesses:view.witnesses}];

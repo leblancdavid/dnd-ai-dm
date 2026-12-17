@@ -157,6 +157,8 @@ export function unboundPreview(puzzle:Puzzle,setting:string,intent:string) {
  * Use the spoken ordering, never the move order (which can reveal the answer).
  * The new submission still has to resolve independently to one exact move. */
 export function unnamedControl(puzzle:Puzzle,intent:string,step=0) {
+  if (puzzle.mechanics?.socketBoard && /^(?:choose|select) (?:a |the )?socket and place (?:the )?peg to preview (?:its )?(?:setting|light)[.!]?$/i.test(intent))
+    intent="Choose a socket for the peg";
   if (interpret(intent).clarify || /[.!]\s*\S/.test(intent)) return;
   let label=command(operation(intent,puzzle));
   const moves=puzzle.mechanics?.moves ?? [];
@@ -188,6 +190,9 @@ export function unnamedControl(puzzle:Puzzle,intent:string,step=0) {
 
 function operation(intent: string, puzzle: Puzzle) {
   intent=directRequest(intent);
+  const spokenTest=intent.match(/^say [“"](test (?:low|middle|high) (?:bell|gong))[.!]?[”"][.!]?$/i);
+  if (spokenTest && /\bsay [“"]test[”"] with a pitch and instrument to listen safely/i.test(puzzle.mechanics?.orientation ?? ""))
+    intent=spokenTest[1];
   const controls = `${puzzle.setup} ${puzzle.mechanics?.orientation ?? ""}`;
   const listen=intent.match(/^([^?;"“”.!]+?) (?:and |while )(?:listen|listening) (?:to|for) (?:its|the) (?:response|sound|note|pitch)[.!]?$/i);
   if (listen && !interpret(listen[1]).clarify && puzzle.mechanics?.moves?.some(m=>
@@ -304,7 +309,7 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
   if (keep && !/[?;"“”]|[.!]\s*\S/.test(intent))
     return selected(action,`Pull the signal lever to commit the lit ${keep[1]} selection`,puzzle,setting);
   const parsed = interpret(request);
-  if (parsed.clarify || /[.!]\s*\S/.test(intent)) return false;
+  if (parsed.clarify || /[.!]\s*\S/.test(intent) && !/^say [“"]test (?:low|middle|high) (?:bell|gong)[.!][”"][.!]?$/i.test(intent)) return false;
   const label = command(action);
   if (/^(?:press|test|select) (?:left|middle|right) key$/.test(label) && (puzzle.mechanics?.keyBank || /\bspring keys\b/i.test(puzzle.setup))) {
     const pin = bankSide(puzzle) && directPin(request);
@@ -403,6 +408,7 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
       freeReset(puzzle) && selected(action,`Move peg to ${shift[2]} socket`,puzzle);
     const goal=command(puzzle.mechanics?.orientation ?? "").match(/\bfind (\p{L}+) socket\b/u)?.[1];
     const placementRequest=puzzle.mechanics?.socketBoard ? command(request)
+      .replace(/^(?:choose|select) (left|middle|right) socket to preview$/,"place peg in $1 socket")
       .replace(/ socket to preview ([\p{L} ]+ (?:strip|display|indicator|gauge))$/u,(suffix,display)=>
         ` ${command(`${puzzle.setup} ${puzzle.mechanics?.orientation}`)} `.includes(` ${display} `) ? " socket" : suffix)
       .replace(/ socket to preview (\p{L}+) light$/u,(suffix,name)=>name===goal ? " socket" : suffix)

@@ -61,6 +61,43 @@ function events(...items: object[]) {
   });
 }
 
+test("direct first aid stages one Medicine roll and only its success stabilizes the named patient",async()=>{
+  const {runDmTurn}=await import("../src/dm");
+  const {buildTools}=await import("../src/tools");
+  const {benchmarkParty}=await import("../src/combat-benchmark-party");
+  const {stabilizationTarget,recordedStabilization,heroStatus}=await import("../src/story-benefits");
+  const scenario=mockScenario(brief);
+  const plan=CampaignPlanSchema.parse({...scenario.blueprint,...brief,ruleset:RULESET});
+  const [medic,ally]=benchmarkParty(2,3,["fighter","rogue"]);
+  const patient={...ally,name:"Ada",hp:0,life:{status:"dying" as const,successes:1,failures:2}};
+  const party=[medic,patient];
+  const players=party.map(({playerId,campaignId,name,id,createdAt})=>
+    ({id:playerId!,campaignId,name,characterId:id,createdAt,role:"player" as const}));
+  const context={party,players,actor:players[0],actingCharacter:medic,combat:null,
+    campaign:{...brief,id:medic.campaignId,joinCode:"LOCAL",summary:scenario.quest,createdAt:medic.createdAt,updatedAt:medic.createdAt},
+    saveCharacter:()=>assert.fail(),saveCombat:()=>assert.fail(),appendSummary:()=>assert.fail()};
+  const action={playerId:medic.playerId!,characterId:medic.id,text:"Try to stabilize Ada again."};
+  const checks:{skill:string;dc:number}[]=[];
+  const tools=buildTools(context,()=>assert.fail(),true,{stageSkillCheck(id,check){
+    assert.equal(id,medic.id);
+    checks.push(check);
+    return null;
+  }});
+  await runDmTurn({context,history:[],plan,tools,localCheck:true,skillActions:[action],memory:emptyMemory(),
+    onEvent:()=>assert.fail("Wait for the roll"),onRequest:()=>assert.fail("Stage first aid locally")});
+  assert.equal(checks.length,1);
+  const target=stabilizationTarget(party,action);
+  assert.equal(target,patient);
+  assert.equal(stabilizationTarget(party,action,[action.playerId]),undefined);
+  assert.equal(stabilizationTarget(party,{...action,text:"Ask someone to stabilize Ada."}),undefined);
+  assert.equal(recordedStabilization(target,checks[0],false),undefined);
+  assert.equal(recordedStabilization(target,{skill:"perception",dc:10},true),undefined);
+  const saved=JSON.parse(JSON.stringify(recordedStabilization(target,checks[0],true)));
+  assert.equal(heroStatus(saved),"stable");
+  assert.equal(saved.hp,0);
+  assert.equal(stabilizationTarget([medic,saved],action),undefined);
+});
+
 test("a prepared inspection and eligible post-battle command open validated decisions without a provider", async () => {
   const { runDmTurn } = await import("../src/dm");
   const { buildTools } = await import("../src/tools");

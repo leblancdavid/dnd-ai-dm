@@ -351,7 +351,7 @@ import { resolveCombatRuling, suggestCombatRuling } from "./combat-ruling";
 import { runDmTurn, type CombatAftermath, type PartyDecisionResponse } from "./dm";
 import { arrivalBrief, obstacleDecision, roundBrief } from "./turn-brief";
 import { activePlayMs, setPlayClock } from "./one-off";
-import { availableCover, benefitError, challengeId, heroStatus, saveBenefits } from "./story-benefits";
+import { availableCover, benefitError, challengeId, heroStatus, saveBenefits, stabilizationTarget, recordedStabilization } from "./story-benefits";
 import { beforeBattle,savePreparation } from "./story-readiness";
 import { bindCustody } from "./story-operations";
 import { checkStoryUpdate, consistencyError, puzzlePromptError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
@@ -4000,13 +4000,18 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
      const foresight = encounterHeroWards(play).some(({ heroId, spell }) => heroId === hero.id && spell === "foresight");
      const stealthWard = check.skill === "stealth" ? passWithoutTraceBonus(play, hero, getCharacters(campaignId)) : 0;
       const enhanced = activeEnhancement(campaignProgress(play), hero, SKILL_ABILITY[check.skill]);
-      const result = resolveSkillCheck(hero, check, play.session.difficulty, null, foresight, stealthWard, hasGlibness(play, hero.id), enhanced);
+    const submission = round.actions.find(a => a.playerId === playerId);
+    const audience=play.session.partyScenes?.find(group=>group.playerIds.includes(playerId))?.playerIds;
+    const patient=play.plan?.length==="one-off" && submission &&
+      check.skill==="medicine" && check.dc===10 && (!play.session.partyScenes?.length || audience)
+      ? stabilizationTarget(getCharacters(campaignId),{...submission,characterId},audience) : undefined;
+    const result = resolveSkillCheck(hero, check, patient ? undefined : play.session.difficulty, null, foresight, stealthWard, hasGlibness(play, hero.id), enhanced);
+    const stabilized=recordedStabilization(patient,check,result.check.success);
     const { summary } = result;
     const message = dmMessage(campaignId, `${hero.name} rolls ${SKILL_LABELS[check.skill]}.`);
     message.playerRollBy = hero.name;
     message.toolEvents.push({ name: "ability_check", input: { characterId, ...check }, result });
-    message.privateTo = play.session.partyScenes?.find((group) => group.playerIds.includes(playerId))?.playerIds;
-    const submission = round.actions.find(a => a.playerId === playerId);
+    message.privateTo = audience;
     const area = viewpoint(play.plan,campaignProgress(play).currentAreaId,[],play.session.partyScenes?.[0]).areaId;
     const continued = { ...round, results: [...round.results, { playerId, skill: check.skill, summary, success: result.check.success,
       challengeId: play.plan && area && submission ? challengeId(play.plan,area,submission.text,check) : null }] };
@@ -4015,7 +4020,7 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
       trackActions(play.narrative ??= emptyMemory(), location, continued, undefined);
     }
     play.session.decision = null;
-    commitPlayUpdate(campaignId, play, message, undefined, continued);
+    commitPlayUpdate(campaignId, play, message, stabilized, continued);
     broadcastPlayerRoll(message);
     void runTurnChain(
       campaignId,
