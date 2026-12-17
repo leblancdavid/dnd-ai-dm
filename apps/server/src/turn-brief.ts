@@ -249,6 +249,15 @@ export function publicPayoff(plan:CampaignPlan,areaId:string,memory:NarrativeMem
     costs:memory.mechanisms?.flatMap(m=>m.cost && shared(m.witnesses) ? [m.cost] : []),
     custody:memory.custody?.filter(c=>shared(c.witnesses))
       .map(({item,holder,mode,quantity})=>({item,holder,mode,quantity})),
+    witnessedMoves:work.flatMap(a=>{
+      const hero=party.find(h=>h.playerId===a.playerId);
+      if (!hero || a.actionId===proof.actionId) return [];
+      const evidence=a.evidence!.split(/(?<=[.!?])\s+/)[0];
+      if (/[“”"]|\b(?:if|unless|might|not|never|tries|asks|says|offers|promises|plans)\b/i.test(evidence)) return [];
+      const moved=[hero.name,hero.name.split(" ")[0]].some(name=>evidence.startsWith(name+" ") &&
+        /^(?:carries|carried|brings|brought|delivers|delivered|escorts|escorted|hands over|handed over|[\p{L} ’'-]+ helps .+ aboard)\b/iu.test(evidence.slice(name.length+1)));
+      return moved ? [{location:a.location,evidence}] : [];
+    }).slice(0,6),
     battles:ledger.filter(e=>e.kind==="combat").map(e=>e.quote),
     commitments:memory.commitments?.filter(c=>shared(c.witnesses) && !superseded(memory,c.quote))
       .map(({phase,quote})=>({phase,quote})),
@@ -261,7 +270,7 @@ export function publicPayoff(plan:CampaignPlan,areaId:string,memory:NarrativeMem
       const action=earlier.find(a=>a.status==="success" || ledger.some(e=>e.quote===a.evidence)) ?? earlier[0];
       return action ? [{hero:h.name,location:action.location,evidence:action.evidence}] : [];
     }),
-    direction:"Use only public events and this route's direct consequences. Keep apparatus at its recorded location and documents limited to witnessed details. Respect current custody over earlier descriptions. Keep defeated opponents out of control; do not assume their survival or death. Show who gained and who paid, and how one earlier choice changes a familiar routine. Keep unproven causes, accusations and motives unresolved. No offstage discoveries, testimony, apologies or fulfillment of promises without evidence. End on a concrete image.",
+    direction:"Use only public events and this route's direct consequences. Keep apparatus at its recorded location and documents limited to witnessed details. Respect current custody and completed moves over earlier descriptions or requests. Keep the exact people in each move; never extend a rescue to another group or repeat a completed errand. Keep defeated opponents out of control; do not assume their survival or death. Show who gained and who paid, and how one earlier choice changes a familiar routine. Keep unproven causes, accusations and motives unresolved. No offstage discoveries, testimony, apologies or fulfillment of promises without evidence. End on a concrete image.",
   });
 }
 

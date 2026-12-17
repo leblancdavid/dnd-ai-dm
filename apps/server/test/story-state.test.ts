@@ -2339,6 +2339,14 @@ test("an objective description cannot relocate an inspected object or substitute
     evidence:"Ada examines the brass trunk. Its lock is intact."}];
   const available=()=>availableRoutes(plan,memory,stages,progress)?.includes(route);
   assert.equal(available(),false);
+  const inspected=memory.actions[0];
+  Object.assign(plan.npcs[0],{name:"Nia Vale",areaId:area.id});
+  memory.actions[0]={...inspected,intent:"Ask Nia about the brass trunk.",
+    evidence:'Ada asks Nia about the brass trunk. Nia says, "It is still there."'};
+  assert.equal(available(),true);
+  memory.actions[0].evidence='Ada asks Nia about the brass trunk. Nia glances toward it and says, "It is locked."';
+  assert.equal(available(),false);
+  memory.actions[0]=inspected;
   const decision=(ids:string[])=>victoryDecision(plan,memory,stages,progress,true,ids);
   assert.ok(decision(shared.witnesses)?.question.includes(`the trunk at ${area.name}`));
   assert.ok(!decision(["a","b","c"])?.question.includes(area.name));

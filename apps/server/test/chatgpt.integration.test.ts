@@ -131,6 +131,41 @@ test("a prepared inspection and eligible post-battle command open validated deci
       return null;
     }
   });
+  {
+    const shared=structuredClone(plan);
+    const task=shared.mainStory.milestones[0].skillChallenges![0];
+    const plannedCheck={skill:"investigation" as const,dc:13,reason:"Trace the altered channel."};
+    Object.assign(task,{areaId:"inn",trigger:"A new seal covers the channel.",commands:["Examine the seal","Trace the channel"],
+      check:plannedCheck,success:"You follow the seal's marks to a side gate.",setback:"The dust obscures the marks."});
+    const text="Examine the new seal and trace the channel.";
+    const id=challengeId(shared,"inn",text,plannedCheck);
+    assert.ok(id);
+    for (const other of ["old seal","new seal if safe","new seal and open the gate"])
+      assert.equal(challengeId(shared,"inn",text.replace("new seal",other),plannedCheck),null);
+    assert.equal(challengeId(shared,"inn",text.replace("channel","pipe"),plannedCheck),null);
+    const actions=party.map(h=>({playerId:h.playerId!,characterId:h.id,text,plannedCheck}));
+    const progress={currentAreaId:"inn",quests:[],revision:1,areas:[],paths:[],elapsedMinutes:0,exploration:[]};
+    for (const success of [true,false]) {
+      const results=actions.map(({playerId})=>({playerId,skill:plannedCheck.skill,challengeId:id,success,summary:"Check"}));
+      const args={context,history:[],plan:shared,localCheck:true,skillActions:actions,progress,
+        memory:{...emptyMemory(),mechanisms:[{index:0,outcome:"solved" as const,progress:"The lamp is lit."}]},
+        onRequest:()=>assert.fail("The prepared inspection needs no provider")};
+      stagedActors.length=0;
+      for (const recordedChecks of [[],results.slice(0,1)])
+        await runDmTurn({...args,tools:checks,recordedChecks,onEvent:()=>assert.fail("Missing roll")});
+      assert.deepEqual(stagedActors,party.map(h=>h.id));
+      let spoken="";
+      const tools=buildTools(context,(_,__,update)=>{
+        assert.equal(checkDisposition({actions,results,party:true},update?.outcomes),null);
+        assert.equal(checkStoryUpdate(update!,spoken,shared,args.memory,view,[],party,[text,text],view.witnesses),null);
+        assert.deepEqual(uncoveredActions(actions,party,spoken,update),[]);
+        return null;
+      },true,{storyMemory:true,outgoingProse:()=>spoken});
+      const response=await runDmTurn({...args,tools,recordedChecks:results,onEvent:e=>{if(e.type==="text") spoken+=e.value;}});
+      assert.equal(response.promptRejected,false);
+      assert.equal(spoken.split(success ? task.success : task.setback).length,2);
+    }
+  }
   for (const text of ["Look for a way up to the roof.","Examine the scratches at the doorway and latch.",
     "Steady the water barrel before it tips.","Reassure the courier and ask her to reconsider whether the cart departed."]) {
     stagedActors.length=0;

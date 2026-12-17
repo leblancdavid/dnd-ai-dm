@@ -99,6 +99,13 @@ test("live victory narration sees the earned consequence and shared receipts wit
   memory.actions[1].witnesses=witnesses;
   assert.deepEqual(JSON.parse(packet()!).defeated,[first]);
   assert.doesNotMatch(packet()!,/private title/);
+  const move={...memory.actions[0],actionId:"errand",intent:"Bring the cups to the hall.",
+    evidence:"Ada carries the cups to the hall. The steward thanks her."};
+  memory.actions.push({...move,witnesses:["a"]});
+  assert.deepEqual(JSON.parse(packet()!).witnessedMoves,[]);
+  memory.actions.pop();
+  memory.actions.push(move);
+  assert.deepEqual(JSON.parse(packet()!).witnessedMoves,[{location:move.location,evidence:"Ada carries the cups to the hall."}]);
   assert.equal(JSON.parse(packet()!).consequence,route.consequence);
   assert.deepEqual(JSON.parse(packet()!).completedStations,[{
     location:plan.areas.find(a=>a.id===plan.preparation!.puzzles[0].areaId)!.name,

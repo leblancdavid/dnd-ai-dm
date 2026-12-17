@@ -507,6 +507,10 @@ export function inspectionResult(intent: string, quote: string): boolean {
   const observation = evidence.replace(interpret(intent).object, "");
   // A traced route or an observed orientation is a concrete finding even
   // when the narrator omits a perception verb. Require the inspected part.
+  if (subject && !modifier && quote.split(/(?<=[.!?])\s+/).some(sentence=>{
+    const trace=command(sentence).match(/^(?:you|[\p{L}]+) (?:follow|follows|trace|traces) ([\p{L} -]+) s (?:marks|tracks|scratches|trail) to [\p{L} -]+$/u);
+    return trace?.[1].split(" ").at(-1)===subject && !nonEvent(sentence) && !thwarted(sentence);
+  })) return true;
   const component=command(intent).match(/ and its (\p{L}+)$/u)?.[1];
   if (component && subject && !modifier && quote.split(/(?<=[.!?])\s+/).some(sentence=>{
     const line=command(sentence);

@@ -44,7 +44,7 @@ import { npcNameCandidates } from "./npc-names";
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { sceneCuePrefix, sceneCueStream } from "./scene-cue";
 import { adjacentExits, publicPayoff, revisitedChecks, sceneBlueprint, scenePacket, turnBrief, turnTools } from "./turn-brief";
-import { authoredCheck, preparedBenefits, heroStatus, inspectionMethod, inspectionSubject, investigationChallenge, recordedOutcomes, accessChallenge, stabilizationTarget } from "./story-benefits";
+import { authoredCheck, compoundInspection, preparedBenefits, heroStatus, inspectionMethod, inspectionSubject, investigationChallenge, recordedOutcomes, accessChallenge, stabilizationTarget } from "./story-benefits";
 import { helpAndAsk } from "./story-intent";
 import { canFinishByNote, decisionStorySchema, expandEvidence, outcomesSchema, recallScene, viewpoint, type StoryUpdate } from "./story-memory";
 import { availableRoutes, openAction, pendingBattlePuzzle, pendingDecision, settledPuzzles, superseded, withdrawIntent } from "./story-state";
@@ -248,6 +248,8 @@ export async function runDmTurn(args: SkillActions & {
             (parts.length===1 || interpret(parts[1]).verb==="ask") && !/[.!]\s*\S/.test(a.text);
         }
         if (!clarify) return /^(inspect|look|examine|study|read|trace|help|assist|check|search|steady|brace)$/.test(verb);
+        const inspection=compoundInspection(args.plan!,local.id,a.text);
+        if (inspection) return inspection.check.skill===a.plannedCheck.skill && inspection.check.dc===a.plannedCheck.dc;
         // An imminent mishap is the deadline of the offered check, not a
         // second action or permission to roll on a hypothetical condition.
         const rescue=a.text.match(/^((?:steady|brace) [\p{L} ’'-]+) before it (?:tips|falls|slips|collapses|breaks|spills)[.!]?$/iu);

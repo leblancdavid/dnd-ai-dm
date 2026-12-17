@@ -126,7 +126,7 @@ export function pendingBattlePuzzle(plan:CampaignPlan, settled:Set<number>) {
 }
 
 /** Route explanations describe options, not transport. Only constrain a
- * concrete handover of an object physically examined at a unique other site. */
+ * concrete handover of an object witnessed at a unique other site. */
 function remoteHandoff(plan:CampaignPlan,memory:NarrativeMemory|undefined,label:string) {
   if (plan.length!=="one-off" || !memory?.actions?.length) return;
   const item=command(label).match(/^(?:return|deliver|give|hand over|bring) ([\p{L} -]+?)(?: to .+)?$/u)?.[1];
@@ -134,10 +134,22 @@ function remoteHandoff(plan:CampaignPlan,memory:NarrativeMemory|undefined,label:
   const sites=plan.areas.filter(a=>wordsIn(a.geography?.objects ?? "",item));
   const site=sites[0];
   if (sites.length!==1 || site.id===climaxArea(plan)) return;
-  const seen=memory.actions.find(a=>a.location===site.name && a.witnesses?.includes(a.playerId) &&
-    ["resolved","success"].includes(a.status) && a.evidence && !superseded(memory,a.evidence) &&
-    /^(?:inspect|examine|search|check|study|look at) /.test(command(a.intent)) &&
-    wordsIn(command(a.intent).split(/ (?:for|from|about|near|beside|on) /)[0],item) && wordsIn(a.evidence,item));
+  const seen=memory.actions.find(a=>{
+    if (a.location!==site.name || !a.witnesses?.includes(a.playerId) ||
+        !["resolved","success"].includes(a.status) || !a.evidence || superseded(memory,a.evidence) ||
+        !wordsIn(a.evidence,item)) return false;
+    if (/^(?:inspect|examine|search|check|study|look at) /.test(command(a.intent)) &&
+        wordsIn(command(a.intent).split(/ (?:for|from|about|near|beside|on) /)[0],item)) return true;
+    // A local contact can point out the object without a formal inspection.
+    // A question or quoted report about a distant object is not a sighting.
+    const [question,reply]=a.evidence.split(/(?<=[.!?])\s+/);
+    const gesture=reply?.replace(/ and says,? [“"].*$/i,".");
+    return !!gesture && !/[“”"]/.test(question+gesture) && wordsIn(a.intent,item) &&
+      command(question).endsWith(` ${item}`) && /\basks?\b/i.test(question) &&
+      plan.npcs.some(n=>n.areaId===site.id && [n.name,n.name.split(" ")[0]].some(name=>
+        wordsIn(question,name) && gesture.startsWith(name+" ") &&
+        /^(?:glances toward|looks at|points to|points at|touches) it[.!]$/i.test(gesture.slice(name.length+1))));
+  });
   if (!seen) return;
   const named=(name:string)=>name===item || name.endsWith(` ${item}`);
   const held=memory.custody?.filter(c=>named(c.item));

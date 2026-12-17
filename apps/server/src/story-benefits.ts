@@ -77,6 +77,25 @@ export function investigationChallenge(plan:CampaignPlan,area:string,text:string
   return candidates.length===1 ? candidates[0] : undefined;
 }
 
+// Two inspection verbs can name the two authored ways to investigate
+// one event. Require both commands on a single local challenge; a shared
+// skill or DC alone never merges separate tasks.
+export function compoundInspection(plan:CampaignPlan,area:string,text:string) {
+  const parts=text.trim().replace(/[.!]$/,"").split(/ and /i);
+  if (parts.length!==2 || parts.some(part=>!/^(?:inspect|examine|study|check|trace) [\p{L} -]+$/iu.test(part) ||
+      interpret(part).clarify || !investigation(part))) return;
+  if (interpret(parts[0]).verb===interpret(parts[1]).verb) return;
+  const tasks=plan.mainStory.milestones.flatMap(m=>m.skillChallenges?.filter(c=>
+    c.check.skill==="investigation" && challengeArea(plan,m.areaId,c)===area &&
+    parts.every(part=>c.commands?.some(label=>{
+      if (command(label)===command(part)) return true;
+      const {verb,object}=interpret(part);
+      return !!object && ` ${command(c.trigger)} `.includes(` ${object} `) &&
+        command(label)===`${verb} ${object.split(" ").at(-1)}`;
+    }))) ?? []);
+  if (tasks.length===1) return tasks[0];
+}
+
 /** Resolve the prepared task before asking for a roll. Never select by skill alone. */
 export function authoredCheck(plan:CampaignPlan,area:string,text:string) {
   const choices=plan.mainStory.milestones.flatMap((m,i)=>m.skillChallenges?.filter((c,j)=>
@@ -112,7 +131,7 @@ function assisting(plan:CampaignPlan,area:string,text:string,c:Challenge) {
  * to grant an unrelated discovery, even on the same object. */
 export function challengeId(plan:CampaignPlan, area:string, text:string, check:Challenge["check"]) {
   const access = accessChallenge(plan,area,text);
-  const inspection = investigationChallenge(plan,area,text);
+  const inspection = investigationChallenge(plan,area,text) ?? compoundInspection(plan,area,text);
   const help=helpAndAsk(text);
   const choices = plan.mainStory.milestones.flatMap((m,i) => m.skillChallenges?.flatMap((c,j) => {
     if (challengeArea(plan,m.areaId,c) !== area || c.check.skill !== check.skill || c.check.dc !== check.dc) return [];
@@ -173,8 +192,10 @@ export function recordedOutcomes(plan:CampaignPlan,area:string,round:Pick<SkillC
     const task=authoredCheck(plan,area,submission.text);
     const actor=names[action];
     const request=directRequest(submission.text).replace(/^I /i,"");
-    if (!actor || earned.length!==1 || !task || interpret(submission.text).clarify) return;
-    if (!assisting(plan,area,request,task) && (!task.commands?.some(c=>command(c)===command(request)) ||
+    if (!actor || earned.length!==1 || !task) return;
+    const sharedInspection=pair && compoundInspection(plan,area,submission.text)===task;
+    if (!sharedInspection && interpret(submission.text).clarify) return;
+    if (!sharedInspection && !assisting(plan,area,request,task) && (!task.commands?.some(c=>command(c)===command(request)) ||
         !/^(?:steady|brace|hold|sort|organize|search|examine|study|trace|inspect|secure|lift|ease|disarm|check|investigate) [\p{L} -]+[.!]?$/iu.test(request))) return;
     const {success,consequence}=earned[0];
     const [verb,...rest]=request.replace(/[.!]$/,"").split(/\s+/);
