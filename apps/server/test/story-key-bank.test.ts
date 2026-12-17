@@ -716,6 +716,16 @@ test("cautious source readings and a later named socket keep their actor and phy
   assert.equal(resume("a"),"pending");
   const left=preparedMove(plan,"inn","Place the peg in the left socket",new Set())!;
   const saved=rememberScene(memory,view,left.quote,{puzzle:left},[],plan);
+  for (const label of [seed.target,seed.other,seed.third]) {
+    const trial=`Place the peg in the left socket to test the ${label} setting.`;
+    const repeat=preparedMove(plan,"inn",trial,new Set(),saved.mechanisms)!;
+    assert.equal(repeat.reposition,"keep");
+    assert.deepEqual(repeat.moves,left.moves);
+    assert.equal(commitsChoice(puzzle,repeat),false);
+    assert.equal(preparedMove(plan,"inn",trial.replace("left ",""),new Set()),undefined);
+    assert.equal(preparedMove(plan,"inn",trial.replace("setting.","setting and pull the handle if correct."),new Set()),undefined);
+  }
+  assert.equal(preparedMove(plan,"inn","Place the peg in the left socket to test the unknown setting.",new Set()),undefined);
   const intent="Move the peg to the middle socket and observe the preview.";
   const event=preparedMove(plan,"inn",intent,new Set(),saved.mechanisms)!;
   const reset="Lift the peg to reset it, then place it in the middle socket to preview its light.";
@@ -1070,6 +1080,15 @@ test("reversible tests, near miss, paid bypass and final press use the normal sa
   memory = rememberScene(memory,view,pair.quote,notes,[],plan);
   const history = [{role:"assistant" as const,narration:[pair.quote]}];
   assert.equal(heardPuzzleFacts(plan,0,memory,view,history).length,2);
+  const joined=structuredClone(memory);
+  const line=`Ada reads the instructions. ${pair.finding.replace(". The ","; the ")}`;
+  joined.puzzles[0].clues=[line];
+  const heard=(text:string)=>heardPuzzleFacts(plan,0,joined,view,[{role:"assistant",narration:[text]}]);
+  assert.deepEqual(heard(line),heardPuzzleFacts(plan,0,memory,view,history));
+  assert.deepEqual(heard(line.replace("; the ","; perhaps the ")),[]);
+  assert.deepEqual(heardPuzzleFacts(plan,0,joined,view,[{role:"assistant",privateTo:["a"],narration:[line]}]),[]);
+  joined.puzzles[0].clues=[line.replace("; the ","; perhaps the ")];
+  assert.deepEqual(heard(line),[]);
   assert.deepEqual(heardPuzzleFacts(plan,0,memory,{...view,witnesses:["a","b"]},history),[]);
   assert.equal(writtenClue(puzzle,"Read the plaque and logbook then press the left key.","Ada"),undefined);
   const move = (s:string)=>preparedMove(plan,"inn",s,new Set(),memory.mechanisms);
@@ -1104,6 +1123,8 @@ test("reversible tests, near miss, paid bypass and final press use the normal sa
     const tap=move(test)!;
     assert.deepEqual(move(`Test the ${side} key with a light press.`),tap);
     assert.deepEqual(move(`Use a safe light test on the ${side} key to identify its service.`),tap);
+    assert.deepEqual(move(`Safely light-test the ${side} key.`),tap);
+    assert.equal(move(`Safely light-test the ${side} key and press it.`),undefined);
     assert.equal(move(`Use a safe light test on the ${side} key and press it.`),undefined);
     assert.deepEqual(move(`Lightly test the ${side} spring key without pressing it down.`),tap);
     assert.equal(move(`Test the ${side} key with a light press if safe.`),undefined);

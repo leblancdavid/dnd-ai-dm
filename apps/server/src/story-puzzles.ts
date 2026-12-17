@@ -296,6 +296,12 @@ function operation(intent: string, puzzle: Puzzle) {
       intent=intent.replace(/^((?:take|follow) the (?:left|middle|right) (?:path|trail)) towards? the release[.!]?$/i,"$1");
   }
   if (puzzle.mechanics?.socketBoard) {
+    // A named hypothesis never selects the socket or confirms its service.
+    const trial=intent.match(/^((?:place|put|move|insert|set) (?:the )?peg (?:in|into|to) (?:the )?(left|middle|right) socket) to test (?:the )?(\p{L}+) setting[.!]?$/iu);
+    if (trial && puzzle.mechanics.socketBoard.reset==="free" &&
+        circuits(puzzle)?.some(label=>label.toLowerCase()===trial[3].toLowerCase()) &&
+        puzzle.mechanics.moves?.some(m=>!m.at && !m.locksUntilBypass &&
+          socketPreview(puzzle,m.action)?.position===trial[2].toLowerCase())) intent=trial[1];
     if (puzzle.mechanics.socketBoard.reset==="free" && puzzle.mechanics.moves?.some(m=>
         m.at===1 && m.effect==="test" && !m.locksUntilBypass && command(m.action)==="lift peg"))
       intent=intent.replace(/^(?:lift|remove) (?:the )?peg(?: to reset(?: it| the board| the selection)?)?[.!]?$/i,"Lift the peg");
@@ -419,7 +425,8 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
   if (placement) return !setting && !!socketPreview(puzzle,action) && selected(action,placement,puzzle);
   const request = namedControl(operation(intent,puzzle),puzzle);
   if (puzzle.mechanics?.keyBank) {
-    const safe=request.match(/^(?:lightly )?test (?:the )?(left|middle|right) (?:spring )?key (?:with a light press|without pressing it (?:fully|down))[.!]?$/i) ??
+    const safe=request.match(/^(?:safely )?light[ -]test (?:the )?(left|middle|right) (?:spring )?key[.!]?$/i) ??
+      request.match(/^(?:lightly )?test (?:the )?(left|middle|right) (?:spring )?key (?:with a light press|without pressing it (?:fully|down))[.!]?$/i) ??
       request.match(/^(?:use|make|perform) a (?:safe )?light test (?:on|of) (?:the )?(left|middle|right) (?:spring )?key(?: to identify (?:its service|what it serves))?[.!]?$/i);
     if (safe) return command(action)===`test ${safe[1].toLowerCase()} key` &&
       !!puzzle.mechanics.moves?.some(m=>m.action===action && m.effect==="test" && !m.locksUntilBypass);

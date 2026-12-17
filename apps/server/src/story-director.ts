@@ -505,12 +505,25 @@ export function heardPuzzleFacts(plan:CampaignPlan,index:number,memory:Narrative
   const visible = (entry:{witnesses:string[]}) => view.witnesses.every(id => entry.witnesses.includes(id));
   const local = memory.puzzles.filter(p => p.index === index && visible(p));
   if (local.some(p => p.outcome)) return [];
-  const spoken = new Set(history.flatMap(m => m.role === "assistant" && !m.privateTo ?
-    m.narration?.join(" ").split(/(?<=[.!?]”?)\s+/) ?? [] : []));
+  const readings=history.flatMap(m=>m.role==="assistant" && !m.privateTo && m.narration ?
+    [m.narration.join(" ").split(/(?<=[.!?]”?)\s+/)] : []);
+  const spoken = new Set(readings.flat());
   const prepared = new Set(freeEvidence(puzzle));
+  // A reading can join two complete written citations with a semicolon.
+  // Verify the entire reading in both records before restoring punctuation.
+  const [first,second]=[...prepared];
+  const pair=prepared.size===2 && /^The .+ says .+\.$/.test(first) && /^The .+ says .+\.$/.test(second)
+    ? `${first.slice(0,-1)}; the ${second.slice(4)}` : undefined;
   const recorded = new Set(local.flatMap(p=>p.clues.flatMap(line=>{
     if (superseded(memory,line)) return [];
     const facts = line.split(/(?<=[.!?])\s+/);
+    if (pair && facts.at(-1)===pair && !superseded(memory,pair) &&
+        (facts.length===1 || facts.length===2 && /^[\p{L} '-]+ reads the [^?!;“.]+\.$/u.test(facts[0])) &&
+        readings.some(lines=>lines.some((s,i)=>s===pair && (facts.length===1 || lines[i-1]===facts[0])))) {
+      spoken.add(first);
+      spoken.add(second);
+      return [first,second];
+    }
     return facts.every(f=>prepared.has(f)) ? facts : [];
   })));
   return [...prepared].filter(fact => {
