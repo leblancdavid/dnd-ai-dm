@@ -315,8 +315,6 @@ import {
   getPlayerSeatCode,
   getPlayers,
   getSeats,
-  getSceneImage,
-  expireSceneImages,
   inTransaction,
   insertCampaign,
   insertCharacter,
@@ -328,7 +326,6 @@ import {
   saveCombat,
   saveMessageNarration,
   updateMessageToolEvents,
-  saveSceneImage,
   setPlayerCharacter,
   setPlayerName,
   setPlayerSeatCode,
@@ -378,7 +375,8 @@ import { objectivePassage } from "./story-intent";
 import { env } from "./env";
 import { httpOrigin, localNetwork } from "./lan";
 import { narratorPreview, prepareNarrator, renderNarration, type NarrationTiming } from "./narrator";
-import { generateSceneImage, SceneImageError, sceneImagesConfigured } from "./scene-image";
+import { sceneImagesConfigured } from "./scene-image";
+import { registerSceneImageRoutes } from "./scene-image-routes";
 import { generateScenario } from "./scenario";
 import { describeSessionRecap } from "./session-recap";
 import { characterNarrationName, draftNarration, openingBackdrop, openingHookSeparator, openingWithParty, spokenNames, storyNarration } from "./story-narration";
@@ -955,7 +953,7 @@ function commitPlayUpdate(campaignId: string, play: CampaignPlay, log: ChatMessa
   inTransaction(() => {
     for (const character of characters) updateCharacter(character);
     saveCampaignPlay(campaignId, play);
-    for (const message of messages) insertStoryMessage(message);
+    for (const message of messages) sceneImages.insertStoryMessage(message);
     const turn = pendingStoryTurn(campaignId);
     if (turn && messages.some(message => message.id === turn.id)) {
       // Shared speech can outlive the database commit. Keep the next question until it opens.
@@ -2041,11 +2039,7 @@ async function runTurnChain(
       direction: initialInstruction ?? undefined, operations: [], phase: "submitted" };
     if (initialInstruction) saveStoryTurn(campaignId, journal);
     const autoIllustrate = !restricted && env.sceneImageAutoGenerate && sceneImagesConfigured();
-    const illustrateScene = (description: string, source: "cue" | "draft") => {
-      if (draftSceneImages.has(campaignId)) return;
-      draftSceneImages.set(campaignId, { messageId });
-      illustrateAutomatically(campaignId, messageId, description, source);
-    };
+    const illustrateScene = (description: string) => sceneImages.illustrateDraft(campaignId, messageId, description);
     let draftText = "";
     const publishEvent = (event: DmEvent, completeOpening = false) => {
       if (event.type === "tool-call" && event.name === "start_combat") return;
@@ -2293,7 +2287,7 @@ async function runTurnChain(
       onEvent,
       ...(autoIllustrate && { onScene: (description: string) => {
         if (hold) heldCue ??= description;
-        else illustrateScene(description, "cue");
+        else illustrateScene(description);
       } }),
     };
     const alreadyDone = (action: SkillCheckRound["actions"][number]) => action.actionId &&
@@ -2790,7 +2784,7 @@ async function runTurnChain(
       }
     }
     if (hold && finalResult.text) {
-      if (heldCue && !unverifiedEnding(heldCue)) illustrateScene(heldCue, "cue");
+      if (heldCue && !unverifiedEnding(heldCue)) illustrateScene(heldCue);
       draftText = released;
       publishEvent({ type: "text", value: finalResult.text.startsWith(released) ? finalResult.text.slice(released.length) : finalResult.text });
     }
@@ -2913,11 +2907,11 @@ async function runTurnChain(
         saveStoryTurn(campaignId, { ...journal, phase: "validated", message, handoff: handoffMessage, play: updatedPlay, next });
         commitPlayUpdate(campaignId, updatedPlay, handoffMessage ? [message, handoffMessage] : message);
       } else {
-        insertStoryMessage(message);
+        sceneImages.insertStoryMessage(message);
         clearStoryTurn(campaignId);
         broadcastMessage(message);
       }
-      draftSceneImages.delete(campaignId);
+      sceneImages.clearDraft(campaignId);
     } else if (scenePlay || nextMemory) {
       const current = scenePlay ?? getCampaignPlay(campaignId);
       if (nextMemory) current.narrative = nextMemory;
@@ -3000,7 +2994,7 @@ async function runTurnChain(
     broadcast(campaignId, { type: "error", message: errorMessage(error) });
   } finally {
     try { recoverStoryTurn(campaignId); } catch (error) { app.log.error(error, "Story recovery pending"); }
-    draftSceneImages.delete(campaignId);
+    sceneImages.clearDraft(campaignId);
     pendingVoiceWarmup.delete(campaignId);
     narrationDrafts.delete(campaignId);
     sharedNarration.get(campaignId)?.finish();
@@ -3276,126 +3270,7 @@ app.patch("/api/table/loot/:messageId", async (request, reply) => {
   return { ...entry, ...assignment };
 });
 
-const sceneImageParams = z.object({ messageId: z.string().min(1).max(128) });
-const sceneImageJobs = new Map<string, Promise<void>>();
-const draftSceneImages = new Map<string, { messageId: string; image?: Buffer }>();
-let localImageQueue = Promise.resolve();
-
-function insertStoryMessage(message: ChatMessage) {
-  const draft = draftSceneImages.get(message.campaignId);
-  const image = draft?.messageId === message.id && message.narration?.length ? draft.image : undefined;
-  insertMessage(message, image);
-  if (image) message.hasSceneImage = true;
-}
-
-app.get("/api/table/scene-images/:messageId", async (request, reply) => {
-  const auth = authenticate(request);
-  if (!auth) return unauthorized(reply);
-  const { messageId } = sceneImageParams.parse(request.params);
-  const campaignId = auth.campaign.id;
-  const draft = draftSceneImages.get(campaignId);
-  const saved = getMessage(campaignId, messageId);
-  if (saved?.privateTo && !canReadMessage(auth.player.id, auth.player.role, saved.privateTo))
-    return reply.code(404).send({ error: "There is no illustration for this passage." });
-  const image = getSceneImage(campaignId, messageId) ?? (draft?.messageId === messageId ? draft.image : undefined);
-  if (!image) return reply.code(404).send({ error: "There is no illustration for this passage." });
-  return reply.type("image/webp").header("Cache-Control", "private, no-store").send(image);
-});
-
-type SceneImageSource = "passage" | "cue" | "draft";
-
-function requestSceneImage(campaignId: string, messageId: string, description: string, source: SceneImageSource = "passage"): Promise<void> {
-  const key = `${campaignId}:${messageId}`;
-  const pending = sceneImageJobs.get(key);
-  if (pending) return pending;
-  const local = Boolean(env.sceneImageLocalUrl);
-  const fromDraft = source !== "passage";
-  const render = async () => {
-    const currentDraft = () => {
-      const draft = draftSceneImages.get(campaignId);
-      return draft?.messageId === messageId ? draft : undefined;
-    };
-    // A queued draft may have been discarded, or its story restarted, while
-    // the local provider was busy.
-    if (!currentDraft() && !getMessage(campaignId, messageId)?.narration?.length) {
-      throw new SceneImageError("This passage is no longer available.", 404);
-    }
-    const earlierNarration = local && !fromDraft && !env.mock
-      ? getStoryPage(campaignId, null, 8, messageId).messages
-        .flatMap(({ role, narration }) => role === "assistant" && narration?.length
-          ? [narration.join("\n\n").slice(0, 1000)] : [])
-        .slice(-3)
-      : [];
-    const image = await generateSceneImage(description, { cue: source === "cue", earlierNarration });
-    const draft = fromDraft ? currentDraft() : undefined;
-    if (draft) {
-      draft.image = image;
-      broadcast(campaignId, { type: "scene-image", messageId, draft: true });
-      return;
-    }
-    if (fromDraft && !getMessage(campaignId, messageId)?.narration?.length) return;
-    if (!saveSceneImage(campaignId, messageId, image)) {
-      if (getMessage(campaignId, messageId)?.hasSceneImage) return;
-      throw new SceneImageError("This passage is no longer available.", 404);
-    }
-    broadcast(campaignId, { type: "scene-image", messageId });
-  };
-  const job = (local ? localImageQueue.then(render) : render()).finally(() => sceneImageJobs.delete(key));
-  if (local) localImageQueue = job.catch(() => {});
-  sceneImageJobs.set(key, job);
-  return job;
-}
-
-async function illustratePassage(message: ChatMessage | null): Promise<void> {
-  if (message?.role !== "assistant" || message.privateTo || !message.narration?.length) {
-    throw new SceneImageError("There is no shared DM narration for this passage.", 404);
-  }
-  if (message.hasSceneImage) return;
-  if (!sceneImagesConfigured()) {
-    throw new SceneImageError("Set SCENE_IMAGE_LOCAL_URL or OPENAI_API_KEY on the server to generate illustrations.", 503);
-  }
-  await requestSceneImage(message.campaignId, message.id, message.narration.join("\n\n"));
-}
-
-function cleanUpSceneImages() {
-  const expiredByCampaign = new Map<string, string[]>();
-  for (const { campaign_id, id } of expireSceneImages()) {
-    const messageIds = expiredByCampaign.get(campaign_id) ?? [];
-    messageIds.push(id);
-    expiredByCampaign.set(campaign_id, messageIds);
-  }
-  for (const [campaignId, messageIds] of expiredByCampaign) {
-    broadcast(campaignId, { type: "scene-images-expired", messageIds });
-  }
-}
-
-function illustrateAutomatically(campaignId: string, messageId: string, description: string, source: SceneImageSource = "passage"): void {
-  if (!env.sceneImageAutoGenerate || !description.trim() || !sceneImagesConfigured()) return;
-  void requestSceneImage(campaignId, messageId, description, source).catch((error) => {
-    if (error instanceof SceneImageError && error.status === 404) return;
-    app.log.warn(error, "Automatic scene illustration failed");
-  });
-}
-
-app.post("/api/table/scene-images/:messageId", async (request, reply) => {
-  const auth = authenticate(request);
-  if (!auth) return unauthorized(reply);
-  if (auth.player.role !== "dm") {
-    return reply.code(403).send({ error: "Only the host can illustrate a passage." });
-  }
-  const { messageId } = sceneImageParams.parse(request.params);
-  try {
-    cleanUpSceneImages();
-    await illustratePassage(getMessage(auth.campaign.id, messageId));
-    return reply.code(204).send();
-  } catch (error) {
-    request.log.warn(error, "Scene image generation failed");
-    if (error instanceof SceneImageError) {
-      return reply.code(error.status).send({ error: error.message });
-    }
-    return reply.code(500).send({ error: "Couldn’t save the scene illustration. Try again." });
-  }
-});
+const sceneImages = registerSceneImageRoutes(app, { authenticate, unauthorized, canReadMessage, broadcast });
 
 const NarrationRequestSchema = z.object({
   voice: z.custom<NarratorVoice>(isNarratorVoice, "Choose a Kokoro narrator voice."),
@@ -3632,7 +3507,7 @@ app.patch("/api/table/progress", async (request, reply) => {
   commitPlayUpdate(campaignId, play, message, result.character);
   // Clock advancement can change supplies on any hero, even without a direct target.
   if (!result.character && (command.kind === "advance-time" || command.kind === "travel")) broadcastState(campaignId);
-  if (arrival) illustrateAutomatically(campaignId, message.id, arrival);
+  if (arrival) sceneImages.illustrateAutomatically(campaignId, message.id, arrival);
   return playView(play, auth.player.id, auth.player.role);
 });
 
@@ -3682,7 +3557,7 @@ function openSession(campaignId: string, play: CampaignPlay, pendingOpening: str
   }
   const [backdrop, hook] = pendingOpening.split(openingHookSeparator, 2);
   const setting = backdrop.split("**Opening scene**\n\n").at(-1);
-  illustrateAutomatically(campaignId, opening.id, [setting, hook].filter(Boolean).join("\n\n"));
+  sceneImages.illustrateAutomatically(campaignId, opening.id, [setting, hook].filter(Boolean).join("\n\n"));
 }
 
 app.patch("/api/table/ready", async (request, reply) => {
@@ -4489,7 +4364,7 @@ app.get("/api/table/events", async (request, reply) => {
       const event: TableEvent = { type: "narration-draft", messageId: activeDraft.messageId, part, text };
       raw.write(`data: ${JSON.stringify(event)}\n\n`);
     }
-    if (draftSceneImages.get(campaignId)?.image) {
+    if (sceneImages.hasDraftImage(campaignId)) {
       const event: TableEvent = { type: "scene-image", messageId: activeDraft.messageId, draft: true };
       raw.write(`data: ${JSON.stringify(event)}\n\n`);
     }
@@ -8024,8 +7899,8 @@ app.addHook("onReady", async () => {
     recoverStoryTurn(id);
     scheduleDecisionTimer(id, getCampaignPlay(id));
   }
-  cleanUpSceneImages();
-  sceneImageCleanup = setInterval(cleanUpSceneImages, 60_000).unref();
+  sceneImages.cleanUpSceneImages();
+  sceneImageCleanup = setInterval(sceneImages.cleanUpSceneImages, 60_000).unref();
 });
 app.addHook("onClose", async () => {
   for (const id of decisionTimers.keys()) clearDecisionTimer(id);
