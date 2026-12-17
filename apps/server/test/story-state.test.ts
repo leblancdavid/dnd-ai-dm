@@ -41,14 +41,18 @@ test("only fully tested roster substitutions inside the original cast get narrow
 
 test("a rehearsal can repair named passages without rewriting the cast, controls or outcomes",()=>{
   const draft=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}});
+  draft.blueprint.preparation.branches![0].followUps=[{areaId:"inn",subject:"workers",outcome:"success",
+    condition:"bell-released",change:"The workers leave."}];
   const before=structuredClone(draft);
   const repair=dependencyPassages(draft,["areas[0].scene.consequence: Conflicting retreat.",
-    "story.endings[0]: Missing lasting loss."])!;
-  const lines=["The workers retreat to the gate.","Later, the workers eat outside the closed hall."];
+    "story.endings[0]: Missing lasting loss.","branches[0].followUps[0].change: Premature outcome."])!;
+  const lines=["The workers retreat to the gate.","Later, the workers eat outside the closed hall.","The workers ready the carts."];
   const updated=repair.apply(lines);
   assert.deepEqual(before,draft);
   before.blueprint.areas[0].scene!.consequence=lines[0];
   before.blueprint.mainStory.endings[0]=lines[1];
+  before.blueprint.preparation.branches![0].followUps![0].change=lines[2];
+  assert.equal(dependencyPassages(draft,["branches[0].followUps[0].condition: change route"]),undefined);
   assert.deepEqual(updated,before);
   assert.equal(dependencyPassages(draft,["story.endings[0]: edit","story.climax.routes[0].objective.commands: replace"]),undefined);
 });
