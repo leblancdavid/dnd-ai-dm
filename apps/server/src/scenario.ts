@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { openai } from "@ai-sdk/openai";
 import { generateObject, NoObjectGeneratedError, TypeValidationError } from "ai";
 import {
@@ -40,13 +41,26 @@ function preparationWriter(chat:boolean, deadline?:AbortSignal) {
     deadline?.throwIfAborted();
     const timeout=AbortSignal.timeout(ms);
     const signal=deadline ? AbortSignal.any([deadline,timeout]) : timeout;
-    if (chat) return generateWithChatGpt(system,prompt,schema,{schemaName,signal});
+    if (chat) {
+      const request=()=>generateWithChatGpt(system,prompt,schema,{schemaName,signal});
+      try {
+        return await request();
+      } catch (error) {
+        // Retry only the interrupted component, inside its original budget.
+        if (!deadline || signal.aborted || !transientPreparationError(error)) throw error;
+        if (process.env.STORY_AUDIT_METRICS==="1") console.warn(JSON.stringify({retryTransport:schemaName}));
+        await delay(1000,undefined,{signal});
+        return request();
+      }
+    }
     const result=await generateObject({model:openai.chat(env.model),system,prompt,schema,
       abortSignal:deadline ? signal : undefined});
     return result.object as z.output<T>;
   };
 }
 type Writer=ReturnType<typeof preparationWriter>;
+const transientPreparationError=(error:unknown)=>error instanceof Error &&
+  /connection ended before the response completed|HTTP (?:500|502|503|504|52[0-4])\b|^fetch failed$/.test(error.message);
 
 // The reviewer can name fields, but never supplies a writable object path.
 // Only replace individually identified passages; revalidate the whole draft.
@@ -404,8 +418,15 @@ async function prepareAftermath(scenario:Scenario, plan:CampaignPlan, write:Writ
   const prompt = JSON.stringify({opening:scenario.openingScene,quest:scenario.quest,payoff:plan.mainStory.climax!.payoff,cast,routes:missing.map(m=>m.route)});
   let feedback = "";
   for (let attempt=0;attempt<2;attempt++) {
-    const instructions = system+" Explicitly resolve the opening stakes. Show the people reaching safety or what they lost, not merely a signal or an invitation. Never assume a promise was kept."+feedback;
-    const {images}=await write("ending_images",instructions,prompt,schema);
+    const instructions = system+" Use fewer than 100 characters per phrase. Explicitly resolve the opening stakes. Show the people reaching safety or what they lost, not merely a signal or an invitation. Never assume a promise was kept."+feedback;
+    let images:z.output<typeof schema>["images"];
+    try {
+      ({images}=await write("ending_images",instructions,prompt,schema));
+    } catch (error) {
+      if (!(error instanceof z.ZodError || error instanceof SyntaxError || NoObjectGeneratedError.isInstance(error))) throw error;
+      feedback=" Return exactly one pair per route. Limit each phrase to 5–115 characters. Use only valid cast indices.";
+      continue;
+    }
     for (const [j,{route}] of missing.entries()) {
       const {npc,immediate,later} = images[j];
       route.objective!.aftermath = `${cast[npc]} ${immediate.replace(/[.!]$/,"")}. Later, ${later.replace(/[.!]$/,"")}.`;
@@ -418,7 +439,7 @@ async function prepareAftermath(scenario:Scenario, plan:CampaignPlan, write:Writ
     }
     feedback = ` ${error} Use only letters, spaces, apostrophes and commas. Use distinct details for every route. Avoid even incidental uses of these reserved words: if, unless, might, could, would, secret, hidden, private, reveal, describe, narrate, show, heroes, players, party, you, your, otherwise.`;
   }
-  throw new Error(feedback.trim());
+  throw new Error(`Repair ending prose: ${feedback.trim()}`);
 }
 
 function preparePlan(input: CampaignBrief, scenario: Scenario) {
@@ -864,6 +885,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
         commandRepairs,puzzleRepairs,payoffRepairs,formatRetries,durationMs:Math.round(performance.now()-generationStart)}));
       return { scenario: reviewedScenario, plan };
     } catch (error) {
+      if (compact && (deadline?.aborted || transientPreparationError(error))) throw error;
       feedback = error instanceof z.ZodError ? describeIssues(error) : String(error);
       if (/^Error: (?:Repair spoken evidence: redesign|Route \d+:)/.test(feedback)) draftToRepair = scenario;
       if (process.env.STORY_AUDIT_METRICS === "1") console.warn(JSON.stringify({ draftAttempts,repairAttempts,feedback }));

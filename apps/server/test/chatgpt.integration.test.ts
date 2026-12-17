@@ -403,6 +403,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   let refreshes = 0;
   let draftRequests = 0;
   let repairs = 0, attemptsAfterRepair = 0, malformedRevision = true, imageAttempts = 0;
+  let interruptedAudit=false;
   let expectedBrief: { name: string; setting: string; tone: string; premise: string } | { scenarioPrompt: string };
   let narrationRequests = 0;
   let alternateEnding: { status: "failed" | "partial" | "abandoned"; text: string; epilogue: string } | undefined;
@@ -576,6 +577,10 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             {type:"response.completed",response:{output:[]}});
         }
         if (body.text?.format.name === "hint_audit") {
+          if (!interruptedAudit) {
+            interruptedAudit=true;
+            return new Response("",{status:520});
+          }
           assert.ok(JSON.parse(body.input[0].content).every((p: { hints: unknown; solution: string[] }) => p.hints && p.solution.length));
           const correct = JSON.parse(body.input[0].content).map((p: { answers: unknown[] }) => p.answers.map(Boolean));
           const defects = repairs ? [] : ["Clarify the spoken control."];
@@ -1115,6 +1120,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(draftRequests, 6);
   assert.equal(repairs,2);
   assert.equal(imageAttempts,2);
+  assert.equal(interruptedAudit,true);
   assert.equal(attemptsAfterRepair,8);
 
   const joined = await app.inject({
