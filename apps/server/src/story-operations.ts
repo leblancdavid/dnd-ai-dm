@@ -89,7 +89,9 @@ export function clauses(text:string) {
   const sharedObject=text.match(/^((?:I )?(?:unfold|unroll|unpack|lift|carry|raise|steady)) and (help (?:hang|attach|tie|secure|mount|fasten) (the [\p{L} -]+?) (?:on|to|across|against) the [\p{L} -]+)[.!]?$/iu);
   if (sharedObject && !/\b(?:and|or|then)\b/i.test(sharedObject[2]))
     return [`${sharedObject[1]} ${sharedObject[3]}`,sharedObject[2]];
-  const parts = text.replace(/\s+while asking /i," and ask ").split(/,?\s+(?:and then|then|and)\s+(?=(?:ask|tell|thank|explain|brace|secure|use|inspect|examine|light|open|close|carry|help|place|set|tie|attach|fit|repair|give|take|pull|move|turn|read|press|check|steady|hold|lift|unlock)\b)/i);
+  // A bare "fit" at the end of an inspection is a property, not an
+  // instruction to install the item. "Fit it" still needs its own receipt.
+  const parts = text.replace(/\s+while asking /i," and ask ").split(/,?\s+(?:and then|then|and)\s+(?=(?:ask|tell|thank|explain|brace|secure|use|inspect|examine|light|open|close|carry|help|place|set|tie|attach|fit(?=\s+\p{L})|repair|give|take|pull|move|turn|read|press|check|steady|hold|lift|unlock)\b)/iu);
   if (parts.every(p => /^(?:promise|ask|tell|thank|explain|greet|offer|say)$/.test(interpret(p).verb))) return [text];
   return parts.length > 6 ? [text] : parts;
 }

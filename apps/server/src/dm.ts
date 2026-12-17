@@ -1136,6 +1136,8 @@ export async function runDmTurn(args: SkillActions & {
     ].join("\n") : "",
     args.plan && args.progress && !args.conclusion && !payoff
       ? turnBrief(args.plan, args.progress, args.scene, args.memory, context.party, args.battleWon, args.skillActions,routine || focused || localRound,args.activePlayMs) : "",
+    args.plan && local && !payoff && !args.conclusion && (conversation || solo && transfer(solo.text)) &&
+      `Private starting locations for consistency only. Never reveal unseen contents or grant an NPC knowledge from this list. Honor recorded moves. Do not invent local copies. If an item is elsewhere, show the failed search and mark the request blocked before any pickup or inspection: ${JSON.stringify(args.plan.areas.map(a=>[a.name,a.geography?.objects]))}`,
     local && args.plan && args.recordedChecks?.length && args.skillActions &&
       `Quote each earned consequence VERBATIM in the matching hero's paragraph, including secondary discoveries. Preserve any benefit in story.fact: ${JSON.stringify(preparedBenefits(args.plan,local.id,args.skillActions,args.recordedChecks))}`,
     args.plan && local && args.skillActions?.length && !context.combat?.active
@@ -1163,6 +1165,7 @@ export async function runDmTurn(args: SkillActions & {
       args.recordOutcomes ? "Name each hero AND object in a separate short paragraph. For all ask_player.story evidence except puzzle use paragraph numbers starting at ZERO, not sentence numbers. A single paragraph means 0 everywhere. Example outcomes:[{action:0,status:'resolved',quote:0}],fact:0. Omit optional notes unless lasting. Use exact excerpts for shared or long passages and separate record tools. Roll status exactly success/failure. Otherwise resolved=finished, denied=refused, partial=incomplete gain, blocked=unmet prerequisite or trigger, pending-effect=paid bypass with pendingCommand only, attempted/deferred=unfinished, abandoned=explicit withdrawal. Never mark an ineffective objective resolved. Include exact requiredResult or negotiatedResult in that hero's paragraph when earned." : "",
     !routine && "Speak for listeners: name the cause before the effect, replacing vague pronouns with people or objects. Anchor a transition in the last witnessed change and one new landmark. Give the whole earned benefit of a check. A failure should narrow the possibilities or expose a cost. Only the acting seat confirms a choice.",
     recordStoryCheckpoint && "Only at an authorized ending: settle the objective's fate, including on failure or retreat. Use the prepared consequences to show what the people at risk actually gain or lose. Tie the difference to witnessed choices, costs and promises. End with one changed routine rather than leaving the danger about to happen. Never invent a rescue or replay the climax.",
+    payoff && "Use only established names. Avoid claims about who was first. A saved resource stays at its last witnessed location unless a recorded delivery moved it. Describe who can use it there, not an assumed journey.",
     args.battleWon && "The fight is over. A defeated opponent cannot resume their pre-battle actions. Recorded choices, costs and current physical states override descriptive setup, including on return visits.",
     offeredTools.ask_player && "Every suggestion must work as a complete spoken action. Never offer instructions to specify, name or describe an unspecified choice. Ask for that detail in the question instead.",
     puzzleScene && "Deliver observations without drawing the conclusion. Never identify the winning setting in narration, dialogue, questions or suggestions before the players choose it. Offer a safe test, a source or an open question.",
@@ -1552,16 +1555,22 @@ export async function runDmTurn(args: SkillActions & {
             const ask = offeredTools.ask_player as {execute(input:unknown):Promise<{ok:boolean;error?:string}>};
             const inspection = solo && /^(inspect|examine|study|check)$/.test(verb ?? "") &&
               solo.text.match(/^\w+ (?:the )?([\p{L} ’'-]{2,80})[.!]?$/u)?.[1];
-            const again = inspection && args.memory?.actions?.some(a => a.playerId === solo?.playerId &&
+            const pickup=solo && transfer(solo.text);
+            const item=pickup && pickup.mode==="possession" && !pickup.from && !pickup.destination &&
+              /^[\p{L} ’'-]{2,55}$/u.test(pickup.item) && pickup.item;
+            const again = (inspection || item) && args.memory?.actions?.some(a => a.playerId === solo?.playerId &&
               a.location === local?.name && openAction(a) && command(a.intent) === command(solo!.text));
             const result = await ask.execute({playerId:solo?.playerId ?? null,
-              question:inspection ? again ? `What would you like to compare the ${inspection} with, or do you move on?` :
+              question:item ? again ? `Do you search here for the ${item} or ask where to find it?` :
+                `Where are you looking for the ${item}?` :
+                inspection ? again ? `What would you like to compare the ${inspection} with, or do you move on?` :
                 `What detail of the ${inspection} do you want to check first?` :
                 puzzle ? `Would you like a hint about ${puzzle.title} or a closer look at the controls?` :
                 conversation ? (solo && spokenQuestion(solo.text) ? "What detail would you like the speaker to explain first?" : "What single question do you want answered first?") :
                 solo ? "What should happen first, and who or what is involved?" :
                   "Which object or person should the first action affect?",
-              suggestions:inspection ? [`Look for marks on the ${inspection}`,"Inspect the surroundings"] :
+              suggestions:item ? [`Search here for the ${item}`,"Inspect the surroundings"] :
+                inspection ? [`Look for marks on the ${inspection}`,"Inspect the surroundings"] :
                 puzzle ? ["Ask for a hint","Inspect the controls"] :
                 conversation ? ["Ask about the immediate problem","End the conversation"] :
                 ["Inspect the surroundings","Reconsider the plan"],suggestionChecks:[null,null],story:{outcomes}});

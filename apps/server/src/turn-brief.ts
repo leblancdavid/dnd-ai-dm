@@ -227,8 +227,23 @@ export function publicPayoff(plan:CampaignPlan,areaId:string,memory:NarrativeMem
     ["resolved","success"].includes(a.status) && !/^(withdraw|cancel|abandon)\b/.test(command(a.intent))) ?? [];
   if (!work.some(a=>a.actionId===proof.actionId && a.playerId===proof.playerId && a.evidence===proof.quote)) return;
   const ledger=memory.ledger?.filter(e=>shared(e.witnesses) && !superseded(memory,e.quote)) ?? [];
+  // Repeat only an already witnessed name, never a private roster description.
+  const location=plan.areas.find(a=>a.id===areaId)?.name;
+  const opponents=plan.mainStory.climax?.requiredBattle?.identities ?? [];
+  const defeated=plan.npcs.flatMap(n=>{
+    const first=n.name.split(" ")[0];
+    if (plan.npcs.filter(other=>other.name.split(" ")[0]===first).length!==1 ||
+        party.some(h=>h.name.split(" ")[0]===first) ||
+        !opponents.some(label=>command(label.split(",")[0])===command(n.name))) return [];
+    const seen=memory.actions?.some(a=>a.location===location && shared(a.witnesses) && a.evidence &&
+      !superseded(memory,a.evidence) && a.evidence.split(/(?<=[.!?])\s+/).some(line=>
+        (line.startsWith(first+" ") || line.startsWith(n.name+" ")) &&
+        /^(?:raises|bars|blocks|guards|threatens|attacks|refuses|wields)\b/i.test(line.slice(
+          line.startsWith(n.name+" ") ? n.name.length+1 : first.length+1))));
+    return seen ? [first] : [];
+  });
   return JSON.stringify({
-    location:plan.areas.find(a=>a.id===areaId)?.name,
+    location,defeated,
     completedStations:witnessedStations(plan,memory,seats),
     route:finale.route,result:objective.result,consequence:route.consequence,decision:proof.quote,
     costs:memory.mechanisms?.flatMap(m=>m.cost && shared(m.witnesses) ? [m.cost] : []),

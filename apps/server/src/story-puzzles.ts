@@ -142,8 +142,10 @@ export function socketClarification(puzzle:Puzzle,intent:string,actor:string) {
   if (!board || board.commit!=="handle" || !labels || !target || !labels.includes(target) ||
       !/^(?:put|place|insert) [\p{L} -]+[.!]?$/iu.test(intent.trim())) return;
   const parts=command(intent).replace(/^(?:put|place|insert) /,"").split(" and ");
-  if (parts.length!==2 || !parts.every(part=>labels.some(label=>sides.some(side=>
-      part===`${command(label)} in ${side} socket` || part===`${command(label)} into ${side} socket`)))) return;
+  if (parts.length!==2 || !parts.every(part=>{
+    const placement=part.match(/^(.+?) (?:peg )?in(?:to)? (?:left|middle|right) socket$/);
+    return placement && labels.some(label=>command(label)===placement[1]);
+  })) return;
   return {quote:`${actor} finds just one peg. The names ${labels.slice(0,-1).join(", ")} and ${labels.at(-1)} describe what the sockets control, not pieces to put in them. The peg stays where it is.`,
     question:`Which socket would you like to preview with the peg as you look for the ${target} socket: left, middle or right?`,
     suggestions:["Place the peg in the left socket","Place the peg in the middle socket","Place the peg in the right socket"]};
@@ -1128,6 +1130,9 @@ export function resumeOperation(plan:CampaignPlan|null, memory:NarrativeMemory|u
     /^(?:open|lift|raise|uncover) [\p{L} ’'-]+$/iu.test(pair[0]) &&
     /^(?:inspect|examine|read|check|look at) [\p{L} ’'-]+[.!]?$/iu.test(pair[1]) &&
     pair.every(part=>!interpret(part).clarify && !isControlRequest(plan,view.areaId,part));
+  const collectionRetry=!control && !routes?.length && !memory.custody?.length &&
+    /^(?:take|collect|pick up) (?:a|an|the) [\p{L}-]+(?: [\p{L}-]+){0,2} and (?:inspect|examine|check) it(?: for (?:damage|wear|fit|cracks|defects)(?: and (?:damage|wear|fit|cracks|defects))?)?[.!]?$/iu.test(text) &&
+    !interpret(pair[0]).clarify && !isControlRequest(plan,view.areaId,pair[0]);
   // A repeated two-part request may expand the object to its full local
   // name. Require one inventory match and an unchanged second instruction.
   const expanded=!control && !routes?.length && area && command(text).match(/^(open|close|lift|inspect|examine) (\p{L}+(?: \p{L}+){1,2}) and ((?:call|look|listen|check|inspect|examine|read) [\p{L} ]+)$/u);
@@ -1137,7 +1142,7 @@ export function resumeOperation(plan:CampaignPlan|null, memory:NarrativeMemory|u
         !["attempted","deferred","interrupted"].includes(a.status) ||
         !a.witnesses || a.witnesses.length !== view.witnesses.length || !view.witnesses.every(id => a.witnesses!.includes(id)) ||
         a.steps?.some(s=>s.done) || snapshot && a.controlSnapshot && a.controlSnapshot!==snapshot) return false;
-    if (inspectionRetry && a.status==="deferred" && a.controlSnapshot===controlSnapshot(memory) &&
+    if ((inspectionRetry || collectionRetry) && a.status==="deferred" && a.controlSnapshot===controlSnapshot(memory) &&
         text===a.intent && a.steps?.length===2) return true;
     if (approach && a.status==="deferred" && a.controlSnapshot===controlSnapshot(memory) &&
         !interpret(a.intent).clarify && command(a.intent)===`approach ${approach[2]} along ${approach[1]}`) return true;

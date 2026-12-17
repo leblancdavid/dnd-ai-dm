@@ -564,6 +564,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   let repairs = 0, attemptsAfterRepair = 0, malformedRevision = true, imageAttempts = 0;
   let interruptedAudit=false;
   let dependencyReviewed=false;
+  const loss="The ferry stays shut. The stranded crews move inland and mend nets in the market.";
+  let lossReviewed=false;
   const revisedSetback="The loose board cracks loudly, but the markings remain legible.";
   let expectedBrief: { name: string; setting: string; tone: string; premise: string } | { scenarioPrompt: string };
   let narrationRequests = 0;
@@ -732,6 +734,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           })},{type:"response.completed",response:{output:[]}});
         }
         if (body.text?.format.name === "ending_images") {
+          if (imageAttempts) assert.match(body.instructions,/reserved phrase "heroes"/);
           const {cast,routes} = JSON.parse(body.input[0].content);
           assert.equal(cast[0],"Mara Vell");
           assert.equal(routes.length,1);
@@ -753,6 +756,10 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         if (body.text?.format.name === "story_passages") {
           const {passages}=JSON.parse(body.input[0].content);
           assert.equal(passages.length,1);
+          if (passages[0].path==="story.endings[2]") {
+            return events({type:"response.output_text.delta",delta:JSON.stringify({[passages[0].key]:loss})},
+              {type:"response.completed",response:{output:[]}});
+          }
           assert.equal(passages[0].path,"story.milestones[0].skillChallenges[0].setback");
           return events({type:"response.output_text.delta",delta:JSON.stringify({[passages[0].key]:revisedSetback})},
             {type:"response.completed",response:{output:[]}});
@@ -766,7 +773,11 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           assert.ok(draft.route.length && draft.paths.length);
           const blockers=[];
           if (draftRequests===2 && repairs===2) {
-            if (draft.story.milestones[0].skillChallenges[0].setback===revisedSetback) dependencyReviewed=true;
+            if (draft.story.milestones[0].skillChallenges[0].setback===revisedSetback) {
+              dependencyReviewed=true;
+              if (draft.story.endings[2]===loss) lossReviewed=true;
+              else blockers.push("story.endings[2]: Account for the stranded crews after defeat.");
+            }
             else blockers.push("story.milestones[0].skillChallenges[0].setback: Keep the evidence accessible.");
           }
           return events({type:"response.output_text.delta",delta:JSON.stringify({blockers})},
@@ -1276,7 +1287,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   const creationEvents = created.body.trim().split("\n").filter(line => line.trim()).map((line) => JSON.parse(line) as CampaignCreationEvent);
   const progressEvents=creationEvents.slice(0,-1);
   const reviewSteps=progressEvents.filter(e=>e.type==="progress" && (e.stage==="endings" || e.stage==="rehearsing"));
-  assert.deepEqual(reviewSteps,Array.from({length:4},()=>[
+  assert.deepEqual(reviewSteps,Array.from({length:5},()=>[
     {type:"progress",stage:"endings"},{type:"progress",stage:"rehearsing"},
   ]).flat());
   assert.deepEqual(progressEvents.filter(e=>!reviewSteps.includes(e)), [
@@ -1289,6 +1300,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     { type: "progress", stage: "retrying" },
     { type: "progress", stage: "checking" },
     { type: "progress", stage: "retrying" },
+    { type: "progress", stage: "retrying" },
+    { type: "progress", stage: "checking" },
     { type: "progress", stage: "retrying" },
     { type: "progress", stage: "checking" },
     { type: "progress", stage: "retrying" },
@@ -1331,6 +1344,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(imageAttempts,2);
   assert.equal(interruptedAudit,true);
   assert.equal(dependencyReviewed,true);
+  assert.equal(lossReviewed,true);
   assert.equal(attemptsAfterRepair,8);
 
   const joined = await app.inject({

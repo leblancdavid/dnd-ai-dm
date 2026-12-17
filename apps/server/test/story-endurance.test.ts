@@ -80,6 +80,11 @@ test("live victory narration sees the earned consequence and shared receipts wit
     intent:objective.commands[0],quote:`Ada acts. ${objective.result}`};
   memory.finale={route:0,condition:objective.condition,proof};
   memory.actions=[{...proof,location:"Tower",status:"resolved",evidence:proof.quote}];
+  const name=plan.npcs[0].name;
+  const first=name.split(" ")[0];
+  plan.mainStory.climax!.requiredBattle!.identities=[`${name}, private title`];
+  memory.actions.push({...proof,actionId:"guard",status:"denied",intent:"Ask for passage",
+    location:plan.areas.find(a=>a.id===areaId)!.name,evidence:`${first} blocks the gate.`,witnesses:["a"]});
   memory.ledger=[{kind:"discovery",subject:"cause",quote:"The mason was paid to lie.",witnesses:["a"]},
     {kind:"combat",subject:"battle",quote:"The sentries fall back.",witnesses},
     {kind:"choice",subject:"boat",quote:"Ben chose to tow the ferry.",witnesses}];
@@ -90,6 +95,10 @@ test("live victory narration sees the earned consequence and shared receipts wit
   objective.aftermath="The unbroken windows shine at sunset.";
   plan.mainStory.climax!.routes![1].consequence="The crowd celebrates the other choice.";
   const packet=()=>publicPayoff(plan,areaId!,memory,party);
+  assert.deepEqual(JSON.parse(packet()!).defeated,[]);
+  memory.actions[1].witnesses=witnesses;
+  assert.deepEqual(JSON.parse(packet()!).defeated,[first]);
+  assert.doesNotMatch(packet()!,/private title/);
   assert.equal(JSON.parse(packet()!).consequence,route.consequence);
   assert.deepEqual(JSON.parse(packet()!).completedStations,[{
     location:plan.areas.find(a=>a.id===plan.preparation!.puzzles[0].areaId)!.name,

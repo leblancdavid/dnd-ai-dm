@@ -3,21 +3,27 @@ import { oneOffPacing, type CampaignPlay, type CampaignPlan, type NarrativeMemor
 /** Only route-owned prose is eligible. The general endings list also contains
  * defeat and conditional branches and is not indexed by route. */
 export function publicAftermath(plan:CampaignPlan, route:number) {
+  const result=inspectAftermath(plan,route);
+  if (typeof result!=="string") return result;
+}
+
+export function inspectAftermath(plan:CampaignPlan, route:number) {
   const routes = plan.mainStory.climax?.routes;
   const text = routes?.[route]?.objective?.aftermath?.trim();
-  if (!text || !routes || /[\r\n]/.test(text) ||
-      /\b(?:if|unless|might|could|would|secret|hidden|private|reveal|describe|narrate|show|heroes|players|party|you|your|must decide|depending on|instead of|otherwise)\b/i.test(text)) return;
+  if (!text || !routes || /[\r\n]/.test(text)) return "Supply the image on one line.";
+  const reserved=text.match(/\b(?:if|unless|might|could|would|secret|hidden|private|reveal|describe|narrate|show|heroes|players|party|you|your|must decide|depending on|instead of|otherwise)\b/i);
+  if (reserved) return `Remove the reserved phrase "${reserved[0]}".`;
   const lines = text.split(/(?<=[.!]) +/);
-  if (lines.length > 2 || lines.some(s=>!/^\p{Lu}[\p{L}\p{M} ’',;–—-]+[.!]$/u.test(s))) return;
+  if (lines.length > 2 || lines.some(s=>!/^\p{Lu}[\p{L}\p{M} ’',;–—-]+[.!]$/u.test(s))) return "Use capitalized sentences without digits, quotes or internal stops.";
   const [immediate,later] = lines;
   if (later && (/\b(?:hears nothing|never return|password|passphrase|in confidence|unbeknownst|offstage|privately)\b/i.test(text) ||
-      /^(?:Later,? )?(?:he|she|they) (?:smiles?|nods?|waits?|looks?|laughs?)(?: again)?[.!]$/i.test(later))) return;
+       /^(?:Later,? )?(?:he|she|they) (?:smiles?|nods?|waits?|looks?|laughs?)(?: again)?[.!]$/i.test(later))) return "Replace private information or a passing gesture with a public change in routine.";
   const names = plan.npcs.map(n=>n.name.trim());
   const startsWith = (name:string) => immediate.startsWith(name+" ") || immediate.startsWith(name+"'s ") || immediate.startsWith(name+"’s ");
-  if (!names.some(startsWith) && names.filter(name=>startsWith(name.split(" ")[0])).length !== 1) return;
-  if (later && !/^(?:Later|That (?:evening|night|afternoon)|The next (?:day|morning)|By (?:dawn|dusk|morning|nightfall)|At (?:dawn|dusk|sunrise|sunset))\b/.test(later)) return;
+  if (!names.some(startsWith) && names.filter(name=>startsWith(name.split(" ")[0])).length !== 1) return "Start with the exact name of a known NPC.";
+  if (later && !/^(?:Later|That (?:evening|night|afternoon)|The next (?:day|morning)|By (?:dawn|dusk|morning|nightfall)|At (?:dawn|dusk|sunrise|sunset))\b/.test(later)) return "Begin sentence two with Later,";
   if (routes.some((other,i)=>i !== route && other.objective?.aftermath?.trim().split(/(?<=[.!]) +/)
-      .some(line=>lines.includes(line)))) return;
+      .some(line=>lines.includes(line)))) return "A sentence repeats another route. Give this route its own consequence.";
   return {text,later};
 }
 

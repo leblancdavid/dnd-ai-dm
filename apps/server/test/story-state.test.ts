@@ -333,6 +333,9 @@ test("a recorded check follows its actor; withdrawal cannot erase a price or rev
   assert.equal(recordedOutcomes(plan,"inn",{actions,results:[{...result,success:false}]},["Iris"])?.outcomes[0].quote,
     "Iris cannot steady the loom. The thread snaps.");
   assert.deepEqual(clauses("Check and steady the loom."),["Check the loom","steady the loom"]);
+  assert.deepEqual(clauses("Take a spare brace and inspect it for damage and fit."),
+    ["Take a spare brace","inspect it for damage and fit."]);
+  assert.equal(clauses("Take a spare brace and inspect it for damage and fit it in the socket.").length,3);
   memory.actions=[{actionId:"secret",intent:"Ask the weaver about her debts",status:"deferred",playerId:"a",witnesses:["a"],location:"Workshop"},
     {actionId:"cost",intent:"Release the ballast",status:"pending-effect",playerId:"a",witnesses:["a","b"],location:"Gallery"}];
   assert.equal(pendingDecision(memory,["a","b"],["a","b"]),undefined);
@@ -1766,6 +1769,25 @@ test("only a witnessed pickup from the requested landmark settles one earlier co
   assert.equal(run("shutter","b"),1);
   assert.equal(run("shutter","a",["a"]),1);
   assert.equal(run("shutter","a",["b","a"],2),2);
+});
+
+test("an exact collection and inspection retry cannot replay a pickup or cross audiences",()=>{
+  const {plan,memory}=fixture();
+  const area=plan.areas[0];
+  const view={areaId:area.id,location:area.name,witnesses:["a","b"]};
+  const text="Take a spare brace and inspect it for damage and fit.";
+  const action={actionId:"pickup",playerId:"a",text};
+  trackActions(memory,area.name,{party:true,actions:[action],results:[]},
+    [{action:0,status:"deferred",quote:"Ada pauses."}],undefined,false,false,view.witnesses,["Ada"]);
+  const retry=(witnesses=view.witnesses)=>{
+    const next={...action,actionId:"new"};
+    resumeOperation(plan,memory,{...view,witnesses},next);
+    return next.actionId;
+  };
+  assert.equal(retry(["a"]),"new");
+  assert.equal(retry(),"pickup");
+  memory.actions![0].steps![0].done=true;
+  assert.equal(retry(),"new");
 });
 
 test("a qualified landmark resumes only its owner's matching compound request",()=>{

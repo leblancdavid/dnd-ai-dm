@@ -688,11 +688,14 @@ test("a proposed mapping is not an instruction to choose or move the peg",()=>{
   plan.preparation!.puzzles=[puzzle,compileKeyBank({...seed,device:"echoes"})];
   const intent="Place the vent in the right socket and the intake in the middle socket.";
   const answer=socketClarification(puzzle,intent,"Ada")!;
+  const pegs="Place the vent peg in the right socket and the intake peg in the middle socket.";
+  assert.deepEqual(socketClarification(puzzle,pegs,"Ada"),answer);
   const party=[{name:"Ada",hp:10,playerId:"a"}] as Character[];
   const view={areaId:"inn",location:"Inn",witnesses:["a"]};
   const update={outcomes:[{action:0,status:"blocked" as const,quote:answer.quote}]};
   assert.equal(preparedMove(plan,"inn",intent,new Set()),undefined);
   assert.equal(checkStoryUpdate(update,answer.quote,plan,emptyMemory(),view,[],party,[intent],["a"]),null);
+  assert.equal(checkStoryUpdate(update,answer.quote,plan,emptyMemory(),view,[],party,[pegs],["a"]),null);
   assert.deepEqual(uncoveredActions([{playerId:"a",text:intent}],party,answer.quote,update),[]);
   assert.equal(puzzlePromptError(plan,"inn",emptyMemory(),[],answer.question,answer.suggestions),undefined);
   assert.doesNotMatch(answer.quote,/middle|right|left|correct/);
