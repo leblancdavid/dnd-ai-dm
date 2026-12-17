@@ -54,6 +54,8 @@ test("invalid, incomplete and truncated runs stay in the action denominator with
   ].map(rows=>rows.map(r=>JSON.stringify(r)).join("\n"));
   const {metrics,simulationPassed}=storyReport(logs);
   assert.equal(metrics.submissions,9);
+  assert.equal(metrics.adventures,2);
+  assert.equal(metrics.missingSummaries,1);
   assert.equal(metrics.fulfilled,3);
   assert.equal(metrics.fulfillment,3/9);
   assert.equal(metrics.refusal,1/9);
@@ -157,6 +159,19 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
   assert.equal(storyReport(logs).simulationPassed,true);
   assert.equal(storyReport(logs).metrics.cleanEndings,100);
   assert.equal(storyReport([logs[0],logs[0]]).metrics.cleanEndings,1);
+  const interrupted=logs[3].split("\n");
+  const failedChild=JSON.parse(interrupted.at(-1)!);
+  failedChild.matrixRun.status=1;
+  const prefix=interrupted.slice(0,5).join("\n");
+  for (const log of [[prefix,JSON.stringify(failedChild),logs[0]].join("\n"),`${logs[0]}\n${prefix}`]) {
+    const {metrics}=storyReport([log]);
+    assert.equal(metrics.adventures,2);
+    assert.equal(metrics.missingSummaries,1);
+    assert.equal(metrics.cleanEndingRate,.5);
+    assert.equal(metrics.victories,.5);
+    assert.equal(metrics.concluded,.5);
+    assert.equal(metrics.simulatedWithinBudget,.5);
+  }
   const detour=logs[0].split("\n").map(s=>JSON.parse(s));
   const path={from:"square",to:"mill"};
   const transport=logs[3].split("\n").map(s=>JSON.parse(s));

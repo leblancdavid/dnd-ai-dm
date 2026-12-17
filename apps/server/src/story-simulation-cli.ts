@@ -6,6 +6,7 @@ import { z } from "zod";
 import { generateObject } from "ai";
 import { openai } from "@ai-sdk/openai";
 import { generateWithChatGpt } from "./chatgpt-responses";
+import { partyTravelCommand, requestPlayerChoice } from "./story-player-choice";
 import { ChatGptSignInRequired, chatGptStatus } from "./chatgpt-auth";
 import { CampaignPlanSchema, CampaignPlaySchema, campaignConclusion, campaignStoryStages, NewCampaignSchema, RULESET, ScenarioSchema, type CampaignPlay, type ChatMessage, type CombatState,
   STORY_STAGE_PERCENT, encounterMonsters, type Player, type RequestDecisionInput, type SkillCheckRound } from "@dnd/shared";
@@ -298,15 +299,7 @@ async function playerChoice(system:string,prompt:string) {
     model:process.env.STORY_PLAYER_MODEL,schemaName:"player_choice",signal,lowReasoning:true});
   if (env.dmMode!=="chatgpt") return (await generateObject({
     model:openai.chat(process.env.STORY_PLAYER_MODEL || env.model),system,prompt,schema:playerSchema})).object;
-  try { return await generate(system); }
-  catch (error) {
-    if (!(error instanceof z.ZodError) && !(error instanceof SyntaxError)) throw error;
-    // No submission has been logged or acted on. Retry once against exactly
-    // the same seat's snapshot, with the original deadline and full schema.
-    console.error("Invalid simulated player response; retrying once.",error instanceof z.ZodError
-      ? error.issues.map(i=>i.path.join(".")) : "JSON");
-    return generate(`${system}\nReturn one complete JSON object with objective, action, evidence and kind.`);
-  }
+  return requestPlayerChoice(generate,system,signal);
 }
 const privateRequest=(text:string)=>/\b(?:privately|in private|whisper|in confidence|in secret)\b/i.test(text);
 async function introduceOpposition(indexOfEncounter=plan.mainStory.climax!.encounterIndex) {
@@ -418,7 +411,7 @@ async function* playtest(): AsyncGenerator<Beat> {
     const journal=(index:number)=>unfinishedReminder(memory,players[index].id,area.name,players.map(p=>p.id));
     const prompt = JSON.stringify({ hero: party[seat].name, personality: profiles[profile], turnsLeft: limit-i,
       yourUnfinishedAction:journal(seat),
-      travel:carry && `The party travels together. If you choose travel, use the exact action "${carry}<exit name>" to bring everyone. Otherwise act here.`,
+      travel:`Travel moves the heroes together. Use the exact action "${carry ?? "Travel to "}<exit name>" and put your reason in evidence. To guide or escort someone else, first use kind act here to arrange their departure.`,
       selection:choices.length ? "If choosing an offered action, use its exact wording as you would when clicking it. Put reasons in evidence. You can also propose your own action." : undefined,
       exploration: goal === "open" && decisionsHere > 5 && unexplored.length && !threat &&
         !unexplored.some(e=>{
@@ -464,6 +457,12 @@ async function* playtest(): AsyncGenerator<Beat> {
     if (player.kind === "travel") {
       const exit = exits.find(e => e.name === player.destination);
       if (!exit) { handoff = "Choose a visible exit."; continue; }
+      if (!partyTravelCommand(player.action,exit.name,carry)) {
+        handoff=`Everyone is still at ${area.name}. To move the heroes, choose “${carry ?? "Travel to "}${exit.name}”. To arrange an escort or do something else here, describe that action first. What do you do?`;
+        append(handoff);
+        transcript.push({blockedTravel:player.action,question:handoff});
+        continue;
+      }
       const before = play.progress!;
       const id = plan.areas.find(a => a.name === exit.name)!.id;
       const gate=passageGate(plan,area.id,id,completed);
@@ -478,8 +477,7 @@ async function* playtest(): AsyncGenerator<Beat> {
         continue;
       }
       const path = { from: area.id, to: id };
-      const carried=carry && player.action.trim().replace(/[.!]$/,"").toLowerCase()===(carry+exit.name).toLowerCase()
-        ? passengers.map(h=>h.id) : [];
+      const carried=passengers.map(h=>h.id);
       const travelers=travelParty(party,carried);
       if ("error" in travelers) {
         handoff=travelers.error!;

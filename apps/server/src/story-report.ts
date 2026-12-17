@@ -295,10 +295,10 @@ export function storyReport(logs:string[]) {
   let simultaneous=0,privateTurns=0,reconnections=0;
   let badSources=0, matrixRuns=0, missingSnapshots=0, missingActions=0;
   let submissions=0, fulfilled=0, refused=0, rejected=0, omitted=0;
-  let solo=0, invalidSolo=0, invalidSimultaneous=0, cleanEndings=0;
+  let solo=0, invalidSolo=0, invalidSimultaneous=0, cleanEndings=0, adventures=0;
   for (const log of logs) {
     const initial = runs.length;
-    let turns = 0, reviewed = false, finished = false, malformedRun=false;
+    let turns = 0, reviewed = false, finished = false, malformedRun=false, started=false;
     const observed=new Map<string,number>();
     const groups = new Map<number,Set<string>>();
     const trials = new Set<number>();
@@ -313,6 +313,13 @@ export function storyReport(logs:string[]) {
         if (lineIndex!==lines.length-1) throw error;
         incomplete++;
         break;
+      }
+      // A child can die before writing its summary. Count the attempt once,
+      // including legacy logs that begin with a turn instead of a start row.
+      if (row.start || !started && (row.beat || row.termination)) {
+        adventures++;
+        started=true;
+        finished=false;
       }
       if (!row.matrixRun && !row.profiles) rows.push(row);
       if (row.beat) {
@@ -441,6 +448,7 @@ export function storyReport(logs:string[]) {
         if (!groups.size || groups.size !== trials.size ||
             [...groups].some(([index,g]) => g.size !== run.partySize || !trials.has(index))) missingListeners++;
         finished = true;
+        started=false;
         observed.clear();
         malformedRun=false;
         turns = 0;
@@ -449,7 +457,19 @@ export function storyReport(logs:string[]) {
         trials.clear();
       } else if (row.reconnected) reconnections++;
       else if (row.matrixRun) {
-        if (!finished) incomplete++;
+        if (!finished) {
+          incomplete++;
+          if (!started && row.matrixRun.runId) adventures++;
+          // A failed child's partial evidence cannot belong to the next run.
+          started=false;
+          turns=0;
+          reviewed=malformedRun=false;
+          verified=undefined;
+          rows.length=0;
+          observed.clear();
+          groups.clear();
+          trials.clear();
+        }
         const source=row.matrixRun;
         if (source.runId!==verified?.id || source.revision!==verified?.revision) missingEvidence++;
         matrixRuns++;
@@ -476,16 +496,16 @@ export function storyReport(logs:string[]) {
   const metrics = {
     distinctPlans:plans.size,revisions:revisions.size,badSources,matrixRuns,missingSnapshots,missingActions,missingEvidence,
     simultaneous,privateTurns,reconnections,timingErrors,actionErrors,budgetErrors,
-    submissions,fulfilled,refused,rejected,omitted,cleanEndings,cleanEndingRate:ratio(cleanEndings,runs.length),
+    submissions,fulfilled,refused,rejected,omitted,cleanEndings,cleanEndingRate:ratio(cleanEndings,adventures),
     solo,invalidSolo,invalidSimultaneous,
     fulfillment:ratio(fulfilled,submissions),refusal:ratio(refused,submissions),
-    victories:ratio(runs.filter(r=>r.reachedEnding && r.termination==="completed").length,runs.length),
-    adventures:runs.length, distinctConfigurations:configurations.size, incomplete, missingReviews, missingListeners, violations,
+    victories:ratio(runs.filter(r=>r.reachedEnding && r.termination==="completed").length,adventures),
+    adventures,missingSummaries:adventures-runs.length, distinctConfigurations:configurations.size, incomplete, missingReviews, missingListeners, violations,
     validation:ratio(samples.filter(s=>s.validatedMs!==null).length,n),
     localOrSingle:ratio(samples.filter(s=>s.requests<2).length,n),
     unresolvedRoutine:ratio(total("unresolvedRoutine"),total("routineActions")),openActions:total("openActions"),
-    concluded:ratio(runs.filter(r=>r.reachedEnding && ["completed","defeat","failed","partial","abandoned"].includes(r.termination)).length,runs.length),
-    simulatedWithinBudget:ratio(runs.filter(r=>r.reachedEnding && r.withinBudget).length,runs.length),
+    concluded:ratio(runs.filter(r=>r.reachedEnding && ["completed","defeat","failed","partial","abandoned"].includes(r.termination)).length,adventures),
+    simulatedWithinBudget:ratio(runs.filter(r=>r.reachedEnding && r.withinBudget).length,adventures),
     ...latency(samples),local:latency(samples.filter(s=>!s.requests)),provider:latency(samples.filter(s=>s.requests>0)),
     narration:average("narration"),coherence:average("coherence"),npcConsistency:average("npcConsistency"),
     pacing:average("pacing"),fairness:average("fairness"),clarity:average("clarity"),
@@ -502,7 +522,7 @@ export function storyReport(logs:string[]) {
     unfinishedEndings:runs.filter(r=>r.reachedEnding && r.performance.openActions>0).length,
   };
   const checks = {
-    coverage:plans.size>=100 && matrixRuns===runs.length && !badSources && !missingEvidence && revisions.size===1 &&
+    coverage:plans.size>=100 && matrixRuns===adventures && adventures===runs.length && !badSources && !missingEvidence && revisions.size===1 &&
       runs.every(r=>/^[a-f0-9]{64}$/.test(r.planHash ?? "") && r.turns>0) && !incomplete && !missingReviews && !missingListeners && !metrics.incompleteAudits &&
       simultaneous>0 && privateTurns>0 && reconnections>0 && new Set(runs.map(r=>r.targetMinutes)).size===4 &&
       (["scenario","profile","composition","combatSeed","partySize","level"] as const).every(key=>new Set(runs.map(r=>r[key])).size>1),
@@ -514,7 +534,7 @@ export function storyReport(logs:string[]) {
        (metrics.narration ?? 0)>=4.5 && (metrics.coherence ?? 0)>=4.5 &&
       (metrics.npcConsistency ?? 0)>=4 && (metrics.pacing ?? 0)>=4 &&
        reviews.every(r=>r.agency>=4 && r.continuity>=4 && (r.payoff ?? 0)>=4 && (r.intent ?? 0)>=4),
-    puzzles:!speechErrors && !metrics.spoilers && !!seats.length && !missingSnapshots && unaidedTrials>=runs.length*.5 && !lowSeats && !failedTrials && !unsubstantiatedSolves && !missingListeners &&
+    puzzles:!speechErrors && !metrics.spoilers && !!seats.length && !missingSnapshots && unaidedTrials>=adventures*.5 && !lowSeats && !failedTrials && !unsubstantiatedSolves && !missingListeners &&
       (metrics.fairness ?? 0)>=4 && (metrics.clarity ?? 0)>=4 && (metrics.spokenSolvability ?? 0)>=4,
     speed:!timingErrors && (metrics.medianMs ?? Infinity)<3000 && (metrics.p95Ms ?? Infinity)<8000 && (metrics.localOrSingle ?? 0)>.9,
   };

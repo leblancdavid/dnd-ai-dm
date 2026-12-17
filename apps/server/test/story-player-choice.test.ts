@@ -1,0 +1,33 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { partyTravelCommand, requestPlayerChoice } from "../src/story-player-choice";
+
+test("party travel requires an explicit exit choice without unadjudicated companions or conditions",()=>{
+  assert.ok(partyTravelCommand("Travel to East Gate.","East Gate"));
+  for (const action of ["Travel to East Gate with the freed prisoner.","Guide the horse to East Gate.",
+    "Travel to East Gate if the bridge holds.","Travel to West Gate.","Travel to East Gate and open it."])
+    assert.equal(partyTravelCommand(action,"East Gate"),false);
+  assert.equal(partyTravelCommand("Travel to East Gate","East Gate","Carry Ben to "),false);
+  assert.ok(partyTravelCommand("Carry Ben to East Gate","East Gate","Carry Ben to "));
+});
+
+test("an interrupted simulated choice retries once with the original instructions and deadline",async()=>{
+  const error=new Error("OpenAI could not complete the ChatGPT request.");
+  const signal=new AbortController().signal;
+  const calls:string[]=[];
+  const choice=await requestPlayerChoice(async system=>{
+    calls.push(system);
+    if (calls.length===1) throw error;
+    return "wait";
+  },"Ada",signal);
+  assert.equal(choice,"wait");
+  assert.deepEqual(calls,["Ada","Ada"]);
+  for (const [failure,deadline,expected] of [
+    [error,signal,2],[new SyntaxError(),signal,2],[error,AbortSignal.abort(),1],
+    [new Error(`${error.message} (HTTP 429)`),signal,1],[new Error("Sign in again"),signal,1],
+  ] as const) {
+    let count=0;
+    await assert.rejects(requestPlayerChoice(async()=>{count++;throw failure;},"Ada",deadline),failure);
+    assert.equal(count,expected);
+  }
+});
