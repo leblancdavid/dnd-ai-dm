@@ -638,7 +638,7 @@ export async function runDmTurn(args: SkillActions & {
       const unnamed=controls.length===1 && !physical?.locked && !lockedKeys(controls[0],physical?.setting) &&
         unnamedControl(controls[0],solo.text,physical?.completedSteps);
       if (unnamed) {
-        const quote=`${characterNarrationName(hero,context.party)} pauses. No ${unnamed.object} has moved yet.`;
+        const quote=`${characterNarrationName(hero,context.party)} pauses. ${unnamed.object==="path" ? "Which path to test is still undecided." : `No ${unnamed.object} has moved yet.`}`;
         const options=unnamed.positions.map(p=>p.position).join(" or ");
         onEvent({type:"text",value:quote});
         const answer=await ask.execute({playerId:solo.playerId,question:`Which ${unnamed.object} do you mean: ${options}?`,
@@ -748,7 +748,7 @@ export async function runDmTurn(args: SkillActions & {
           args.plan.areas.find(a => a.id === climaxArea(args.plan!) && a.id !== local.id && a.name.length <= 120 &&
             adjacentExits(args.plan!,local.id).some(exit => exit.name === a.name));
         const lock=locksBoard(puzzle,test);
-        const backup=lock && lockedDecision(puzzle,"Pull the handle",actor,undefined,true);
+        const backup=lock && finalMove && lockedDecision(puzzle,finalMove.action,actor,finalMove.action,true);
         const socket = !solved && !lock && /^(?:place peg in|test) \w+ socket$/.test(command(boundMove.action)) &&
           mechanic.moves?.some(m => m.at === 1 && command(m.action)==="pull handle") &&
           mechanic.moves.some(m => m.at === 1 && command(m.action)==="lift peg");

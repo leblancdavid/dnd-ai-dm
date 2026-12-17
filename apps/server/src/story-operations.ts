@@ -197,6 +197,9 @@ export function transfer(text:string) {
     .replace(/^(?:pick up|take hold of) /,"take ").replace(/^hand over /,"hand ");
   const {verb, object, from, destination} = interpret(normalized);
   if ((!inbound.test(verb) && !outbound.test(verb)) || !object) return;
+  // Taking a route is movement. Keep physical items such as a trail map
+  // and explicit collections from another holder in the custody pipeline.
+  if (verb==="take" && !from && /^(?:(?:left|middle|right|center|centre) )?(?:path|trail|route|road)$/.test(object)) return;
   const raw = object.replace(/^(?:promised|offered|available) /,"");
   const label = raw.replace(/^(?:all (?:of )?(?:my )?(?:remaining )?|remaining |rest of )/,"");
   const whole = label !== raw;

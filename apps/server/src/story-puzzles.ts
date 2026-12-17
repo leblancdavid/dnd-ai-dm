@@ -47,10 +47,17 @@ export function controlVocabulary(puzzle:Puzzle) {
       for (const noun of ["path","trail"]) {
         const target=`${trail[2]} ${noun}`;
         if (trail[1]==="test") {
-          for (const prefix of ["test","test footing on","check footing on","probe"])
+          for (const prefix of ["test","test footing on","test footing of","check footing on","check footing of","probe"]) {
             aliases.add(`${prefix} ${target}`);
-        } else for (const prefix of ["traverse","take","follow","walk along","cross on"])
-          aliases.add(`${prefix} ${target}`);
+            if (/\bfrom here\b/.test(description)) aliases.add(`${prefix} ${target} from here`);
+          }
+        } else {
+          const goal=description.match(/\breach (\p{L}+) left middle and right paths\b/u)?.[1];
+          for (const prefix of ["traverse","take","follow","walk along","cross on","commit to"]) {
+            aliases.add(`${prefix} ${target}`);
+            if (goal) aliases.add(`${prefix} ${target} to ${goal}`);
+          }
+        }
       }
     }
     const pitch=label.match(/^(ring|strike|test) (low|middle|high) (bell|gong)$/);
@@ -65,6 +72,11 @@ export function controlVocabulary(puzzle:Puzzle) {
         aliases.add(`softly ${label}`);
       } else if (pitch[1]!=="test") {
         const instrument=`${pitch[2]} ${pitch[3]}`;
+        if (pitch[3]==="bell" && pitch[1]==="ring" && /\bring bell to commit\b/.test(description)) {
+          aliases.add(`strike ${instrument}`);
+          aliases.add(`strike ${instrument} with its clapper`);
+          aliases.add(`strike ${instrument} firmly`);
+        }
         if (pitch[3]==="gong" && pitch[1]==="strike" && /\bstrike gong\b/.test(description))
           aliases.add(`ring ${instrument}`);
         aliases.add(`${label} firmly`);
@@ -78,6 +90,11 @@ export function controlVocabulary(puzzle:Puzzle) {
         }
         aliases.add(`sound ${pitch[2]} ${pitch[3]}`);
         for (const role of move.at===0 ? ["opening","first"] : ["last","final"]) {
+          for (const type of ["note","call"]) {
+            aliases.add(`commit ${instrument} as ${role} ${type}`);
+            for (const verb of ["ring","strike"]) if (aliases.has(`${verb} ${instrument}`))
+              aliases.add(`${verb} ${instrument} to commit ${role} ${type}`);
+          }
           for (const verb of [pitch[1],"sound"]) for (const prep of ["as","for"])
             aliases.add(`${verb} ${pitch[2]} ${pitch[3]} ${prep} ${role} call`);
         }
@@ -165,6 +182,8 @@ export function unnamedControl(puzzle:Puzzle,intent:string,step=0) {
   if (interpret(intent).clarify || /[.!]\s*\S/.test(intent)) return;
   let label=command(operation(intent,puzzle));
   const moves=puzzle.mechanics?.moves ?? [];
+  if (/^test footing(?: safely)?(?: from here)?$/.test(label) &&
+      /\btest the footing safely from here\b/i.test(puzzle.mechanics?.orientation ?? "")) label="test path";
   if (!step && puzzle.mechanics?.socketBoard && /^(?:(?:choose|select) socket for peg|(?:place|put|insert|set) peg (?:in|into) socket(?: to preview (?:glass strip|light))?)$/.test(label)) {
     const positions=sides.map(position=>({position,index:moves.findIndex(m=>
       m.at===0 && !m.locksUntilBypass && (m.effect==="test" && command(m.action)===`test ${position} socket` ||
@@ -193,9 +212,11 @@ export function unnamedControl(puzzle:Puzzle,intent:string,step=0) {
 
 function listeningTest(intent:string,puzzle:Puzzle) {
   if (!/\bsay [“"]test[”"] with a pitch and instrument to listen safely/i.test(puzzle.mechanics?.orientation ?? "")) return;
+  intent=intent.replace(/\b(low|middle|high)[ -]pitch(?:ed)? (bell|gong)\b/i,"$1 $2")
+    .replace(/^say [“"]test[”"] with (?:the )?(low|middle|high) pitch and (?:the )?(bell|gong)[.!]?$/i,"test $1 $2 to listen safely");
   const target=intent.match(/^say [“"]test (?:the )?((?:low|middle|high)[ -](?:bell|gong))[.!]?[”"](?: to listen safely)?[.!]?$/i)?.[1]
-    ?? intent.match(/^(?:carry out|do|perform|complete) (?:the )?((?:low|middle|high)[ -](?:bell|gong)) test[.!]?$/i)?.[1]
-    ?? intent.match(/^test (?:the )?((?:low|middle|high)[ -](?:bell|gong)) to listen safely[.!]?$/i)?.[1];
+    ?? intent.match(/^(?:carry out|do|perform|complete|continue) (?:the )?((?:low|middle|high)[ -](?:bell|gong)) test[.!]?$/i)?.[1]
+    ?? intent.match(/^test (?:the )?((?:low|middle|high)[ -](?:bell|gong)) (?:to listen safely|without committing a note)[.!]?$/i)?.[1];
   if (!target) return;
   const label=`test ${target.toLowerCase().replace("-"," ")}`;
   const matches=puzzle.mechanics?.moves?.filter(m=>command(m.action)===label);
@@ -205,6 +226,8 @@ function listeningTest(intent:string,puzzle:Puzzle) {
 function operation(intent: string, puzzle: Puzzle) {
   intent=directRequest(intent);
   intent=listeningTest(intent,puzzle) ?? intent;
+  if (/\bfirst and last calls\b/i.test(puzzle.mechanics?.orientation ?? ""))
+    intent=intent.replace(/^(?:try to|attempt to|continue trying to|(?:continue|complete) the attempt to) (?=(?:strike|ring|test) )/i,"");
   const controls = `${puzzle.setup} ${puzzle.mechanics?.orientation ?? ""}`;
   const listen=intent.match(/^([^?;"“”.!]+?) (?:and |while )(?:listen|listening) (?:to|for) (?:its|the) (?:response|sound|note|pitch)[.!]?$/i);
   if (listen && !interpret(listen[1]).clarify && puzzle.mechanics?.moves?.some(m=>
@@ -1210,8 +1233,9 @@ export function preparedPassage(puzzle:Puzzle,event:Event,actor:string):string|u
   }
   if (event.kind==="test" && event.moves?.length===1) {
     const tap=puzzle.mechanics?.moves?.[event.moves[0]];
-    if (tap?.effect==="test" && !tap.locksUntilBypass && tap.attempt && tap.response===event.quote &&
-        /^test (low|middle|high) (bell|gong)$/.test(command(tap.action))) {
+    if (tap?.effect==="test" && tap.attempt && tap.response===event.quote &&
+        (/^test (?:(low|middle|high) (bell|gong)|(left|middle|right) path)$/.test(command(tap.action)) && !tap.locksUntilBypass ||
+         tap.locksUntilBypass && /^(?:ring (low|middle|high) bell|strike (low|middle|high) gong|follow (left|middle|right) path)$/.test(command(tap.action)))) {
       const line=`${actor} ${tap.attempt} ${event.quote}`;
       if (line.length<=400 && puzzleActionEvidence(puzzle,event,actor,line)) return line;
     }

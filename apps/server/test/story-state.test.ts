@@ -615,6 +615,8 @@ test("deferred and discussed actions cannot change the world through another voi
   assert.equal(resolve(answer),null);
   assert.ok(resolve(answer.split(" “")[0]));
   assert.equal(transfer("Keep clear"),undefined);
+  assert.equal(transfer("Take the middle trail to the forest"),undefined);
+  assert.equal(transfer("Take the trail map from Ben")?.item,"trail map");
   assert.ok(transfer("Keep the ring"));
   const request = "Ask Dren to show us the fracture and explain his repair plan.";
   const round:SkillCheckRound = {actions:[{text:request,playerId:"a"}],party:true,

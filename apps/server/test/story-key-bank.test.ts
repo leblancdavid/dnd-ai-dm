@@ -41,6 +41,7 @@ test("a partial tune cannot open a passage; a recorded battle exposes only the n
   assert.equal(travel().ok,false);
   assert.equal(play.progress!.elapsedMinutes,0);
   assert.equal(nextBattle(plan,memory,new Set([first])),undefined);
+  assert.equal(nextBattle(plan,memory,new Set([second])),battle);
   memory.mechanisms[1].outcome="bypassed";
   assert.equal(travel().ok,true);
   const settled=new Set([first,second]);
@@ -57,6 +58,17 @@ test("a partial tune cannot open a passage; a recorded battle exposes only the n
   assert.equal(guardedExit(plan,from,to,emptyMemory()),true);
   assert.equal(guardedExit(plan,to,from,emptyMemory()),false);
   assert.equal(guardedExit(plan,from,to,restored),false);
+  fight.prep!.aftermath=`The gate opens into ${destination}.`;
+  assert.equal(guardedExit(plan,from,to,emptyMemory()),true);
+  for (const text of ["The passage opens if the guard agrees.","The gate opens to a side courtyard."]) {
+    fight.prep!.aftermath=text;
+    assert.equal(guardedExit(plan,from,to,emptyMemory()),false);
+  }
+  fight.areaId=to;
+  for (const text of ["The guard reveals the reason for the attack.","If spared, the guard reveals the station."]) {
+    fight.prep!.aftermath=text;
+    assert.equal(blockedStations(plan,emptyMemory(),new Set([first,second])).has(third),false);
+  }
 });
 
 test("a fresh deduction preserves the preview, commitment, price and answer",()=>{
@@ -114,6 +126,23 @@ test("an environmental crossing hides the route until chosen and binds evidence 
   assert.ok(puzzlePromptError(plan,"inn",emptyMemory(),[],"Where next?",[step]));
   assert.equal(puzzlePromptError(plan,"inn",emptyMemory(),[],"Where next?",positions.map(p=>`Follow the ${p} path`)),undefined);
   const move=preparedMove(plan,"inn",step,new Set())!;
+  assert.deepEqual(preparedMove(plan,"inn",step.replace("Follow","Commit to"),new Set()),move);
+  assert.equal(unnamedControl(puzzle,"Test the footing safely from here.")?.positions.length,3);
+  for (const position of positions) {
+    const tap=preparedMove(plan,"inn",`Test the footing of the ${position} path from here.`,new Set())!;
+    assert.equal(commitsChoice(puzzle,tap),false);
+    assert.match(preparedPassage(puzzle,tap,"Iris")!,new RegExp(`Iris tests the ${position} path`));
+    const request=`Take the ${position} path to the ${seed.target}.`;
+    const chosen=preparedMove(plan,"inn",request,new Set())!;
+    assert.equal(commitsChoice(puzzle,chosen),true);
+    assert.equal(chosen.kind==="solved",step.includes(position));
+    const quote=preparedPassage(puzzle,chosen,"Iris")!;
+    assert.ok(quote);
+    assert.equal(checkStoryUpdate({puzzle:chosen,outcomes:[{action:0,status:"resolved",quote}]},quote,
+      plan,emptyMemory(),{areaId:"inn",location:"Inn",witnesses:["a"]},[],
+      [{name:"Iris",playerId:"a",hp:10}] as Character[],[request],["a"]),null,request);
+  }
+  assert.equal(preparedMove(plan,"inn",`Take the path to the ${seed.target}.`,new Set()),undefined);
   assert.deepEqual(preparedMove(plan,"inn",step.replace("Follow","Take").replace("path","trail"),new Set()),move);
   assert.equal(preparedMove(plan,"inn","Probe the left trail",new Set())?.kind,"test");
   const text=preparedPassage(puzzle,move,"Iris")!;
@@ -145,6 +174,17 @@ test("a musical exchange commits the first note, persists the second-stage lock 
     memory=JSON.parse(JSON.stringify(rememberScene(memory,view,quote,update,[],plan)));
   }
   const [first,last]=puzzle.mechanics.steps!;
+  for (const pitch of ["low","middle","high"]) {
+    const ring=move(`Ring the ${pitch} bell`)!;
+    assert.ok(preparedPassage(puzzle,ring,"Iris"));
+    for (const request of [`Strike the ${pitch}-pitch bell to commit the opening call.`,
+      `Commit the ${pitch}-pitch bell as the opening call.`,`Try to strike the ${pitch} bell with its clapper.`])
+      assert.deepEqual(move(request),ring,request);
+    assert.deepEqual(move(`Say "test" with the ${pitch} pitch and bell.`),move(`Test the ${pitch} bell`));
+    assert.deepEqual(move(`Test the ${pitch}-pitch gong without committing a note.`),move(`Test the ${pitch} gong`));
+    assert.equal(move(`Strike the ${pitch} bell if safe.`),undefined);
+    assert.equal(move(`Strike the ${pitch} bell to commit the last call.`),undefined);
+  }
   assert.deepEqual(move("Test the low bell safely."),move("Test the low bell"));
   assert.equal(move("Ring the middle gong."),undefined);
   assert.deepEqual(move('Say "test low bell."'),move("Test the low bell"));

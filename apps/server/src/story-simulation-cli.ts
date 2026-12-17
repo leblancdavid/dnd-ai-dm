@@ -22,7 +22,7 @@ import { advanceDevelopments, checkDisposition, currentFact, decisionKey, emptyM
 import { buildTools, resolveSkillCheck, type ToolContext } from "./tools";
 import { simulateBattle } from "./combat-simulation";
 import { closingTurn } from "./story-state";
-import { blockedStations, earlierBattles, guardedExit, nextBattle, passageGate, unavailableStations } from "./story-route";
+import { battleHandoff, blockedStations, earlierBattles, guardedExit, passageGate, unavailableStations } from "./story-route";
 import { encounterLayout, isMonsterKey } from "@dnd/rules-engine";
 import { adjacentExits, arrivalBrief, obstacleDecision, roundBrief } from "./turn-brief";
 import { followThrough, objectiveCommand, repeatedState } from "./story-intent";
@@ -298,9 +298,10 @@ async function* playtest(): AsyncGenerator<Beat> {
     const decisionStart = performance.now();
     try {
     const completed=settledPuzzles(memory,play.progress!);
-    const pending=nextBattle(plan,memory,completed);
+    const handover=battleHandoff(plan,memory,completed);
+    const pending=handover?.waiting ? undefined : handover?.index;
     const early=pending!==undefined && plan.encounters[pending].areaId===play.progress!.currentAreaId ? pending : undefined;
-    const beforeFinale=earlierBattles(plan).some(index=>!memory.defeatedEncounters?.includes(index));
+    const beforeFinale=!!handover;
     if (early!==undefined && !announced.has(early)) {
       announced.add(early);
       const warning=plan.encounters[early].setup;
@@ -355,7 +356,10 @@ async function* playtest(): AsyncGenerator<Beat> {
     const prompt = JSON.stringify({ hero: party[seat].name, personality: profiles[profile], turnsLeft: limit-i,
       selection:choices.length ? "If choosing an offered action, use its exact wording as you would when clicking it. Put reasons in evidence. You can also propose your own action." : undefined,
       exploration: goal === "open" && decisionsHere > 5 && unexplored.length && !threat &&
-        !exits.some(e=>passageGate(plan,area.id,plan.areas.find(a=>a.name===e.name)!.id,completed))
+        !unexplored.some(e=>{
+          const id=plan.areas.find(a=>a.name===e.name)!.id;
+          return passageGate(plan,area.id,id,completed) || guardedExit(plan,area.id,id,memory);
+        })
         ? `You have spent ${decisionsHere-1} decisions here. If the opening errand is satisfied, explore a new exit now rather than invent more errands. Unvisited: ${unexplored.map(e => e.name).join(", ")}.` : undefined,
       battle:threat && !battleWon ? {
         instruction:"Consider preparation, negotiation and withdrawal. If a warning is ignored and someone contests your passage, choose fight to confront them or step back. For fight choose a tactic and explain it using witnessed evidence.",
@@ -402,8 +406,11 @@ async function* playtest(): AsyncGenerator<Beat> {
       const id = plan.areas.find(a => a.name === exit.name)!.id;
       const gate=passageGate(plan,area.id,id,completed);
       if (gate || guardedExit(plan,area.id,id,memory)) {
-        handoff=gate ? `The passage to ${exit.name} is still closed. What do you try at ${gate.title}?`
-          : `The way to ${exit.name} is still guarded. How do you deal with the obstruction?`;
+        const obstacle=gate ?? handover?.waiting;
+        const site=obstacle && plan.areas.find(a=>a.id===obstacle.areaId && before.visitedAreaIds.includes(a.id));
+        handoff=obstacle && site ? `The passage to ${exit.name} is still closed. What do you try at ${obstacle.title} in ${site.name}?`
+          : early!==undefined ? `The way to ${exit.name} is still guarded. Do you confront the guards, try to negotiate or step back?`
+          : `The way to ${exit.name} is still closed. Which earlier lead do you follow?`;
         append(handoff);
         transcript.push({blockedTravel:player.action,question:handoff});
         continue;
@@ -463,15 +470,11 @@ async function* playtest(): AsyncGenerator<Beat> {
         if (++consecutiveBlockedFights>=2) break;
         continue;
       }
-      const prerequisite = pendingBattlePuzzle(plan,settledPuzzles(memory,play.progress!));
+      const prerequisite = handover ? handover.waiting : pendingBattlePuzzle(plan,completed);
       if (early===undefined && (prerequisite || beforeFinale)) {
-        if (!prerequisite) {
-          handoff="The final confrontation has not begun. Which earlier obstacle do you return to?";
-          blockedFights++;
-          continue;
-        }
-        const place = plan.areas.find(a => a.id === prerequisite.areaId && play.progress!.visitedAreaIds.includes(a.id));
-        handoff = place?.id === area.id ? `${prerequisite.title} is still unsettled here. Do you examine the controls or look for another way through?`
+        const place = prerequisite && plan.areas.find(a => a.id === prerequisite.areaId && play.progress!.visitedAreaIds.includes(a.id));
+        handoff = !prerequisite ? "The final confrontation has not begun. Which earlier obstacle do you return to?"
+          : place?.id === area.id ? `${prerequisite.title} is still unsettled here. Do you examine the controls or look for another way through?`
           : place ? `${prerequisite.title} is still unsettled at ${place.name}. Do you return there or investigate here?`
           : "There is no confrontation here yet. Which route do you investigate first?";
         blockedFights++;

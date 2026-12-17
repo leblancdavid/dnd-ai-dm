@@ -1,5 +1,9 @@
 import type { CampaignPlan, NarrativeMemory } from "@dnd/shared";
 
+// A prediction or negated change is not evidence of a physical barrier.
+const qualified = (sentence:string) =>
+  /\b(?:if|unless|might|could|would|may|never|not|cannot|without|no longer)\b|n['’]t\b/i.test(sentence);
+
 // A route is not a general lock on exploration. Require an authored physical
 // opening naming this exit, not just a recommended next stop or a clue.
 export function passageGate(plan:CampaignPlan,from:string,to:string,settled:Set<number>) {
@@ -10,7 +14,9 @@ export function passageGate(plan:CampaignPlan,from:string,to:string,settled:Set<
     const puzzle=plan.preparation?.puzzles[beat.index];
     const effect=puzzle?.mechanics?.proof?.result.toLowerCase();
     if (puzzle?.areaId!==from || !effect) continue;
-    const opens=effect.match(/\b(?:hatch|latch|door|gate|path|passage|way|bridge|walkway) (?:opens|lifts|rises|lowers|is clear|unlocks) (?:toward|into|to) (?:the )?([^.!?]+)[.!?]?$/);
+    const sentence=effect.split(/(?<=[.!?])\s+/).at(-1)!;
+    if (qualified(sentence)) continue;
+    const opens=sentence.match(/\b(?:hatch|latch|door|gate|path|passage|way|bridge|walkway) (?:opens|lifts|rises|lowers|is clear|unlocks) (?:toward|into|to) (?:the )?([^.!?]+)[.!?]?$/);
     if (opens?.[1]===destination) return puzzle;
   }
 }
@@ -27,7 +33,10 @@ export function guardedExit(plan:CampaignPlan,from:string,to:string,memory?:Narr
   for (const [position,beat] of route.entries()) {
     if (beat.kind!=="combat" || memory?.defeatedEncounters?.includes(beat.index)) continue;
     const encounter=plan.encounters[beat.index];
-    if (encounter?.areaId!==from || !/^(?:the )?(?:path|way|passage|road|gate|door) (?:is (?:now )?(?:open|clear)|opens)\b/i.test(encounter.prep?.aftermath ?? "")) continue;
+    const passage=encounter?.prep?.aftermath.split(/(?<=[.!?])\s+/)[0] ?? "";
+    if (encounter?.areaId!==from || qualified(passage)) continue;
+    const opening=passage.match(/^(?:the )?(?:path|way|passage|road|gate|door) (?:is (?:now )?(?:open|clear)|opens)(?: (?:to|into|toward) (?:the )?([^.!?]+))?[.!]?$/i);
+    if (!opening || opening[1] && opening[1].toLowerCase()!==plan.areas.find(a=>a.id===to)?.name.toLowerCase().replace(/^the /,"")) continue;
     const next=route.slice(position+1).map(b=>b.kind==="puzzle" ? plan.preparation?.puzzles[b.index]?.areaId :
       plan.encounters[b.index]?.areaId).find(id=>id && id!==from);
     if (next===to) return true;
@@ -35,12 +44,22 @@ export function guardedExit(plan:CampaignPlan,from:string,to:string,memory?:Narr
   return false;
 }
 
-export function nextBattle(plan:CampaignPlan,memory:NarrativeMemory|undefined,settled:Set<number>) {
+// The immediately preceding station supplies the handoff. Earlier independent
+// leads need not have been followed to confront an opponent at this doorway.
+export function battleHandoff(plan:CampaignPlan,memory:NarrativeMemory|undefined,settled:Set<number>) {
+  let station:number|undefined;
   for (const beat of plan.oneOffRoute ?? []) {
-    if (beat.kind==="puzzle" && !settled.has(beat.index)) return;
-    if (beat.kind==="combat" && !memory?.defeatedEncounters?.includes(beat.index))
-      return beat.index===plan.mainStory.climax?.encounterIndex ? undefined : beat.index;
+    if (beat.kind==="combat" && !memory?.defeatedEncounters?.includes(beat.index)) {
+      if (beat.index===plan.mainStory.climax?.encounterIndex) return;
+      return {index:beat.index,waiting:station!==undefined && !settled.has(station) ? plan.preparation?.puzzles[station] : undefined};
+    }
+    station=beat.kind==="puzzle" ? beat.index : undefined;
   }
+}
+
+export function nextBattle(plan:CampaignPlan,memory:NarrativeMemory|undefined,settled:Set<number>) {
+  const battle=battleHandoff(plan,memory,settled);
+  return battle?.waiting ? undefined : battle?.index;
 }
 
 // Co-located stations can have distinct prerequisites. A battle gates the
@@ -55,14 +74,15 @@ export function blockedStations(plan:CampaignPlan,memory:NarrativeMemory|undefin
     if (beat.kind==="combat") {
       const encounter=plan.encounters[beat.index];
       const aftermath=encounter?.prep?.aftermath.split(/(?<=[.!?])\s+/)[0] ?? "";
-      if (encounter && !memory?.defeatedEncounters?.includes(beat.index) && !/\b(if|unless|might|could|would)\b/i.test(aftermath) &&
-          /\b(?:expos(?:es|ing)|reveal(?:s|ing)|(?:opens?|clears?) (?:the )?(?:way|access))\b/i.test(aftermath))
+      if (encounter && !memory?.defeatedEncounters?.includes(beat.index) && !qualified(aftermath) &&
+          /\b(?:(?:expos(?:es|ing)|reveal(?:s|ing))\b[^.!?]{0,80}\b(?:station|mechanism|device|puzzle|controls|selector|panel|board|keys|sockets)|(?:opens?|clears?) (?:the )?(?:way|access))\b/i.test(aftermath))
         barriers.add(encounter.areaId);
     } else if (beat.kind==="puzzle" && !settled.has(beat.index)) {
       const puzzle=plan.preparation?.puzzles[beat.index];
       if (!puzzle) continue;
       if (barriers.has(puzzle.areaId)) blocked.add(beat.index);
-      if (/\b(?:expos(?:es|ing)|reveal(?:s|ing)|opens? (?:the )?way to) (?:the )?(?:next|last|final) (?:station|mechanism|device|puzzle)\b/i.test(puzzle.mechanics?.proof?.result ?? ""))
+      const result=puzzle.mechanics?.proof?.result ?? "";
+      if (!qualified(result) && /\b(?:expos(?:es|ing)|reveal(?:s|ing)|opens? (?:the )?way to) (?:the )?(?:next|last|final) (?:station|mechanism|device|puzzle)\b/i.test(result))
         barriers.add(puzzle.areaId);
     }
   }
