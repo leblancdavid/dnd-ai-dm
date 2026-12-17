@@ -354,7 +354,7 @@ import { activePlayMs, setPlayClock } from "./one-off";
 import { availableCover, benefitError, challengeId, heroStatus, saveBenefits } from "./story-benefits";
 import { beforeBattle,savePreparation } from "./story-readiness";
 import { bindCustody } from "./story-operations";
-import { checkStoryUpdate, consistencyError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
+import { checkStoryUpdate, consistencyError, puzzlePromptError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
 import { closingTurn, endingError, objectiveError, checkDisposition, decisionKey, emptyMemory, openAction, pendingBattlePuzzle, preparedEnding, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, victoryDecision, withdrawCheck } from "./story-state";
 import { preparedMove, preparedPassage, resumeOperation, writtenClue } from "./story-puzzles";
 import { achieved, branchEffects, combatChallenge, linkEffects, preparedObservation, record, retireOpposition } from "./story-director";
@@ -2286,6 +2286,12 @@ async function runTurnChain(
             input = {...input,...guide};
         }
         if (stagedScenes) setPartyScenes(check.session, scenes, players);
+        for (const id of view.witnesses) {
+          if (input.playerId && input.playerId!==id || input.responders && !input.responders.includes(id)) continue;
+          const error=puzzlePromptError(play.plan,view.areaId,play.narrative,resolvedPuzzles,input.question,
+            input.suggestions.filter((_,i)=>!input.suggestionAudiences?.[i] || input.suggestionAudiences[i]!.includes(id)),story);
+          if (error) return error;
+        }
         if (!openDecision(check, input, players)) {
           return "Choose eligible players from one recorded scene. Each suggestion audience must use distinct seat IDs from this prompt, with one entry per suggestion.";
         }

@@ -45,11 +45,11 @@ export function oneOffDirection(plan:CampaignPlan, memory:NarrativeMemory|undefi
   const pace = memory?.pace?.find(p => p.witnesses.length === audience.length && audience.every(id => p.witnesses.includes(id)));
   const trail = pace?.trail ?? [];
   const looping = trail.length >= 4 && trail[0] === trail[2] && trail[1] === trail[3];
-  const stalled = (pace?.quietTurns ?? 0) >= (looping ? 2 : 3);
+  const stalled = (pace?.quietTurns ?? 0) >= (looping || pace?.beat==="curiosity" && pace.streak>=2 ? 2 : 3);
   const budget = plan.oneOffHours && oneOffPacing(plan.oneOffHours,plan.oneOffRoute);
   const remaining = plan.oneOffHours && elapsedMs !== undefined
     ? Math.max(0,plan.oneOffHours*60-Math.floor(elapsedMs/60000)) : undefined;
-  const reserve = budget && budget.payoff + (won ? 0 : budget.beats.at(-1)!.minutes);
+  const reserve = budget && budget.payoff + (won ? 0 : [...budget.beats].reverse().find(b=>b.kind==="combat")?.minutes ?? 0);
   const late = remaining !== undefined && reserve !== undefined && remaining <= reserve;
   const focus = memory?.finale ? "closure" : won ? "consequences" : waiting ? "prerequisite" :
     atClimax ? "confrontation" : "discovery";

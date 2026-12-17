@@ -6,7 +6,7 @@ import { currentFact, keyOf, meaningfulOutcome, openAction, superseded } from ".
 import { isControlRequest, lockedKeys, puzzleActionEvidence, puzzleTransition, socketPreview } from "./story-puzzles";
 import {preparationClarification} from "./story-readiness";
 import { actorMention, preparedSequence, subjectMatch, command, thwarted, checkSetback, causalResult, matchesAction, objectiveCommand, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence, introductionQuestion, introExchange, executesUnconfirmed, nonEvent } from "./story-intent";
-import { climaxArea, direct, localContacts, oppositionAt } from "./story-director";
+import { climaxArea, direct, localContacts, oppositionAt, record } from "./story-director";
 import { helpAndAsk, helpExchange } from "./story-intent";
 import { permissionFor, permissionRequest, promisedCollection, witnessedOffer } from "./story-operations";
 import { ambiguousCustody, clauses, conflict, narratedTransfer, nonPossessive, permitsTransfer, receivedFrom, reciprocal, transfer, transferEvidence } from "./story-operations";
@@ -435,12 +435,51 @@ export function canFinishByNote(a:SavedAction,plan:CampaignPlan|null,view:View,p
     plan?.mainStory.climax?.routes?.some(r => r.objective && objectiveCommand(part,r.objective)));
 }
 
+/** Never single out a solution in a handoff. A menu listing every possible
+ * position is neutral; a lone recommended answer isn't. */
+export function puzzlePromptError(plan:CampaignPlan|null|undefined,area:string|null|undefined,
+  memory:NarrativeMemory|undefined,resolved:number[],question:string,suggestions:string[],update?:StoryUpdate) {
+  if (plan?.length!=="one-off" || !area) return;
+  for (const [index,p] of (plan.preparation?.puzzles ?? []).entries()) {
+    const saved=memory?.mechanisms?.find(m=>m.index===index);
+    const event=update?.puzzle?.index===index ? update.puzzle : undefined;
+    if (p.areaId!==area || resolved.includes(index) || saved?.outcome || saved?.locked ||
+        event && ["solved","bypassed"].includes(event.kind)) continue;
+    const at=(saved?.completedSteps ?? 0)+(event?.steps?.length ?? 0);
+    const moves=p.mechanics?.moves?.filter(m=>m.at===at && m.effect!=="bypass") ?? [];
+    const answer=moves.find(m=>m.effect==="advance");
+    if (!answer) continue;
+    const label=command(answer.action);
+    const alternatives=moves.map(m=>command(m.action)).filter(s=>s.split(" ")[0]===label.split(" ")[0]);
+    if (alternatives.length<2 || label.split(" ").length<2) continue;
+    const menu=` ${[question,...suggestions].map(command).join(" | ")} `;
+    const offers=(s:string)=>menu.includes(` ${s} `);
+    if (alternatives.some(offers) && !alternatives.every(offers))
+      return "Ask the players which option they choose. Do not recommend a specific position.";
+  }
+}
+
 export function checkStoryUpdate(update: StoryUpdate, text: string, plan: CampaignPlan | null,
   memory: NarrativeMemory | undefined, view: View, resolved: number[], party: Character[] = [], intents: string[] = [],
   actorIds: (string | undefined)[] = []) {
   const { callback, puzzle } = update;
   const spoken = storyNarration(text).join(" ");
   if (plan?.length==="one-off" && view.areaId) {
+    for (const [index,p] of (plan.preparation?.puzzles ?? []).entries()) {
+      if (p.areaId!==view.areaId || resolved.includes(index) || !p.mechanics?.moves ||
+          puzzle?.index===index && !["clue","test"].includes(puzzle.kind)) continue;
+      const step=p.mechanics.steps?.[memory?.mechanisms?.find(m=>m.index===index)?.completedSteps ?? 0];
+      if (!step || intents.some(t=>command(t)===command(step))) continue;
+      const instruction=command(step);
+      if (instruction.split(" ").length>=3 && spoken.split(/(?<=[.!?])\s+/).some(s=>{
+        const words=command(s);
+        const object=instruction.split(" ").slice(1).join(" ");
+        return words===instruction || ["is correct","is right answer","is only choice","is solution"].some(suffix=>
+          ` ${words} `.includes(` ${object} ${suffix} `)) ||
+          ["you should","you must","so","therefore","answer is to","you need to","i recommend","we should","try"].some(prefix=>
+          ` ${words} `.includes(` ${prefix} ${instruction} `));
+      })) return "State only the observed clues. Leave the winning move for the players to deduce.";
+    }
     for (const mechanism of memory?.mechanisms ?? []) {
       if (mechanism.index===puzzle?.index || plan.preparation?.puzzles[mechanism.index]?.areaId!==view.areaId ||
           !/^(?:place peg in|test) \w+ socket$/.test(command(mechanism.setting ?? ""))) continue;
@@ -652,7 +691,11 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
         // A shortened description of an authored opening is still an opening.
         [...command(move.response).matchAll(/\b(\w+) (?:clicks open|swings open|opens)\b/g)].some(([,subject]) =>
           spoken.split(/(?<=[.!?])\s+/).some(s => new RegExp(`^${subject} (?:clicks open|swings open|opens)\\b`).test(command(s))))) &&
-       !(puzzle?.index === index && (puzzle.moves?.includes(i) || move.effect==="bypass" && puzzle.kind==="bypassed" ||
+       !(puzzle?.index === index && (puzzle.moves?.includes(i) ||
+        move.locksUntilBypass && puzzle.moves?.some(j=>{
+          const recorded=p.mechanics?.moves?.[j];
+          return recorded?.locksUntilBypass && recorded.response===move.response;
+        }) || move.effect==="bypass" && puzzle.kind==="bypassed" ||
         puzzle.kind === "solved" && puzzle.alternative))));
   if (unrecorded) return "That response requires a recorded move. Record the completed moves or defer the unconfirmed operation without narrating its result.";
   for (const saved of memory?.mechanisms ?? []) {
@@ -712,7 +755,8 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
   if (steps) {
     const done = physical?.completedSteps ?? 0;
     const count = done + (puzzle.steps?.length ?? 0);
-    if (puzzle.steps && (!["progress", "solved"].includes(puzzle.kind) || count > steps.length ||
+    const stopped=puzzle.kind==="test" && prepared.mechanics?.moves?.[puzzle.moves?.at(-1) ?? -1]?.locksUntilBypass;
+    if (puzzle.steps && (!stopped && !["progress", "solved"].includes(puzzle.kind) || count > steps.length ||
         puzzle.steps.some((step, i) => step !== done + i))) return `Use consecutive steps beginning at ${done}.`;
     if (puzzle.kind === "solved" && count !== steps.length && !puzzle.alternative) return "Finish the remaining steps or quote how another approach satisfies the rule.";
     if (puzzle.kind === "progress" && count === steps.length) return "All steps are complete. Record solved.";
@@ -761,6 +805,21 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
       ...callbacks.filter((item) => item.quote !== update.callback?.quote || !sameGroup(item.witnesses, view.witnesses))] : callbacks,
     puzzles,
   };
+  if (plan && update.outcomes && update.outcomes.length>1) {
+    for (const outcome of update.outcomes) {
+      const action=actions[outcome.action];
+      if (outcome.status!=="resolved" || !action || !view.witnesses.includes(action.playerId) ||
+          interpret(action.text).clarify || !passage.join(" ").includes(outcome.quote)) continue;
+      const subject=command(action.text).match(/^(?:inspect|study|examine|read|check|look at) (.+)$/)?.[1];
+      const findings=plan.areas.find(a=>a.id===view.areaId)?.observations?.filter(o=>
+        (o.kind==="read" || (o.kind ?? "inspect")==="inspect") && !o.requires && !superseded(memory,o.finding) &&
+        o.subjects.some(s=>command(s)===subject) && outcome.quote.endsWith(`. ${o.finding}`));
+      if (findings?.length!==1) continue;
+      const finding=findings[0].finding;
+      scene.facts=recent(scene.facts,finding,6);
+      record(next,view,"discovery",view.location,finding);
+    }
+  }
   for (const { subject, quote } of update.world ?? []) currentFact(next, subject, quote, view.witnesses);
   for (const entry of update.npcs ?? []) {
     const name = plan?.npcs[entry.npc]?.name;
@@ -819,7 +878,9 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
         : Math.min(2, (previous?.testsSinceProgress ?? 0) + Number(event.kind === "test")),
       hint: event.hint ?? previous?.hint,
     };
-    const lastMove = plan?.preparation?.puzzles[event.index]?.mechanics?.moves?.[event.moves?.at(event.kind === "test" ? 0 : -1) ?? -1];
+    const moves=plan?.preparation?.puzzles[event.index]?.mechanics?.moves;
+    const finalMove=moves?.[event.moves?.at(-1) ?? -1];
+    const lastMove=event.kind==="test" && !finalMove?.locksUntilBypass ? moves?.[event.moves?.[0] ?? -1] : finalMove;
     if (event.kind === "progress" || event.kind === "solved" || event.kind === "bypassed" || event.kind === "test" && lastMove) {
       const prior = memory?.mechanisms?.find(({ index }) => index === event.index);
       const done = prior?.completedSteps ?? 0;

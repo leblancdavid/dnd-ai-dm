@@ -79,6 +79,23 @@ test("a prepared inspection and eligible post-battle command open validated deci
   const view = { areaId: "inn", location: "Drowned Lantern", witnesses: players.map(p => p.id) };
   let draft = "", prompts = 0;
   let memory = emptyMemory();
+  const stagedActors:string[]=[];
+  const checks=buildTools(context,()=>assert.fail("Premature decision"),true,{
+    stageSkillCheck(id,check) {
+      assert.equal(check.dc,13);
+      stagedActors.push(id);
+      return null;
+    }
+  });
+  const searches=party.map(h=>({playerId:h.playerId!,characterId:h.id,text:"Look for a way up to the roof.",
+    plannedCheck:{skill:"perception" as const,dc:13,reason:"Find a safe climb."}}));
+  for (const recordedChecks of [[],[{playerId:players[0].id,skill:"perception" as const,success:false,summary:"No route visible."}]]) {
+    await runDmTurn({context,history:[],plan,tools:checks,localCheck:true,skillActions:searches,recordedChecks,
+      memory:{...memory,mechanisms:[{index:0,outcome:"solved",progress:"The lamp is lit."}]},
+      progress:{currentAreaId:"inn",quests:[],revision:1,areas:[],paths:[],elapsedMinutes:0,exploration:[]},
+      onRequest:()=>assert.fail("Offered checks should stage locally"),onEvent:()=>assert.fail("Do not narrate before both rolls")});
+  }
+  assert.deepEqual(stagedActors,party.map(h=>h.id));
   const tools = buildTools(context, (input, _, update) => {
     prompts++;
     assert.deepEqual(input.suggestionChecks, [null, null]);
@@ -1474,6 +1491,16 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     const copy = imported.json<SessionResponse>();
     const headers = { authorization: `Bearer ${copy.token}` };
     alternateEnding = { status, text, epilogue };
+    const premature=await app.inject({method:"POST",url:"/api/table/actions",headers,payload:{content:command}});
+    assert.equal(premature.statusCode,202,premature.body);
+    const waiting=await settled(headers);
+    assert.equal(waiting.play.conclusion,undefined);
+    assert.ok(!waiting.messages.some(m=>m.content.includes(epilogue)));
+    const pending=getCampaignPlay(copy.state.campaign.id);
+    const task=pending.narrative!.actions!.find(a=>a.status==="interrupted")!;
+    assert.equal(task.playerId,copy.state.players.find(p=>p.name==="Lookout")!.id);
+    assert.equal(withdrawIntent(pending.narrative!,task.playerId,`Withdraw my action: ${task.intent}`),task.actionId);
+    saveCampaignPlay(copy.state.campaign.id,pending);
     const conditional = await app.inject({method:"POST",url:"/api/table/actions",headers,
       payload:{content:`${command} if everyone agrees.`}});
     assert.equal(conditional.statusCode,202,conditional.body);

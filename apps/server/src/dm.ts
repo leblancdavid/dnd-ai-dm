@@ -49,7 +49,7 @@ import {beforeBattle,preparation,preparationClarification} from "./story-readine
 import { actorMention, objectivePassage, command, followThrough, introductionQuestion, introExchange, subjectMatch, thwarted, matchesAction, objectiveCommand, interpret, witnessedResult, spokenQuestion, resemblesObjective, words } from "./story-intent";
 import { bypassDecision, inspectControls, inspectPreview, lockedDecision, lockedKeys, missingSetting, preparedPassage, relatedRecollection, selectorTerms, socketFinding, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
-import { climaxArea, heardPuzzleFacts, localContacts, preparedObservation, puzzleLead, questionLead } from "./story-director";
+import { climaxArea, heardPuzzleFacts, localContacts, pairedObservations, preparedObservation, puzzleLead, questionLead } from "./story-director";
 
 export interface DmTurnResult {
   text: string;
@@ -154,7 +154,7 @@ export async function runDmTurn(args: SkillActions & {
   const localRound=!!(!solo && local && args.recordedChecks?.length && !args.scene && !args.aftermath &&
     !args.conclusion && !context.combat?.active && !puzzleScene && !args.battleWon &&
     !args.progress?.explorationSpells?.length && !args.memory?.scenes.some(s=>s.location===local.name && s.danger) &&
-    args.skillActions?.every(a=>followThrough(a.text) && (helpAndAsk(a.text) || /^(ask|join|inspect|examine|read|study)$/.test(interpret(a.text).verb)) &&
+    args.skillActions?.every(a=>followThrough(a.text) && (helpAndAsk(a.text) || /^(ask|join|inspect|look|search|examine|read|study)$/.test(interpret(a.text).verb)) &&
       !/\b(?:cast|spell|attack|travel|fight|split|magic|secret|steal|summon|abandon)\b/i.test(a.text)));
   const mode = args.aftermath ? "aftermath" : routine && conversation ? "conversation" : puzzleScene && (args.preparedTest ||
     args.memory?.puzzles.some(p => args.plan?.preparation?.puzzles[p.index]?.areaId === local?.id && !settled.has(p.index))) ? "puzzle" :
@@ -206,6 +206,28 @@ export async function runDmTurn(args: SkillActions & {
       const h=cast.find(c=>c.id===a.characterId && c.playerId===a.playerId);
       return h ? characterNarrationName(h,context.party) : "";
     });
+    // An offered check already specifies the actor, stakes and difficulty.
+    // Stage one at a time through the table, preserving earlier rolls.
+    if (!solo && !puzzleScene && !args.battleWon && names.every(Boolean) &&
+        !args.memory?.scenes.some(s=>s.location===local.name && s.danger) &&
+        !args.memory?.actions?.some(a=>a.conflict && openAction(a))) {
+      const pending=args.skillActions.find(a=>a.plannedCheck && !args.recordedChecks?.some(r=>r.playerId===a.playerId) &&
+        !interpret(a.text).clarify && /^(inspect|look|examine|study|read|trace|help|assist|check|search)$/.test(interpret(a.text).verb) &&
+        !args.memory?.actions?.some(r=>r.actionId===a.actionId && (r.check || !openAction(r))));
+      const check=offeredTools.request_skill_check as {execute(input:unknown):Promise<{ok:boolean}>}|undefined;
+      if (pending?.plannedCheck && check && (await check.execute({characterId:pending.characterId,
+          skill:pending.plannedCheck.skill,dc:pending.plannedCheck.dc,reason:pending.plannedCheck.reason})).ok)
+        return {text:"",toolEvents:[]};
+    }
+    if (!solo && args.memory && !args.recordedChecks?.length && !args.battleWon && args.skillActions.every(a=>
+        !investigationChallenge(args.plan!,local.id,a.text) && !accessChallenge(args.plan!,local.id,a.text))) {
+      const pair=pairedObservations(args.plan,local.id,args.memory,args.skillActions,names,audience);
+      if (pair) {
+        onEvent({type:"text",value:pair.text});
+        const result=await ask.execute(pair.prompt);
+        if (result.ok || !args.resetDraft?.()) return {text:pair.text,toolEvents:[],promptRejected:!result.ok};
+      }
+    }
     if (solo && names[0] && args.memory && !solo.plannedCheck && !args.recordedChecks?.length &&
         /^withdraw my action: /i.test(solo.text) && solo.text.length<180) {
       const copy=structuredClone(args.memory);
@@ -637,7 +659,8 @@ export async function runDmTurn(args: SkillActions & {
         if (result.ok || !args.resetDraft?.()) return { text: observation.text, toolEvents: [], promptRejected: !result.ok };
       }
     }
-    const boundMove = mechanic?.moves?.[test?.moves?.[0] ?? -1];
+    const finalMove=mechanic?.moves?.[test?.moves?.at(-1) ?? -1];
+    const boundMove = finalMove?.locksUntilBypass ? finalMove : mechanic?.moves?.[test?.moves?.[0] ?? -1];
     const attempt = boundMove?.attempt;
     if (test && boundMove && mechanic?.orientation &&
         hero && ask && heroStatus(hero) === "standing" && args.localCheck && !solo.plannedCheck && !args.progress?.explorationSpells?.length &&
@@ -691,14 +714,17 @@ export async function runDmTurn(args: SkillActions & {
         if (result.ok || !args.resetDraft?.()) return {text:passage,toolEvents:[],promptRejected:!result.ok};
       }
     }
-    if (test?.kind === "test" && test.moves?.length === 1 && mechanic?.orientation && hero && ask && attempt &&
+    const lockedSequence=test?.kind==="test" && test.moves && test.moves.length>1 && finalMove?.locksUntilBypass &&
+      hero && preparedPassage(args.plan!.preparation!.puzzles[test.index],test,characterNarrationName(hero,context.party));
+    if (test?.kind === "test" && (test.moves?.length === 1 || lockedSequence) && mechanic?.orientation && hero && ask && attempt &&
         heroStatus(hero) === "standing" && !solo.plannedCheck && !args.memory?.actions?.some(a => a.conflict && openAction(a))) {
       const retry = args.memory?.puzzles.some(p => p.index === test.index && p.attempts.length &&
         (args.scene?.playerIds ?? [solo.playerId]).every(id => p.witnesses.includes(id)));
       const action = `${characterNarrationName(hero, context.party)} ${test.pin ? `presses the ${test.pin}.` : attempt}`;
       const oriented = history.some(m => !m.privateTo && m.content.includes(mechanic.orientation!));
       const finding = socketFinding(args.plan!.preparation!.puzzles[test.index],test);
-      const passage = [!retry && !oriented && mechanic.orientation, test.reset && "The previous setting clears.", `${action} ${test.quote}${finding}`].filter(Boolean).join("\n\n");
+      const quote=lockedSequence || `${action} ${test.quote}`;
+      const passage = [!retry && !oriented && mechanic.orientation, test.reset && "The previous setting clears.", `${quote}${finding}`].filter(Boolean).join("\n\n");
       const locked = lockedKeys(args.plan!.preparation!.puzzles[test.index],boundMove?.action);
       const backup = locked && mechanic.moves?.find(m=>m.at===boundMove?.at && m.effect==="bypass")?.action;
       const accept = backup && `${backup.replace(/[.!]$/,"")} and accept ${mechanic.bypassCost}`;
@@ -710,7 +736,7 @@ export async function runDmTurn(args: SkillActions & {
         ? "How do you compare the two results with the evidence nearby?" : "What does this test make you want to try next?",
         suggestions: locked ? [accept && accept.length<=160 ? accept : "Examine the backup","Step away"] : next ? [next.suggestion,"Try a different setting"] : retry ? ["Compare the marks with the surroundings", "Look for a different approach"] :
           ["Inspect the surroundings for a clue", "Try a different setting"], suggestionChecks: [null, null],
-        story: { puzzle: test, outcomes: [{ action: 0, status: "resolved", quote: `${action} ${test.quote}` }] } });
+        story: { puzzle: test, outcomes: [{ action: 0, status: "resolved", quote }] } });
       return { text: passage, toolEvents: [], promptRejected: !result.ok };
     }
   }
@@ -889,7 +915,7 @@ export async function runDmTurn(args: SkillActions & {
         (conversation ? " React to a promise or slight if relevant. For a prepared offer use the NPC's name followed by says and the quoted offer.terms verbatim. Do not transfer the item yet. Otherwise answer in character." : "") +
         " Keep each cited result under 360 characters including dialogue. Link cause to visible effect. On setbacks give a usable observation or an approach still open. Let a person's response reveal what they stand to lose. Vary gestures and sounds from the last turn. No invented costs, thoughts or decisions." +
         (effects.length ? " Copy each requiredVerbatimResult exactly, punctuation included, immediately after that hero's attempt. Cite the full paragraph. A false roll requires status failure, true requires success." : "") +
-        " Unless requesting a roll, write the spoken result as ordinary assistant text BEFORE calling ask_player in the same response. Start each paragraph with the hero's name and mention the submitted object. Ask about a NEW decision arising directly from that result, not a previous topic." });
+        " Unless requesting a roll, write the spoken result as ordinary assistant text BEFORE calling ask_player in the same response. Start each paragraph with the hero's name and mention the submitted object. For an inspection distinguish completing the search from finding the hoped-for answer: report a concrete finding or exclusion for every target. Use partial only for an actual unfinished step, naming it. Ask about a NEW decision arising directly from that result." });
   }
   const knowledge = args.characterKnowledge?.flatMap(({ fact, characterIds }) => {
     if (superseded(args.memory, fact)) return [];
@@ -999,7 +1025,8 @@ export async function runDmTurn(args: SkillActions & {
     conversation && "When someone speaks, establish their presence first. Record an arrival in npcs.location, not a silent move. Give a new acquaintance one memorable habit, a short answer in their voice and something they want. Tie promises, favors, grudges and changes of trust to the responsible hero ID. A declined offer is not a promise.",
     routine && solo ? "One short paragraph. Open with a concrete 8–12 word sentence naming the hero and object. Then give the finding or reply. Cite story.outcomes:[{action:0,status:'resolved',quote:0}]. For collection start with 'Hero takes the item.' using the real names and omit world. Defer anything unconfirmed." :
       args.recordOutcomes ? "Name each hero AND object in a separate short paragraph. For all ask_player.story evidence except puzzle use paragraph numbers starting at ZERO, not sentence numbers. A single paragraph means 0 everywhere. Example outcomes:[{action:0,status:'resolved',quote:0}],fact:0. Omit optional notes unless lasting. Use exact excerpts for shared or long passages and separate record tools. Roll status exactly success/failure. Otherwise resolved=finished, denied=refused, partial=incomplete gain, pending-effect=awaiting consequence, attempted/deferred=unfinished, abandoned=explicit withdrawal. Never mark an ineffective objective resolved. Include exact requiredResult or negotiatedResult in that hero's paragraph when earned." : "",
-    "Connect each hero's action, visible change and practical consequence. Give the whole prepared benefit of a successful check. Use each speaker's distinct voice, beliefs and pressures. On repeated topics advance terms or admit ignorance; don't replay an introduction. Pay off witnessed side work. Bridge travel with companions, belongings and a landmark. Only the acting seat confirms a choice. In epilogues distinguish witnessed outcomes from possible futures; give each hero earned credit only.",
+    "Show what each hero tried, the physical cause of the result and what it makes possible. Use one telling sound, gesture or texture instead of a recap. Give the whole earned benefit of a check. A failure should narrow the possibilities or expose a cost. Speak in the NPC's own voice, shaped by their beliefs and pressures. Advance terms or admit ignorance rather than replaying an introduction. Bridge travel with companions, belongings and a landmark. Only the acting seat confirms a choice. At any ending show who was affected, an earlier choice, each hero's earned contribution, the cost, promises kept or still owed and one lasting image.",
+    puzzleScene && "Deliver observations without drawing the conclusion. Never identify the winning setting in narration, dialogue, questions or suggestions before the players choose it. Offer a safe test, a source or an open question.",
     !routine && "Acceptance, dispatch and delivery differ. Quote a dispatch.result once on departure, not when agreeing. Only a host can abandon or choose a partial ending. Do not narrate loss without host direction or confirmed final defeat.",
     instruction ? `## This turn\n${instruction}` : "",
     args.recordedChecks?.length
@@ -1198,7 +1225,7 @@ export async function runDmTurn(args: SkillActions & {
               const story = input.story;
               const reason = String(value.error);
               let repaired = false;
-              if (reason.startsWith("Name the person, obstacle, or choice") && local && solo &&
+              if (reason.startsWith("Name the person, obstacle, or choice") && local && (solo || input.playerId===null && !input.responders) &&
                   !input.suggestionAudiences && input.suggestions.length===2 &&
                   input.suggestions.every(s=>s.length<=90 && !/[?;"“”]/.test(s))) {
                 const [first,second]=input.suggestions.map(s=>s.replace(/[.!]$/,""));
@@ -1210,12 +1237,41 @@ export async function runDmTurn(args: SkillActions & {
                 const expanded = expandEvidence(story,text,args.skillActions?.map(a=>({
                   name:context.party.find(h=>h.id===a.characterId)?.name ?? "",text:a.text})));
                 const spoken = storyNarration(text).join(" ");
+                const paragraphs=text.split(/\n\s*\n/).map(p=>storyNarration(p).join(" "));
+                for (const outcome of story.outcomes ?? []) {
+                  const action=args.skillActions?.[outcome.action];
+                  const hero=context.party.find(h=>h.id===action?.characterId);
+                  if (!action || !hero || outcome.together || typeof outcome.quote!=="string" ||
+                      spoken.includes(outcome.quote)) continue;
+                  const candidates=paragraphs.filter(p=>p.length<=400 &&
+                    command(p).startsWith(`${command(characterNarrationName(hero,context.party))} `) &&
+                    subjectMatch(action.text,p,outcome.status));
+                  if (candidates.length===1) {
+                    outcome.quote=candidates[0];
+                    repaired=true;
+                  }
+                }
                 for (const field of ["goal","fact","deduction"] as const) {
                   const citation = expanded?.[field];
                   if (citation && !spoken.includes(citation)) {
                     delete story[field];
                     repaired = true;
                   }
+                }
+              } else if (reason.startsWith("Use distinct evidence") && args.skillActions?.length===2 &&
+                  story.outcomes?.length===2 && !args.recordedChecks?.length &&
+                  command(args.skillActions[0].text)===command(args.skillActions[1].text) &&
+                  args.skillActions.every(a=>!a.plannedCheck && !interpret(a.text).clarify &&
+                    /^(inspect|examine|study|read|trace|help|assist|check)$/.test(interpret(a.text).verb))) {
+                const entries=expandEvidence(story,text)?.outcomes;
+                const joint=entries?.[0].quote;
+                if (joint && entries?.every(o=>o.status==="resolved" && o.quote===joint) &&
+                    args.skillActions.every(a=>{
+                      const hero=context.party.find(h=>h.id===a.characterId && h.playerId===a.playerId);
+                      return hero && actorMention(joint,characterNarrationName(hero,context.party));
+                    })) {
+                  for (const outcome of story.outcomes) outcome.together=[0,1];
+                  repaired=true;
                 }
               } else if (reason.startsWith("Ownership is recorded") && story.world?.length) {
                 const count = story.world.length;
@@ -1228,6 +1284,16 @@ export async function runDmTurn(args: SkillActions & {
                 delete story.settled;
                 repaired = true;
               }
+              for (const outcome of story.outcomes ?? []) {
+                const action=args.skillActions?.[outcome.action];
+                const roll=args.recordedChecks?.find(c=>c.playerId===action?.playerId);
+                if (roll?.success===undefined || !["success","failure","resolved"].includes(outcome.status)) continue;
+                const expected=roll.success ? "success" : "failure";
+                if (outcome.status!==expected) {
+                  outcome.status=expected;
+                  repaired=true;
+                }
+              }
               if (repaired) {
                 const retry = await ask.execute(input);
                 if (retry.ok) {
@@ -1238,6 +1304,12 @@ export async function runDmTurn(args: SkillActions & {
               }
             }
             correction = JSON.stringify({draft:text, rejected:submittedPrompt, reason:value.error,
+              results:args.recordedChecks?.length ? args.skillActions?.map((a,i)=>{
+                const roll=args.recordedChecks!.find(c=>c.playerId===a.playerId);
+                return {action:i,hero:context.party.find(h=>h.id===a.characterId)?.name,
+                  requiredStatus:roll?.success===undefined ? "unrolled" : roll.success ? "success" : "failure",
+                  guidance:roll?.success ? "State the concrete discovery affirmatively. Describe the observed problem, not an inability to discover it." : undefined};
+              }) : undefined,
               ...(preparedResult && {exactSuccessParagraph:preparedResult,
                 instruction:"If the established action succeeds, replace all prose with just exactSuccessParagraph and cite paragraph 0 as resolved. Otherwise state the remaining obstacle and mark blocked."}),
               eligibleResult:objective?.result, recordedChecks:args.recordedChecks,

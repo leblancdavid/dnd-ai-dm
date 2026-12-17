@@ -32,6 +32,8 @@ if ($briefs.Count -lt 100) { throw 'Need at least 100 distinct briefs' }
 New-Item -ItemType Directory -Force D:\fixtures\release | Out-Null
 for ($i=0; $i -lt $briefs.Count; $i++) {
   $env:STORY_SEED = $briefs[$i]
+  $env:STORY_HOURS = [string](1 + $i % 4)
+  $env:STORY_LEVEL = [string](2 + $i % 3)
   $env:STORY_PLAN_OUTPUT = 'D:\fixtures\release\{0:D3}.json' -f $i
   if (Test-Path $env:STORY_PLAN_OUTPUT) { continue }
   node --env-file=../../.env --import tsx src/story-simulation-cli.ts --prepare-only *>> "$env:STORY_PLAN_OUTPUT.log"
@@ -41,12 +43,15 @@ for ($i=0; $i -lt $briefs.Count; $i++) {
 $plans = @(Get-ChildItem D:\fixtures\release\*.json | Sort-Object Name)
 if ($plans.Count -ne $briefs.Count) { throw 'Retry missing preparations before coverage' }
 $env:STORY_PLAN_INPUTS = $plans.FullName -join ';'
-node --env-file=../../.env --import tsx src/story-simulation-cli.ts --matrix --coverage --grade --seats --playable > "$env:TEMP\coverage.jsonl"
+node --env-file=../../.env --import tsx src/story-simulation-cli.ts --matrix --coverage --grade --seats --playable --restart --private > "$env:TEMP\coverage.jsonl"
 npm run report:story -- "$env:TEMP\coverage.jsonl" "$env:TEMP\matrix.jsonl"
 ```
 
 Certification requires matching child metadata, successful exits, one clean
-revision, and 100 distinct parsed plan hashes. The diagnostic thresholds are
+revision, all four durations, multiple levels and 100 distinct parsed plan hashes.
+The logs must also show simultaneous submissions, a restricted turn and a
+successful restart with the original seats. Flags alone do not prove coverage.
+Replays use the saved minimum entry level. The diagnostic thresholds are
 at least 80% fulfilled submissions, below 10% refused, at least 50% victories
 and 95% legitimate conclusions. The puzzle gate requires precommit evidence
 for each listener and at least one unaided trial per two runs overall.
@@ -56,11 +61,23 @@ hash, seats, heroes and configuration. A run ID and consecutive ordinals bind
 the submissions, adjudications, battle, restored checkpoint and reviews.
 The `freeze` event precedes the first irreversible operation, including a wrong
 lock or an intermediate committed step. Listener transcripts must match that
-snapshot. The playable audit requires a safe test before commitment and grades
+snapshot and reconstruct from the public and seat-addressed `speech` records.
+Turn start, finish, provider request timestamps, submitted check plans, actual
+rolls and the session end clock are reconciled independently of the summary.
+The playable audit requires a safe test before commitment and grades
 the explanation supplied before feedback. Older logs are diagnostic only.
 For preparation, count every fresh brief once, including provider interruptions;
 report retries separately from first-attempt success. `prepared` records include
 repair counts and elapsed milliseconds. A missing terminal record is not success.
+
+`--private` requests a private question outside puzzle and battle scenes; inspect
+`privateTurns` to confirm the actor actually chose one. `--restart` saves the
+play state and message history into a disposable SQLite database, exits the
+writer and reconnects each simulated seat in a fresh reader before resuming.
+Use `--restart` on the offline scripted simulation too. `simultaneous` counts
+independently submitted multi-hero turns. Run `STORY_ENDING` values `partial`,
+`abandoned` and `failed` as separate diagnostics; early withdrawals can lack
+puzzle evidence and should not substitute for full-length release runs.
 
 The matrix continues after an unsuccessful adventure. Run the report even
 when the matrix exits nonzero. You can supply several logs together from the

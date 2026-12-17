@@ -1,6 +1,6 @@
 import type { CampaignPlan, CampaignProgress, Character, ChatMessage, CombatState, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
-import { actorMention, causalResult, command, completed, confirmsVerb, interpret, matchesAction as matches, objectiveCommand, thwarted, witnessedResult, words } from "./story-intent";
+import { actorMention, causalResult, command, completed, confirmsVerb, interpret, matchesAction as matches, objectiveCommand, surveyRequest, thwarted, witnessedResult, words } from "./story-intent";
 import { currentFact, decisionKey, openAction, superseded, unverifiedEnding } from "./story-state";
 import { freeEvidence, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 
@@ -28,7 +28,8 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
   intent: string, actor: string, actionId?: string, audience: string[] = []) {
   if (/[?;"“”]|[.!]\s*\S/.test(intent)) return;
   const lift = command(intent).match(/^(?:carefully )?lift ((?:\p{L}+ ){0,2}(\p{L}+))(?: (?:and |to )(?:inspect|look|check) (behind|under|beneath|underneath)(?: it)?)?$/u);
-  if (!lift && interpret(intent).clarify) return;
+  const survey=surveyRequest(intent);
+  if (!lift && !survey && interpret(intent).clarify) return;
   const subject = command(intent).match(/^(?:inspect|examine|study|look at|check|read|recall|remember|revisit|test|collect|take|ask) (.+)$/)?.[1];
   const area = plan.areas.find(a => a.id === areaId);
   if (!area || memory?.scenes.some(s => s.location === area.name && s.danger) ||
@@ -54,13 +55,12 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
       suggestions:[`Examine the ${item}`,`Inspect the ${lift[1]}`],suggestionChecks:[null,null],
       story:{fact:finding,outcomes:[{action:0,status:"resolved" as const,quote:text}]}}};
   }
-  if (!subject) return;
   const verb = interpret(intent).verb;
   const shared = (e: { witnesses: string[] }) => audience.length && audience.every(id => e.witnesses.includes(id));
   const known = memory?.ledger?.filter(e => e.areaId === areaId && e.kind === "discovery" && shared(e) && !superseded(memory, e.quote)) ?? [];
   // A broad survey can point out a visible landmark. Never search a container,
   // read a document or reveal a concealed feature on the player's behalf.
-  if (/^(?:inspect|examine|study|check) surroundings$/.test(command(intent)) && audience.length &&
+  if (survey && audience.length &&
       !plan.preparation?.puzzles.some(p=>p.areaId===areaId) && !memory?.finale &&
       !memory?.ledger?.some(e=>e.areaId===areaId && ["branch","combat"].includes(e.kind))) {
     const visible=` ${command(area.description)} `;
@@ -76,7 +76,7 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
     if (option && !superseded(memory,area.description) && !unverifiedEnding(area.description) &&
         !/\b(?:hidden|concealed|secret|missing|absent|no|not|once|formerly|removed|destroyed)\b/i.test(area.description)) {
       const {label,kind}=option;
-      const text=`${actor} examines the surroundings and spots the ${label}. ${area.description}`;
+      const text=`${actor} examines the ${command(intent).match(/\b(room|area)$/)?.[1] ?? "surroundings"} and spots the ${label}. ${area.description}`;
       const suggestion=`${kind==="read" ? "Read" : "Inspect"} the ${label}`;
       if (text.length<=400 && suggestion.length<=160 && !memory?.actions?.some(a=>a.evidence===text))
         return {text,prompt:{playerId:null,question:`Do you take a closer look at the ${label} or move on?`,
@@ -84,6 +84,7 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
           story:{outcomes:[{action:0,status:"resolved" as const,quote:text}]}}};
     }
   }
+  if (!subject) return;
   const recall = ["recall","remember","revisit"].includes(verb);
   const choices = area.observations?.filter(o => {
     const kind = o.kind ?? "inspect";
@@ -135,6 +136,24 @@ export function record(memory: NarrativeMemory, view: View, kind: Entry["kind"],
   if (!item.quote || memory.ledger?.some(e => e.kind === kind && e.subject === item.subject &&
     e.quote === item.quote && same(e.witnesses, view.witnesses))) return;
   memory.ledger = [item, ...memory.ledger ?? []];
+}
+
+/** Resolve simultaneous, independent observations against the same snapshot.
+ * Neither hero can unlock a prerequisite for the other in this pass. */
+export function pairedObservations(plan:CampaignPlan,areaId:string,memory:NarrativeMemory,
+  actions:SkillCheckRound["actions"],names:string[],audience:string[]) {
+  if (actions.length!==2 || new Set(actions.map(a=>a.playerId)).size!==2 ||
+      plan.preparation?.puzzles.some(p=>p.areaId===areaId) || memory.finale ||
+      actions.some((a,i)=>!a.actionId || !names[i] || a.plannedCheck || !audience.includes(a.playerId) ||
+        !/^(inspect|read|check|examine|study|look)$/.test(interpret(a.text).verb) ||
+        plan.mainStory.milestones.some(m=>m.skillChallenges?.some(c=>matches(a.text,[c.trigger,...c.commands ?? []]))))) return;
+  const snapshot={...memory,actions:memory.actions?.filter(r=>!actions.some(a=>a.actionId===r.actionId &&
+    a.playerId===r.playerId && r.status==="pending" && !r.check && !r.conflict && !r.evidence))};
+  const [first,second]=actions.map((a,i)=>preparedObservation(plan,areaId,snapshot,a.text,names[i],undefined,audience));
+  if (!first || !second || !("fact" in first.prompt.story) || !("fact" in second.prompt.story) ||
+      first.prompt.story.fact===second.prompt.story.fact) return;
+  const outcomes=[first,second].map((v,action)=>({action,status:"resolved" as const,quote:v.text}));
+  return {text:outcomes.map(o=>o.quote).join("\n\n"),prompt:{...second.prompt,story:{outcomes}}};
 }
 
 /** The final act's investigation and its required battle may be in different areas. */
@@ -284,7 +303,7 @@ export function direct(memory: NarrativeMemory, view: View, update: StoryUpdate,
   const visible = (e:{witnesses:string[]}) => view.witnesses.every(id => e.witnesses.includes(id));
   const event = update.puzzle;
   const known=(quote:string)=>before?.ledger?.some(e=>visible(e) && command(e.quote)===command(quote));
-  const gained = arrived || event && (["progress","solved","bypassed"].includes(event.kind) ||
+  const gained = arrived && !trail.includes(view.areaId ?? "") || event && (["progress","solved","bypassed"].includes(event.kind) ||
     event.kind === "clue" && !before?.puzzles.some(p => p.index === event.index && visible(p) && p.clues.includes(event.quote))) ||
     update.callback && !before?.callbacks.some(c => visible(c) && c.npc === update.callback!.npc && command(c.quote)===command(update.callback!.quote)) ||
     update.fact && !known(update.fact) && !before?.scenes.some(s => visible(s) && s.facts.includes(update.fact!)) ||
@@ -292,7 +311,7 @@ export function direct(memory: NarrativeMemory, view: View, update: StoryUpdate,
       r.facet===n.facet && command(r.quote)===command(n.quote))) ||
     update.deduction && !known(update.deduction) ||
     update.world?.some(f => !before?.world?.some(w => visible(w) && w.subject === f.subject && w.quote === f.quote)) ||
-    update.complete?.length || update.outcomes?.some(o => o.status === "success");
+    update.complete?.length || update.outcomes?.some(o => o.status === "success" && !known(o.quote));
   const quietTurns = gained ? 0 : Math.min(20,(prior?.quietTurns ?? 0) + Number(moved || !!update.outcomes?.length));
   const beat = update.danger === null || update.puzzle?.kind === "solved" ? "release"
     : update.danger ? "pressure" : update.outcomes?.some(o => o.status === "failure") ? "complication"
@@ -449,7 +468,7 @@ export function puzzleLead(plan:CampaignPlan, index:number, memory:NarrativeMemo
     if (desk && !known(desk.finding) && !superseded(memory,desk.finding) && /\bdesk\b/i.test(notice))
       return {lead:"The desk might hold a record of the arrangement.",suggestion:"Examine the desk"};
   }
-  const subject = /\bsidings?\b/i.test(puzzle.setup) ? "sidings" : /\bsockets?\b/i.test(puzzle.setup) ? "sockets" :
+  const subject = puzzle.setup.match(/\b(?:three|four|five|six|several|two) (?:[\p{L}-]+ ){0,2}?([\p{L}-]{3,}s)\b/iu)?.[1].toLowerCase() ??
     puzzle.setup.match(/\b(?:stations|channels|dials|bells|markers|switches|valves|gates|lanterns|symbols|tiles|locks)\b/i)?.[0].toLowerCase();
   if (!subject) return;
   for (const npc of plan.npcs) {

@@ -245,8 +245,15 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
           : "Show the foe contesting this action and state their hard limit now. Offer a concrete way to face the opposition, prepare here or withdraw. Do not make a future repair or fundraising obligation a prerequisite to acting now." },
       oneOff: direction,
       revisiting:repeated?.length ? {prior:repeated,direction:"Check for a real change first. Otherwise confirm the prior finding briefly and offer one different witnessed lead. Do not repeat a check for the same information."} : undefined,
-      endingEvidence:direction && !scene && (battleWon || memory?.finale || !actions.length && atClimax) ? {
+      endingEvidence:direction && !scene && (battleWon || memory?.finale || !actions.length) ? {
         objective:quest?.title,
+        contributions:party.flatMap(hero=>{
+          if (!hero.playerId || !view.witnesses.includes(hero.playerId)) return [];
+          const evidence=memory?.actions?.find(a=>a.playerId===hero.playerId && a.witnesses && visible(a.witnesses) &&
+            ["resolved","success"].includes(a.status) && a.evidence && !superseded(memory,a.evidence))?.evidence;
+          return evidence ? [{hero:hero.name,evidence}] : [];
+        }),
+        costs:memory?.mechanisms?.flatMap(m=>m.cost && m.witnesses && visible(m.witnesses) ? [m.cost] : []),
         commitments:memory?.commitments?.filter(c=>visible(c.witnesses) && !superseded(memory,c.quote))
           .map(({phase,quote})=>({phase,quote})),
         reactions:memory?.relationships?.filter(r=>visible(r.witnesses) && !superseded(memory,r.quote) &&
@@ -335,7 +342,10 @@ export function sceneBlueprint(plan: CampaignPlan, progress: Progress, scene?: P
       developments: undefined,
       branches: undefined, mysteries: undefined, invitations: undefined, history: prep.history.slice(0, 2),
       puzzles: prep.puzzles.map((item, index) => settled.has(index) ? { areaId: item.areaId, settled: true } : item.areaId === local?.id ? { ...item, solution: item.mechanics?.moves ? undefined : item.solution,
-        mechanics:item.mechanics && {...item.mechanics,keyBank:undefined} }
+        mechanics:plan.length==="one-off" && item.mechanics?.moves && item.writtenSources &&
+          /^(?:inspect|study|examine|read|compare|review|ask|recall|look at|check) /.test(command(recent)) &&
+          !interpret(recent).clarify ? {orientation:item.mechanics.orientation,rule:item.mechanics.rule,bypassCost:item.mechanics.bypassCost}
+          : item.mechanics && {...item.mechanics,keyBank:undefined} }
         : { areaId: item.areaId, title: item.title }),
       traps: prep.traps.map((item) => focus.has(item.areaId) ? item : { areaId: item.areaId, title: item.title }),
       rewards: prep.rewards.map((item) => focus.has(item.areaId) ? item : { areaId: item.areaId, title: item.title }),

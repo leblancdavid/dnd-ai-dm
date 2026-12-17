@@ -3,7 +3,7 @@ import test from "node:test";
 import { CampaignPlanSchema, RULESET, type Character } from "@dnd/shared";
 import { mockScenario } from "../src/mock-scenario";
 import { compileKeyBank, keyBankDraft } from "../src/story-key-bank";
-import { checkStoryUpdate, rememberScene, uncoveredActions } from "../src/story-memory";
+import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions } from "../src/story-memory";
 import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, unnamedControl, writtenClue } from "../src/story-puzzles";
 import { emptyMemory } from "../src/story-state";
 import { heardPuzzleFacts } from "../src/story-director";
@@ -13,6 +13,24 @@ const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third
   purpose:"fill the reservoir",result:"The water climbs to the brass rim.",
   bypass:"Use the spare tank",cost:"The last tank of clean water empties."};
 const positions = ["left","middle","right"];
+
+test("an environmental crossing hides the route until chosen and binds evidence to the chosen path",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const draft=mockScenario(brief).blueprint;
+  const puzzle=compileKeyBank({...seed,device:"crossing",reasoning:"sequence"});
+  draft.preparation.puzzles=[puzzle];
+  const plan=CampaignPlanSchema.parse({...draft,...brief,ruleset:RULESET});
+  assert.equal(puzzlePlanError(puzzle),null);
+  const step=puzzle.mechanics.steps![0];
+  assert.ok(puzzlePromptError(plan,"inn",emptyMemory(),[],"Where next?",[step]));
+  assert.equal(puzzlePromptError(plan,"inn",emptyMemory(),[],"Where next?",positions.map(p=>`Follow the ${p} path`)),undefined);
+  const move=preparedMove(plan,"inn",step,new Set())!;
+  const text=preparedPassage(puzzle,move,"Iris")!;
+  assert.ok(puzzleActionEvidence(puzzle,move,"Iris",text));
+  assert.ok(!puzzleActionEvidence(puzzle,move,"Iris",`Iris follows another path. ${move.quote}`));
+  assert.match(checkStoryUpdate({},`You should ${step.toLowerCase()}.`,plan,emptyMemory(),
+    {areaId:"inn",location:"Fork",witnesses:["a"]},[],[],["Read the plaque"])!,/deduce/);
+});
 
 test("a musical exchange commits the first note, persists the second-stage lock and requires payment",()=>{
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
@@ -36,14 +54,27 @@ test("a musical exchange commits the first note, persists the second-stage lock 
   }
   const [first,last]=puzzle.mechanics.steps!;
   assert.equal(move(last),undefined);
-  play("Test the low bell",false);
-  play(first,true);
+  const wrongFirst=puzzle.mechanics.moves!.find(m=>m.at===0 && m.locksUntilBypass &&
+    puzzle.mechanics.moves!.some(n=>n.at===1 && n.response===m.response))!;
+  assert.equal(move(`${first} as the final call`),undefined);
+  assert.equal(move(`${wrongFirst.action}, then leave the room`),undefined);
+  assert.equal(checkStoryUpdate({},wrongFirst.response,plan,memory,view,[],[hero],["Listen"],["a"])?.includes("recorded move"),true);
+  play(`${wrongFirst.action}, then ${last}`,true);
+  assert.equal(memory.mechanisms?.[0].locked,true);
+  assert.equal(memory.mechanisms?.[0].completedSteps,0);
+  memory=emptyMemory();
+  const wrong=puzzle.mechanics.moves!.find(m=>m.at===1 && m.locksUntilBypass)!;
+  play(`${first}, then ${wrong.action}`,true);
+  assert.equal(memory.mechanisms?.[0].locked,true);
+  assert.equal(memory.mechanisms?.[0].completedSteps,1);
+  memory=emptyMemory();
+  play("Test the low bell as an isolated pitch",false);
+  play(`${first} as the opening call`,true);
   assert.equal(memory.mechanisms?.[0].completedSteps,1);
   const saved=structuredClone(memory);
   play(last,true);
   assert.equal(memory.mechanisms?.[0].outcome,"solved");
   memory=saved;
-  const wrong=puzzle.mechanics.moves!.find(m=>m.at===1 && m.locksUntilBypass)!;
   play(wrong.action,true);
   assert.equal(memory.mechanisms?.[0].locked,true);
   assert.equal(move(last),undefined);

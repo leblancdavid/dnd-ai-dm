@@ -3,6 +3,13 @@ import type { SkillCheckRound } from "@dnd/shared";
 export const words = (value: string): string[] => value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 export const command = (value: string) => words(value).filter(w => !/^(i|we|the|a|an|please)$/.test(w)).join(" ");
 
+/** A survey is observation only. Never turn a search for something specific
+ * or an instruction to move around into a completed inspection. */
+export function surveyRequest(text:string) {
+  return !/[?;"“”]|[.!]\s*\S/.test(text) &&
+    /^(?:look around(?: (?:here|room|area))?|(?:inspect|examine|study|check|survey|scan) (?:our |my )?(?:surroundings|area|room))$/.test(command(text));
+}
+
 /** Conservative parser for local rulings. Keep the original submission for dialogue and ambiguous actions. */
 export function interpret(text: string, actor?: string) {
   const value = text.trim().replace(/[’]/g, "'");
@@ -260,8 +267,8 @@ export function followThrough(text: string) {
       /^(?:inspect|read|study|examine|check) [\p{L} ’'-]+ and [\p{L} ’'-]+$/u.test(command(request)) &&
       !/\band (?:take|open|move|turn|use|pull|lift|push|release|press|give|remove|close|break|carry|ask|tell|leave|go|help|secure|set|put|place|attack|cast|try|activate|commit)\b/i.test(request))
     return "Inspect both targets in the submitted order. Name the actor and both targets in one paragraph. Give a finding for each and connect them; if one is inaccessible, explain that limit.";
-  if (action.clarify) return;
-  if (/^(check|inspect|investigate|examine|search|watch|look|study|listen|read|trace)$/.test(action.verb))
+  if (action.clarify && !surveyRequest(text)) return;
+  if (surveyRequest(text) || /^(check|inspect|investigate|examine|search|watch|look|study|listen|read|trace)$/.test(action.verb))
     return "Investigate now. Reveal a clue, rule out a possibility or open a usable approach. Explain why it matters. If blocked, show what can still be learned. Don't invent a mystery or ask how to look.";
   if (/^(help|assist|aid|rescue|comfort|warn)$/.test(action.verb))
     return "Give immediate, ordinary aid within reach. Show the recipient's response and what improves. For real danger, reveal the specific risk first and stop before committing to it. Do not ask for a method when simple help suffices.";
@@ -309,6 +316,11 @@ export function checkSetback(intent:string, quote:string) {
   if (helpExchange(intent,quote)) return false;
   // A separate continuing environmental observation is not another attempt.
   if (/^(?:trace|inspect|examine|study|investigate|check)$/.test(interpret(intent).verb)) {
+    // A successful observation can rule out an explanation. Do not excuse
+    // failure to perform the inspection or a missing requested result.
+    const finding=quote.replace(/\bdoes not (?:explain|account for|cause|match|fit) (?:the |this |that )?/giu,"");
+    if (finding!==quote && !thwarted(finding) && inspectionResult(intent,finding) &&
+        /\b(?:finds|discovers|identifies|confirms|reveals|shows|traces)\b/i.test(finding)) return false;
     const lines=quote.split(/(?<=[.!?])\s+/);
     const rest=lines.filter(line=>!/^The [\p{L} -]+ continues to \p{L}+(?: untouched)?\.$/iu.test(line) ||
       thwarted(line.replace(/continues to /i,"")));

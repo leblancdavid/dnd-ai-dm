@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { followThrough } from "./story-intent";
 
 const count = z.number().int().nonnegative();
 const score = z.number().int().min(1).max(5);
@@ -6,28 +7,36 @@ const summary = z.object({
   turns:count, playerDecisions:count, partySize:count.positive(), reachedEnding:z.boolean(),
   scenario:z.string(), planHash:z.string().optional(),profile:z.string(), composition:z.string(), combatSeed:count,
   termination:z.string(), withinBudget:z.boolean().optional(), counts:z.record(z.string(),count),
-  performance:z.object({routineActions:count,unresolvedRoutine:count,openActions:count}),
+  targetMinutes:count.optional(),level:count.optional(),
+  performance:z.object({routineActions:count,unresolvedRoutine:count,openActions:count,elapsedSessionMs:count.optional()}),
 });
 const beat = z.object({beat:z.string(),live:z.literal(true),durationMs:count,validatedMs:count.nullable(),requests:count});
 const review = z.object({narration:score,coherence:score,npcConsistency:score,pacing:score,
   fairness:score,clarity:score,continuity:score,agency:score,spokenSolvability:score,
   payoff:score.optional(),intent:score.optional(),criticalContinuityErrors:z.array(z.string()).optional(),
-  unpaidPromises:z.array(z.string()).optional()});
+  unpaidPromises:z.array(z.string()).optional(),spoilers:z.array(z.string()).optional()});
 const listener = z.object({seat:z.string(),index:count,assessment:z.object({clarity:score,solvability:score.nullable()})});
 const line=z.string().trim().min(1);
 const heard=z.array(line).min(1);
 const trace=z.array(z.object({runId:z.uuid(),planHash:z.string().regex(/^[a-f0-9]{64}$/),ordinal:count,
-  start:z.object({scenario:line,seats:heard,heroes:heard,revision:line,combatSeed:count,profile:line,composition:line}).optional(),
+  start:z.object({scenario:line,seats:heard,heroes:heard,revision:line,combatSeed:count,profile:line,composition:line,
+    hours:count.min(1).max(4),level:count.min(1).max(20)}).optional(),
+  speech:z.object({content:line,privateTo:heard.optional(),publicQuestion:line.optional(),addressed:z.record(line,line)}).optional(),
+  sessionEndMs:count.optional(),openIds:z.array(line).optional(),privateTo:heard.optional(),hintIndex:count.optional(),
+  reconnected:heard.optional(),messages:count.optional(),
+  startedMs:count.optional(),finishedMs:count.optional(),durationMs:count.optional(),requestTimes:z.array(count).optional(),
+  requests:count.optional(),validatedMs:count.nullable().optional(),checks:z.array(z.object({seat:line,skill:line,success:z.boolean()})).optional(),
   freeze:z.object({index:count,heard,hinted:z.boolean(),seats:z.array(z.object({seat:line,heard}))}).optional(),
   committed:count.optional(),index:count.optional(),fight:line.optional(),
   finale:z.object({route:count,proof:z.object({actionId:line,playerId:line,quote:line})}).optional(),
   turn:count.optional(),seatId:line.optional(),player:z.object({action:line,kind:line}).optional(),
-  beat:line.optional(),text:line.optional(),submissions:z.array(z.object({id:line,seat:line,text:line})).optional(),
+  beat:line.optional(),text:line.optional(),submissions:z.array(z.object({id:line,seat:line,text:line,planned:z.boolean()})).optional(),
   outcomes:z.array(z.object({action:count,quote:line,status:line})).optional(),
   battle:line.optional(),rounds:count.optional(),combatSeed:count.optional(),
   contributions:z.array(z.object({hero:line,turns:count,hp:count})).optional(),
   ending:line.optional(),reachedEnding:z.boolean().optional(),quest:line.optional(),
-  checkpoint:z.object({stage:line,evidence:line,route:count.optional()}).optional(),
+  host:line.optional(),concession:line.optional(),
+  checkpoint:z.object({stage:line,evidence:line,route:count.optional(),partial:z.boolean().optional()}).optional(),
   review:z.object({}).optional(),seat:line.optional(),heard:heard.optional(),
   playable:z.object({index:count,hinted:z.boolean(),heard,log:z.array(z.object({command:line,response:line,kind:line.optional(),committed:z.boolean().optional(),
     locked:z.boolean().optional(),evidence:line.optional()})).min(2)}).optional(),
@@ -36,14 +45,19 @@ const trace=z.array(z.object({runId:z.uuid(),planHash:z.string().regex(/^[a-f0-9
 
 // Older logs remain useful for diagnostics. Certification requires the events
 // themselves, in order, even when every counter in the summary agrees.
-function verifiedTrace(rows:unknown[],run:z.infer<typeof summary>) {
-  const data=trace.safeParse(rows).data;
+function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof summary>) {
   const start=data?.[0]?.start;
   if (!data || !start || start.scenario!==run.scenario || start.profile!==run.profile ||
       start.composition!==run.composition || start.combatSeed!==run.combatSeed ||
       new Set(start.heroes).size!==run.partySize || start.heroes.length!==run.partySize ||
       new Set(start.seats).size!==run.partySize || start.seats.length!==run.partySize) return;
-  let decisions=0, battle="", ended=false, reviewed=false;
+  if (run.targetMinutes!==start.hours*60 || run.level!==start.level) return;
+  let decisions=0, battle="", ended=false, reviewed=false, elapsed=0, stopped=false;
+  const publicLines:string[]=[];
+  const bySeat=new Map(start.seats.map(id=>[id,[] as string[]]));
+  const hints=new Set<number>();
+  let pending:typeof data[number]|undefined;
+  let concession:string|undefined;
   const snapshots=new Map<number,NonNullable<typeof data[number]["freeze"]>>();
   const trials=new Set<number>();
   const same=(a?:string[],b?:string[])=>!!a && !!b && a.length===b.length && a.every((v,i)=>b[i]===v);
@@ -53,6 +67,22 @@ function verifiedTrace(rows:unknown[],run:z.infer<typeof summary>) {
   for (const [i,r] of data.entries()) {
     if (r.ordinal!==i || r.runId!==data[0].runId || r.planHash!==run.planHash || i && r.start ||
         r.termination && i!==data.length-1 || ended && (r.beat || r.player || r.battle)) return;
+    if (r.speech) {
+      const s=r.speech;
+      const audience=s.privateTo ?? start.seats;
+      if (stopped || s.privateTo && s.publicQuestion || audience.some(id=>!bySeat.has(id)) ||
+          Object.keys(s.addressed).some(id=>!audience.includes(id)) ||
+          pending && (pending.text!==s.content || !same(pending.privateTo ?? [],s.privateTo ?? []))) return;
+      pending=undefined;
+      if (!s.privateTo) publicLines.push(s.content,...s.publicQuestion ? [s.publicQuestion] : []);
+      for (const id of audience) bySeat.get(id)!.push(s.content,...s.addressed[id] ? [s.addressed[id]] : []);
+    }
+    if (r.reconnected && (ended || stopped || !r.messages || !same(r.reconnected,start.seats))) return;
+    if (r.sessionEndMs!==undefined) {
+      if (!ended || stopped || pending || r.sessionEndMs<elapsed || r.sessionEndMs!==run.performance.elapsedSessionMs ||
+          r.openIds?.length!==run.performance.openActions || run.withinBudget!==(r.sessionEndMs<=start.hours*3600000)) return;
+      stopped=true;
+    }
     if (r.player) {
       if (r.turn!==decisions++ || !r.seatId || !start.seats.includes(r.seatId)) return;
       if (acting.size && (r.player.kind!=="act" || acting.has(r.seatId))) return;
@@ -60,13 +90,27 @@ function verifiedTrace(rows:unknown[],run:z.infer<typeof summary>) {
       else submitted.clear();
       submitted.set(r.seatId,r.player.action);
     }
+    if (r.host || r.concession) {
+      const prior=data[i-1];
+      if (concession || !r.host || !r.concession || prior?.player?.kind!=="concede" ||
+          prior.seatId!==r.seatId || prior.player.action!==r.concession) return;
+      concession=r.host;
+    }
     if (r.freeze) {
       const f=r.freeze;
-      if (snapshots.has(f.index) || data[i+1]?.committed!==f.index || !data[i+1].beat ||
+      if (pending || !same(publicLines,f.heard) || f.hinted!==hints.has(f.index) ||
+          f.seats.some(s=>!same(bySeat.get(s.seat),s.heard)) ||
+          snapshots.has(f.index) || data[i+1]?.committed!==f.index || !data[i+1].beat ||
           f.seats.length!==run.partySize || !start.seats.every(s=>f.seats.some(entry=>entry.seat===s))) return;
       snapshots.set(f.index,f);
     }
     if (r.beat) {
+      if (pending || !r.checks || !r.requestTimes || r.startedMs===undefined || r.finishedMs===undefined ||
+          r.startedMs<elapsed || r.finishedMs-r.startedMs!==r.durationMs || r.validatedMs!==r.durationMs ||
+          r.requestTimes.length!==r.requests || r.requestTimes.some((v,j)=>v<(r.requestTimes![j-1] ?? r.startedMs!) || v>r.finishedMs!)) return;
+      elapsed=r.finishedMs;
+      pending=r;
+      if (!r.privateTo && r.hintIndex!==undefined && r.hintIndex!==r.committed) hints.add(r.hintIndex);
       if (!r.text || !r.submissions?.length || r.submissions.length!==r.outcomes?.length ||
           new Set(r.submissions.map(s=>s.seat)).size!==r.submissions.length ||
           new Set(r.submissions.map(s=>s.id)).size!==r.submissions.length ||
@@ -74,6 +118,13 @@ function verifiedTrace(rows:unknown[],run:z.infer<typeof summary>) {
           r.submissions.some(s=>submitted.get(s.seat)!==s.text) ||
           r.outcomes.some(o=>!r.text!.replace(/[*_`]/g,"").replace(/\s+/g," ").includes(o.quote.replace(/\s+/g," ")))) return;
       if (r.committed!==undefined && data[i-1]?.freeze?.index!==r.committed) return;
+      if (r.checks.some(c=>{
+            const action=r.submissions!.findIndex(s=>s.seat===c.seat);
+            return action<0 || r.outcomes!.find(o=>o.action===action)?.status!==(c.success ? "success" : "failure");
+          }) || r.submissions.some((s,j)=>s.planned && !r.checks!.some(c=>c.seat===s.seat) &&
+            r.outcomes!.find(o=>o.action===j)?.status!=="blocked") ||
+          new Set(r.checks.map(c=>c.seat)).size!==r.checks.length ||
+          r.privateTo && (r.privateTo.length>=start.seats.length || r.submissions.some(s=>!r.privateTo!.includes(s.seat)))) return;
       if (battle==="victory") for (const o of r.outcomes) {
         const s=r.submissions[o.action];
         if (!s) return;
@@ -92,9 +143,14 @@ function verifiedTrace(rows:unknown[],run:z.infer<typeof summary>) {
       submitted.clear();
     }
     if (r.ending && !r.termination) {
-      if (ended || acting.size || !r.text || !r.reachedEnding || r.checkpoint?.stage!=="resolved" || r.quest!==r.ending ||
-          (r.ending==="completed" ? battle!=="victory" || r.checkpoint.route===undefined || run.termination!=="completed" :
-            r.ending!=="failed" || battle!=="defeat" || run.termination!=="defeat")) return;
+      if (ended || acting.size || !r.text || !r.reachedEnding || r.checkpoint?.stage!=="resolved" ||
+          r.quest!==(r.ending==="partial" ? "failed" : r.ending) || !!r.checkpoint.partial!==(r.ending==="partial")) return;
+      if (concession) {
+        const command=r.ending==="partial" ? "End the quest with partial success" : r.ending==="failed" ?
+          "End the quest in failure" : r.ending==="abandoned" ? "Abandon the quest" : undefined;
+        if (concession!==command || run.termination!==r.ending || !r.text.includes(r.checkpoint.evidence)) return;
+      } else if (r.ending==="completed" ? battle!=="victory" || r.checkpoint.route===undefined || run.termination!=="completed" :
+          r.ending!=="failed" || battle!=="defeat" || run.termination!=="defeat") return;
       const proof=r.finale?.proof;
       const result=proof && results.get(proof.actionId);
       if (r.ending==="completed" && (!result || !proof || r.finale?.route!==r.checkpoint.route ||
@@ -103,7 +159,7 @@ function verifiedTrace(rows:unknown[],run:z.infer<typeof summary>) {
       ended=true;
     }
     if (r.review) {
-      if (!ended || reviewed) return;
+      if (!ended || !stopped || reviewed) return;
       reviewed=true;
     }
     if (r.seat && (!reviewed || r.index===undefined ||
@@ -138,6 +194,8 @@ export function storyReport(logs:string[]) {
   const plans=new Set<string>(), revisions=new Set<string>();
   const seenRuns=new Set<string>();
   let missingEvidence=0;
+  let timingErrors=0,actionErrors=0,budgetErrors=0,speechErrors=0;
+  let simultaneous=0,privateTurns=0,reconnections=0;
   let badSources=0, matrixRuns=0, missingSnapshots=0, submissions=0, fulfilled=0, refused=0, missingActions=0;
   for (const log of logs) {
     const initial = runs.length;
@@ -152,6 +210,8 @@ export function storyReport(logs:string[]) {
       const row = JSON.parse(line);
       if (!row.matrixRun && !row.profiles) rows.push(row);
       if (row.beat) {
+        if (row.submissions?.length>1) simultaneous++;
+        if (row.privateTo?.length) privateTurns++;
         samples.push(beat.parse(row));
         const outcomes=z.array(z.object({action:count,status:z.string().min(1)})).min(1).safeParse(row.outcomes);
         if (!outcomes.success || outcomes.data.some(({action},i,all)=>action>=all.length ||
@@ -183,7 +243,34 @@ export function storyReport(logs:string[]) {
         if (!row.playable.tested || !row.playable.solved) failedTrials++;
       } else if (row.termination) {
         const run = summary.parse(row);
-        verified=verifiedTrace(rows,run);
+        const events=trace.safeParse(rows).data;
+        verified=verifiedTrace(events,run);
+        if (events?.[0]?.start) {
+          const start=events[0].start;
+          const session=events.find(r=>r.sessionEndMs!==undefined);
+          const elapsed=session?.sessionEndMs;
+          const within=elapsed!==undefined && run.reachedEnding && elapsed<=start.hours*3600000;
+          if (elapsed===undefined || elapsed!==run.performance.elapsedSessionMs || run.targetMinutes!==start.hours*60 ||
+              run.withinBudget!==within) budgetErrors++;
+          run.withinBudget=within;
+          const turns=events.filter(r=>r.beat);
+          if (turns.some(r=>r.startedMs===undefined || r.finishedMs===undefined ||
+              r.durationMs!==r.finishedMs-r.startedMs || r.requests!==r.requestTimes?.length)) timingErrors++;
+          let routine=0,unresolved=0;
+          for (const t of turns) for (const [index,s] of (t.submissions ?? []).entries()) {
+            if (s.planned || t.checks?.some(c=>c.seat===s.seat) || !followThrough(s.text)) continue;
+            routine++;
+            const status=t.outcomes?.find(o=>o.action===index)?.status;
+            if (t.validatedMs===null || !status || ["deferred","attempted","pending","partial","pending-effect"].includes(status)) unresolved++;
+          }
+          if (routine!==run.performance.routineActions || unresolved!==run.performance.unresolvedRoutine) {
+            actionErrors++;
+            verified=undefined;
+          }
+          run.performance.routineActions=routine;
+          run.performance.unresolvedRoutine=unresolved;
+        }
+        if (row.targetMinutes!==undefined && !verified && events?.some(r=>r.freeze)) speechErrors++;
         if (!verified || seenRuns.has(verified.id)) missingEvidence++;
         if (verified) seenRuns.add(verified.id);
         rows.length=0;
@@ -218,7 +305,8 @@ export function storyReport(logs:string[]) {
         reviewed = false;
         groups.clear();
         trials.clear();
-      } else if (row.matrixRun) {
+      } else if (row.reconnected) reconnections++;
+      else if (row.matrixRun) {
         if (!finished) incomplete++;
         const source=row.matrixRun;
         if (source.runId!==verified?.id || source.revision!==verified?.revision) missingEvidence++;
@@ -226,7 +314,8 @@ export function storyReport(logs:string[]) {
         const run=runs.at(-1);
         if (!finished || source.status!==0 || source.dirty!==false || !/^[a-f0-9]{40}$/.test(source.revision ?? "") ||
             source.error || source.signal || !run || source.planHash!==run.planHash || source.profile!==run.profile ||
-            source.partySize!==run.partySize || Number(source.seed)!==run.combatSeed || source.composition!==run.composition) badSources++;
+            source.partySize!==run.partySize || source.level!==run.level || source.hours*60!==run.targetMinutes ||
+            Number(source.seed)!==run.combatSeed || source.composition!==run.composition) badSources++;
         if (source.revision) revisions.add(source.revision);
         finished = false;
       }
@@ -236,22 +325,23 @@ export function storyReport(logs:string[]) {
   const durations = samples.map(s=>s.durationMs).sort((a,b)=>a-b);
   const n = durations.length;
   const ratio = (a:number,b:number) => b ? a/b : null;
-  const average = (key:Exclude<keyof z.infer<typeof review>,"criticalContinuityErrors"|"unpaidPromises">) => {
+  const average = (key:Exclude<keyof z.infer<typeof review>,"criticalContinuityErrors"|"unpaidPromises"|"spoilers">) => {
     const scores = reviews.flatMap(r=>r[key] ?? []);
     return ratio(scores.reduce((sum,r)=>sum+r,0),scores.length);
   };
-  const total = (key:keyof z.infer<typeof summary>["performance"]) => runs.reduce((sum,r)=>sum+r.performance[key],0);
+  const total = (key:"unresolvedRoutine"|"routineActions"|"openActions") => runs.reduce((sum,r)=>sum+r.performance[key],0);
   const violations = runs.reduce((sum,r)=>sum+Object.values(r.counts).reduce((a,b)=>a+b,0),0);
   const lowSeats = seats.filter(s=>s.assessment.clarity<4 || (s.assessment.solvability ?? 0)<4).length;
   const metrics = {
     distinctPlans:plans.size,revisions:revisions.size,badSources,matrixRuns,missingSnapshots,missingActions,missingEvidence,
+    simultaneous,privateTurns,reconnections,timingErrors,actionErrors,budgetErrors,
     fulfillment:ratio(fulfilled,submissions),refusal:ratio(refused,submissions),
     victories:ratio(runs.filter(r=>r.reachedEnding && r.termination==="completed").length,runs.length),
     adventures:runs.length, distinctConfigurations:configurations.size, turns:n, incomplete, missingReviews, missingListeners, violations,
     validation:ratio(samples.filter(s=>s.validatedMs!==null).length,n),
     localOrSingle:ratio(samples.filter(s=>s.requests<2).length,n),
     unresolvedRoutine:ratio(total("unresolvedRoutine"),total("routineActions")),openActions:total("openActions"),
-    concluded:ratio(runs.filter(r=>r.reachedEnding && ["completed","defeat","failed"].includes(r.termination)).length,runs.length),
+    concluded:ratio(runs.filter(r=>r.reachedEnding && ["completed","defeat","failed","partial","abandoned"].includes(r.termination)).length,runs.length),
     simulatedWithinBudget:ratio(runs.filter(r=>r.reachedEnding && r.withinBudget).length,runs.length),
     medianMs:n ? (durations[Math.floor((n-1)/2)]+durations[Math.floor(n/2)])/2 : null,
     p95Ms:durations[Math.ceil(n*.95)-1] ?? null,
@@ -262,23 +352,25 @@ export function storyReport(logs:string[]) {
     payoff:average("payoff"),intent:average("intent"),
     criticalContinuityErrors:reviews.flatMap(r=>r.criticalContinuityErrors ?? []).length,
     forgottenPromises:reviews.flatMap(r=>r.unpaidPromises ?? []).length,
-    incompleteAudits:reviews.filter(r=>!r.criticalContinuityErrors || !r.unpaidPromises).length,
+    spoilers:reviews.flatMap(r=>r.spoilers ?? []).length,
+    incompleteAudits:reviews.filter(r=>!r.criticalContinuityErrors || !r.unpaidPromises || !r.spoilers).length,
     unfinishedEndings:runs.filter(r=>r.reachedEnding && r.performance.openActions>0).length,
   };
   const checks = {
     coverage:plans.size>=100 && matrixRuns===runs.length && !badSources && !missingEvidence && revisions.size===1 &&
       runs.every(r=>/^[a-f0-9]{64}$/.test(r.planHash ?? "") && r.turns>0) && !incomplete && !missingReviews && !missingListeners && !metrics.incompleteAudits &&
-      (["scenario","profile","composition","combatSeed","partySize"] as const).every(key=>new Set(runs.map(r=>r[key])).size>1),
+      simultaneous>0 && privateTurns>0 && reconnections>0 && new Set(runs.map(r=>r.targetMinutes)).size===4 &&
+      (["scenario","profile","composition","combatSeed","partySize","level"] as const).every(key=>new Set(runs.map(r=>r[key])).size>1),
     validation:(metrics.validation ?? 0)>=.995 && !violations,
-    routine:(metrics.unresolvedRoutine ?? 1)<.01 && !missingActions && (metrics.fulfillment ?? 0)>=.8 && (metrics.refusal ?? 1)<.1,
-    conclusions:(metrics.concluded ?? 0)>=.95 && (metrics.victories ?? 0)>=.5 && (metrics.simulatedWithinBudget ?? 0)>=.9 && !metrics.unfinishedEndings,
+    routine:!actionErrors && (metrics.unresolvedRoutine ?? 1)<.01 && !missingActions && (metrics.fulfillment ?? 0)>=.8 && (metrics.refusal ?? 1)<.1,
+    conclusions:!budgetErrors && (metrics.concluded ?? 0)>=.95 && (metrics.victories ?? 0)>=.5 && (metrics.simulatedWithinBudget ?? 0)>=.9 && !metrics.unfinishedEndings,
     quality:!metrics.criticalContinuityErrors && !metrics.forgottenPromises &&
        (metrics.narration ?? 0)>=4.5 && (metrics.coherence ?? 0)>=4.5 &&
       (metrics.npcConsistency ?? 0)>=4 && (metrics.pacing ?? 0)>=4 &&
        reviews.every(r=>r.agency>=4 && r.continuity>=4 && (r.payoff ?? 0)>=4 && (r.intent ?? 0)>=4),
-    puzzles:!!seats.length && !missingSnapshots && unaidedTrials>=runs.length*.5 && !lowSeats && !failedTrials && !unsubstantiatedSolves && !missingListeners &&
+    puzzles:!speechErrors && !metrics.spoilers && !!seats.length && !missingSnapshots && unaidedTrials>=runs.length*.5 && !lowSeats && !failedTrials && !unsubstantiatedSolves && !missingListeners &&
       (metrics.fairness ?? 0)>=4 && (metrics.clarity ?? 0)>=4 && (metrics.spokenSolvability ?? 0)>=4,
-    speed:(metrics.medianMs ?? Infinity)<3000 && (metrics.p95Ms ?? Infinity)<8000 && (metrics.localOrSingle ?? 0)>.9,
+    speed:!timingErrors && (metrics.medianMs ?? Infinity)<3000 && (metrics.p95Ms ?? Infinity)<8000 && (metrics.localOrSingle ?? 0)>.9,
   };
   return {metrics,checks,simulationPassed:Object.values(checks).every(Boolean)};
 }

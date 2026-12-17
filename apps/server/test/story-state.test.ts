@@ -17,7 +17,7 @@ import { spokenNames } from "../src/story-narration";
 import { missingSetting, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, resumeOperation, writtenClue } from "../src/story-puzzles";
 import { bindCustody, clauses, conflict, interactions, transfer, waitingHandoff, witnessedPickup } from "../src/story-operations";
 import { availableCover, benefitError, challengeId, preparedBenefits, saveBenefits } from "../src/story-benefits";
-import { retireOpposition } from "../src/story-director";
+import { pairedObservations, retireOpposition } from "../src/story-director";
 import { objectivePassage } from "../src/story-intent";
 import {beforeBattle,preparation,readyRoute,savePreparation} from "../src/story-readiness";
 import {pendingDecision} from "../src/story-state";
@@ -1049,6 +1049,11 @@ test("objective proof requires the cause as well as the result, including paraph
   assert.ok(endingError(play,progress,["lead"],"abandoned",undefined,"The party turns back.",false,{host:"Abandon the quest if the bridge falls"}));
   assert.equal(endingError(play,progress,["climax"],"failed",undefined,"The tide overwhelms the party.",false,{defeat:true}),null);
   assert.ok(endingError(play,progress,["climax"],"partial",undefined,"The tide overwhelms the party.",false,{defeat:true}));
+  const pending=emptyMemory();
+  pending.actions=[{actionId:"cost",playerId:"b",location:"Dock",status:"pending-effect",intent:"Pay the cost",witnesses:["b"]}];
+  for (const status of ["partial","failed","abandoned"])
+    assert.match(endingError({...play,plan:{...plan,length:"one-off"},narrative:pending},progress,["climax"],status,
+      undefined,"The tide overwhelms the party.",false,{confirmed:status,defeat:true})!,/outstanding/);
   assert.ok(repeatedState("Ada leaves the wheel unprimed. The wheel stays unprimed."));
   assert.ok(!repeatedState("The wheel is unprimed. The wheel is primed."));
   const witness = "Ada can see a ferryman return to the lower steps, where he takes up a mooring rope.";
@@ -1373,6 +1378,37 @@ test("short evidence references bind to the current spoken passage without bypas
   note.outcomes![1].quote = 0;
   assert.ok(uncoveredActions(actions, party, text, expandEvidence(note, text)).includes("Ben"));
   assert.deepEqual(expandEvidence({ goal: null }, text), { goal: null });
+});
+
+test("a successful inspection can rule out a cause without excusing failure",()=>{
+  assert.equal(checkSetback("Inspect the turbine","Ada finds a cracked vane in the turbine. It does not explain the noise."),false);
+  assert.equal(checkSetback("Inspect the turbine","Ada cannot inspect the turbine. It does not explain the noise."),true);
+});
+
+test("simultaneous observations persist both discoveries without lending prerequisites",()=>{
+  const {plan,memory}=fixture();
+  const area=plan.areas.find(a=>a.id==="inn")!;
+  const view={areaId:area.id,location:area.name,witnesses:["a","b"]};
+  const actions=["Inspect the window lamp","Read the landing sign"].map((text,i)=>({text,actionId:String(i),playerId:view.witnesses[i]}));
+  const pair=pairedObservations(plan,area.id,memory,actions,["Ada","Ben"],view.witnesses)!;
+  assert.equal(checkStoryUpdate(pair.prompt.story,pair.text,plan,memory,view,[],[],actions.map(a=>a.text)),null);
+  const saved=rememberScene(memory,view,pair.text,pair.prompt.story,[],plan,actions);
+  assert.equal(saved.ledger?.filter(e=>e.kind==="discovery").length,2);
+  area.observations!.find(o=>o.kind==="read")!.requires=area.observations![0].finding;
+  assert.equal(pairedObservations(plan,area.id,memory,actions,["Ada","Ben"],view.witnesses),undefined);
+});
+
+test("only an unambiguous same-audience inspection resumes a survey",()=>{
+  const {plan,memory}=fixture();
+  const area=plan.areas.find(a=>a.id==="inn")!;
+  area.description="A window lamp flickers.";
+  const view={areaId:area.id,location:area.name,witnesses:["a","b"]};
+  memory.actions=[{actionId:"survey",status:"interrupted",intent:"Look around",playerId:"a",location:area.name,witnesses:view.witnesses}];
+  const retry={actionId:"new",playerId:"a",text:"Study the window lamp"};
+  resumeOperation(plan,memory,{...view,witnesses:["a"]},retry);
+  assert.equal(retry.actionId,"new");
+  resumeOperation(plan,memory,view,retry);
+  assert.equal(retry.actionId,"survey");
 });
 
 test("a general survey points to an accessible landmark without consulting it",()=>{

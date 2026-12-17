@@ -5,7 +5,7 @@ import type { Scenario } from "@dnd/shared";
 // The writer owns the fiction and price. One layout supplies every clue, move and proof.
 const circuit = z.string().trim().regex(/^[a-z]{3,16}$/).describe("One concrete lowercase noun, not a position.");
 export const keyBankDraft = z.object({
-  device:z.enum(["keys","sockets","echoes"]).optional(),
+  device:z.enum(["keys","sockets","echoes","crossing"]).optional(),
   reasoning:z.enum(["adjacency","elimination","testimony","sequence","matching","experiment","allocation","traces"]).optional(),
   areaId:z.string(), title:z.string(), target:circuit, other:circuit, third:circuit,
   purpose:z.string().trim().min(6).max(70).describe("Verb phrase after 'To', e.g. prime the harbor pump"),
@@ -137,6 +137,29 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>):Scenario["blue
     throw new Error("Key bank needs both observations and a unique answer.");
   const order = solutions[0];
   const answer = positions[order.indexOf(0)];
+  if (seed.device==="crossing") {
+    const trail=(s:string)=>s.replace(/\bkeys\b/g,"paths").replace(/\bkey\b/g,"path")
+      .replace(/\bserves?\b/g,"leads to").replaceAll("cannot leads to","cannot lead to");
+    const clues=`The plaque says ${trail(plaque)}. The logbook says ${trail(book)}. Both clues are available without a roll.`;
+    const step=`Follow the ${answer} path`;
+    return {areaId,title,clues,writtenSources:["plaque","logbook"],
+      setup:`Three paths wind through loose shale. A plaque and a logbook sit at the fork. Backup: ${bypass}. The price: ${cost}`,
+      solution:`${trail(deduction)} ${step}.`,fallback:`${bypass}. ${cost}`,
+      hints:{notice:"Compare the plaque with the logbook.",compare:trail(compare)},
+      mechanics:{steps:[step],bypassCost:cost,
+        orientation:`To ${purpose.replace(/[.!]$/,"")}, reach the ${target}. The left, middle and right paths lead to ${[...circuits].sort().join(", ")}, one each. Test the footing safely from here. Following a wrong path starts a slide that blocks all three. Only the backup remains then.`,
+        rule:"Testing the shale is safe. Following a path commits the crossing.",
+        misconception:"The destinations are not listed in path order.",
+        partialFeedback:"A foothold tells you nothing about the destination.",
+        distinguishingTest:trail(compare),alternative:`Traverse the ${answer} path.`,
+        proof:{evidence:clues,condition:`Cross on the ${answer} path.`,requirements:[[answer],["path","trail"]],result},
+        moves:[...positions.map(p=>p===answer ? {at:0,action:step,effect:"advance" as const,response:result} :
+          {at:0,action:`Follow the ${p} path`,effect:"test" as const,locksUntilBypass:true as const,
+            attempt:`follows the ${p} path.`,response:`Shale slips on the ${p} path. You scramble back as debris blocks all three paths. Only the backup remains.`}),
+          ...positions.map(p=>({at:0,action:`Test the ${p} path`,effect:"test" as const,attempt:`tests the ${p} path.`,
+            response:`The first foothold on the ${p} path holds firm. Its far end is out of sight.`})),
+          {at:0,action:bypass,effect:"bypass" as const,response:cost}]}};
+  }
   if (seed.device==="sockets") {
     const sockets = (text:string)=>text.replace(/\bkeys\b/g,"sockets").replace(/\bkey\b/g,"socket");
     const clues = `The plaque says ${sockets(plaque)}. The logbook says ${sockets(book)}. Both clues are available without a roll.`;

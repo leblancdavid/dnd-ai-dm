@@ -246,6 +246,16 @@ export function endingError(play: CampaignPlay, progress: CampaignProgress, stag
   status: string | undefined, route: number | undefined, evidence: string | undefined, won: boolean,
   authority?: { host?: string; defeat?: boolean; confirmed?: string; staged?:SkillCheckRound; outcomes?:StoryUpdate["outcomes"] }) {
   if (!play.plan || stages.slice(0, -1).some((stage) => stage !== "resolved")) return "Resolve earlier acts before closing the story.";
+  const finaleId=status==="completed" ? play.narrative?.finale?.proof?.actionId : undefined;
+  if (play.plan.length==="one-off" && authority?.staged?.actions.some((a,i)=>
+      a.actionId!==finaleId &&
+      !play.narrative?.actions?.some(r=>r.actionId===a.actionId && r.playerId===a.playerId && !openAction(r)) &&
+      !authority.outcomes?.some(o=>o.action===i && ["success","failure","resolved","blocked","denied","abandoned"].includes(o.status))))
+    return "Resolve all submitted actions before the ending.";
+  if (play.plan.length==="one-off" && play.narrative?.actions?.some(a=>openAction(a) &&
+      !(a.actionId===finaleId && authority?.staged?.actions.some(s=>
+        s.actionId===a.actionId && s.playerId===a.playerId))))
+    return "Finish the outstanding actions or let their owners withdraw them before closing the adventure.";
   if (status !== "completed") {
     if (!status || !["abandoned","partial","failed"].includes(status)) return "Specify the final quest status.";
     if (authority?.confirmed === status) return null;
@@ -259,15 +269,6 @@ export function endingError(play: CampaignPlay, progress: CampaignProgress, stag
   }
   const climax = play.plan.mainStory.climax;
   if (play.plan.length === "one-off" && climax?.requiredBattle && !won) return "The required final battle has not been won.";
-  if (play.plan.length==="one-off" && authority?.staged && authority.staged.actions.some((a,i)=>
-      a.actionId!==play.narrative?.finale?.proof?.actionId &&
-      !play.narrative?.actions?.some(r=>r.actionId===a.actionId && r.playerId===a.playerId && !openAction(r)) &&
-      !authority.outcomes?.some(o=>o.action===i && ["success","failure","resolved","blocked","denied","abandoned"].includes(o.status))))
-    return "Resolve all submitted actions before the ending.";
-  if (play.plan.length==="one-off" && play.narrative?.actions?.some(a=>openAction(a) &&
-      !(a.actionId===play.narrative?.finale?.proof?.actionId && authority?.staged?.actions.some(s=>
-        s.actionId===a.actionId && s.playerId===a.playerId))))
-    return "Finish the outstanding actions or let their owners withdraw them before closing the adventure.";
   if (climax?.routes) {
     const selected = route === undefined ? undefined : climax.routes[route];
     if (!selected || !availableRoutes(play.plan, play.narrative, stages, progress)?.includes(selected))
