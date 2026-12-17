@@ -11,7 +11,7 @@ import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzle
 import { emptyMemory, recoveryDecision, trackActions, withdrawIntent } from "../src/story-state";
 import { heardPuzzleFacts, preparedObservation } from "../src/story-director";
 import { arrivalBrief } from "../src/turn-brief";
-import { commitsChoice, lockedDecision, noteClarification } from "../src/story-puzzles";
+import { commitsChoice, inspectControls, lockedDecision, noteClarification } from "../src/story-puzzles";
 
 const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third:"drain",
   purpose:"fill the reservoir",result:"The water climbs to the brass rim.",
@@ -425,12 +425,19 @@ test("cautious source readings and a later named socket keep their actor and phy
   for (const intent of ["Read the logbook beside the tower.","Read the plaque while keeping clear of the crack and pull the handle."])
     assert.equal(writtenClue(puzzle,intent,"Ada"),undefined);
   const vague="Choose a socket for the peg";
+  const examine="Examine the controls";
+  const explanation=inspectControls(puzzle,examine,"Ada")!;
+  assert.match(explanation,/preview a light on the glass strip/);
+  const observation={puzzle:{index:0,kind:"clue" as const,quote:explanation},
+    outcomes:[{action:0,status:"resolved" as const,quote:explanation}]};
+  assert.equal(checkStoryUpdate(observation,explanation,plan,memory,view,[],party,[examine],["a"]),null);
+  assert.deepEqual(uncoveredActions([{playerId:"a",text:examine}],party,explanation,observation),[]);
   assert.deepEqual(unnamedControl(puzzle,"Place the peg in a socket to preview the glass strip without pulling the handle."),unnamedControl(puzzle,vague));
   for (const side of positions) {
     const request=`Place the peg in the ${side} socket`;
     const preview=preparedMove(plan,"inn",request,new Set())!;
     for (const readout of ["and inspect the glass strip's light","and inspect the glass-strip preview",
-      "then check its preview","and preview the light","and look at the preview on the glass strip"]) {
+      "then check its preview","and preview the light","to preview its light on the glass strip","and look at the preview on the glass strip"]) {
       const move=preparedMove(plan,"inn",`${request} ${readout}.`,new Set());
       assert.deepEqual(move,preview);
       assert.equal(commitsChoice(puzzle,move!),false);

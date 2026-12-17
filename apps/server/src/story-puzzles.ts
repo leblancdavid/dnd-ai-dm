@@ -255,7 +255,7 @@ function operation(intent: string, puzzle: Puzzle) {
   }
   if (puzzle.mechanics?.socketBoard) {
     intent=intent.replace(/^physically (?=(?:place|put|move|insert) )/i,"")
-      .replace(/^((?:place|put|move|insert|set) (?:the )?peg (?:in|into|to) (?:the )?(?:left|middle|right) socket) and preview (?:the |its )?light(?: on the glass[ -]strip)?[.!]?$/i,"$1")
+      .replace(/^((?:place|put|move|insert|set) (?:the )?peg (?:in|into|to) (?:the )?(?:left|middle|right) socket) (?:and|to) preview (?:the |its )?light(?: on the glass[ -]strip)?[.!]?$/i,"$1")
       .replace(/^try to (?=pull (?:the )?handle\b)/i,"");
     if (/\bglass strip\b/i.test(puzzle.mechanics.orientation ?? ""))
       intent=intent.replace(/^((?:place|put|move|insert|set) (?:the )?peg (?:in|into|to) (?:the )?(?:left|middle|right) socket)(?:,? then| and(?: then)?) (?:inspect|observe|watch|check|examine|read|look at) (?:the |its )?(?:glass[ -]strip(?:['’]s)? (?:preview|light|line|colou?r)|preview(?: on the glass[ -]strip)?)[.!]?$/i,"$1");
@@ -811,7 +811,7 @@ export function inspectControls(puzzle:Puzzle,intent:string,actor:string,setting
   }
   if ([command(puzzle.title),`${command(puzzle.title)} controls`,"controls","sockets and handle"].includes(subject) &&
       /\bsockets?\b/i.test(orientation) && /\bhandle\b/i.test(`${puzzle.setup} ${orientation}`) &&
-      /\bpreview\w*\b/i.test(rule) && !/\b(?:currently|initially|at first|starts?|already)\b/i.test(orientation)) {
+      hasPreview(puzzle) && !/\b(?:currently|initially|at first|starts?|already)\b/i.test(orientation)) {
     const line=`${actor} examines the controls. ${orientation}`;
     if (line.length<=400) return line;
   }

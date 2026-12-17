@@ -201,9 +201,10 @@ test("a prepared inspection and eligible post-battle command open validated deci
   const board=compileKeyBank({areaId:view.areaId,title:"The Water Peg",device:"sockets",sources:"correspondence",
     target:"water",other:"wind",third:"fire",purpose:"open the sluice",result:"The sluice opens.",
     bypass:"Cut the chain",cost:"The chain falls into the stream."});
-  plan.preparation!.puzzles=[tune,board];
-  for (const text of ["Read the letter","Place the peg in the middle socket and inspect the glass strip's light.",
+  for (const text of ["Examine the controls","Read the letter","Place the peg in the middle socket and inspect the glass strip's light.",
+    "Place the peg in the right socket to preview its light on the glass strip.",
     "Place the peg in the left socket and inspect the glass-strip preview."]) {
+    plan.preparation!.puzzles=text==="Examine the controls" ? [board] : [tune,board];
     actions[0].text=text;
     draft="";
     memory=emptyMemory();
@@ -215,7 +216,8 @@ test("a prepared inspection and eligible post-battle command open validated deci
     assert.equal(response.promptRejected,false,text);
     assert.ok(response.text.includes(board.mechanics.orientation!));
     assert.ok(!response.text.includes(tune.mechanics.orientation!));
-    assert.equal(memory.puzzles[0].index,1);
+    assert.equal(memory.puzzles[0].index,plan.preparation!.puzzles.indexOf(board));
+    assert.equal(memory.mechanisms?.some(m=>m.outcome || m.locked) ?? false,false);
   }
   memory=emptyMemory();
   plan.preparation!.puzzles=[tune];

@@ -1324,7 +1324,16 @@ export async function runDmTurn(args: SkillActions & {
               const story = input.story;
               const reason = String(value.error);
               let repaired = false;
-              if (reason.startsWith("Name the person, obstacle, or choice") && local && (solo || input.playerId===null && !input.responders) &&
+              if (reason.startsWith("Ask the players which option they choose") && solo && puzzleScene &&
+                  !args.scene && !input.suggestionAudiences && !input.suggestionChecks?.some(Boolean) &&
+                  story.outcomes?.every(o=>o.status==="resolved") && (!story.puzzle || story.puzzle.kind==="clue")) {
+                // Keep the cited observation. Replace a leading menu, never
+                // a physical move, and revalidate the entire decision below.
+                input.question="What do you make of the clues, and how do you want to test your idea?";
+                input.suggestions=["Compare the clues","Examine the controls"];
+                input.suggestionChecks=[null,null];
+                repaired=true;
+              } else if (reason.startsWith("Name the person, obstacle, or choice") && local && (solo || input.playerId===null && !input.responders) &&
                   !input.suggestionAudiences && input.suggestions.length===2 &&
                   input.suggestions.every(s=>s.length<=90 && !/[?;"“”]/.test(s))) {
                 const [first,second]=input.suggestions.map(s=>s.replace(/[.!]$/,""));
