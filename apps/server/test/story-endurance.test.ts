@@ -110,6 +110,19 @@ test("live victory narration sees the earned consequence and shared receipts wit
   assert.deepEqual(JSON.parse(packet()!).completedStations,[{
     location:plan.areas.find(a=>a.id===plan.preparation!.puzzles[0].areaId)!.name,
     outcome:"bypassed",evidence:"The door opens."}]);
+  const station=plan.preparation!.puzzles[0];
+  const location=plan.areas.find(a=>a.id===station.areaId)!.name;
+  const operation="Ben pulls the handle. The door opens.";
+  station.mechanics!.moves=[{at:0,action:"Pull the handle",effect:"advance",response:"The door opens."}];
+  memory.mechanisms[0].outcome="solved";
+  memory.actions.push({...move,location,actionId:"operate",playerId:"b",intent:"Pull the handle",evidence:operation,witnesses:["b"]});
+  assert.equal(JSON.parse(packet()!).completedStations[0].operation,undefined);
+  memory.actions.at(-1)!.witnesses=witnesses;
+  memory.actions.push({...move,location,actionId:"look",intent:"Examine the vent",evidence:"Ada finds soot inside the vent."},
+    {...move,location,actionId:"secret",intent:"Inspect the vault",evidence:"Ada sees a secret seal.",witnesses:["a"]});
+  assert.equal(JSON.parse(packet()!).completedStations[0].operation,operation);
+  assert.deepEqual(JSON.parse(packet()!).inspections,[{location,evidence:"Ada finds soot inside the vent."}]);
+  assert.doesNotMatch(packet()!,/secret seal/);
   assert.match(packet()!,/windows shatter/);
   assert.match(packet()!,/tow the ferry/);
   assert.match(packet()!,/sentries fall back/);

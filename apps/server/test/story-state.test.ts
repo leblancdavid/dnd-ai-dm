@@ -10,7 +10,7 @@ import { dependencyPassages, finaleRehearsal, rosterPassages } from "../src/scen
 import { CampaignEncounterReviewError } from "../src/campaign-encounter-review";
 import { inspectControls, inspectPreview, witnessClue } from "../src/story-puzzles";
 import { causalResult, checkSetback, completedIntent, followThrough, helpExchange, inspectionResult, matchesAction, repeatedState } from "../src/story-intent";
-import { blockAfterDeath, objectiveError, preparedEnding, superseded, victoryDecision, witnessTravel } from "../src/story-state";
+import { blockAfterDeath, liveVictory, objectiveError, preparedEnding, superseded, victoryDecision, witnessTravel } from "../src/story-state";
 import type { Character, CombatState } from "@dnd/shared";
 import { advanceDevelopments, availableRoutes, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, pendingBattlePuzzle, unverifiedEnding,
   storyReminder, trackActions, withdrawIntent } from "../src/story-state";
@@ -614,7 +614,7 @@ test("physical citations cannot drop context; saved objective proof needs its or
     const finish=()=>endingError(rescue,rescue.progress!,["climax"],"completed",1,quote,true);
     const act=(id:string,actor:string,line:string,area=site.id,heard=view.witnesses)=>{
       trackActions(rescue.narrative!,site.name,{party:true,results:[],actions:[{actionId:id,playerId:"a",text:"Free the mare"}]},
-        [{action:0,status:"resolved",quote:line}],undefined,false,false,heard,[actor],area);
+        [{action:0,status:"resolved",quote:line}],undefined,false,false,heard,[actor],area,rescue.plan);
       rescue.narrative=CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(rescue.narrative)));
     };
     assert.match(finish()!,/release/);
@@ -623,6 +623,22 @@ test("physical citations cannot drop context; saved objective proof needs its or
     act("private","Ada","Ada frees the mare.",site.id,["a"]);
     act("conditional","Ada","Ada frees the mare if the guard leaves.");
     act("access","Ada","Ada reaches the tether.");
+    act("different","Ada","Ada frees the older mare from the post.");
+    site.description="A young mare stands tethered by the trough. An older mare waits nearby.";
+    act("ambiguous","Ada","Ada frees the young mare from the post.");
+    site.description="A young mare stands tethered by the trough.";
+    assert.match(finish()!,/release/);
+    const live=()=>liveVictory(rescue,rescue.progress!,["climax"],true,view.witnesses);
+    assert.equal(live(),undefined);
+    act("identified","Ada","Ada frees the young mare from the post. The rope drops to the ground.");
+    assert.equal(finish(),null);
+    assert.equal(live()?.route,1);
+    assert.equal(liveVictory(rescue,rescue.progress!,["climax"],true,[...view.witnesses,"new"]),undefined);
+    assert.equal(liveVictory(rescue,rescue.progress!,["climax"],false,view.witnesses),undefined);
+    assert.equal(liveVictory(rescue,{...rescue.progress!,currentAreaId:"inn"},["climax"],true,view.witnesses),undefined);
+    route.objective!.aftermath="The young mare reaches the family at dusk.";
+    assert.equal(preparedEnding(rescue,rescue.progress!,["climax"],true,view.witnesses),undefined);
+    rescue.narrative!.actions=rescue.narrative!.actions!.filter(a=>a.actionId!=="identified");
     assert.match(finish()!,/release/);
     act("free","Ada","Ada unties the mare from the post.");
     assert.equal(finish(),null);

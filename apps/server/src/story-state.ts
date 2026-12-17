@@ -291,14 +291,25 @@ export function closingTurn(turn:{
  * can close immediately. Leave instructions and conditional costs to the DM. */
 // A route can require a second physical act beyond its named control.
 // Never infer a rescue from combat, access, or a prediction in the coda.
-function releaseTarget(intent:string,quote:string,actor:string) {
+function releaseTarget(intent:string,quote:string,actor:string,description?:string) {
   const target=intent.trim().match(/^(?:I )?(?:free|untie|release|untether|unbind|unshackle) (?:the )?([\p{L} -]+?)[.!]?$/iu)?.[1];
   if (!target || /\b(?:and|or|after|before|when|without)\b/i.test(intent) ||
       /\b(?:if|unless|not|still|remains|cannot|never|might|could|would|fails?|tries|attempts?)\b/i.test(`${intent} ${quote}`) ||
       !quote.startsWith(actor+" ")) return;
   const result=quote.slice(actor.length+1);
-  if (new RegExp(`^(?:frees|unties|releases|untethers|unbinds|unshackles) (?:the )?${target}(?:[.!]| from [\\p{L} -]+[.!]| and )`,"iu").test(result))
-    return target.toLowerCase();
+  const named=result.match(/^(?:frees|unties|releases|untethers|unbinds|unshackles) (?:the )?([\p{L} -]+?)(?:[.!]| from [\p{L} -]+[.!]| and )/iu)?.[1].toLowerCase();
+  if (!named) return;
+  const requested=target.toLowerCase();
+  if (named===requested) return requested;
+  // Bind a descriptive reference to a unique, visibly restrained subject.
+  // Never strip arbitrary modifiers from the player's or narrator's words.
+  const short=named.length<requested.length ? named : requested;
+  const full=short===named ? requested : named;
+  if (!description || !full.endsWith(` ${short}`) ||
+      description.match(new RegExp(`\\b${short}\\b`,"giu"))?.length!==1 ||
+      /\b(?:other|another|second|different|decoy|model|false|pretend|instead)\b/i.test(full)) return;
+  if (new RegExp(`(?:^|[.!?]\\s+)(?:the |an? )?${full} (?:is |stands |lies |sits |hangs )?(?:tethered|tied|bound|chained|shackled|caged|restrained)\\b`,"iu").test(description))
+    return short;
 }
 
 export function pendingRelease(plan:CampaignPlan,memory:NarrativeMemory|undefined) {
@@ -311,12 +322,34 @@ export function pendingRelease(plan:CampaignPlan,memory:NarrativeMemory|undefine
   if (!memory?.actions?.some(a=>a.release?.target===target && a.release.areaId===area.id && a.location===area.name &&
       ["success","resolved"].includes(a.status) && a.witnesses?.includes(a.playerId) &&
       finale.proof?.witnesses?.every(id=>a.witnesses!.includes(id)) && a.evidence &&
-      !superseded(memory,a.evidence) && releaseTarget(a.intent,a.evidence,a.release.actor)===target)) return target;
+      !superseded(memory,a.evidence) && releaseTarget(a.intent,a.evidence,a.release.actor,area.description)===target)) return target;
 }
 
 export function releaseDecision(target:string) {
   return {playerId:null,question:`The ${target} is still restrained. What do you do?`,
     suggestions:[`Free the ${target}`,`Inspect the restraints`],suggestionChecks:[null,null]};
+}
+
+/** Only ask for a live coda after the same public, persisted proof that will
+ * be checked again at commit. This never supplies a missing player decision. */
+export function liveVictory(play:CampaignPlay,progress:CampaignProgress,stages:(StoryStage|null)[],
+  won:boolean,witnesses:string[]) {
+  const {plan,narrative}=play;
+  const finale=narrative?.finale, proof=finale?.proof;
+  if (!won || plan?.length!=="one-off" || !plan.mainStory.climax?.requiredBattle ||
+      !finale || !proof?.areaId || proof.areaId!==progress.currentAreaId ||
+      play.session.partyScenes?.length || !witnesses.length || !witnesses.includes(proof.playerId) ||
+      proof.witnesses?.length!==witnesses.length || !witnesses.every(id=>proof.witnesses?.includes(id)) ||
+      progress.quests[0]?.status!=="active" ||
+      stages.length!==plan.mainStory.milestones.length || stages.at(-1)!=="climax" ||
+      superseded(narrative,proof.quote)) return;
+  const objective=plan.mainStory.climax.routes?.[finale.route]?.objective;
+  if (!objective || endingError(play,progress,stages,"completed",finale.route,objective.result,won)) return;
+  return {index:stages.length-1,route:finale.route,evidence:objective.result};
+}
+
+export function victoryInstruction(index:number,route:number,evidence:string) {
+  return `Close the story with record_story_checkpoint, index ${index}, resolved, questStatus completed, route ${route}. Begin the outcome with this exact sentence and cite it as text: ${evidence} Use only public evidence. Keep each action with its actor. Release does not imply transport or reunion. Give a separate personal epilogue and quote it as epilogue.`;
 }
 
 export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, stages:(StoryStage|null)[],
@@ -334,8 +367,7 @@ export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, sta
   const source = narrative.actions?.find(a => a.actionId === finale.proof!.actionId);
   const objective = plan.mainStory.climax.routes?.[finale.route]?.objective;
   const epilogue = publicAftermath(plan,finale.route)?.text;
-  if (epilogue && /\b(?:safely home|returns? home|arrives? home|back home)\b/i.test(epilogue) &&
-      narrative.actions?.some(a=>a.release)) return;
+  if (narrative.actions?.some(a=>a.release)) return;
   if (epilogue && plan.mainStory.climax.routes?.some(r=>{
     return r.objective?.commands.some(label=>{
       const remote=remoteHandoff(plan,narrative,label);
@@ -637,7 +669,7 @@ function continuedWork(step:string,text:string,quote:string,actor:string) {
 
 export function trackActions(memory: NarrativeMemory, location: string, round: SkillCheckRound,
   outcomes: StoryUpdate["outcomes"], awaiting?: string, combat = false, simulated = false, witnesses?: string[],
-  actors?: string[],areaId?:string|null) {
+  actors?: string[],areaId?:string|null,plan?:CampaignPlan|null) {
   const records = memory.actions ?? [];
   const contested = contestedActions(round.actions,actors);
   const gift=sharedServing(round.actions.map(a=>a.text));
@@ -730,7 +762,8 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
         if (prior.steps!.every(s=>s.done)) prior.status="resolved";
       }
     }
-    const target=resolved && actor && result && areaId && completed(round,i,result.status) && releaseTarget(text,result.quote,actor);
+    const target=resolved && actor && result && areaId && completed(round,i,result.status) &&
+      releaseTarget(text,result.quote,actor,plan?.areas.find(a=>a.id===areaId)?.description);
     return [{ actionId, playerId, location, intent: text, status, witnesses: previous?.witnesses ?? witnesses,
       ...(target && actor && areaId && {release:{actor,areaId,target}}),
       ...(["pending","attempted","deferred","interrupted"].includes(status) && {

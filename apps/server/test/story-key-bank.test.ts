@@ -160,6 +160,26 @@ test("a partial tune cannot open a passage; a recorded battle exposes only the n
   assert.equal(guide(restored,settled,refusal),undefined);
   assert.equal(guide(emptyMemory(),new Set([first]),refusal),undefined);
   assert.equal(guide(emptyMemory(),settled,"The guard declines a drink."),undefined);
+  {
+    const local=structuredClone(plan);
+    const sentries=local.encounters[battle];
+    sentries.setup="Armed sentries watch the bridge.";
+    sentries.prep!.trigger="The heroes attempt to cross the bridge.";
+    const location=local.areas.find(a=>a.id===from)!.name;
+    const state=emptyMemory();
+    const ask=(quote:string)=>obstacleDecision(local,state,{...view,location},settled,
+      "Ask the sentries for access.",{action:0,status:"resolved",quote});
+    const warning="The sentries say, “Stay clear of the bridge.”";
+    state.actions=[{actionId:"prior",playerId:"a",location,status:"resolved",intent:"Ask for permission.",
+      witnesses:["a"],evidence:warning}];
+    assert.equal(ask(warning),undefined);
+    state.actions[0].witnesses=view.witnesses;
+    assert.match(ask(warning)!.question,/bridge.*confront.*prepare.*step back/);
+    assert.equal(ask("The sentries step aside. You may pass the guarded bridge."),undefined);
+    assert.equal(ask("Stay clear of the gate."),undefined);
+    state.defeatedEncounters=[battle];
+    assert.equal(ask(warning),undefined);
+  }
   fight.prep!.aftermath=`The gate opens into ${destination}.`;
   assert.equal(guardedExit(plan,from,to,emptyMemory()),true);
   for (const text of ["The passage opens if the guard agrees.","The gate opens to a side courtyard."]) {

@@ -364,7 +364,7 @@ import { arrivalBrief, obstacleDecision, roundBrief } from "./turn-brief";
 import { activePlayMs, setPlayClock } from "./one-off";
 import { availableCover, benefitError, challengeId, heroStatus, saveBenefits, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
 import { inspectionProof } from "./story-round";
-import { blockAfterDeath, pendingRelease, releaseDecision, witnessTravel } from "./story-state";
+import { blockAfterDeath, liveVictory, pendingRelease, releaseDecision, victoryInstruction, witnessTravel } from "./story-state";
 import { beforeBattle,savePreparation } from "./story-readiness";
 import { bindCustody } from "./story-operations";
 import { checkStoryUpdate, consistencyError, puzzlePromptError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
@@ -2693,7 +2693,7 @@ async function runTurnChain(
       const prior = nextMemory.custody ?? [];
       trackActions(nextMemory, view.location, skillRound, storyUpdate?.outcomes,
         party.find(({ id }) => id === stagedSkillCheck?.characterId)?.playerId ?? undefined, !!openingCombat, env.mock, view.witnesses,
-        actingNames,restricted || currentScene || secretActions.length ? undefined : view.areaId);
+        actingNames,restricted || currentScene || secretActions.length ? undefined : view.areaId,play.plan);
       bindCustody(nextMemory,party,play.plan,view.areaId,nextMemory.custody?.filter(c => !prior.includes(c)));
     }
     if (nextMemory && openingCombat && usedCover) {
@@ -2728,7 +2728,8 @@ async function runTurnChain(
           publicTable:!restricted && !currentScene && !stagedScenes && !secretActions.length,
           actions:skillRound?.actions.length ?? 0,danger:storyUpdate?.danger,next:nextMemory,
           earnedQuote:condition?.proof?.quote,text:finalResult.text,
-          hadPendingFinale:!!play.narrative?.finale?.proof && !!play.narrative.actions?.some(openAction)})) {
+          hadPendingFinale:!!play.narrative?.finale?.proof && (!!play.narrative.actions?.some(openAction) ||
+            !!pendingRelease(play.plan,play.narrative))})) {
         const rescue=nextMemory.finale && play.plan.length==="one-off" && rescueDecision(party,view.witnesses);
         const target=!rescue && pendingRelease(play.plan,nextMemory);
         if (target) {
@@ -2741,6 +2742,34 @@ async function runTurnChain(
           finalResult.text += `\n\n${closing.epilogue}`;
           narration = storyNarration(finalResult.text);
           stagedDecision = undefined;
+        } else if (!closing && !rescue && !target && hold && !getCombat(campaignId)?.active) {
+          const live=liveVictory({...play,narrative:nextMemory},updatedProgress ?? progress,storyStages,battleWon,view.witnesses);
+          if (live) {
+            // Stage prose separately. A provider failure must not replay the
+            // operation or commit an ending without its spoken evidence.
+            let verified=false;
+            try {
+              const coda=await runDmTurn({
+                context,plan:play.plan,memory:nextMemory,battleWon,progress:turn.progress,
+                storyDetail:turn.storyDetail,storyLanguage:turn.storyLanguage,
+                history:[...history.filter(m=>!m.privateTo),dmMessage(campaignId,finalResult.text)],
+                tools:{},onEvent(){},instruction:victoryInstruction(live.index,live.route,live.evidence),
+                recordStoryCheckpoint(index,stage,status,route,evidence) {
+                  verified=index===live.index && stage==="resolved" && status==="completed" &&
+                    route===live.route && evidence===live.evidence;
+                  return verified ? {ok:true} : {ok:false,error:"Use the earned route and exact witnessed result."};
+                }
+              });
+              if (verified && storyNarration(coda.text).join(" ").includes(live.evidence) &&
+                  recordStoryCheckpoint(live.index,"resolved","completed",live.route,live.evidence,nextMemory).ok) {
+                finalResult.text+=`\n\n${coda.text}`;
+                narration=storyNarration(finalResult.text);
+                stagedDecision=undefined;
+              }
+            } catch (error) {
+              app.log.warn(error,"Could not narrate the earned ending; preserving the action and next decision");
+            }
+          }
         }
       }
     }

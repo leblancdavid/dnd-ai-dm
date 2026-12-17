@@ -21,7 +21,7 @@ import { generateScenario } from "./scenario";
 import { commitsChoice, preparedMove, preparedPassage, resumeOperation, writtenClue } from "./story-puzzles";
 import { branchEffects, climaxArea, combatChallenge, record, retireOpposition } from "./story-director";
 import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
-import { advanceDevelopments, blockAfterDeath, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, objectiveError, openAction, pendingBattlePuzzle, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, trackActions, victoryDecision, withdrawIntent, witnessTravel } from "./story-state";
+import { advanceDevelopments, blockAfterDeath, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, objectiveError, openAction, pendingBattlePuzzle, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, trackActions, victoryDecision, victoryInstruction, withdrawIntent, witnessTravel } from "./story-state";
 import { buildTools, resolveSkillCheck, type ToolContext } from "./tools";
 import { simulateBattle } from "./combat-simulation";
 import { closingTurn, pendingRelease, releaseDecision } from "./story-state";
@@ -801,7 +801,7 @@ for await (const beat of playtest()) {
   const failedRoll = { playerId: (players[1] ?? players[0]).id, skill: "athletics" as const, success: false,
     summary: "Ben - Athletics check for climbing wet stone: 8 vs DC 13 — FAILURE" };
   if (!live && beat.title === "failed check") round.results.push(failedRoll);
-  const hadPendingFinale=!!memory.finale?.proof && !!memory.actions?.some(openAction);
+  const hadPendingFinale=!!memory.finale?.proof && (!!memory.actions?.some(openAction) || !!pendingRelease(plan,memory));
   trackActions(memory, view.location, round, undefined, undefined, false, false, view.witnesses,actorNames);
   const facts = beat.acts.map(([, , quote]) => quote);
   const start = performance.now();
@@ -1165,7 +1165,8 @@ if (autonomous && ending) {
     context, plan, history:history.filter(m=>!m.privateTo), memory, battleWon, tools: {}, onEvent() {}, onRequest() { totalRequests++; },
     onToolRejection: (tool,reason) => rejections.push(`${tool}: ${reason}`),
     progress: { ...progress, areas: plan.areas, paths: [], storyStages: campaignStoryStages(plan,progress) },
-    instruction: `Close the story with record_story_checkpoint, index ${finalIndex}, resolved, questStatus ${ending}. ${host ?? (defeat ? "Recorded final defeat." : proof)} Quote the outcome and a separate personal epilogue. For partial success contrast the specific smaller gain with the lasting consequence of losing the main objective. Use only public evidence and the applicable prepared ending.`,
+    instruction: ending==="completed" && earned && target ? victoryInstruction(finalIndex,earned.route,target.result) :
+      `Close the story with record_story_checkpoint, index ${finalIndex}, resolved, questStatus ${ending}. ${host ?? (defeat ? "Recorded final defeat." : proof)} Quote the outcome and a separate personal epilogue. For partial success contrast the specific smaller gain with the lasting consequence of losing the main objective. Use only public evidence and the applicable prepared ending.`,
     recordStoryCheckpoint(index,stage,status,route,evidence) {
       if (index !== finalIndex || stage !== "resolved" || !status || status !== ending) return { ok:false, error:"Use the authorized final outcome." };
       const error = endingError(play,progress,campaignStoryStages(plan,progress),status,route,evidence,battleWon,{ host, defeat });

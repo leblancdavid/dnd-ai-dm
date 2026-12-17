@@ -10,8 +10,9 @@ import { availableRoutes, openAction, pendingBattlePuzzle, pendingRelease, settl
 import { climaxArea, direct, directorBrief, localContacts, puzzleLead, puzzleReturn } from "./story-director";
 import { command, directRequest, inspectionKey, interpret, objectiveCommand } from "./story-intent";
 import { challengeArea } from "./story-benefits";
-import { writtenClue } from "./story-puzzles";
-import { blockedStations, guardedApproach } from "./story-route";
+import { puzzleActionEvidence, writtenClue } from "./story-puzzles";
+import { characterNarrationName } from "./story-narration";
+import { blockedStations, guardedApproach, nextBattle } from "./story-route";
 import { rosterView } from "./story-roster";
 import { clauses, interactions, transfer } from "./story-operations";
 import { oneOffDirection } from "./one-off";
@@ -70,6 +71,26 @@ export function adjacentExits(plan: CampaignPlan, id: string) {
   }));
 }
 
+// Some encounters guard access within a room rather than a map exit.
+// Only use a visible, contested landmark from the active encounter.
+function localStandoff(plan:CampaignPlan,memory:NarrativeMemory|undefined,view:ReturnType<typeof viewpoint>,
+  settled:Set<number>,quote:string) {
+  const index=nextBattle(plan,memory,settled);
+  const encounter=index!==undefined && plan.encounters[index];
+  if (!encounter || encounter.areaId!==view.areaId || plan.length!=="one-off" ||
+      plan.areas.filter(a=>a.name===view.location).length!==1 ||
+      !/\b(?:pass|cross|enter|approach|reach|through|past)\b/i.test(encounter.prep?.trigger ?? "") ||
+      /\b(?:if|unless|lets? you|you (?:may|can) pass|steps? aside|stands? down|unguarded|no longer)\b/i.test(quote)) return;
+  const sites=command(encounter.setup).split(" ").filter(word=>
+    /^(?:stair|stairs|gate|door|bridge|passage|entrance|controls|crossing|archway|path|threshold)$/.test(word));
+  return sites.find(site=>{
+    const barrier=new RegExp(`\\b(?:keep clear of|stay (?:away from|clear of|below)|guarded|blocks?|bars?|guards?) (?:the )?${site}\\b`,"i");
+    return barrier.test(quote) && memory?.actions?.some(a=>a.location===view.location && a.evidence &&
+      ["resolved","success","denied","blocked"].includes(a.status) && view.witnesses.every(id=>a.witnesses?.includes(id)) &&
+      !superseded(memory,a.evidence) && barrier.test(a.evidence));
+  });
+}
+
 /** A conversation at the final obstacle can clarify the stakes without
  * unlocking it. Point back to a witnessed prerequisite or a firm refusal;
  * never choose a route, settle the puzzle or start the confrontation. */
@@ -80,6 +101,9 @@ export function obstacleDecision(plan:CampaignPlan, memory:NarrativeMemory|undef
   if (!view.areaId || !view.witnesses.length ||
       memory?.finale || !["resolved","denied","blocked","success"].includes(outcome.status) ||
       !/^(ask|discuss|negotiate|offer|propose|prepare|persuade|talk|tell|speak|inspect|examine)$/.test(interpret(intent).verb)) return;
+  const site=localStandoff(plan,memory,view,settled,outcome.quote);
+  if (site) return {question:`Access is still contested at the ${site}. Do you confront the opposition, prepare here or step back?`,
+    suggestions:["Confront the opposition","Look for cover","Step back"],suggestionChecks:[null,null,null]};
   if (guardedApproach(plan,view.areaId,memory,settled)) {
     const refusal=/\b(?:won['’]t|can['’]t|will not|cannot|refuses? to) (?:let (?:you|the party) (?:through|pass|by)|allow passage|stand aside)\b/i;
     if (!refusal.test(outcome.quote) || !/\b(?:guard|watcher|sentry|soldier|patrol|keeper)s?\b/i.test(outcome.quote)) return;
@@ -206,7 +230,8 @@ export function revisitedChecks(plan:CampaignPlan,area:CampaignPlan["areas"][num
 }
 
 function needsLiveAftermath(plan:CampaignPlan,memory?:NarrativeMemory) {
-  return plan.length==="one-off" && memory?.mechanisms?.some(m=>m.outcome==="bypassed");
+  return plan.length==="one-off" && (memory?.mechanisms?.some(m=>m.outcome==="bypassed") ||
+    memory?.actions?.some(a=>a.release));
 }
 
 type EndingRoute=NonNullable<NonNullable<CampaignPlan["mainStory"]["climax"]>["routes"]>[number];
@@ -214,13 +239,34 @@ function withoutAftermath(route:EndingRoute) {
   return {...route,objective:route.objective && {...route.objective,aftermath:undefined}};
 }
 
-function witnessedStations(plan:CampaignPlan,memory:NarrativeMemory|undefined,seats:string[]) {
+function witnessedStations(plan:CampaignPlan,memory:NarrativeMemory|undefined,seats:string[],party:Character[]) {
   return memory?.mechanisms?.flatMap(m=>{
     if (!m.outcome || !seats.length || !seats.every(id=>m.witnesses?.includes(id)) || superseded(memory,m.progress)) return [];
     const station=plan.preparation?.puzzles[m.index];
     const location=plan.areas.find(a=>a.id===station?.areaId)?.name;
-    return station && location ? [{location,outcome:m.outcome,evidence:m.progress}] : [];
+    if (!station || !location) return [];
+    const moves=station.mechanics?.moves?.flatMap((move,i)=>move.effect==="advance" && move.response===m.progress ? [i] : []);
+    const operators=m.outcome==="solved" && moves?.length===1 ? memory?.actions?.flatMap(a=>{
+      if (a.location!==location || !["resolved","success"].includes(a.status) ||
+          !a.evidence?.endsWith(m.progress) || !seats.includes(a.playerId) ||
+          !seats.every(id=>a.witnesses?.includes(id)) || superseded(memory,a.evidence)) return [];
+      const hero=party.find(h=>h.playerId===a.playerId);
+      return hero && puzzleActionEvidence(station,{index:m.index,kind:"solved",moves,quote:m.progress},
+        characterNarrationName(hero,party),a.evidence) ? [a.evidence] : [];
+    }) : undefined;
+    return [{location,outcome:m.outcome,evidence:m.progress,
+      ...(operators?.length===1 && {operation:operators[0]})}];
   });
+}
+
+function publicInspections(memory:NarrativeMemory|undefined,seats:string[]) {
+  return memory?.actions?.flatMap(a=>{
+    if (!seats.includes(a.playerId) || !seats.every(id=>a.witnesses?.includes(id)) ||
+        !a.evidence || superseded(memory,a.evidence) || !["resolved","success"].includes(a.status) ||
+        !/\b(?:inspect|examine|investigate|trace|study|compare|search)\b/i.test(a.intent) ||
+        /[“”"]/.test(a.evidence)) return [];
+    return [{location:a.location,evidence:a.evidence}];
+  }).slice(0,4);
 }
 
 /** A paid or conditional victory needs narration, not another investigation.
@@ -258,7 +304,9 @@ export function publicPayoff(plan:CampaignPlan,areaId:string,memory:NarrativeMem
   return JSON.stringify({
     location,defeated,
     releases:work.flatMap(a=>a.release ? [{location:a.location,evidence:a.evidence,limit:"Release alone does not establish transport or arrival."}] : []),
-    completedStations:witnessedStations(plan,memory,seats),
+    completedStations:witnessedStations(plan,memory,seats,party),
+    inspections:publicInspections(memory,seats),
+    attribution:"Credit a station operation only to its recorded operator. Reading clues is separate. Preserve what inspections established, even if the motive or wider cause is unknown.",
     route:finale.route,result:objective.result,consequence:route.consequence,decision:proof.quote,
     costs:memory.mechanisms?.flatMap(m=>m.cost && shared(m.witnesses) ? [m.cost] : []),
     custody:memory.custody?.filter(c=>shared(c.witnesses))
@@ -351,7 +399,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   const roster=pressure && party.length ? rosterView(plan,plan.mainStory.climax!.encounterIndex,party.length) : undefined;
   const guard=area && guardedApproach(plan,area.id,memory,new Set(resolved));
   const settledHere = resolved.some(i => plan.preparation?.puzzles[i]?.areaId === view.areaId);
-  const stations=direction && witnessedStations(plan,memory,view.witnesses);
+  const stations=direction && witnessedStations(plan,memory,view.witnesses,party);
   // Supply the authored finding for a descriptive request without treating
   // a partial noun match as authority to resolve the player's action.
   const findings = area?.observations?.flatMap(o => {
@@ -419,6 +467,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
       revisiting:repeated?.length ? {prior:repeated,direction:"Check for a real change first. Otherwise confirm the prior finding briefly and offer one different witnessed lead. Do not repeat a check for the same information."} : undefined,
       endingEvidence:direction && !scene && (battleWon || memory?.finale || !actions.length || storyStages?.at(-1)==="climax") ? {
         objective:quest?.title,
+        inspections:(battleWon || memory?.finale) && publicInspections(memory,view.witnesses),
         contributions:party.flatMap(hero=>{
           if (!hero.playerId || !view.witnesses.includes(hero.playerId)) return [];
           const work=memory?.actions?.filter(a=>a.playerId===hero.playerId && a.witnesses && visible(a.witnesses) &&

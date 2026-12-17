@@ -42,7 +42,7 @@ export function commitTurn(t:ReplayTurn,accepted:boolean) {
   }
   const prior=memory.custody ?? [];
   trackActions(memory,view.location,round,accepted ? update.outcomes : undefined,undefined,false,false,view.witnesses,actors,
-    t.privateTurn ? undefined : view.areaId);
+    t.privateTurn ? undefined : view.areaId,plan);
   if (accepted && !t.privateTurn && !t.victory && view.areaId)
     recordPassage(plan,memory,view.areaId,round,view.witnesses,settledPuzzles(t.memory,t.progress));
   bindCustody(memory,party,plan,view.areaId,memory.custody?.filter(c=>!prior.includes(c)));
