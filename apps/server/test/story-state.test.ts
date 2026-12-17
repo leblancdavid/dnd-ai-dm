@@ -35,6 +35,13 @@ test("only fully tested roster substitutions inside the original cast get narrow
   const revision=dependencyPassages(draft,fields)!;
   const corrected=revision.apply(revision.passages.map(p=>p.text));
   assert.deepEqual(corrected.blueprint.encounters[encounterIndex].monsterKeys,["skeleton","skeleton"]);
+  const path=`encounters[${encounterIndex}]`;
+  const mismatch=dependencyPassages(draft,[`${path}.monsterKeys: Add a third enemy.`,`${path}.setup: Wrong count.`])!;
+  assert.deepEqual(mismatch.passages.map(p=>p.path),fields);
+  const revisionOnly=mismatch.apply(mismatch.passages.map(p=>p.path===`${path}.setup` ? "Bones rattle by the door." : p.text));
+  assert.deepEqual(revisionOnly.blueprint.encounters[encounterIndex].monsterKeys,["skeleton","skeleton"]);
+  assert.equal(revisionOnly.blueprint.encounters[encounterIndex].setup,"Bones rattle by the door.");
+  assert.equal(dependencyPassages(draft,[`${path}.variants[99].monsterKeys: Add a third enemy.`]),undefined);
   assert.equal(rosterPassages(draft,new CampaignEncounterReviewError(["unsafe","untested variant"],error.replacements)),undefined);
   assert.equal(rosterPassages(draft,new CampaignEncounterReviewError(["unsafe"],[{encounterIndex,monsterKeys:["wolf"]}])),undefined);
 });

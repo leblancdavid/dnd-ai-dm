@@ -40,7 +40,7 @@ import { correctionInstructions, streamWithChatGpt } from "./chatgpt-responses";
 import { npcNameCandidates } from "./npc-names";
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { sceneCuePrefix, sceneCueStream } from "./scene-cue";
-import { adjacentExits, revisitedChecks, sceneBlueprint, scenePacket, turnBrief, turnTools } from "./turn-brief";
+import { adjacentExits, publicPayoff, revisitedChecks, sceneBlueprint, scenePacket, turnBrief, turnTools } from "./turn-brief";
 import { authoredCheck, preparedBenefits, heroStatus, inspectionMethod, inspectionSubject, investigationChallenge, recordedOutcomes, accessChallenge, stabilizationTarget } from "./story-benefits";
 import { helpAndAsk } from "./story-intent";
 import { canFinishByNote, decisionStorySchema, expandEvidence, outcomesSchema, recallScene, viewpoint, type StoryUpdate } from "./story-memory";
@@ -958,11 +958,14 @@ export async function runDmTurn(args: SkillActions & {
     }),
   };
   // Preserve the immediate exchange without spending the context window on initiative logs.
-  const recent = history.filter((message) => message.content.trim().length > 0 &&
+  const payoff=args.plan && args.memory && args.progress?.currentAreaId && args.battleWon && recordStoryCheckpoint &&
+    !args.conclusion && !args.scene && !args.aftermath && !args.skillActions?.length && !context.combat?.active
+    ? publicPayoff(args.plan,args.progress.currentAreaId,args.memory,context.party) : undefined;
+  const recent = history.filter((message) => (!payoff || !message.privateTo) && message.content.trim().length > 0 &&
     (message.role === "user" || !superseded(args.memory, message.content)))
     .filter((message, i, all) => !message.combatTurn || i >= all.length - 6)
     .slice(routine || focused ? -3 : args.memory ? -6 : -40);
-  const earlier = routine || focused ? [] : args.earlierStory?.filter((beat) => !superseded(args.memory, beat.content) && !recent.some(({ id }) => id === beat.id)) ?? [];
+  const earlier = routine || focused ? [] : args.earlierStory?.filter((beat) => (!payoff || !beat.privateTo) && !superseded(args.memory, beat.content) && !recent.some(({ id }) => id === beat.id)) ?? [];
   const messages = [...earlier, ...recent]
     .map((message) => ({
       role: message.role,
@@ -1002,14 +1005,14 @@ export async function runDmTurn(args: SkillActions & {
         " Unless requesting a roll, write the spoken result as ordinary assistant text BEFORE calling ask_player in the same response. Start each paragraph with the hero's name and mention the submitted object. For an inspection distinguish completing the search from finding the hoped-for answer: report a concrete finding or exclusion for every target. Use partial only for an actual unfinished step, naming it. Ask about a NEW decision arising directly from that result." });
   }
   const knowledge = args.characterKnowledge?.flatMap(({ fact, characterIds }) => {
-    if (superseded(args.memory, fact)) return [];
+    if (superseded(args.memory, fact) || payoff && context.party.some(h=>h.playerId && !characterIds.includes(h.id))) return [];
     const knownBy = context.party.filter(({ id }) => characterIds.includes(id))
       .map(({ name, playerId }) => ({ name, playerId }));
     return knownBy.length && (!args.scene || /\b(?:reunite|regroup|back together)\b/i.test(instruction ?? "") ||
       knownBy.some(h => h.playerId && args.scene!.playerIds.includes(h.playerId))) ? [{ fact, knownBy }] : [];
   }).slice(0, 16);
 
-  const nameCandidates = !routine && !focused && npcNameCandidates(2, [
+  const nameCandidates = !payoff && !routine && !focused && npcNameCandidates(2, [
     context.campaign.premise,
     context.campaign.summary,
     ...context.party.map(({ name }) => name),
@@ -1019,14 +1022,16 @@ export async function runDmTurn(args: SkillActions & {
   const system = [
     context.party.some(h => heroStatus(h) !== "standing") && `Authoritative condition (never ask an incapacitated hero to act, never treat death as unconsciousness): ${JSON.stringify(context.party.filter(h => heroStatus(h) !== "standing").map(h => [h.name,heroStatus(h)]))}`,
     buildSystemPrompt({
-      campaign: { ...context.campaign, summary: context.campaign.summary.split("\n").filter((line) => !superseded(args.memory, line)).join("\n") },
+      campaign: { ...context.campaign,
+        premise: payoff ? args.progress?.quests[0]?.title ?? "" : context.campaign.premise,
+        summary: payoff ? "" : context.campaign.summary.split("\n").filter((line) => !superseded(args.memory, line)).join("\n") },
       puzzleScene, routine: routine || focused || localRound,
-      blueprint: args.plan && local && (routine || localRound || mode === "aftermath") ? [scenePacket(args.plan, local, mode),
+      blueprint: payoff ?? (args.plan && local && (routine || localRound || mode === "aftermath") ? [scenePacket(args.plan, local, mode),
         routine && puzzleScene ? `Local puzzles: ${JSON.stringify(args.plan.preparation?.puzzles.flatMap((p,index) =>
           p.areaId === local.id && !unavailable.has(index) ? [{index,setup:p.setup,clues:p.clues,orientation:p.mechanics?.orientation}] : []))}. Only share evidence this person can give. Record a revealed puzzle clue as kind clue. Never solve for them.` : "",
       ].filter(Boolean).join("\n")
         : args.plan ? campaignBlueprint(args.plan, context.party.length, args.progress, args.scene,
-        args.skillActions?.map(a => a.text).join(" ") || recent.slice(-2).map(({ content }) => content).join(" "), args.memory, focused ? "local-result" : mode) : undefined,
+        args.skillActions?.map(a => a.text).join(" ") || recent.slice(-2).map(({ content }) => content).join(" "), args.memory, focused ? "local-result" : mode) : undefined),
       players: context.players,
       party: context.party,
       combat: context.combat,
@@ -1037,7 +1042,7 @@ export async function runDmTurn(args: SkillActions & {
       storyLanguage: args.storyLanguage,
       disruptiveActions: args.disruptiveActions,
     }),
-    args.plan && !routine && !focused ? publicReferences(args.plan, history.filter((message) => !superseded(args.memory, message.content))) : "",
+    args.plan && !payoff && !routine && !focused ? publicReferences(args.plan, history.filter((message) => !superseded(args.memory, message.content))) : "",
     args.scene
       ? `## Current viewpoint\n${JSON.stringify(args.scene)}\nOrdinary discoveries in this scene are shared by these seats. A shared question must use only what its recipients know in common.`
       : "",
@@ -1049,8 +1054,8 @@ export async function runDmTurn(args: SkillActions & {
     nameCandidates
       ? `## Names for new NPCs\nKeep established names, including those in the blueprint. If an improvised NPC needs a name, prefer an unused candidate that fits the setting. Use a distinct given name and remember it in later scenes. Treat these candidates as private suggestions, never as people already present.\n${nameCandidates}`
       : "",
-    routine || focused ? JSON.stringify({ quests: args.progress?.quests.map(q => ({ id:q.id, title:q.title, status:q.status })),
-      storyStages: focused ? args.progress?.storyStages : undefined }) : args.progress
+    routine || focused || payoff ? JSON.stringify({ quests: args.progress?.quests.map(q => ({ id:q.id, title:q.title, status:q.status })),
+      storyStages: focused || payoff ? args.progress?.storyStages : undefined }) : args.progress
         ? `## Recorded campaign progress\n${JSON.stringify({ ...args.progress,
           areas: args.progress.areas.map(({ id, name }) => ({ id, name })),
           quests: args.progress.quests.map((quest) => ({ ...quest, updates: quest.updates?.filter(({ text }) => !superseded(args.memory, text)).slice(-3) })),
@@ -1082,7 +1087,7 @@ export async function runDmTurn(args: SkillActions & {
        "Then narrate a short epilogue in a separate closing paragraph. Mark the passage of time and return to a person, place, or promise from earlier play. Show a concrete consequence of the outcome in their life. When it fits, pay off both the public stakes and a personal thread. Close on an image, action, or line of dialogue that feels earned. Leave the heroes' futures and unresolved conditions as established; avoid a new hook.",
        "Only conclude via record_story_checkpoint: resolved, questStatus completed (requires an eligible route index if prepared), failed, abandoned or partial (main goal lost but something saved), text quoted from the outcome naming the route's distinctive object or consequence, and epilogue from the closing paragraph. No ask_player at an ending. Never announce victory without evidence.",
     ].join("\n") : "",
-    args.plan && args.progress && !args.conclusion
+    args.plan && args.progress && !args.conclusion && !payoff
       ? turnBrief(args.plan, args.progress, args.scene, args.memory, context.party, args.battleWon, args.skillActions,routine || focused || localRound,args.activePlayMs) : "",
     local && args.plan && args.recordedChecks?.length && args.skillActions &&
       `Quote each earned consequence VERBATIM in the matching hero's paragraph, including secondary discoveries. Preserve any benefit in story.fact: ${JSON.stringify(preparedBenefits(args.plan,local.id,args.skillActions,args.recordedChecks))}`,

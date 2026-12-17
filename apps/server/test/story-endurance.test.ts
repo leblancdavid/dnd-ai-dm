@@ -9,7 +9,7 @@ import { advanceDevelopments, emptyMemory, endingError, settledPuzzles, trackAct
 import { checkStoryUpdate, rememberScene, type StoryUpdate } from "../src/story-memory";
 import { achieved, branchEffects } from "../src/story-director";
 import { preparedMove } from "../src/story-puzzles";
-import { revisitedChecks, sceneBlueprint, turnBrief } from "../src/turn-brief";
+import { publicPayoff, revisitedChecks, sceneBlueprint, turnBrief } from "../src/turn-brief";
 
 test("a private physical setback cautions a later attempt without sharing its history",()=>{
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
@@ -67,6 +67,34 @@ test("a paid bypass suppresses the ordinary closing image and preserves only wit
   memory.mechanisms[0].witnesses=["a"];
   assert.doesNotMatch(packet(),/windows shatter|unbroken windows/);
   assert.equal(objective.aftermath,"The unbroken windows shine at sunset.");
+});
+
+test("live victory narration sees the earned consequence and shared receipts without a private solution",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,ruleset:RULESET,...brief});
+  const party=[{name:"Ada",playerId:"a"},{name:"Ben",playerId:"b"}] as Character[];
+  const route=plan.mainStory.climax!.routes![0], objective=route.objective!;
+  const areaId=plan.encounters[plan.mainStory.climax!.encounterIndex].areaId;
+  const memory=emptyMemory(),witnesses=["a","b"];
+  const proof={actionId:"won",playerId:"a",actor:"Ada",revision:3,areaId,witnesses,
+    intent:objective.commands[0],quote:`Ada acts. ${objective.result}`};
+  memory.finale={route:0,condition:objective.condition,proof};
+  memory.actions=[{...proof,location:"Tower",status:"resolved",evidence:proof.quote}];
+  memory.ledger=[{kind:"discovery",subject:"cause",quote:"The mason was paid to lie.",witnesses:["a"]},
+    {kind:"choice",subject:"boat",quote:"Ben chose to tow the ferry.",witnesses}];
+  memory.mechanisms=[{index:0,progress:"The door opens.",outcome:"bypassed",cost:"The windows shatter.",witnesses}];
+  objective.aftermath="The unbroken windows shine at sunset.";
+  plan.mainStory.climax!.routes![1].consequence="The crowd celebrates the other choice.";
+  const packet=()=>publicPayoff(plan,areaId!,memory,party);
+  assert.equal(JSON.parse(packet()!).consequence,route.consequence);
+  assert.match(packet()!,/windows shatter/);
+  assert.match(packet()!,/tow the ferry/);
+  assert.doesNotMatch(packet()!,/mason|unbroken|other choice/);
+  memory.actions[0].witnesses=["a"];
+  assert.equal(packet(),undefined);
+  memory.actions[0].witnesses=witnesses;
+  memory.actions.push({...memory.actions[0],actionId:"open",status:"deferred"});
+  assert.equal(packet(),undefined);
 });
 
 test("a public finale credits meaningful work rather than a withdrawal or a private success",()=>{

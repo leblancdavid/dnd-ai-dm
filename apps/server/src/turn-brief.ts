@@ -194,6 +194,41 @@ function withoutAftermath(route:EndingRoute) {
   return {...route,objective:route.objective && {...route.objective,aftermath:undefined}};
 }
 
+/** A paid or conditional victory needs narration, not another investigation.
+ * Give the narrator the earned route and public receipts instead of the GM's
+ * solution, unvisited scenes, hypothetical branches and private motives. */
+export function publicPayoff(plan:CampaignPlan,areaId:string,memory:NarrativeMemory,party:Character[]) {
+  const finale=memory.finale, proof=finale?.proof;
+  if (plan.length!=="one-off" || !finale || !proof || proof.areaId!==areaId ||
+      memory.actions?.some(openAction)) return;
+  const seats=party.flatMap(h=>h.playerId ? [h.playerId] : []);
+  const shared=(ids?:string[])=>seats.length>0 && seats.every(id=>ids?.includes(id));
+  const route=plan.mainStory.climax?.routes?.[finale.route];
+  const objective=route?.objective;
+  if (!objective || objective.condition!==finale.condition || !shared(proof.witnesses) ||
+      !seats.includes(proof.playerId) || superseded(memory,proof.quote)) return;
+  const work=memory.actions?.filter(a=>shared(a.witnesses) && a.evidence && !superseded(memory,a.evidence) &&
+    ["resolved","success"].includes(a.status) && !/^(withdraw|cancel|abandon)\b/.test(command(a.intent))) ?? [];
+  if (!work.some(a=>a.actionId===proof.actionId && a.playerId===proof.playerId && a.evidence===proof.quote)) return;
+  const ledger=memory.ledger?.filter(e=>shared(e.witnesses) && !superseded(memory,e.quote)) ?? [];
+  return JSON.stringify({
+    route:finale.route,result:objective.result,consequence:route.consequence,decision:proof.quote,
+    costs:memory.mechanisms?.flatMap(m=>m.cost && shared(m.witnesses) ? [m.cost] : []),
+    commitments:memory.commitments?.filter(c=>shared(c.witnesses) && !superseded(memory,c.quote))
+      .map(({phase,quote})=>({phase,quote})),
+    relationships:memory.relationships?.filter(r=>shared(r.witnesses) && !superseded(memory,r.quote))
+      .map(({npc,facet,quote})=>({person:plan.npcs[npc]?.name,facet,quote})),
+    discoveries:ledger.filter(e=>["discovery","deduction"].includes(e.kind)).slice(0,6).map(e=>e.quote),
+    choices:ledger.filter(e=>["personal","branch","choice"].includes(e.kind)).slice(0,5).map(e=>e.quote),
+    contributions:party.flatMap(h=>{
+      const earlier=work.filter(a=>a.playerId===h.playerId && a.actionId!==proof.actionId);
+      const action=earlier.find(a=>a.status==="success" || ledger.some(e=>e.quote===a.evidence)) ?? earlier[0];
+      return action ? [{hero:h.name,evidence:action.evidence}] : [];
+    }),
+    direction:"Use only public events and this route's direct consequences. Show who gained and who paid, and how one earlier choice changes a familiar routine. Keep unproven causes, accusations and motives unresolved. No offstage discoveries, testimony, apologies or fulfillment of promises without evidence. End on a concrete image.",
+  });
+}
+
 export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyScenes[number],
   memory?: NarrativeMemory, party: Character[] = [], battleWon?: boolean, actions: SkillCheckRound["actions"] = [], compact = false,
   activePlayMs?:number) {

@@ -97,7 +97,19 @@ export function dependencyPassages(draft:Scenario,blockers:string[]) {
   });
   add("story.climax.payoff",story.climax,"payoff");
   add("story.climax.decision",story.climax,"decision");
-  const paths=[...new Set(blockers.map(b=>b.split(/[:\s]/,1)[0].replace(/^mainStory\./,"story.")))];
+  const paths=[...new Set(blockers.flatMap(b=>{
+    const path=b.split(/[:\s]/,1)[0].replace(/^mainStory\./,"story.");
+    // A reviewer may blame a tested roster for prose that still names a
+    // removed combatant. Edit the descriptions, never the tested headcount.
+    const roster=path.match(/^encounters\[(\d+)\](?:\.(?:variants|prep\.partyVariants)\[(\d+)\])?\.monsterKeys$/);
+    if (roster) {
+      const index=Number(roster[1]);
+      const encounter=encounters[index];
+      if (encounter?.kind==="combat" && (roster[2]===undefined || encounter.prep.partyVariants[Number(roster[2])]))
+        return oppositionPassages(draft,index);
+    }
+    return [path];
+  }))];
   if (!paths.length || paths.some(p=>!fields.has(p))) return;
   return {passages:paths.map(path=>({path,text:fields.get(path)!.text})),
     apply(lines:string[]) {
@@ -334,18 +346,14 @@ function rosterEntry(scenario: Scenario, { encounterIndex, variantIndex }: Campa
 export function rosterPassages(draft:Scenario,error:CampaignEncounterReviewError) {
   if (!error.replacements.length || error.issues.length!==error.replacements.length ||
       !error.replacements.every(r=>r.monsterKeys.every(k=>rosterEntry(draft,r)?.monsterKeys.includes(k)))) return;
-  const fields=new Set<string>();
-  const {climax}=draft.blueprint.mainStory;
-  for (const {encounterIndex:i} of error.replacements) {
-    fields.add(`encounters[${i}].setup`);
-    fields.add(`encounters[${i}].trigger`);
-    fields.add(`encounters[${i}].aftermath`);
-    if (climax.encounterIndex===i) {
-      fields.add("story.climax.requiredBattle.opposition");
-      fields.add("story.climax.requiredBattle.escalation");
-    }
-  }
-  return [...fields];
+  return [...new Set(error.replacements.flatMap(r=>oppositionPassages(draft,r.encounterIndex)))];
+}
+
+function oppositionPassages(draft:Scenario,i:number) {
+  const fields=["setup","trigger","aftermath"].map(key=>`encounters[${i}].${key}`);
+  if (draft.blueprint.mainStory.climax.encounterIndex===i)
+    fields.push("story.climax.requiredBattle.opposition","story.climax.requiredBattle.escalation");
+  return fields;
 }
 
 export async function generateScenario(
@@ -894,6 +902,8 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
       }
       draftToRepair = prepared.scenario;
       const plan = await reviewCampaignEncounters(prepared.plan,deadline,rosters);
+      // Repairs and rehearsal must see the same post-simulation rosters.
+      if (compact) prepared.scenario.blueprint.encounters=blueprint.shape.encounters.parse(plan.encounters);
       if (compact) reportProgress?.("endings");
       await prepareAftermath(prepared.scenario,plan,write);
       if (compact) reportProgress?.("rehearsing");
@@ -982,7 +992,13 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
           throw new Error(`Repair ending prose: ${blockers.join("; ")}`);
         }
         const local = dependencies.every(b=>/^puzzles\[\d+\]\./i.test(b) && !/\b(?:story|encounters|areas|branches|events)(?:\.|\[)/i.test(b));
-        if (!issues.length) passages=dependencyPassages(prepared.scenario,blockers);
+        passages=dependencyPassages(prepared.scenario,blockers);
+        // Fix the evidence first. Rehearsal runs again on the new clues and
+        // will still report any independent prose contradictions.
+        if (passages && issues.length) {
+          passages=undefined;
+          throw new Error(`Repair puzzle hints: ${issues.join("; ")}`);
+        }
         const kind = local ? "spoken evidence: redesign" : "adventure dependencies";
         throw new Error(`Repair ${kind}: ${[...blockers,...issues].join("; ")}`);
       }
