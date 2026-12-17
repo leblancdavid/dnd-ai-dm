@@ -113,12 +113,20 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
   }
   if (!subject) return;
   const recall = ["recall","remember","revisit"].includes(verb);
+  const recognition=verb==="ask" && command(intent).match(/^ask ([\p{L} ’'-]+?) (?:whether|if) (?:she|he|they) recogni[sz]es? ([\p{L} ’'-]+)$/u);
   const choices = area.observations?.filter(o => {
     const kind = o.kind ?? "inspect";
     if (recall) return ["inspect","read","ask"].includes(kind) && known.some(e => e.quote === o.finding) &&
       o.subjects.some(alias => command(alias) === subject);
     if (kind === "inspect" || kind === "read") return (/^(inspect|examine|study|look|check)$/.test(verb) || kind === verb) &&
       (o.subjects.some(alias => command(alias) === subject) || matches(intent,o.commands ?? []));
+    if (kind==="ask" && recognition && o.requires && command(o.subjects[0])===recognition[1] &&
+        !/\b(?:and|or|then|instead|without)\b/.test(recognition[2])) {
+      const [topic,landmark,...extra]=recognition[2].split(/ (?:on|at|in|from) /);
+      const proof=` ${command(o.requires)} `;
+      return proof.includes(` ${topic} `) && o.subjects.slice(1).some(s=>` ${topic}`.endsWith(` ${command(s)}`)) &&
+        !extra.length && (!landmark || proof.includes(` ${landmark} `));
+    }
     return (verb === kind || kind === "collect" && verb === "take") && o.commands?.some(c => command(c) === command(intent));
   }) ?? [];
   if (choices.length !== 1) return;
@@ -660,6 +668,12 @@ export function combatChallenge(plan: CampaignPlan, progress: CampaignProgress, 
   if (!challenge) return;
   const heroes = state.combatants.filter(f => f.kind === "pc");
   if (!heroes.length) return;
+  // Protect is scored through victory. Its authored failure may describe
+  // winning with casualties, which is not evidence of what happened on a loss.
+  if (challenge.kind==="protect" && end!=="victory") {
+    if (end!=="defeat") return;
+    return {areaId:bound!.areaId,subject:challenge.goal,quote:"The party was defeated before it could finish protecting everyone."};
+  }
   const standing = heroes.some(h => h.hp > 0 && !h.withdrawn);
   const success = challenge.kind === "escape" ? heroes.every(h => h.withdrawn && h.hp > 0)
     : challenge.kind === "protect" ? heroes.every(h => h.hp > 0) && end === "victory"

@@ -240,6 +240,15 @@ export async function runDmTurn(args: SkillActions & {
         if (!a.plannedCheck || args.recordedChecks?.some(r=>r.playerId===a.playerId) ||
             args.memory?.actions?.some(r=>r.actionId===a.actionId && (r.check || !openAction(r)))) return false;
         const {verb,clarify}=interpret(a.text);
+        // Both players selected the same offered task. Once the table has
+        // authorized one roll, stage the other seat's matching check rather
+        // than asking the narrator to decide again. Never reuse the result.
+        if (args.skillActions?.length===2 && args.recordedChecks?.length===1 && !interpret(a.text).condition &&
+            !/[?;"“”]|[.!]\s*\S/.test(a.text) && args.skillActions.some(other=>
+              other.playerId!==a.playerId && other.text===a.text && other.plannedCheck &&
+              other.plannedCheck.skill===a.plannedCheck!.skill && other.plannedCheck.dc===a.plannedCheck!.dc &&
+              other.plannedCheck.reason===a.plannedCheck!.reason && args.recordedChecks?.some(r=>
+                r.playerId===other.playerId && r.skill===other.plannedCheck!.skill && r.success!==undefined))) return true;
         // The offered check covers the appeal, not the listener's answer.
         // Never stage a second operation (payment, movement, etc.) with it.
         if (a.plannedCheck.skill==="persuasion" && /^(reassure|calm|persuade|convince|encourage|appeal)$/.test(verb)) {
@@ -1037,6 +1046,7 @@ export async function runDmTurn(args: SkillActions & {
           !args.memory?.actions?.some(a => a.actionId === actionId && !openAction(a)) ? followThrough(text) : undefined,
         complete: !!actionId && args.memory?.actions?.some(a => a.actionId === actionId && !openAction(a)),
         roll: args.recordedChecks?.find(r => r.playerId === playerId)?.success,
+        pendingCheck:plannedCheck && !args.recordedChecks?.some(r=>r.playerId===playerId) ? plannedCheck : undefined,
         requiredVerbatimResult:effects.find(e=>e.playerId===playerId)?.consequence,
         establishedAnswer:!args.recordedChecks?.some(r=>r.playerId===playerId) ? replies.find(r=>r.index===index)?.answer : undefined,
       }))) + (exactObjective ? " Write the action result before calling ask_player. No additional narration." :
@@ -1044,6 +1054,10 @@ export async function runDmTurn(args: SkillActions & {
         " Lead with the change. One sentence for a simple pickup; otherwise 2–3 for routine results. Use one fresh sensory detail grounded in the scene.") +
         (lead ? ` Begin verbatim with this public action: ${JSON.stringify(lead)} Follow immediately with the reply in the same paragraph.` : "") +
         (sharedRequest ? " Both heroes made the same request. If they work together, start with both names, show each contribution and give the result or reply once. Cite paragraph 0 with together:[0,1] on BOTH outcomes. Otherwise give each hero a distinct paragraph and citation." : "") +
+        (!solo && !sharedRequest && args.skillActions.every(a=>/^(inspect|examine|search|study|read|check)$/.test(interpret(a.text).verb)) ?
+          " Start each paragraph with the hero's name and what that hero finds. Repeat the requested object in that paragraph. For surroundings name a visible landmark. Answer each search from local discovery notes, including missing information. Give a new lead instead of offering the same inspection." : "") +
+        (args.skillActions.some(a=>a.plannedCheck && !args.recordedChecks?.some(r=>r.playerId===a.playerId)) ?
+          " Before narration, request_skill_check for the first pendingCheck unless physically blocked. Each seat requires its own roll." : "") +
         (args.recordedChecks?.length && !solo ? " Give each hero a separate paragraph and cite only that paragraph, even for identical requests. Show each contribution or setback and keep the final physical state consistent. A failed helper need not undo a teammate's success." : "") +
         (conversation ? " Answer in the speaker's own idiom. Let an earlier kindness or slight change what they volunteer. For a prepared offer use the NPC's name followed by says and the quoted offer.terms verbatim. Do not transfer the item yet." : "") +
         " Keep each cited result under 360 characters including dialogue. Link cause to visible effect. On setbacks give a usable observation or an approach still open. Let a person's response reveal what they stand to lose. Use names when pronouns are unconfirmed. Vary gestures and sounds from the last turn. No invented costs, thoughts or decisions." +
@@ -1461,6 +1475,8 @@ export async function runDmTurn(args: SkillActions & {
               }
             }
             correction = JSON.stringify({draft:text, rejected:submittedPrompt, reason:value.error,
+              ...(String(value.error).startsWith("Describe what the inspection") && {
+                instruction:"Give each inspector a separate paragraph. Begin with their name and 'finds' followed by the exact inspected subject and the specific finding, including what is absent. For a survey name the surroundings and a visible landmark. Cite that entire paragraph. Do not invent evidence."}),
               results:args.recordedChecks?.length ? args.skillActions?.map((a,i)=>{
                 const roll=args.recordedChecks!.find(c=>c.playerId===a.playerId);
                 return {action:i,hero:context.party.find(h=>h.id===a.characterId)?.name,
@@ -1562,8 +1578,12 @@ export async function runDmTurn(args: SkillActions & {
               /^[\p{L} ’'-]{2,55}$/u.test(pickup.item) && pickup.item;
             const again = (inspection || item) && args.memory?.actions?.some(a => a.playerId === solo?.playerId &&
               a.location === local?.name && openAction(a) && command(a.intent) === command(solo!.text));
+            const searches=!solo && args.skillActions.every(a=>/^(inspect|examine|search|study|read|check)$/.test(interpret(a.text).verb));
+            const focus=searches && args.skillActions.map(a=>command(a.text).split(" for ")[0].replace(/^\w+ /,""))
+              .find(s=>/^[\p{L} ’'-]{2,60}$/u.test(s) && !/^(surroundings|area|room)$/.test(s));
             const result = await ask.execute({playerId:solo?.playerId ?? null,
-              question:item ? again ? `Do you search here for the ${item} or ask where to find it?` :
+              question:focus ? `Which detail of the ${focus} should you compare with what you already know?` :
+                item ? again ? `Do you search here for the ${item} or ask where to find it?` :
                 `Where are you looking for the ${item}?` :
                 inspection ? again ? `What would you like to compare the ${inspection} with, or do you move on?` :
                 `What detail of the ${inspection} do you want to check first?` :

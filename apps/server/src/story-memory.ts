@@ -276,7 +276,7 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
     if (!partialTransfer && !["resolved","success"].includes(entry.status)) continue;
     const evidence = sentences.filter(s => s.includes(entry.quote) || entry.quote.includes(s)).join(" ");
     if (!inspectionResult(intent,entry.quote) && !update.puzzle)
-      return "Describe what the inspection reveals or rules out, not just scenery.";
+      return `Describe what the inspection reveals or rules out for action ${entry.action}, not just scenery.`;
     const route = plan?.mainStory.climax?.routes?.find(r => r.objective && objectiveCommand(intent,r.objective));
     if (!route && !memory?.finale && plan?.mainStory.climax?.routes?.some(({ objective }) =>
       objective?.commands.some(c => command(intent).startsWith(`${command(c)} `)) &&

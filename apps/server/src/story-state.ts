@@ -50,6 +50,7 @@ export function checkDisposition(round: SkillCheckRound, entries: StoryUpdate["o
     if (entries?.some(other => other !== entry && keyOf(other.quote) === keyOf(entry.quote) &&
         (!entry.together?.includes(other.action) || other.status !== entry.status))) return "Use distinct evidence for unrelated actions.";
     if (entry.status === "failure" && (!subjectMatch(action.text, entry.quote) ||
+        !/\b(?:prevents?|prevented|keeps?|kept) (?:[\p{L}’'-]+ ){1,3}from (?:comparing|reading|identifying|seeing|hearing|examining|determining|reaching|finding)\b/iu.test(entry.quote.replace(/“[^”]*”|"[^"]*"/g,"")) &&
         !/\b(?:no|not|nothing|cannot|can’t|can't|fails?|unable|still|remains?|slips?|slides?|falls?|loses?|refuses?|resists?|eludes?|too|blocked|back|out of reach|unclear|unresolved|without|misses|breaks?|won't|doesn't|doesn’t)\b/i.test(entry.quote)))
       return "Name the attempted object and explain the failure or what remains unresolved.";
   }

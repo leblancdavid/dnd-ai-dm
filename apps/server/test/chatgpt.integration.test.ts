@@ -180,6 +180,18 @@ test("a prepared inspection and eligible post-battle command open validated deci
     assert.deepEqual(stagedActors,party.map(h=>h.id));
   }
   {
+    stagedActors.length=0;
+    const text="Offer both groups a hand with their lines without taking sides.";
+    const plannedCheck={skill:"persuasion" as const,dc:13,reason:"Offer neutral assistance."};
+    const pair=party.map(h=>({playerId:h.playerId!,characterId:h.id,text,plannedCheck}));
+    await runDmTurn({context,history:[],plan,tools:checks,localCheck:true,skillActions:pair,
+      recordedChecks:[{playerId:pair[0].playerId,skill:plannedCheck.skill,success:true,summary:"Passed"}],
+      memory:{...memory,mechanisms:[{index:0,outcome:"solved",progress:"The lamp is lit."}]},
+      progress:{currentAreaId:"inn",quests:[],revision:1,areas:[],paths:[],elapsedMinutes:0,exploration:[]},
+      onRequest:()=>assert.fail("Do not re-adjudicate an identical pending check"),onEvent:()=>assert.fail("Still missing a roll")});
+    assert.deepEqual(stagedActors,[party[1].id]);
+  }
+  {
     const shared=structuredClone(plan);
     const area=shared.areas.find(a=>a.id==="inn")!;
     area.geography={objects:"Sacks, blue loom, stools.",entry:"Door",distances:"Near",elevation:"Flat",sight:"Clear",concealed:"None",hazards:"None"};

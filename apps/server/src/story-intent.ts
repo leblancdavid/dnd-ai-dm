@@ -237,6 +237,9 @@ export function introExchange(intent:string,text:string,actor:string) {
 
 export function helpAndAsk(text:string) {
   if (/[?;"“”]|[.!]\s*\S/.test(text.trim().replace(/\?$/,"")) || interpret(text).condition || interpret(text).excluded) return;
+  const assistance=command(text).match(/^help ([\p{L}]+(?: [\p{L}]+){0,2}) (with [\p{L} -]+) and ask ((?:what|why|where|how|whether) [\p{L} -]+)$/u);
+  if (assistance && !/\b(?:and|then|pretend|instead|or)\b/.test(assistance.slice(1).join(" ")))
+    return {helper:assistance[1],task:assistance[2],speaker:"",topic:assistance[3]};
   const pair=command(text).match(/^help (?:([\p{L}]+(?: [\p{L}]+){0,2}?) )?((?:steady|hold|lift|sort|organize|carry|secure|repair) [\p{L} ]+?) (?:and ask|while asking) (?:([\p{L}]+(?: [\p{L}]+){0,2}?) )?((?:what|why|where|how|about|whether) [\p{L} ]+)$/u);
   if (!pair || /\b(?:and|then|pretend|instead)\b/.test(pair[2]+ " "+pair[4])) return;
   return {helper:pair[1] ?? "",task:pair[2],speaker:pair[3] ?? "",topic:pair[4]};
@@ -259,7 +262,7 @@ export function helpExchange(intent:string,quote:string,actor?:string) {
   const replied=answer.length===2 && (pair.speaker ?
     new RegExp(`^(?:${pair.speaker} (?:says|replies|answers)|from among ${pair.speaker} [\\p{L} ]+ replies)$`,"u").test(answer[1]) :
     /^[\p{L} ]+ (?:says|replies|answers)$/u.test(answer[1]));
-  if (narrative.startsWith(`${speaker} ${active} ${object.join(" ")} `) &&
+  if (verb!=="with" && narrative.startsWith(`${speaker} ${active} ${object.join(" ")} `) &&
       (!pair.helper || narrative.includes(` ${pair.helper} `)) && replied) return true;
   if (/[“”"]/.test(lead)) return false;
   const action=["helps",pair.helper,pair.task].filter(Boolean).join(" ");
@@ -505,6 +508,14 @@ export function inspectionResult(intent: string, quote: string): boolean {
         !/\b(?:broken|locked|barred|empty|sealed|frayed|open|closed|hidden)\b/.test(evidence)) return false;
   }
   const observation = evidence.replace(interpret(intent).object, "");
+  // A record can answer a search by omission. Tie the entry or explicit
+  // absence to the inspected record, not a bystander's speculation.
+  if (subject && !modifier && /\b(?:entries|record|entry|records|list|copy|ledger|register|tally)\b/.test(command(intent)) &&
+      quote.split(/(?<=[.!?])\s+/).some(sentence=>{
+        const line=command(sentence);
+        return ` ${line} `.includes(` ${subject} `) && !/[“”"]|\b(?:if|could|might|would|whether|perhaps|claims?|says?)\b/i.test(sentence) &&
+          /\b(?:lists?|records?|shows?|names?|contains?|notes?) no \p{L}+|\bno (?:[\p{L}]+ ){1,4}(?:is|was|are|were) (?:entered|listed|named|recorded|written)\b/u.test(line);
+      })) return true;
   // A traced route or an observed orientation is a concrete finding even
   // when the narrator omits a perception verb. Require the inspected part.
   if (subject && !modifier && quote.split(/(?<=[.!?])\s+/).some(sentence=>{

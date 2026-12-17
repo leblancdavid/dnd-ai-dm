@@ -208,6 +208,11 @@ test("automatic closure requires a public, settled solo turn with exact proof or
 });
 
 test("assistance preserves the actor, requested speaker and physical outcome independently of a negative reply",()=>{
+  const request="Help the resident with the folded sail and ask what the village needs.";
+  const response='Iris helps the resident with the folded sail. The folds settle. Iris asks what the village needs. Nia says, "We need blankets."';
+  assert.ok(helpExchange(request,response,"Iris"));
+  assert.ok(!helpExchange(request,response.replace("Iris asks what the village needs. ",""),"Iris"));
+  assert.match(followThrough(request)!,/HERO asks what the village needs/);
   for (const speaker of [""," Nia Vale"]) {
     const text=`Help secure the tent and ask${speaker} why the show is late.`;
     const answer=`Iris helps secure the tent. The ropes hold. Iris asks${speaker} why the show is late. Nia Vale says, “The singer didn't arrive.”`;
@@ -217,6 +222,18 @@ test("assistance preserves the actor, requested speaker and physical outcome ind
     assert.equal(helpExchange(text,answer.replace("Iris asks","Tom asks"),"Iris"),false);
     if (speaker) assert.equal(helpExchange(text,answer.replace("Nia Vale says","Tom says"),"Iris"),false);
   }
+});
+
+test("a failed inspection can identify the obstacle that prevented comparison",()=>{
+  const text="Study the markings beside both controls.";
+  const round:SkillCheckRound={party:true,actions:[{playerId:"b",text}],
+    results:[{playerId:"b",skill:"investigation",success:false,summary:"Failed."}]};
+  const check=(quote:string)=>checkDisposition(round,[{action:0,status:"failure",quote}]);
+  assert.equal(check("Ben studies the markings, but drifting ribbons prevent Ben from comparing the controls."),null);
+  assert.ok(check("Ben studies the markings and keeps the controls from falling."));
+  const search="Examine the yard tally board for the carrier's name.";
+  assert.ok(inspectionResult(search,"On the yard tally board no owner was entered."));
+  assert.ok(!inspectionResult(search,"On the other wall no owner was entered."));
 });
 
 test("a preparation is a witnessed action, not an ending or permission to switch routes on reload",()=>{
@@ -2177,6 +2194,13 @@ test("a secondary combat objective can succeed independently of the final battle
   assert.match(combatChallenge(plan, progress, combat, "ended")!.quote, /reach/);
   combat.round = 2;
   assert.match(combatChallenge(plan, progress, combat, "ended")!.quote, /stranded/);
+  const challenge=plan.encounters[plan.mainStory.climax!.encounterIndex].prep!.challenge!;
+  challenge.kind="protect";
+  challenge.failure="The defenders fall, but a hero is down.";
+  combat.combatants[0].hp=0;
+  assert.match(combatChallenge(plan,progress,combat,"defeat")!.quote,/party was defeated/);
+  assert.equal(combatChallenge(plan,progress,combat,"retreat"),undefined);
+  assert.equal(combatChallenge(plan,progress,combat,"victory")!.quote,challenge.failure);
   delete combat.storyClimax;
   assert.equal(combatChallenge(plan, progress, combat, "victory"), undefined);
 });
@@ -2234,6 +2258,11 @@ test("a mixed turn carries a witnessed answer from a complete discovery sentence
   assert.deepEqual(replies(),[]);
   memory.ledger=[{areaId:area.id,kind:"discovery",subject:"Rail",quote:`${requires} The cord is blue.`,witnesses}];
   assert.deepEqual(replies(),[{index:1,answer:finding}]);
+  actions[1].text="Ask Mara whether she recognizes the seal on the rail.";
+  assert.deepEqual(replies(),[{index:1,answer:finding}]);
+  actions[1].text="Ask Mara whether she recognizes the seal on the gate.";
+  assert.deepEqual(replies(),[]);
+  actions[1].text=text;
   memory.ledger[0].witnesses=["b"];
   assert.deepEqual(replies(),[]);
   memory.ledger[0].witnesses=witnesses;
