@@ -54,6 +54,8 @@ export function checkDisposition(round: SkillCheckRound, entries: StoryUpdate["o
     if (entry.status === "success" && checkSetback(action.text,entry.quote)) {
       const guidance=roll?.success && helpAndAsk(action.text) && followThrough(action.text);
       if (guidance) return `Keep the successful physical check separate from the witness's reply. Use this exact structure: ${guidance}`;
+      if (roll?.success && (roll.skill==="investigation" || roll.skill==="perception"))
+        return `For action ${entry.action}, preserve the successful ${roll.skill} check. Cite only the sentence naming the hero, inspected target and concrete finding. Put remaining uncertainties and NPC dialogue in separate sentences; do not invent an explanation.`;
       return "The quoted result describes a setback. Cite the actual success or correct the outcome.";
     }
     if (!roll && action.plannedCheck && entry.status !== "blocked") return "Request the planned skill check first.";

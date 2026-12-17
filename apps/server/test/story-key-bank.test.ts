@@ -259,6 +259,14 @@ test("a public grant or a travelled detour clears only the earlier handoff, neve
   const cleared='Ben asks for passage. The workers push the wagon aside, its wheels grinding over stone. One worker says, “Go on, then. We’ll stay here.”';
   assert.equal(attempt(cleared,true,witnesses,request).passages?.[0].grant?.actionId,"7-0");
   assert.equal(attempt(cleared.replace("One worker","One traveler"),true,witnesses,request).passages,undefined);
+  const urgent="Tell the workers the signal sounded and urgently ask them to let us through to confirm the crew are safe.";
+  const agreement="Ben asks to pass. The workers agree to let the party through.";
+  assert.equal(attempt(agreement,true,witnesses,urgent).passages?.[0].grant?.actionId,"7-0");
+  for (const line of [agreement.replace("through.","through after payment."),agreement.replace("party","courier"),
+    agreement.replace("workers","guards"),agreement.replace("agree","pretend to agree"),
+    agreement.replace("Ben asks to pass.","The gate is still locked."),`Ben imagines this. ${agreement}`])
+    assert.equal(attempt(line,true,witnesses,urgent).passages,undefined,line);
+  assert.equal(attempt(agreement,false,witnesses,urgent).passages,undefined);
   assert.equal(granted.defeatedEncounters,undefined);
   assert.equal(nextBattle(plan,granted,settled),undefined);
   assert.equal(guardedExit(plan,from,to,granted),false);
@@ -357,9 +365,12 @@ test("an environmental crossing hides the route until chosen and binds evidence 
   assert.deepEqual(preparedMove(plan,"inn",step.replace("Follow","Commit to"),new Set()),move);
   assert.equal(unnamedControl(puzzle,"Test the footing safely from here.")?.positions.length,3);
   assert.equal(unnamedControl(puzzle,"Test the footing of the paths safely from the fork.")?.positions.length,3);
+  assert.equal(unnamedControl(puzzle,"Test the footing cautiously from the fork.")?.positions.length,3);
   for (const position of positions) {
     const tap=preparedMove(plan,"inn",`Test the footing of the ${position} path from here.`,new Set())!;
     assert.deepEqual(preparedMove(plan,"inn",`Test the footing of the ${position} path safely from here.`,new Set()),tap);
+    assert.deepEqual(preparedMove(plan,"inn",`Test the footing on the ${position} path safely from the fork.`,new Set()),tap);
+    assert.equal(preparedMove(plan,"inn",`Test the footing on the ${position} path safely from the fork and follow it.`,new Set()),undefined);
     const release=`Take the ${position} path toward the release.`;
     assert.ok(puzzlePromptError(plan,"inn",emptyMemory(),[],"Where next?",[release]));
     assert.equal(preparedMove(plan,"inn",`Take the ${position} path toward the release if safe.`,new Set()),undefined);
@@ -461,11 +472,16 @@ test("a musical exchange commits the first note, persists the second-stage lock 
   assert.equal(checkStoryUpdate({outcomes:[{action:0,status:"blocked",quote:clarify.quote}]},
     clarify.quote,plan,memory,view,[],[hero],[gentle],["a"]),null);
   const correction=noteClarification(puzzle,tune,"Iris")!;
+  assert.deepEqual(noteClarification(puzzle,"Play the signal notes in the order middle, high, low.","Iris"),correction);
+  assert.equal(noteClarification(puzzle,"Play the signal notes in the order middle, high, low if safe.","Iris"),undefined);
   assert.equal(move(tune),undefined);
   assert.equal(checkStoryUpdate({outcomes:[{action:0,status:"blocked",quote:correction.quote}]},
     correction.quote,plan,memory,view,[],[hero],[tune],["a"]),null);
   const instrument=first.replace("Ring the ","");
   assert.deepEqual(move(`Play a committed ${instrument} note.`),move(first));
+  assert.deepEqual(move(`${first} as the opening note.`),move(first));
+  assert.equal(move(`${first} as the final note.`),undefined);
+  assert.equal(move(`${first} as the opening note if safe.`),undefined);
   assert.deepEqual(move(`Complete the committed ${instrument} note.`),move(first));
   play(`Play a committed ${instrument} note.`,true);
   assert.deepEqual(move("Ring the middle gong."),move("Strike the middle gong."));
@@ -593,6 +609,20 @@ test("an abbreviated purpose keeps the chosen position and a guarded alternative
   assert.ok(offer.question.includes(puzzle.mechanics.bypassCost));
   assert.equal(move(offer.suggestions[0])?.kind,"bypassed");
   assert.equal(move("Release the counterweight and accept the ropes snap."),undefined);
+});
+
+test("a spare named in the bypass cost prompts confirmation without authorizing the damage",()=>{
+  const puzzle=compileKeyBank({...seed,bypass:"Break the glass rod",cost:"The spare rod is destroyed."});
+  const {blueprint}=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}});
+  blueprint.preparation.puzzles=[puzzle];
+  const plan=CampaignPlanSchema.parse({...blueprint,length:"one-off",oneOffHours:1,partyRange:{min:2,max:2},ruleset:RULESET});
+  const request="Break the spare glass rod to fill the reservoir.";
+  assert.equal(preparedMove(plan,"inn",request,new Set()),undefined);
+  const offer=bypassDecision(puzzle,request,"Iris")!;
+  assert.ok(offer.question.includes(puzzle.mechanics.bypassCost));
+  assert.equal(preparedMove(plan,"inn",offer.suggestions[0],new Set())?.kind,"bypassed");
+  assert.equal(bypassDecision(puzzle,request.replace("glass","iron"),"Iris"),undefined);
+  assert.equal(bypassDecision(puzzle,request.replace("spare","other"),"Iris"),undefined);
 });
 
 test("no deduction family gives away a fixed answer position",()=>{

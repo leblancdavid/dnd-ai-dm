@@ -99,11 +99,11 @@ export function controlVocabulary(puzzle:Puzzle) {
         for (const role of move.at===0 ? ["opening","first"] : ["last","final"]) {
           for (const type of ["note","call"]) {
             aliases.add(`commit ${instrument} as ${role} ${type}`);
+            for (const verb of [pitch[1],"sound"]) for (const prep of ["as","for"])
+              aliases.add(`${verb} ${pitch[2]} ${pitch[3]} ${prep} ${role} ${type}`);
             for (const verb of ["ring","strike"]) if (aliases.has(`${verb} ${instrument}`))
               aliases.add(`${verb} ${instrument} to commit ${role} ${type}`);
           }
-          for (const verb of [pitch[1],"sound"]) for (const prep of ["as","for"])
-            aliases.add(`${verb} ${pitch[2]} ${pitch[3]} ${prep} ${role} call`);
         }
       }
       // "High-pitched" describes the selected note, never its place in the tune.
@@ -158,7 +158,8 @@ export function socketClarification(puzzle:Puzzle,intent:string,actor:string) {
  * Explain the available controls without evaluating the proposed order. */
 export function noteClarification(puzzle:Puzzle,intent:string,actor:string) {
   const gentle=intent.trim().match(/^(?:gently|lightly|softly) (?:strike|ring) (?:the )?(low|middle|high) bell(?: while (?:keeping|staying) clear of the raised dampers)?[.!]?$/i);
-  if ((!gentle && !/^play (?:the )?(?:low|middle|high)(?:,? (?:then |and )?(?:low|middle|high)){2} notes?(?: on (?:the )?(?:signal )?instruments)?[.!]?$/i.test(intent.trim())) ||
+  const tune=intent.trim().replace(/^play (?:the )?(?:signal )?notes in (?:the )?order:? ([\w, ]+?)[.!]?$/i,"play $1 notes");
+  if ((!gentle && !/^play (?:the )?(?:low|middle|high)(?:,? (?:then |and )?(?:low|middle|high)){2} notes?(?: on (?:the )?(?:signal )?instruments)?[.!]?$/i.test(tune)) ||
       puzzle.mechanics?.steps?.length!==2 || !/\bfirst and last calls\b/i.test(puzzle.mechanics.orientation ?? "")) return;
   const moves=puzzle.mechanics.moves ?? [];
   for (const pitch of ["low","middle","high"]) {
@@ -286,7 +287,8 @@ function operation(intent: string, puzzle: Puzzle) {
     if (/\b(?:at|mark|marks) the fork\b/i.test(puzzle.setup))
       intent=intent.replace(/^(test [\p{L} ’'-]+) from the fork[.!]?$/iu,"$1 from here");
     intent=intent.replace(/^test (?:the )?(left|middle|right) path['’]s footing( from here)?[.!]?$/i,"test the footing of the $1 path$2")
-      .replace(/^(test the footing of the (?:left|middle|right) (?:path|trail)) safely from here[.!]?$/i,"$1 from here")
+      .replace(/^test the footing (?:of|on) the (left|middle|right) (path|trail) (?:safely|cautiously) from here[.!]?$/i,"test the footing of the $1 $2 from here")
+      .replace(/^test the footing cautiously from here[.!]?$/i,"test the footing safely from here")
       .replace(/^test the footing of the paths( safely)?( from here)?[.!]?$/i,"test footing$1$2");
     // A stated purpose cannot select a path. Only trim it after the player
     // explicitly commits to a side at a release station.
@@ -882,13 +884,16 @@ export function inspectControls(puzzle:Puzzle,intent:string,actor:string,setting
  * Only present a price for a unique operation at the current step. */
 // Recognize a request for pricing, never consent. A cautious approach or
 // continuation still cannot enact the alternative through a generic outcome.
-function bypassRequest(intent:string,action:string) {
+function bypassRequest(intent:string,action:string,cost?:string) {
   const label=command(action);
   const [verb,...object]=label.split(" ");
   if (!object.length) return false;
   const gerund=verb.replace(/e$/,"")+"ing";
   const request=command(intent).replace(/^continue (\p{L}+) /u, (whole,v)=>v===gerund ? `${verb} ` : whole)
     .replace(/^(\p{L}+) marked /u,"$1 ");
+  // A spare identified by the price may prompt a quote, never payment.
+  if (cost && ` ${command(cost)} `.includes(` spare ${object.at(-1)} `) &&
+      request.replace(/^(\p{L}+) spare /u,"$1 ").split(" to ")[0]===label) return true;
   return request===label || request.startsWith(`${label} `);
 }
 
@@ -898,7 +903,7 @@ export function bypassDecision(puzzle:Puzzle,intent:string,actor:string,step=0) 
   const choice=intent.replace(/\s+from (?:a |the )?(?:safe|sheltered) (?:position|distance)(?:,? clear of [\p{L} -]+)?[.!]?$/iu,"");
   if (interpret(choice).clarify) return;
   const matches=mechanics.moves?.filter(m=>m.at===step && (command(m.action)===command(choice) ||
-    m.effect==="bypass" && bypassRequest(choice,m.action)));
+    m.effect==="bypass" && bypassRequest(choice,m.action,mechanics.bypassCost)));
   if (matches?.length!==1 || matches[0].effect!=="bypass") return;
   const action=matches[0].action.replace(/[.!]$/,"");
   const price=mechanics.bypassCost;

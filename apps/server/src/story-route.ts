@@ -77,10 +77,16 @@ export function passageGrant(intent:string,quote:string,destination:string) {
   const appeal=intent.trim().match(/^tell (?:the )?(\p{L}+?)s? about [\p{L} ’'-]+,? and ask for passage to (?:the )?([\p{L} -]+)[.!]?$/iu);
   if (appeal && !` ${destination.toLowerCase()} `.includes(` ${appeal[2].toLowerCase()} `)) return;
   const request=intent.trim().match(/^(?:ask|persuade) (?:the )?(?:armed )?(\p{L}+?)s? (?:for passage|to let (?:the party|us) (?:pass|through))(?: to (?:help|aid|rescue) [\p{L} -]+)?[.!]?$/iu) ??
-    intent.trim().match(/^tell (?:the )?(\p{L}+?)s [\p{L} ’'-]+ and (?:ask|urge) them to let (?:the party|us) (?:pass|through)(?: immediately)?(?: while they (?:hold|keep) their post)?[.!]?$/iu) ?? appeal;
+    intent.trim().match(/^tell (?:the )?(\p{L}+?)s [\p{L} ’'-]+ and (?:urgently )?(?:ask|urge) them to let (?:the party|us) (?:pass|through)(?: immediately)?(?: while they (?:hold|keep) their post| to (?:check on|confirm|help|aid|rescue) [\p{L} -]+)?[.!]?$/iu) ?? appeal;
   if (!request || qualified(intent) || qualified(quote.replace(/\byou may pass\b/gi,"you can pass")) ||
       /\b(?:only|provided|first|instead|refuses?|denies|pretends?|imagines?|jokes?|lies|recalls?|withdraws?)\b/i.test(quote)) return;
   const role=request[1];
+  // A narrator's direct report of permission is as binding as quoted
+  // dialogue. Reject reported hopes, conditions and conflicting barriers.
+  if (!/[“”"?]|\b(?:or|before|after|until|but|except|blocked|locked|still|later|pretend|imagine|hope|dream|suppose|claim|predict|expect|promise|remember)\w*\b/i.test(quote) &&
+      !/\b(?:or|before|after|instead|pretend|imagine)\b/i.test(intent) &&
+      new RegExp(`(?:^|[.!] )the (?:${role}s agree|${role} agrees) to let the party (?:pass|through)[.!]$`,"iu").test(quote))
+    return role;
   // A spoken invitation alone can mean "continue talking". Require the
   // same defenders to physically clear the barrier in this action's receipt.
   const clearance=new RegExp(`(?:^|[.!] )the ${role}s? (?:shifts?|push(?:es)?|moves?|rolls?|pulls?) the (?:cart|crate|barrier|barricade|wagon|gate) aside(?:, [\\p{L} ’'-]+| with a \\p{L}+)?\\. `,"iu");

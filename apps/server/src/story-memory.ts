@@ -308,7 +308,7 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
     if (!partialTransfer && !["resolved","success"].includes(entry.status)) continue;
     const evidence = sentences.filter(s => s.includes(entry.quote) || entry.quote.includes(s)).join(" ");
     if (!inspectionResult(intent,entry.quote) && !update.puzzle && !proof?.(entry,intent,actorIds[entry.action]))
-      return `Describe what the inspection reveals or rules out for action ${entry.action}, not just scenery.`;
+      return `For action ${entry.action}, cite a sentence naming the hero and inspected object: “[Hero] examines [object] and finds [specific observable detail].” Use an established finding, not scenery or another hero's result. If none is available, explain the limitation.`;
     const route = plan?.mainStory.climax?.routes?.find(r => r.objective && objectiveCommand(intent,r.objective));
     if (!route && !memory?.finale && plan?.mainStory.climax?.routes?.some(({ objective }) =>
       objective?.commands.some(c => command(intent).startsWith(`${command(c)} `)) &&
