@@ -62,6 +62,24 @@ export function earlierBattles(plan:CampaignPlan) {
     b.index!==plan.mainStory.climax?.encounterIndex ? [b.index] : []);
 }
 
+// A confrontation over a specific workstation need not follow the party
+// down a different road once they have actually used that station.
+export function localStation(plan:CampaignPlan,index:number) {
+  const encounter=plan.encounters[index];
+  const trigger=encounter?.prep?.trigger ?? "";
+  const site=trigger.match(/^(?:after|once) puzzle (\d+) is (?:solved|completed) or bypassed, the (?:party|heroes) (?:approaches|approach|reaches|reach) the guarded (\p{L}+)(?: or (?:tries|try) to (?:move|take|use) its \p{L}+)?[.!]$/iu);
+  if (!site || !earlierBattles(plan).includes(index) ||
+      /\b(?:road|path|way|passage|exit|gate|door|entrance|bridge|stairs|crossing|route)\b/i.test(site[2]) ||
+      /\b(?:refuse passage|guarding access|blocks? (?:the )?(?:exit|road|path|way))\b/i.test(encounter.alternatives)) return;
+  const order=plan.oneOffRoute!;
+  const at=order.findIndex(b=>b.kind==="combat" && b.index===index);
+  const next=order[at+1];
+  if (next?.kind!=="puzzle" || !order.slice(0,at).some(b=>b.kind==="puzzle" && b.index===Number(site[1]))) return;
+  const station=plan.preparation?.puzzles[next.index];
+  if (station?.areaId===encounter.areaId && new RegExp(`\\b${site[2]}\\b`,"iu").test(station.title))
+    return {station:next.index,prerequisite:Number(site[1])};
+}
+
 // Passage is evidence of access only. Neither a detour nor a grant removes
 // the defenders, exposes their equipment, or awards combat consequences.
 function passedEncounter(plan:CampaignPlan,memory:NarrativeMemory|undefined,index:number) {
@@ -69,11 +87,22 @@ function passedEncounter(plan:CampaignPlan,memory:NarrativeMemory|undefined,inde
   if (!site || !earlierBattles(plan).includes(index)) return false;
   return !!memory?.passages?.some(p=>p.encounter===index && p.to!==site &&
     (p.grant ? p.from===site && p.grant.witnesses.includes(p.grant.playerId) :
-      p.from!==site && p.to===plan.encounters[plan.mainStory.climax!.encounterIndex]?.areaId) &&
+      p.to===plan.encounters[plan.mainStory.climax!.encounterIndex]?.areaId &&
+      (p.from!==site || p.station!==undefined && localStation(plan,index)?.station===p.station)) &&
     plan.routes.some(r=>r.from===p.from && r.to===p.to || r.to===p.from && r.from===p.to));
 }
 
 export function passageGrant(intent:string,quote:string,destination:string) {
+  const access=intent.trim().match(/^(?:ask|persuade) (?:the )?(\p{L}+) to open (?:the )?(?:road|path|way|gate) so (?:we|the party) can (?:check on|reach|help|investigate) (?:the )?([\p{L} -]+?)(?: after the [\p{L} -]+ warning)?[.!]?$/iu);
+  if (access && !qualified(intent) && ` ${destination.toLowerCase()} `.includes(` ${access[2].toLowerCase()} `)) {
+    // Attribute the final, unquoted act to the requested defenders. Prior
+    // dialogue alone cannot grant access, and a later reversal invalidates it.
+    const clearance=quote.match(/(?:^|[.!][”"]? )The (\p{L}+) (?:move|push|roll|shift) the (?:cart|gate|crate|wagon|barricade|barrier) aside(?:, (?:its|the) [\p{L} -]+,)? and let (?:you|the party|us) (?:pass|through)[.!]$/iu);
+    if (clearance && clearance[1].toLowerCase()===access[1].toLowerCase() &&
+        !/\b(?:unless|if|until|only|except|pretends?|imagines?|recalls?|later|instead|after|before|blocked|locked|refuses?|denies|never|cannot)\b/i.test(quote) &&
+        !/[“”"]/.test(quote.replace(/“[^“”]*”|"[^"]*"/g,"")))
+      return access[1].replace(/s$/i,"");
+  }
   // A successful request followed by the defender physically opening the
   // route is direct evidence. A gap alone, or an offer to open one, isn't.
   const opening=intent.trim().match(/^(?:ask|persuade) (?:the )?(\p{L}+?)s? to open (?:the )?(?:way|path|road|gate|barricade)(?: so (?:the party|we) can (?:investigate|reach|help|aid|rescue) [\p{L} ’'-]+)?[.!]?$/iu);
@@ -151,7 +180,13 @@ export function recordDetour(plan:CampaignPlan,memory:NarrativeMemory,from:strin
       !plan.routes.some(r=>r.from===from && r.to===to || r.to===from && r.from===to) ||
       guardedExit(plan,from,to,memory) || passageGate(plan,from,to,settled)) return;
   const index=battleHandoff(plan,memory,settled)?.index;
-  if (index===undefined || [from,to].includes(plan.encounters[index].areaId)) return;
+  if (index===undefined || to===plan.encounters[index].areaId) return;
+  if (from===plan.encounters[index].areaId) {
+    const local=localStation(plan,index);
+    if (!local || !settled.has(local.prerequisite) || !settled.has(local.station)) return;
+    (memory.passages??=[]).push({encounter:index,from,to,station:local.station});
+    return;
+  }
   (memory.passages??=[]).push({encounter:index,from,to});
 }
 

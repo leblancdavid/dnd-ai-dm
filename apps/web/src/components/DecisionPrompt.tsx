@@ -14,7 +14,6 @@ interface Props {
 
 export default function DecisionPrompt({ decision, character, hidden, secondsLeft, onAnswer }: Props) {
   const [sending, setSending] = useState(false);
-  const [secret, setSecret] = useState(false);
   const [draft, setDraft] = useState<{ text: string; version: number }>();
   const [error, setError] = useState<string | null>(null);
   const canAnswer = !hidden && secondsLeft !== 0;
@@ -27,7 +26,7 @@ export default function DecisionPrompt({ decision, character, hidden, secondsLef
     setSending(true);
     setError(null);
     try {
-      await onAnswer(input.kind === "custom" || input.kind === "suggestion" ? { ...input, secret } : input);
+      await onAnswer(input);
       return true;
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
@@ -43,23 +42,10 @@ export default function DecisionPrompt({ decision, character, hidden, secondsLef
           <p className="eyebrow">Your decision</p>
           <h2 id="decision-question" className="decision-question" tabIndex={-1}>{decision.question}</h2>
         </div>
-        <button type="button" className={`ghost-button icon-toggle${secret ? " active" : ""}`}
-          aria-label="Send action privately to the DM" aria-pressed={secret}
-          disabled={sending || !canAnswer} onClick={() => setSecret(!secret)}>
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-            {secret ? <>
-              <path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.2 5.4A10 10 0 0 1 12 5c6 0 10 7 10 7a16 16 0 0 1-3.1 3.7M6.1 6.9A17 17 0 0 0 2 12s4 7 10 7a11 11 0 0 0 4.2-1.1" />
-            </> : <>
-              <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z" />
-              <circle cx="12" cy="12" r="3" />
-            </>}
-          </svg>
-        </button>
       </div>
       {secondsLeft != null && (
         <p className="decision-timer"><DecisionCountdown seconds={secondsLeft} paused={Boolean(decision.timer && "remainingMs" in decision.timer)} /></p>
       )}
-      {secret && <p className="muted small">Your action will go privately to the DM.</p>}
       {decision.suggestions.length > 0 && <div className="decision-options">
         {decision.suggestions.map((suggestion, index) => (
           <button key={index} type="button" className="ghost-button" disabled={sending || !canAnswer}
@@ -86,7 +72,7 @@ export default function DecisionPrompt({ decision, character, hidden, secondsLef
           sending={sending}
           placeholder="Type or dictate what you want to do…"
           hint={draft.text ? "Add a target or describe what you want to accomplish." : undefined}
-          submitLabel={secret ? "Send secret action" : "Submit answer"}
+          submitLabel="Submit answer"
           onSend={(content) => submit({ kind: "custom", content })}
         />
       )}

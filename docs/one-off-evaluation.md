@@ -106,7 +106,7 @@ $plans = @(Get-ChildItem D:\fixtures\release\*.json | Sort-Object Name)
 node --import tsx src/story-preparation-report.ts D:\fixtures\release
 if ($plans.Count -ne $briefs.Count) { throw 'Retry missing preparations before coverage' }
 $env:STORY_PLAN_INPUTS = $plans.FullName -join ';'
-node --env-file=../../.env --import tsx src/story-simulation-cli.ts --matrix --coverage --grade --seats --playable --restart --private > "$env:TEMP\coverage.jsonl"
+node --env-file=../../.env --import tsx src/story-simulation-cli.ts --matrix --coverage --grade --seats --playable --restart > "$env:TEMP\coverage.jsonl"
 npm run report:story -- "$env:TEMP\coverage.jsonl" "$env:TEMP\matrix.jsonl"
 ```
 
@@ -146,8 +146,9 @@ Battle exchanges must match consciousness changes and subsequent public speech.
 An ending must match the last public passage. Audits include unsupported facts,
 participation, engagement and uncertainty, even when no defects are found.
 
-`--private` requests a private question outside puzzle and battle scenes; inspect
-`privateTurns` to confirm the actor actually chose one. `--restart` saves the
+Private player-to-DM actions are disabled for all tables. Release runs require
+zero `privateTurns`. Keep `--private` for separate simulator privacy diagnostics.
+`--restart` saves the
 play state and message history into a disposable SQLite database, exits the
 writer and reconnects each simulated seat in a fresh reader before resuming.
 Use `--restart` on the offline scripted simulation too. `simultaneous` counts

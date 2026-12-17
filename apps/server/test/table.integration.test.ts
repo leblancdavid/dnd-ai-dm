@@ -1253,11 +1253,14 @@ describe("campaign plans and session decisions", () => {
     assert.equal((await follow(players[3].token, first.id, ids[4])).status, 400);
     assert.equal((await follow(players[0].token, first.id, ids[1])).status, 403);
     assert.equal((await answer(players[0].token, first.id, { kind: "custom", content: "I climb the steep wall." })).status, 202);
-    assert.equal((await answer(players[1].token, first.id, { kind: "custom", secret: true, content: "I hide the map." })).status, 202);
+    assert.equal((await answer(players[1].token, first.id, { kind: "custom", secret: true, content: "I hide the map." })).status, 409);
+    assert.equal((await answer(players[1].token, first.id, { kind: "suggestion", index: 0, secret: true })).status, 409);
+    assert.equal((await table(players[1].token)).play.session.decision?.ownAnswer, undefined);
+    assert.equal((await answer(players[1].token, first.id, { kind: "pass" })).status, 202);
     assert.equal((await answer(players[2].token, first.id)).status, 202);
     const waiting = (await table(players[3].token)).play.session.decision!;
     assert.deepEqual(waiting.waitingPlayerIds, []);
-    assert.deepEqual(waiting.rotation?.publicAnswers.map(({ playerId }) => playerId), [ids[0], ids[2]]);
+    assert.deepEqual(waiting.rotation?.publicAnswers.map(({ playerId }) => playerId), ids.slice(0, 3));
     assert.equal((await follow(players[3].token, first.id, ids[0])).status, 202);
     assert.equal((await follow(players[3].token, first.id, null)).status, 409);
     assert.equal((await table(players[3].token)).play.session.decision?.rotation?.ownChoice?.leaderId, ids[0]);
@@ -18820,9 +18823,18 @@ it("waits for the host and delivers the opening and resume to connected players"
   const round = (await table(host.token)).play.session.decision!;
   const secret = "I hide the amber key in my boot.";
   const answerUrl = `/api/table/decisions/${round.id}/answer`;
-  assert.equal((await api("POST", answerUrl, {
+  const rejectedSecret = await api("POST", answerUrl, {
     token: playerToken, body: { kind: "custom", content: secret, secret: true },
-  })).status, 202);
+  });
+  assert.equal(rejectedSecret.status, 409);
+  assert.match(JSON.stringify(rejectedSecret.body), /Private actions are disabled/);
+  // Resume an old save with an already-submitted secret. It must stay private.
+  const legacy = await import("../src/db");
+  const oldPlay = legacy.getCampaignPlay(host.state.campaign.id);
+  assert.equal(oldPlay.session.decision!.answers.length, 0);
+  oldPlay.session.decision!.answers.push({ playerId: (await table(playerToken)).me.id,
+    input: { kind: "custom", content: secret, secret: true } });
+  legacy.saveCampaignPlay(host.state.campaign.id, oldPlay);
   const publicAction = "I watch the front door.";
   assert.equal((await api("POST", answerUrl, {
     token: playerTokens[1], body: { kind: "custom", content: publicAction },

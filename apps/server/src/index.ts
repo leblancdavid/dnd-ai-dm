@@ -3952,6 +3952,11 @@ function submitDecisionAnswer(request: FastifyRequest, reply: FastifyReply, host
   const { id } = request.params as { id: string };
   const playerId = hostPass ? z.object({ playerId: z.string().min(1) }).parse(request.body).playerId : auth.player.id;
   const input = hostPass ? { kind: "pass" as const } : AnswerDecisionSchema.parse(request.body);
+  // Keep the field in the save format for pending answers from older tables.
+  // Never downgrade an older client's private submission to a public action.
+  if ("secret" in input && input.secret) {
+    return reply.code(409).send({ error: "Private actions are disabled. Your answer was not submitted. Refresh before choosing a public action." });
+  }
   return collectDecisionAnswer(auth, reply, id, playerId, input, hostPass);
 }
 

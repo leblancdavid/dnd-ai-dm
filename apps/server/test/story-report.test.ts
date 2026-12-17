@@ -119,15 +119,19 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
     if (i===1) {
       const saving=randomUUID();
       rows.splice(2,0,{turn:0,seatId:"b",player:{kind:"act",action:"Listen quietly"}},
-        {beat:"aside",live:true,durationMs:20,validatedMs:20,requests:0,startedMs:0,finishedMs:20,
-          requestTimes:[],checks:[],privateTo:["b"],submissions:[{id:"aside",seat:"b",text:"Listen quietly",planned:false}],
+        {beat:"listen",live:true,durationMs:20,validatedMs:20,requests:0,startedMs:0,finishedMs:20,
+          requestTimes:[],checks:[],submissions:[{id:"listen",seat:"b",text:"Listen quietly",planned:false}],
           text:"Ben hears rain.",outcomes:[{action:0,status:"resolved",quote:"Ben hears rain."}]},
-        {speech:{content:"Ben hears rain.",privateTo:["b"],addressed:{}}},
+        {speech:{content:"Ben hears rain.",addressed:{}}},
         {saving,stateHash:"b".repeat(64)},{restored:saving,stateHash:"b".repeat(64),reconnected:seats,messages:2,
-          receipts:[{seat:"a",digest:journalHash(heard)},{seat:"b",digest:journalHash([...heard,"Ben hears rain."])}]});
+          receipts:seats.map(seat=>({seat,digest:journalHash([...heard,"Ben hears rain."])}))});
       const freeze=rows.find(r=>r.freeze).freeze;
-      freeze.seats[1].heard=[...heard,"Ben hears rain."];
-      rows.find(r=>r.seat==="b").heard=freeze.seats[1].heard;
+      freeze.heard=[...heard,"Ben hears rain."];
+      rows.find(r=>r.playable).playable.heard=freeze.heard;
+      for (const listener of freeze.seats) {
+        listener.heard=freeze.heard;
+        rows.find(r=>r.seat===listener.seat).heard=freeze.heard;
+      }
       rows.splice(rows.findIndex(r=>r.beat==="turn 0"),0,{seatId:"b",turn:4,player:{action:"Wait",kind:"act"}});
       let next=0;
       for (const row of rows) if (row.player) row.turn=next++;
@@ -157,6 +161,23 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
     return rows.map(row=>JSON.stringify(row)).join("\n");
   });
   assert.equal(storyReport(logs).simulationPassed,true);
+  // A legacy private transcript still validates independently for each seat,
+  // but it cannot certify a release with private actions disabled.
+  const legacy=logs[1].split("\n").map(line=>JSON.parse(line));
+  const aside=legacy.find(r=>r.beat==="listen");
+  aside.privateTo=["b"];
+  legacy.find(r=>r.speech?.content===aside.text).speech.privateTo=["b"];
+  const freeze=legacy.find(r=>r.freeze).freeze;
+  freeze.heard=freeze.heard.slice(0,1);
+  freeze.seats[0].heard=freeze.heard;
+  legacy.find(r=>r.seat==="a").heard=freeze.heard;
+  legacy.find(r=>r.playable).playable.heard=freeze.heard;
+  legacy.find(r=>r.receipts).receipts[0].digest=journalHash(freeze.heard);
+  const diagnostic=()=>legacy.map(r=>JSON.stringify(r)).join("\n");
+  assert.equal(storyReport([diagnostic()]).metrics.cleanEndings,1);
+  assert.equal(storyReport([logs[0],diagnostic(),...logs.slice(2)]).checks.coverage,false);
+  freeze.seats[0].heard=freeze.seats[1].heard;
+  assert.equal(storyReport([diagnostic()]).metrics.cleanEndings,0);
   assert.equal(storyReport(logs).metrics.cleanEndings,100);
   assert.equal(storyReport([logs[0],logs[0]]).metrics.cleanEndings,1);
   const interrupted=logs[3].split("\n");
@@ -231,6 +252,20 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
   const verifyGrant=()=>storyReport([negotiated.map((r,ordinal)=>JSON.stringify({...r,ordinal,
     runId:negotiated[0].runId,planHash:negotiated[0].planHash})).join("\n")]).metrics.cleanEndings;
   assert.equal(verifyGrant(),1);
+  const local=structuredClone(negotiated);
+  delete local[7].passage;
+  local[0].start.map.localStations=[{encounter:3,station:1,prerequisite:0}];
+  local[4].settledStation=0;
+  local[7].settledStation=1;
+  local[10].passage={...path,encounter:3,station:1};
+  const verifyStation=()=>storyReport([local.map((r,ordinal)=>JSON.stringify({...r,ordinal,
+    runId:local[0].runId,planHash:local[0].planHash})).join("\n")]).metrics.cleanEndings;
+  assert.equal(verifyStation(),1);
+  local[10].passage.station=2;
+  assert.equal(verifyStation(),0);
+  local[10].passage.station=1;
+  delete local[7].settledStation;
+  assert.equal(verifyStation(),0);
   negotiated[7].passage.grant.actionId="unrelated";
   assert.equal(verifyGrant(),0);
   negotiated[7].passage.grant.actionId="pass";

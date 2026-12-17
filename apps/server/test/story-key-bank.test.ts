@@ -9,9 +9,9 @@ import { alternateEvidence, compileKeyBank, keyBankDraft } from "../src/story-ke
 import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions } from "../src/story-memory";
 import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, unnamedControl, writtenClue } from "../src/story-puzzles";
 import { emptyMemory, recoveryDecision, trackActions, withdrawIntent } from "../src/story-state";
-import { heardPuzzleFacts, preparedObservation } from "../src/story-director";
-import { arrivalBrief, obstacleDecision } from "../src/turn-brief";
-import { commitsChoice, inspectControls, lockedDecision, noteClarification, socketClarification } from "../src/story-puzzles";
+import { heardPuzzleFacts, preparedObservation, puzzleLead } from "../src/story-director";
+import { arrivalBrief, obstacleDecision, revealedExit } from "../src/turn-brief";
+import { commitsChoice, inspectControls, keyClarification, lockedDecision, noteClarification, puzzleQuestion, socketClarification } from "../src/story-puzzles";
 
 const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third:"drain",
   purpose:"fill the reservoir",result:"The water climbs to the brass rim.",
@@ -285,6 +285,13 @@ test("a public grant or a travelled detour clears only the earlier handoff, neve
     agreement.replace("Ben asks to pass.","The gate is still locked."),`Ben imagines this. ${agreement}`])
     assert.equal(attempt(line,true,witnesses,urgent).passages,undefined,line);
   assert.equal(attempt(agreement,false,witnesses,urgent).passages,undefined);
+  const access="Ask the workers to open the road so we can check on the lock after the flood warning.";
+  const clearance="Ben asks the workers to open the road. The workers move the wagon aside, its wheels rattling over stone, and let you pass.";
+  assert.equal(attempt(clearance,true,witnesses,access).passages?.[0].grant?.playerId,"b");
+  for (const denied of [clearance.replace("The workers","The travelers"),`${clearance} They block the road again.`,
+    clearance.replace("and let","and might let"),clearance.replace("and let","and only let")])
+    assert.equal(attempt(denied,true,witnesses,access).passages,undefined);
+  assert.equal(attempt(clearance,true,witnesses,access.replace("lock","bridge")).passages,undefined);
   assert.equal(granted.defeatedEncounters,undefined);
   assert.equal(nextBattle(plan,granted,settled),undefined);
   assert.equal(guardedExit(plan,from,to,granted),false);
@@ -297,6 +304,31 @@ test("a public grant or a travelled detour clears only the earlier handoff, neve
   assert.equal(around.passages?.[0]?.encounter,index);
   assert.ok(guardedExit(plan,from,to,around));
   assert.equal(around.defeatedEncounters,undefined);
+  plan.oneOffRoute=[{kind:"puzzle",index:0},{kind:"combat",index},{kind:"puzzle",index:1},{kind:"combat",index:final}];
+  const station=plan.preparation!.puzzles[1];
+  station.areaId=from;
+  station.title="The Loft Station";
+  const guard=plan.encounters[index];
+  guard.prep!.trigger="After puzzle 0 is solved or bypassed, the party approaches the guarded loft.";
+  guard.prep!.aftermath="The merchant resumes work.";
+  guard.alternatives="Speak with the watchman.";
+  const leave=(done:number[])=>{
+    const state=emptyMemory();
+    recordDetour(plan,state,from,to,new Set(done));
+    return CampaignPlaySchema.shape.narrative.parse(state)!;
+  };
+  assert.equal(leave([0]).passages,undefined);
+  assert.equal(leave([1]).passages,undefined);
+  const bypassed=leave([0,1]);
+  assert.equal(bypassed.passages?.[0].station,1);
+  assert.equal(nextBattle(plan,bypassed,settled),undefined);
+  assert.equal(bypassed.defeatedEncounters,undefined);
+  const path="The shutter lifts, revealing a path to the High Lock Chamber.";
+  assert.equal(revealedExit(plan,from,1,path,settled)?.id,to);
+  assert.equal(revealedExit(plan,from,1,path.replace("a path","a blocked path"),settled),undefined);
+  guard.prep!.aftermath="The road opens.";
+  assert.equal(leave([0,1]).passages,undefined);
+  assert.equal(revealedExit(plan,from,1,path,settled),undefined);
 });
 
 test("the private rehearsal shows the actual reset and pull results for every socket",()=>{
@@ -1112,6 +1144,24 @@ test("reversible tests, near miss, paid bypass and final press use the normal sa
   joined.puzzles[0].clues=[line.replace("; the ","; perhaps the ")];
   assert.deepEqual(heard(line),[]);
   assert.deepEqual(heardPuzzleFacts(plan,0,memory,{...view,witnesses:["a","b"]},history),[]);
+  const written=structuredClone(memory);
+  const facts=heardPuzzleFacts(plan,0,memory,view,history);
+  const readings=facts.map(f=>f.replace(/^The (.+?) says (.+)$/,"Ada reads the $1 beside the controls: “$2”"));
+  written.puzzles[0].clues=readings;
+  const transcript=[{role:"assistant" as const,narration:readings}];
+  assert.deepEqual(heardPuzzleFacts(plan,0,written,view,transcript),facts);
+  assert.equal(puzzleLead(plan,0,written,view),undefined);
+  assert.deepEqual(heardPuzzleFacts(plan,0,written,view,[{...transcript[0],privateTo:["a"]}]),[]);
+  written.puzzles[0].clues=[readings[0].replace(": “",": “Perhaps "),readings[1]];
+  assert.deepEqual(heardPuzzleFacts(plan,0,written,view,transcript),[facts[1]]);
+  assert.equal(puzzleLead(plan,0,written,view)?.suggestion,"Read the plaque");
+  const vagueLight="Test the left key's light";
+  const clarify=keyClarification(puzzle,vagueLight,"Ada")!;
+  assert.equal(puzzlePromptError(plan,"inn",memory,[],clarify.question,clarify.suggestions),undefined);
+  assert.match(puzzleQuestion(puzzle)!,/left, middle or right/);
+  assert.equal(checkStoryUpdate({outcomes:[{action:0,status:"blocked",quote:clarify.quote}]},clarify.quote,
+    plan,memory,view,[],party,[vagueLight],["a"]),null);
+  assert.equal(keyClarification(puzzle,`${vagueLight} and press it`,"Ada"),undefined);
   assert.equal(writtenClue(puzzle,"Read the plaque and logbook then press the left key.","Ada"),undefined);
   const move = (s:string)=>preparedMove(plan,"inn",s,new Set(),memory.mechanisms);
   const answer = puzzle.mechanics.steps![0];

@@ -138,6 +138,33 @@ export function controlVocabulary(puzzle:Puzzle) {
 
 /** Circuit names can sound like loose pieces. Explain the actual control
  * without confirming the proposed mapping or choosing a socket. */
+export function keyClarification(puzzle:Puzzle,intent:string,actor:string) {
+  const match=intent.trim().match(/^(?:test|inspect|check) (?:the )?(left|middle|right) (?:spring )?key['’]s light[.!]?$/i);
+  const device=puzzle.mechanics;
+  if (!match || !device?.keyBank?.directPins || !/\blight tests are safe\b/i.test(device.orientation ?? "") ||
+      /\b(?:lamp|glow|indicator|lights up)\b/i.test(`${puzzle.setup} ${device.orientation}`) ||
+      !sides.every(side=>device.moves?.some(m=>!m.at && !m.locksUntilBypass && m.effect==="test" &&
+        command(m.action)===`test ${side} key` && /pin stays still/i.test(m.response)))) return;
+  return {quote:`${actor} pauses at the ${match[1].toLowerCase()} key. A light test means easing the spring without moving its pin. Nothing has been pressed.`,
+    question:"Do you want to feel a spring, or check the written clues first?",
+    suggestions:["Test the left key","Test the middle key","Test the right key","Compare the clues"]};
+}
+
+// The question describes the choice of action, never a favored setting.
+export function puzzleQuestion(puzzle:Puzzle,step=0) {
+  const m=puzzle.mechanics;
+  if (m?.keyBank && !step)
+    return "Which key do you choose: left, middle or right? Say “test” for a light touch or “press” to commit.";
+  if (m?.socketBoard?.reset==="free")
+    return step ? "Do you pull the handle to commit, or lift the peg to try another socket?" :
+      "Which socket would you like to preview: left, middle or right? The peg can still be lifted before you pull the handle.";
+  if (/\bfirst and last calls\b/i.test(m?.orientation ?? ""))
+    return step ? "Which gong will you strike for the last call: low, middle or high?" :
+      "Which bell will you ring for the first call: low, middle or high?";
+  if (/\btest the footing safely from here\b/i.test(m?.orientation ?? ""))
+    return "Do you test the footing from here or take a path? Choose left, middle or right.";
+}
+
 export function socketClarification(puzzle:Puzzle,intent:string,actor:string) {
   const board=puzzle.mechanics?.socketBoard;
   const labels=circuits(puzzle);

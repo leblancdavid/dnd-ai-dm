@@ -459,6 +459,8 @@ export function localContacts(plan:CampaignPlan,memory:NarrativeMemory|undefined
         memory?.developments?.some(d => {
           const event = plan.preparation?.developments?.[d.index];
           if (event?.npc !== index) return false;
+          // A later witnessed journey supersedes the earlier scene's staging.
+          if (d.shown && moved && moved.areaId===view.areaId && moved.quote===`${npc.name.split(" ")[0]} travels with the party to ${view.location}.`) return false;
           if (d.shown && event.trigger==="departure" && moved?.quote===event.change && moved.areaId===view.areaId) return false;
           // A spoken warning alone doesn't move the witness. A second
           // action or an ambiguous report still needs adjudication.
@@ -495,6 +497,16 @@ export function requestedServing(plan:CampaignPlan,memory:NarrativeMemory|undefi
   if (heard) return servingQuote(gift,names);
 }
 
+// Bind a spoken reading to its actual source and entire proposition. Keep
+// negations, numbers and ordering intact, including inside direct quotes.
+function spokenReading(fact:string,line:string) {
+  const source=fact.match(/^The ([\p{L} -]+) says (.+[.!])$/u);
+  const reading=line.replace(/[*_`]/g,"").match(/^[\p{L}’'-]+(?: [\p{L}’'-]+)? reads the ([\p{L} -]+?)(?: (?:on|beside|near|at) the [\p{L} -]+)?: (?:“([^”]+)”|"([^"]+)"|([^“”"]+))$/u);
+  if (!source || !reading || ![source[1],`brass ${source[1]}`,`stone ${source[1]}`].includes(reading[1])) return false;
+  const claim=(s:string)=>s.toLowerCase().replace(/^only the /,"only ");
+  return claim(reading[2] ?? reading[3] ?? reading[4])===claim(source[2]);
+}
+
 /** Only replay whole prepared facts already recorded for this audience.
  * A rumor, an overlapping noun or another group's notes aren't a citation. */
 export function heardPuzzleFacts(plan:CampaignPlan,index:number,memory:NarrativeMemory|undefined,view:View,
@@ -506,7 +518,7 @@ export function heardPuzzleFacts(plan:CampaignPlan,index:number,memory:Narrative
   const local = memory.puzzles.filter(p => p.index === index && visible(p));
   if (local.some(p => p.outcome)) return [];
   const readings=history.flatMap(m=>m.role==="assistant" && !m.privateTo && m.narration ?
-    [m.narration.join(" ").split(/(?<=[.!?]”?)\s+/)] : []);
+    [m.narration.join(" ").split(/(?<=[.!?][”"]?)\s+/)] : []);
   const spoken = new Set(readings.flat());
   const prepared = new Set(freeEvidence(puzzle));
   // A reading can join two complete written citations with a semicolon.
@@ -516,7 +528,15 @@ export function heardPuzzleFacts(plan:CampaignPlan,index:number,memory:Narrative
     ? `${first.slice(0,-1)}; the ${second.slice(4)}` : undefined;
   const recorded = new Set(local.flatMap(p=>p.clues.flatMap(line=>{
     if (superseded(memory,line)) return [];
-    const facts = line.split(/(?<=[.!?])\s+/);
+    const facts = line.split(/(?<=[.!?][”"]?)\s+/);
+    const reading=facts[0].replace(/[*_`]/g,"");
+    if (readings.some(lines=>lines.some(s=>s.replace(/[*_`]/g,"")===reading))) {
+      const fact=[...prepared].find(f=>spokenReading(f,reading));
+      if (fact) {
+        spoken.add(fact);
+        return [fact];
+      }
+    }
     if (pair && facts.at(-1)===pair && !superseded(memory,pair) &&
         (facts.length===1 || facts.length===2 && /^[\p{L} '-]+ reads the [^?!;“.]+\.$/u.test(facts[0])) &&
         readings.some(lines=>lines.some((s,i)=>s===pair && (facts.length===1 || lines[i-1]===facts[0])))) {
@@ -581,6 +601,8 @@ export function puzzleLead(plan:CampaignPlan, index:number, memory:NarrativeMemo
   // A narrator may cite "the entry says ..." rather than repeat the full
   // source description. Match the complete proposition, not overlapping nouns.
   const known = (fact:string) => {
+    if (memory?.puzzles.some(p=>p.index===index && visible(p) && p.clues.some(line=>
+        !superseded(memory,line) && spokenReading(fact,line.split(/(?<=[.!?][”"]?)\s+/)[0])))) return true;
     const claim = command(fact).split(/\b(?:says|recalls) (?:that )?/).at(-1)!;
     return heard.some(line => {
       const passage = ` ${command(line)} `;
@@ -640,6 +662,39 @@ export function puzzleLead(plan:CampaignPlan, index:number, memory:NarrativeMemo
       return {lead:`You could ask ${name} at ${place.name} about the ${subject}.`,suggestion:`Return to ${place.name}`,
         arrival:{areaId:place.id,reminder:`You could ask ${name} here about the ${subject}.`}};
   }
+}
+
+// An offer isn't a promise, and a promise isn't a receipt for the work.
+// Include the whole exchange so the answer survives into the ending.
+export function witnessedTerms(memory:NarrativeMemory|undefined,seats:string[]) {
+  if (!seats.length) return;
+  const exchanges=memory?.actions?.flatMap(a=>{
+    if (!a.evidence || !a.witnesses?.includes(a.playerId) || !seats.every(id=>a.witnesses!.includes(id)) ||
+        !["resolved","success","partial"].includes(a.status) || superseded(memory,a.evidence) ||
+        !/\b(?:promise|pledge|swear|offer|offering|agree|assure|assuring|undertake)\b/i.test(a.intent) ||
+        !/\b(?:offers?|promises?|pledges?|swears?|agrees?|assures?|accepts?|gives? (?:his|her|their) word)\b/i.test(a.evidence)) return [];
+    return [{location:a.location,exchange:a.evidence}];
+  }).slice(0,4);
+  if (exchanges?.length) return {exchanges,direction:"Distinguish the terms offered, the answer and any later action. Address a conflicting choice openly. Keep an unfulfilled promise outstanding."};
+}
+
+/** A distant answer remains testimony; its speaker hasn't followed the party. */
+export function recalledAnswers(memory:NarrativeMemory|undefined,location:string,seats:string[],request:string) {
+  if (!seats.length) return [];
+  const terms=(s:string)=>new Set(command(s).split(" ").filter(w=>w.length>3 &&
+    !/^(?:what|when|where|whether|about|that|this|they|their|them|from|with|would|could|should|need|help|party|again|tell|speak|there|here|into|have|does|know|more|which)$/.test(w)));
+  const topic=terms(request);
+  return (memory?.actions ?? []).flatMap(a=>{
+    if (!a.evidence || !["resolved","success","denied"].includes(a.status) ||
+        !a.witnesses?.includes(a.playerId) || !seats.every(id=>a.witnesses!.includes(id)) ||
+        superseded(memory,a.evidence) || !/^(?:ask|talk|speak|tell|negotiate|discuss|offer|persuade)$/.test(interpret(a.intent).verb)) return [];
+    const subject=terms(a.intent);
+    const matches=[...terms(`${a.intent} ${a.evidence}`)].filter(w=>topic.has(w));
+    if (a.location!==location && matches.length<2) return [];
+    const score=matches.reduce((n,w)=>n+(subject.has(w) ? 2 : 1),Number(a.location===location));
+    return [{score,location:a.location,topic:a.intent.slice(0,100),answer:a.evidence}];
+  }).sort((a,b)=>b.score-a.score).filter((a,i,all)=>all.findIndex(b=>a.answer===b.answer)===i)
+    .slice(0,3).map(({location,topic,answer})=>({location,topic,answer}));
 }
 
 export function directorBrief(plan: CampaignPlan, memory: NarrativeMemory | undefined, view: View, party: Character[], crisis: boolean,

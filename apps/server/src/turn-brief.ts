@@ -7,12 +7,12 @@ import { z } from "zod";
 import { openingContacts, priorReadings, recallScene, viewpoint } from "./story-memory";
 import type { StoryUpdate } from "./story-memory";
 import { availableRoutes, openAction, pendingBattlePuzzle, pendingRelease, settledPuzzles, superseded, unverifiedEnding } from "./story-state";
-import { climaxArea, direct, directorBrief, localContacts, puzzleLead, puzzleReturn } from "./story-director";
+import { climaxArea, direct, directorBrief, localContacts, puzzleLead, puzzleReturn, recalledAnswers, witnessedTerms } from "./story-director";
 import { command, directRequest, inspectionKey, interpret, objectiveCommand } from "./story-intent";
 import { challengeArea } from "./story-benefits";
 import { puzzleActionEvidence, writtenClue } from "./story-puzzles";
 import { characterNarrationName } from "./story-narration";
-import { blockedStations, guardedApproach, nextBattle } from "./story-route";
+import { blockedStations, guardedApproach, guardedExit, nextBattle, passageGate } from "./story-route";
 import { rosterView } from "./story-roster";
 import { clauses, interactions, transfer } from "./story-operations";
 import { oneOffDirection } from "./one-off";
@@ -69,6 +69,23 @@ export function adjacentExits(plan: CampaignPlan, id: string) {
     name: plan.areas.find(a => a.id === (r.from === id ? r.to : r.from))!.name,
     description: r.description,
   }));
+}
+
+/** A revealed route is an option. Only point to an adjacent, accessible
+ * destination the result actually names; never derive one from route order. */
+export function revealedExit(plan:CampaignPlan,area:string,index:number,result:string,
+  settled:Set<number>,memory?:NarrativeMemory) {
+  if (plan.length!=="one-off" || plan.preparation?.puzzles[index]?.areaId!==area ||
+      superseded(memory,result) || /\b(?:not|no|never|unless|if|might|could|blocked|guarded|closed|locked|unsafe)\b/i.test(result)) return;
+  const directions=[...result.matchAll(/\b(?:path|way|passage|route|road|track|bridge|stairs|trail|lane|walkway) (?:to|toward|into) (?:the )?([\p{L} ’'-]+?)(?=[.,;!]|$)/giu)];
+  if (directions.length!==1) return;
+  const name=command(directions[0][1]);
+  const matches=plan.areas.filter(a=>command(a.name)===name || command(a.name).endsWith(` ${name}`));
+  if (matches.length!==1) return;
+  const exit=matches[0];
+  if (exit.id===area || exit.name.length>120 || !plan.routes.some(r=>r.from===area && r.to===exit.id || r.to===area && r.from===exit.id) ||
+      guardedExit(plan,area,exit.id,memory) || passageGate(plan,area,exit.id,new Set([...settled,index]))) return;
+  return exit;
 }
 
 // Some encounters guard access within a room rather than a map exit.
@@ -314,6 +331,7 @@ export function publicPayoff(plan:CampaignPlan,areaId:string,memory:NarrativeMem
     inspections:publicInspections(memory,seats),
     attribution:"Credit a station operation only to its recorded operator. Reading clues is separate. Preserve what inspections established, even if the motive or wider cause is unknown.",
     route:finale.route,result:objective.result,consequence:route.consequence,decision:proof.quote,
+    earlierTerms:witnessedTerms(memory,seats),
     costs:memory.mechanisms?.flatMap(m=>m.cost && shared(m.witnesses) ? [m.cost] : []),
     custody:memory.custody?.filter(c=>shared(c.witnesses))
       .map(({item,holder,mode,quantity,areaId})=>({item,holder,mode,quantity,areaId})),
@@ -424,10 +442,8 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
     return {target:matches.length === 1 ? matches[0].id : undefined, ordered:parts.length > 1 ? parts : undefined,
       requestedTransfer:transfer(a.text)};
   });
-  const topics = memory?.actions?.filter(a => a.location === view.location && a.evidence &&
-    a.witnesses && visible(a.witnesses) && !openAction(a) && !superseded(memory,a.evidence) &&
-    /^(?:ask|talk|speak|tell|negotiate|discuss)$/.test(interpret(a.intent).verb))
-    .slice(0,3).map(a => ({topic:a.intent.slice(0,100),answer:a.evidence}));
+  const conversation=/^(ask|speak|talk|offer|tell|negotiate|discuss|persuade|give|return|deliver|hand|pass|bring)$/.test(interpret(submissions).verb);
+  const topics=conversation ? recalledAnswers(memory,view.location,view.witnesses,submissions) : [];
   const source = puzzles?.length === 1 && actions.length ? puzzleLead(plan,puzzles[0].index,memory,view) : undefined;
   const retry=direction && memory?.actions?.find(a=>submitted.has(a.actionId) && a.status==="deferred" &&
     a.location===view.location && a.witnesses && visible(a.witnesses) && a.evidence && !superseded(memory,a.evidence));
@@ -457,8 +473,9 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
       custody: memory?.custody?.filter(c => visible(c.witnesses))
         .sort((a,b) => Number(command(submissions).includes(b.item))-Number(command(submissions).includes(a.item))).slice(0,8)
         .map(({item,holder,mode,owner,quantity,areaId}) => ({item,holder,mode,owner,quantity,areaId})),
-      alreadyDiscussed: topics?.length && /^(ask|speak|talk|offer|tell|negotiate|discuss|give|return|deliver|hand|pass|bring)$/.test(interpret(submissions).verb)
-        ? {topics, followUp:pressure ? "Honor existing concessions. A fixed limit stays fixed. Do not repeat gestures or invite another version of the same request." :
+      alreadyDiscussed: topics.length
+        ? {topics,scope:"Past answers heard by the heroes. Keep each speaker at their recorded location. Other people do not inherit that knowledge.",
+          followUp:pressure ? "Honor existing concessions. A fixed limit stays fixed. Do not repeat gestures or invite another version of the same request." :
           "Honor the specific answer already given. Do not ask again for settled consent or extend it to another offer. An agreement does not move an object. If nothing changed, identify who can help or what evidence would change their mind."} : undefined,
       visibleFindingsIfExamined: findings?.length ? findings : undefined,
       availableLead: source && {lead:source.lead,suggestion:source.suggestion, direction:"After answering, offer this source if still unread or unheard. Never give its answer before the party consults it."},
@@ -477,6 +494,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
       revisiting:repeated?.length ? {prior:repeated,direction:"Check for a real change first. Otherwise confirm the prior finding briefly and offer one different witnessed lead. Do not repeat a check for the same information."} : undefined,
       endingEvidence:direction && !scene && (battleWon || memory?.finale || !actions.length || storyStages?.at(-1)==="climax") ? {
         objective:quest?.title,
+        earlierTerms:witnessedTerms(memory,view.witnesses),
         inspections:(battleWon || memory?.finale) && publicInspections(memory,view.witnesses),
         contributions:party.flatMap(hero=>{
           if (!hero.playerId || !view.witnesses.includes(hero.playerId)) return [];
