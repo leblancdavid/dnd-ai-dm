@@ -549,16 +549,16 @@ test("an unanswered party decision keeps a private receipt visible only to its a
   await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
   await openTable(page, scout);
   const opening = page.getByRole("region", { name: "What do you do first?" });
-  await opening.getByRole("button", { name: "Send action privately to the DM" }).click();
+  await expect(opening.getByRole("button", { name: "Send action privately to the DM" })).toHaveCount(0);
   await opening.getByRole("button", { name: "Choose my own action" }).click();
   const answer = "I tuck the sealed note into my boot.";
   await opening.getByRole("textbox").fill(answer);
-  await opening.getByRole("button", { name: "Send secret action" }).click();
+  await opening.getByRole("button", { name: "Submit answer" }).click();
   const receipt = page.getByRole("status", { name: "Your submitted decision" });
   await expect(receipt).toContainText(answer);
   await page.reload();
   await expect(receipt).toContainText(answer);
-  await expect(receipt).toContainText("Private to you and the DM.");
+  await expect(receipt).not.toContainText("Private to you and the DM.");
   await page.getByRole("tab", { name: "Journal", exact: true }).click();
   await expect(page.getByRole("button", { name: "Answer the decision" })).toHaveCount(0);
   await page.getByRole("button", { name: "View your submitted answer" }).click();
@@ -846,12 +846,9 @@ test("follows opening audio and resolves suggested and custom answers together",
   const feed = page.locator(".story-feed");
   const opening = page.getByRole("region", { name: "What do you do first?" });
   const privacy = opening.getByRole("button", { name: "Send action privately to the DM" });
-  await expect(privacy).toHaveAttribute("aria-pressed", "false");
-  await privacy.click();
+  await expect(privacy).toHaveCount(0);
   await opening.getByRole("button", { name: "Choose my own action" }).click();
-  await expect(opening.getByRole("button", { name: "Send secret action" })).toBeVisible();
-  await privacy.click();
-  await expect(privacy).toHaveAttribute("aria-pressed", "false");
+  await expect(opening.getByRole("button", { name: "Submit answer" })).toBeVisible();
   const suggestion = "Ask Mara about the town";
   const characterTab = page.getByRole("tab", { name: "Character" });
   const storyTab = page.getByRole("tab", { name: "Story", exact: true });
@@ -943,13 +940,13 @@ test("players can draft a spell from their sheet as an answer to a story decisio
   await expect(prompt.getByText(/30 feet.*does not unlock or break it/)).toBeVisible();
   await prompt.getByRole("textbox", { name: "Target or effect details" }).fill("the inn's unlocked shutters");
   await prompt.getByRole("button", { name: "Draft action" }).click();
-  await expect(editor).toHaveValue("I cast Thaumaturgy to open an unlocked door or window: the inn's unlocked shutters");
+  await expect(editor).toHaveValue("I cast Thaumaturgy to open an unlocked door or window: the inn's unlocked shutters.");
   await actions.selectOption({ label: "Mending (cantrip)" });
   await expect(prompt.getByRole("combobox", { name: "Effect", exact: true })).toHaveValue("repair");
   await expect(prompt.getByText(/1 uninterrupted minute touching the object/)).toBeVisible();
   await prompt.getByRole("textbox", { name: "Target or effect details" }).fill("the torn strap on my satchel");
   await prompt.getByRole("button", { name: "Draft action" }).click();
-   await expect(editor).toHaveValue("I cast Mending to mend a single break or tear: the torn strap on my satchel");
+   await expect(editor).toHaveValue("I cast Mending to mend a single break or tear: the torn strap on my satchel.");
    await actions.selectOption({ label: "Detect Magic (level 1 slot)" });
    await prompt.getByRole("checkbox", { name: /Cast as a ritual/ }).check();
    await prompt.getByRole("textbox", { name: "What do you examine for magic?" }).fill("the inn's cellar");
@@ -960,12 +957,12 @@ test("players can draft a spell from their sheet as an answer to a story decisio
   await expect(editor).toHaveValue("I cast Cure Wounds using a level 1 slot.");
   const content = "I cast Cure Wounds using a level 1 slot on the injured ferryman.";
   await editor.fill(content);
-  await prompt.getByRole("button", { name: "Send action privately to the DM" }).click();
+  await expect(prompt.getByRole("button", { name: "Send action privately to the DM" })).toHaveCount(0);
   const answer = page.waitForResponse((response) => /\/decisions\/[^/]+\/answer$/.test(response.url()));
-  await prompt.getByRole("button", { name: "Send secret action" }).click();
+  await prompt.getByRole("button", { name: "Submit answer" }).click();
   const response = await answer;
   expect(response.ok()).toBe(true);
-  expect(response.request().postDataJSON()).toEqual({ kind: "custom", content, secret: true });
+  expect(response.request().postDataJSON()).toEqual({ kind: "custom", content });
 });
 
 test("the combat spell picker places a Minor Illusion in an encounter zone", async ({ page, request }) => {
@@ -2526,7 +2523,7 @@ test("an exploration check opens a roll dialog and uses the character sheet modi
   await expect(overlay).toBeHidden();
 });
 
-test("public player dice stay in the shared story after refresh and private dice stay off the stream", async ({ page, request }) => {
+test("public dice survive refresh and rejected private actions stay off the stream", async ({ page, request }) => {
   await page.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A riverside inn", tone: "eerie" },
@@ -2576,11 +2573,15 @@ test("public player dice stay in the shared story after refresh and private dice
   await expect(sharedRolls.locator(".roll-result strong")).toHaveText([`= ${athleticsTotal}`, `= ${investigationTotal}`]);
   await expect(overlay).toBeHidden();
 
-  await answer(await pendingDecision(), { kind: "custom", content: "I hide the amber key in my boot.", secret: true });
-  await pendingDecision();
+  const id = await pendingDecision();
+  const rejection = await request.post(`/api/table/decisions/${id}/answer`, {
+    headers, data: { kind: "custom", content: "I hide the amber key in my boot.", secret: true },
+  });
+  expect(rejection.status()).toBe(409);
+  expect(await pendingDecision()).toBe(id);
   const hostState = await json<TableState>(await request.get("/api/table", { headers: hostHeaders }));
   expect(hostState.messages.some(({ privateTo, toolEvents }) =>
-    privateTo && toolEvents.some(({ name }) => name === "roll_dice"))).toBe(true);
+    privateTo && toolEvents.some(({ name }) => name === "roll_dice"))).toBe(false);
   await expect(page.getByText(/amber key/)).toHaveCount(0);
   await expect(overlay).toBeHidden();
   await expect(sharedStory.locator(".roll-result strong")).toHaveText([`= ${athleticsTotal}`, `= ${investigationTotal}`]);
