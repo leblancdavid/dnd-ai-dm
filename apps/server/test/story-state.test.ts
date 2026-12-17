@@ -51,6 +51,11 @@ test("a rehearsal can repair named passages without rewriting the cast, controls
   const handoff=dependencyPassages(draft,["story.climax.routes[0].objective.explanation: The equipment is elsewhere."])!;
   const fixed=handoff.apply(["Use the winch here to lower the line into the water."]);
   const original=draft.blueprint.mainStory.climax.routes![0].objective!;
+  const depleted=dependencyPassages(draft,["story.climax.routes[0].objective.result: The bypass already consumed the fuel."])!;
+  const result="The winch locks and the line drops into the water.";
+  const explanation="The counterweight turns the winch even with an empty fuel tank.";
+  assert.deepEqual(depleted.apply([result,explanation]).blueprint.mainStory.climax.routes![0].objective,
+    {...original,result,explanation});
   assert.deepEqual(fixed.blueprint.mainStory.climax.routes![0].objective,
     {...original,explanation:"Use the winch here to lower the line into the water."});
   const fallback=dependencyPassages(draft,["story.milestones[0].clue.fallback: Optional guide.",

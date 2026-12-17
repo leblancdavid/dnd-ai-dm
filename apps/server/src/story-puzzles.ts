@@ -623,7 +623,7 @@ function demonstration(puzzle:Puzzle,intent:string,start:number) {
   if (handles.length !== 1) return;
   const position = command(preview.action).split(" ")[1];
   const response = puzzle.mechanics?.socketBoard?.wrongCommit==="lock"
-    ? `The ${position} channel clicks shut. The peg and handle lock. Only the backup remains.`
+    ? `A catch clicks inside the ${position} socket. The peg and handle lock. Only the backup remains.`
     : preview.demonstration ?? (/\bwrong commitment opens the demonstration for that channel\b/i.test(rule ?? "")
     ? `The ${position} channel opens for a demonstration. You can reset it freely.` : undefined);
   if (!response) return;

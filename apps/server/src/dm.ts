@@ -237,7 +237,11 @@ export async function runDmTurn(args: SkillActions & {
         if (!a.plannedCheck || args.recordedChecks?.some(r=>r.playerId===a.playerId) ||
             args.memory?.actions?.some(r=>r.actionId===a.actionId && (r.check || !openAction(r)))) return false;
         const {verb,clarify}=interpret(a.text);
-        if (!clarify) return /^(inspect|look|examine|study|read|trace|help|assist|check|search)$/.test(verb);
+        if (!clarify) return /^(inspect|look|examine|study|read|trace|help|assist|check|search|steady|brace)$/.test(verb);
+        // An imminent mishap is the deadline of the offered check, not a
+        // second action or permission to roll on a hypothetical condition.
+        const rescue=a.text.match(/^((?:steady|brace) [\p{L} ’'-]+) before it (?:tips|falls|slips|collapses|breaks|spills)[.!]?$/iu);
+        if (rescue && !interpret(rescue[1]).clarify && clauses(rescue[1]).length===1) return true;
         // A single offered inspection can name two landmarks. Stage only
         // its recorded check; this does not authorize any further operation.
         const pair=a.text.match(/^((?:I )?(?:inspect|examine|study|check|search) [\p{L} -]+) and (?:the )?[\p{L}-]+[.!]?$/iu);
@@ -1005,6 +1009,7 @@ export async function runDmTurn(args: SkillActions & {
         " Lead with the change. One sentence for a simple pickup; otherwise 2–3 for routine results. Use one fresh sensory detail grounded in the scene.") +
         (lead ? ` Begin verbatim with this public action: ${JSON.stringify(lead)} Follow immediately with the reply in the same paragraph.` : "") +
         (sharedRequest ? " Both heroes made the same request. If they work together, start with both names, show each contribution and give the result or reply once. Cite paragraph 0 with together:[0,1] on BOTH outcomes. Otherwise give each hero a distinct paragraph and citation." : "") +
+        (args.recordedChecks?.length && !solo ? " Give each hero a separate paragraph and cite only that paragraph, even for identical requests. Show each contribution or setback and keep the final physical state consistent. A failed helper need not undo a teammate's success." : "") +
         (conversation ? " Answer in the speaker's own idiom. Let an earlier kindness or slight change what they volunteer. For a prepared offer use the NPC's name followed by says and the quoted offer.terms verbatim. Do not transfer the item yet." : "") +
         " Keep each cited result under 360 characters including dialogue. Link cause to visible effect. On setbacks give a usable observation or an approach still open. Let a person's response reveal what they stand to lose. Use names when pronouns are unconfirmed. Vary gestures and sounds from the last turn. No invented costs, thoughts or decisions." +
         (effects.length ? " Copy each requiredVerbatimResult exactly, punctuation included, immediately after that hero's attempt. Cite the full paragraph. A false roll requires status failure, true requires success." : "") +

@@ -608,6 +608,8 @@ test("only committing a wrong preview locks a new board, including across seats 
     assert.equal(play(wrong),false);
     assert.deepEqual(move(pull),move("Pull the handle"));
     assert.equal(move(pull)?.kind,"test");
+    assert.match(move(pull)!.quote,/inside the (?:left|middle|right) socket/);
+    assert.doesNotMatch(move(pull)!.quote,/channel/);
     for (const side of positions) {
       assert.equal(play(replace(side)),false);
       assert.equal(socketPreview(puzzle,memory.mechanisms![0].setting)?.position,side);

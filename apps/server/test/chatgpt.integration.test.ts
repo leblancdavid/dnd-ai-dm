@@ -131,7 +131,8 @@ test("a prepared inspection and eligible post-battle command open validated deci
       return null;
     }
   });
-  for (const text of ["Look for a way up to the roof.","Examine the scratches at the doorway and latch."]) {
+  for (const text of ["Look for a way up to the roof.","Examine the scratches at the doorway and latch.",
+    "Steady the water barrel before it tips."]) {
     stagedActors.length=0;
     const searches=party.map(h=>({playerId:h.playerId!,characterId:h.id,text,
       plannedCheck:{skill:"perception" as const,dc:13,reason:"Look for signs of a safe route."}}));
