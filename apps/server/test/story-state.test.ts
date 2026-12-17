@@ -1636,6 +1636,29 @@ test("short evidence references bind to the current spoken passage without bypas
   assert.deepEqual(expandEvidence({ goal: null }, text), { goal: null });
 });
 
+test("mixed checks in one spoken paragraph keep actor-specific evidence and setbacks",()=>{
+  const actors=[{name:"Ada",text:"Secure the rope."},{name:"Ben",text:"Lift the gate."}];
+  const party=[{name:"Ada",playerId:"a"},{name:"Ben",playerId:"b"}] as Character[];
+  const round={party:true,actions:actors.map(({text},i)=>({text,playerId:party[i].playerId!})),
+    results:[{playerId:"a",success:true,skill:"athletics",summary:"Ada succeeds"},
+      {playerId:"b",success:false,skill:"athletics",summary:"Ben fails"}]} as SkillCheckRound;
+  const note=decisionStorySchema.parse({outcomes:[{action:0,quote:0,status:"success"},{action:1,quote:1,status:"failure"}]});
+  const ada="Ada secures the rope around a post. The knot holds.";
+  const ben="Ben strains to lift the gate. It remains shut.";
+  for (const text of [`${ada} ${ben}`,`${ben} ${ada}`]) {
+    const update=expandEvidence(note,text,actors)!;
+    assert.deepEqual(update.outcomes?.map(o=>o.quote),[ada,ben]);
+    assert.equal(checkDisposition(round,update.outcomes),null);
+    assert.deepEqual(uncoveredActions(round.actions,party,text,update),[]);
+  }
+  assert.equal(checkSetback(actors[0].text,`${ada} A stone slips.`),false);
+  for (const text of [`${ada} ${ben} Ada loses the rope.`,`${ada} “${ben}”`,
+    `${ada} Ben sees Ada lift the gate. It remains shut.`,`${ada} But the rope slips. ${ben}`]) {
+    const update=expandEvidence(note,text,actors);
+    assert.ok(!update || checkDisposition(round,update.outcomes),text);
+  }
+});
+
 test("a successful inspection can rule out a cause without excusing failure",()=>{
   assert.equal(checkSetback("Inspect the turbine","Ada finds a cracked vane in the turbine. It does not explain the noise."),false);
   assert.equal(checkSetback("Inspect the turbine","Ada cannot inspect the turbine. It does not explain the noise."),true);

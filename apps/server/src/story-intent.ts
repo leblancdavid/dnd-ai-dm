@@ -343,6 +343,12 @@ export const thwarted = (line: string) =>
 /** The answer to an information request can include an unrelated refusal.
  * Require the observation AND an explanation before discounting dialogue. */
 export function checkSetback(intent:string, quote:string) {
+  // A failed grip can follow an initially successful lift or fastening.
+  // Match the requested object, not unrelated motion in the background.
+  if (/^(secure|hold|steady|brace|catch|lift)$/.test(interpret(intent).verb) &&
+      quote.replace(/“[^”]*”|"[^"]*"/g," ").split(/(?<=[.!?])\s+/).some(line=>
+        /^(?:but |yet |however,? )?(?:the )?[\p{L} -]+ (?:slips|breaks free|comes loose)(?: free| away| loose| out of [\p{L} ’'-]+)?[.!]$/iu.test(line) &&
+        subjectMatch(intent,line))) return true;
   if (!thwarted(quote)) return false;
   if (helpExchange(intent,quote)) return false;
   // A witness can report a gap in their knowledge after a successful

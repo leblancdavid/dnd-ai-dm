@@ -117,6 +117,9 @@ export function expandEvidence(note: z.infer<typeof decisionStorySchema>, draft:
     Object.assign(rest, { [key]: Array.isArray(value) ? value.map(expand) : expand(value) });
   }
   const outcomes: StoryUpdate["outcomes"] = [];
+  const sharedBlock=actors.length>1 && paragraphs.length===1 && references?.length===actors.length &&
+    references.every(o=>!o.together && (typeof o.quote==="number" || /^\d{1,2}$/.test(o.quote))) &&
+    actors.every((_,i)=>references.some(o=>o.action===i));
   for (const entry of references ?? []) {
     const reference = typeof entry.quote === "number" || /^\d{1,2}$/.test(entry.quote) ? Number(entry.quote) : undefined;
     let quote = reference === undefined ? String(resolve(entry.quote)) : paragraphs[reference];
@@ -132,10 +135,13 @@ export function expandEvidence(note: z.infer<typeof decisionStorySchema>, draft:
         if (own.every(lines=>lines.length===1 && lines[0].length<=400) &&
             new Set(own.flat()).size===actors.length) quote=own[entry.action][0];
       }
-      // A single long paragraph may contain several complete actor turns.
+      // One spoken paragraph can contain several complete actor turns.
+      // Resolve a paragraph-number mismatch before partitioning it.
+      if (reference!==undefined && !quote && sharedBlock &&
+          supports(paragraphs[0])) quote=paragraphs[0];
       // Partition only at an explicit change of actor, never inside dialogue
       // or at a qualifying sentence. Keep each result and its consequences.
-      if (reference!==undefined && quote?.length>400 && actors.length>1 && !/["“”]/.test(quote)) {
+      if (reference!==undefined && quote && (quote.length>400 || sharedBlock) && actors.length>1 && !/["“”]/.test(quote)) {
         const passages:{owner:string;line:string}[]=[];
         for (const sentence of quote.split(/(?<=[.!?])\s+/)) {
           const names=actors.filter(a=>actorMention(sentence,a.name));
@@ -149,7 +155,11 @@ export function expandEvidence(note: z.infer<typeof decisionStorySchema>, draft:
           else break;
         }
         const own=passages.filter(p=>p.owner===actor.name);
-        if (own.length===1 && supports(own[0].line)) quote=own[0].line;
+        const distinct=passages.length===actors.length && actors.every((a,i)=>{
+          const part=passages.find(p=>p.owner===a.name);
+          return part && part.line.length<=400 && subjectMatch(a.text,part.line,references?.find(o=>o.action===i)?.status);
+        });
+        if ((quote.length>400 || distinct) && own.length===1 && supports(own[0].line)) quote=own[0].line;
       }
       if (reference === undefined && quote && !supports(quote)) {
         // Dialogue often omits the speaker or object named in the lead-in.
