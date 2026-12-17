@@ -6,7 +6,7 @@ import { publicAftermath } from "./one-off";
 import { recordDetour } from "./story-route";
 import { preparations,readyRoute } from "./story-readiness";
 import { preparedSequence, command, completed, completedIntent, directRequest, interpret, matchesAction, objectiveCommand, subjectMatch, checkSetback, witnessedResult, confirmsVerb, causalResult } from "./story-intent";
-import { clauses, contestedActions, permissionRequest, reciprocal, recordTransfer, stepEvidence, transfer, transferEvidence } from "./story-operations";
+import { clauses, contestedActions, deliveryTarget, permissionRequest, reciprocal, recordTransfer, stepEvidence, transfer, transferEvidence } from "./story-operations";
 import { applyFollowUps, branchEffects, climaxArea } from "./story-director";
 import { requestsControl } from "./story-puzzles";
 
@@ -137,12 +137,22 @@ export function pendingBattlePuzzle(plan:CampaignPlan, settled:Set<number>) {
 /** Route explanations describe options, not transport. Only constrain a
  * concrete handover of an object witnessed at a unique other site. */
 function remoteHandoff(plan:CampaignPlan,memory:NarrativeMemory|undefined,label:string) {
-  if (plan.length!=="one-off" || !memory?.actions?.length) return;
-  const item=command(label).match(/^(?:return|deliver|give|hand over|bring) ([\p{L} -]+?)(?: to .+)?$/u)?.[1];
-  if (!item || /^(?:it|them|this|that|him|her)$/.test(item)) return;
+  if (plan.length!=="one-off" || !memory) return;
+  const item=deliveryTarget(label);
+  if (!item) return;
+  const held=memory.custody?.filter(c=>c.item===item || c.item.endsWith(` ${item}`));
+  const destination=plan.areas.find(a=>a.id===climaxArea(plan));
+  if (held?.some(c=>c.areaId)) {
+    const [prop]=held;
+    if (held.length===1 && prop.areaId===destination?.id &&
+        (prop.holderId && prop.mode!=="control" || memory.finale?.proof?.quote===prop.quote)) return;
+    // An earlier arrival or a description cannot override newer custody.
+    return {item,seen:held.length===1 ? memory.actions?.find(a=>a.evidence===prop.quote &&
+      plan.areas.some(site=>site.id===prop.areaId && site.name===a.location)) : undefined};
+  }
   const sites=plan.areas.filter(a=>wordsIn(a.geography?.objects ?? "",item));
   const site=sites[0];
-  if (sites.length!==1 || site.id===climaxArea(plan)) return;
+  if (!memory.actions?.length || sites.length!==1 || site.id===climaxArea(plan)) return;
   const seen=memory.actions.find(a=>{
     if (a.location!==site.name || !a.witnesses?.includes(a.playerId) ||
         !["resolved","success"].includes(a.status) || !a.evidence || superseded(memory,a.evidence) ||
@@ -160,12 +170,6 @@ function remoteHandoff(plan:CampaignPlan,memory:NarrativeMemory|undefined,label:
         /^(?:glances toward|looks at|points to|points at|touches) it[.!]$/i.test(gesture.slice(name.length+1))));
   });
   if (!seen) return;
-  const named=(name:string)=>name===item || name.endsWith(` ${item}`);
-  const held=memory.custody?.filter(c=>named(c.item));
-  if (held?.length===1 && held[0].mode==="possession" && memory.actions.some(a=>
-      a.location===site.name && a.evidence===held[0].quote && ["resolved","success"].includes(a.status) &&
-      a.witnesses?.includes(a.playerId) && held[0].witnesses.includes(a.playerId))) return;
-  const destination=plan.areas.find(a=>a.id===climaxArea(plan));
   if (destination && memory.actions.some(a=>a.location===destination.name && a.witnesses?.includes(a.playerId) &&
       ["resolved","success"].includes(a.status) && a.evidence && !superseded(memory,a.evidence) &&
       !/[“”"]/.test(a.evidence) && a.evidence.split(/(?<=[.!?])\s+/).some(line=>
@@ -190,7 +194,7 @@ export function availableRoutes(plan: CampaignPlan, memory: NarrativeMemory | un
   const ready=readyRoute(plan,memory);
   return routes?.filter(({ discovery, puzzle, blockedByEvent, objective },index) =>
     (!required.some(p=>p.route===index) || ready===index) &&
-    !remoteHandoff(plan,memory,objective?.commands[0] ?? "") &&
+    !objective?.commands.some(label=>remoteHandoff(plan,memory,label)) &&
     !objective?.commands.some(label=>memory?.world?.some(f=>{
       const target = command(f.subject).replace(/ (?:state|condition)$/,"");
       const state=f.condition ?? physicalCondition(f.subject,f.quote);
@@ -215,11 +219,11 @@ export function victoryDecision(plan:CampaignPlan, memory:NarrativeMemory|undefi
       memory?.finale || stages.length !== plan.mainStory.milestones.length || stages.at(-1) !== "climax" ||
       stages.slice(0,-1).some(s => s !== "resolved")) return;
   const routes = availableRoutes(plan,memory,stages,progress);
-  const remote=plan.mainStory.climax.routes?.map(r=>remoteHandoff(plan,memory,r.objective?.commands[0] ?? "")).find(Boolean);
+  const remote=plan.mainStory.climax.routes?.flatMap(r=>r.objective?.commands.map(label=>remoteHandoff(plan,memory,label)) ?? []).find(Boolean);
   if (routes?.length===1 && routes[0].objective?.explanation &&
       routes[0].discovery===undefined && routes[0].puzzle===undefined && !superseded(memory,routes[0].objective.explanation) &&
       !unverifiedEnding(routes[0].objective.explanation) && remote) {
-    const reminder=witnesses.length && witnesses.every(id=>remote.seen.witnesses?.includes(id))
+    const reminder=remote.seen && witnesses.length && witnesses.every(id=>remote.seen?.witnesses?.includes(id))
       ? `You saw the ${remote.item} at ${remote.seen.location}. A handoff here needs someone to bring it first. ` : "";
     const question=`${reminder}${routes[0].objective.explanation} Do you take this approach or explore another option?`;
     if (question.length>500) return;
@@ -253,6 +257,14 @@ export function objectiveError(play: CampaignPlay, areaId: string | null | undef
     round.actions[o.action] && completed(round,o.action,o.status) && objectiveCommand(round.actions[o.action].text,objective))) ?? [];
   if (!selected.length) return null;
   const objective = selected[0].objective!;
+  for (const label of objective.commands) {
+    const item=deliveryTarget(label);
+    const held=item && narrative?.custody?.find(c=>c.areaId && (c.item===item || c.item.endsWith(` ${item}`)));
+    if (held && outcomes?.some(o=>round.actions[o.action] && completed(round,o.action,o.status) &&
+        objectiveCommand(round.actions[o.action].text,objective) && (held.holderPlayerId ?
+          round.actions[o.action].playerId!==held.holderPlayerId : command(actors?.[o.action] ?? "")!==held.holder)))
+      return "Only the current carrier can make this delivery. Record a handoff first.";
+  }
   if (outcomes?.filter(o => completed(round,o.action,o.status) && (!actors || actors[o.action]) &&
       causalResult(round.actions[o.action].text,o.quote,objective,actors?.[o.action])).length !== 1)
     return "Quote the exact control and completed action followed by the prepared result, or leave the objective unresolved.";
@@ -321,8 +333,10 @@ export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, sta
   if (epilogue && /\b(?:safely home|returns? home|arrives? home|back home)\b/i.test(epilogue) &&
       narrative.actions?.some(a=>a.release)) return;
   if (epilogue && plan.mainStory.climax.routes?.some(r=>{
-    const remote=remoteHandoff(plan,narrative,r.objective?.commands[0] ?? "");
-    return remote && wordsIn(epilogue,remote.item);
+    return r.objective?.commands.some(label=>{
+      const remote=remoteHandoff(plan,narrative,label);
+      return remote && wordsIn(epilogue,remote.item);
+    });
   })) return;
   if (narrative.relationships?.some(r=>["availability","location"].includes(r.facet) &&
       epilogue && plan.npcs[r.npc] && wordsIn(epilogue,plan.npcs[r.npc].name.split(" ")[0]))) return;

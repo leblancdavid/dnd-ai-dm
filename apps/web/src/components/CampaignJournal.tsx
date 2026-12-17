@@ -67,6 +67,7 @@ function constructionLabel(details: ConstructionSpell): string | undefined {
 
 export default function CampaignJournal({ progress, plan, characters, recaps, disabled, onUpdate, onPin, pinDisabled }: Props) {
   const [destination, setDestination] = useState("");
+  const carried=characters.filter(h=>h.playerId && h.hp<=0);
   const [minutes, setMinutes] = useState("");
   const [activity, setActivity] = useState("");
   const [title, setTitle] = useState("");
@@ -391,7 +392,8 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
         <form className="journal-controls" onSubmit={async (event) => {
           event.preventDefault();
           if (disabled || !reachable.has(destination)) return;
-          if (await onUpdate({ kind: "travel", revision, areaId: destination, minutes: minutes ? Number(minutes) : undefined })) {
+          if (await onUpdate({ kind: "travel", revision, areaId: destination, minutes: minutes ? Number(minutes) : undefined,
+            carriedHeroIds:carried.length ? carried.map(h=>h.id) : undefined })) {
             setDestination("");
             setMinutes("");
           }
@@ -407,7 +409,9 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
             <span>Travel minutes (optional)</span>
             <input type="number" min={1} max={43200} value={minutes} disabled={disabled} onChange={(event) => setMinutes(event.target.value)} />
           </label>
-          <button type="submit" className="ghost-button" disabled={disabled || !reachable.has(destination)}>Record travel</button>
+          <button type="submit" className="ghost-button" disabled={disabled || !reachable.has(destination)}>
+            {carried.length ? `Carry ${carried.map(h=>h.name).join(" and ")} and travel` : "Record travel"}
+          </button>
         </form>
       )}
       {progress.exploration.length > 0 && (

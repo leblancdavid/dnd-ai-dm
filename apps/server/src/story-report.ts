@@ -44,7 +44,7 @@ const trace=z.array(z.object({runId:z.uuid(),planHash:z.string().regex(/^[a-f0-9
   freeze:z.object({index:count,heard,hinted:z.boolean(),seats:z.array(z.object({seat:line,heard}))}).optional(),
   committed:count.optional(),index:count.optional(),fight:line.optional(),
   finale:z.object({route:count,proof:z.object({actionId:line,playerId:line,quote:line})}).optional(),
-  travel:edge.optional(),passage:edge.extend({encounter:count,grant:z.object({actionId:line,playerId:line,quote:line,witnesses:heard}).optional()}).optional(),
+  travel:edge.extend({carried:z.array(line).optional()}).optional(),passage:edge.extend({encounter:count,grant:z.object({actionId:line,playerId:line,quote:line,witnesses:heard}).optional()}).optional(),
   turn:count.optional(),seatId:line.optional(),player:z.object({action:line,kind:line,destination:z.string().nullish()}).optional(),
   beat:line.optional(),text:line.optional(),submissions:z.array(z.object({id:line,seat:line,text:line,planned:z.boolean()})).optional(),
   outcomes:z.array(z.object({action:count,quote:line,status:line})).optional(),
@@ -179,6 +179,15 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
       if (r.travel) {
         const choice=data[i-1]?.player;
         if (choice?.kind!=="travel" || choice.destination!==destination.name || r.beat || r.battle) return;
+        const carried=r.travel.carried;
+        if (carried?.length) {
+          const names=carried.join(" and ");
+          const speech=data[i+1]?.speech;
+          const mover=start.heroes[start.seats.indexOf(data[i-1].seatId!)];
+          if (carried.includes(mover) || new Set(carried).size!==carried.length || carried.some(name=>!start.heroes.includes(name)) ||
+              choice.action.replace(/[.!]$/,"").toLowerCase()!==`Carry ${names} to ${destination.name}`.toLowerCase() ||
+              !speech || speech.privateTo || !speech.content.includes(` to ${destination.name}, carrying ${names}.`)) return;
+        } else if (data[i+1]?.speech?.content.includes(` to ${destination.name}, carrying `)) return;
         location=path.to;
       }
       if (r.passage) {

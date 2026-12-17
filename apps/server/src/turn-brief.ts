@@ -249,7 +249,7 @@ export function publicPayoff(plan:CampaignPlan,areaId:string,memory:NarrativeMem
     route:finale.route,result:objective.result,consequence:route.consequence,decision:proof.quote,
     costs:memory.mechanisms?.flatMap(m=>m.cost && shared(m.witnesses) ? [m.cost] : []),
     custody:memory.custody?.filter(c=>shared(c.witnesses))
-      .map(({item,holder,mode,quantity})=>({item,holder,mode,quantity})),
+      .map(({item,holder,mode,quantity,areaId})=>({item,holder,mode,quantity,areaId})),
     witnessedMoves:work.flatMap(a=>{
       const hero=party.find(h=>h.playerId===a.playerId);
       if (!hero || a.actionId===proof.actionId) return [];
@@ -384,7 +384,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
       benefits: memory?.benefits?.filter(b => !b.spent && b.areaId === view.areaId && visible(b.witnesses)).map(b => b.consequence),
       custody: memory?.custody?.filter(c => visible(c.witnesses))
         .sort((a,b) => Number(command(submissions).includes(b.item))-Number(command(submissions).includes(a.item))).slice(0,8)
-        .map(({item,holder,mode,owner,quantity}) => ({item,holder,mode,owner,quantity})),
+        .map(({item,holder,mode,owner,quantity,areaId}) => ({item,holder,mode,owner,quantity,areaId})),
       alreadyDiscussed: topics?.length && /^(ask|speak|talk|offer|tell|negotiate|discuss|give|return|deliver|hand|pass|bring)$/.test(interpret(submissions).verb)
         ? {topics, followUp:pressure ? "Honor existing concessions. A fixed limit stays fixed. Do not repeat gestures or invite another version of the same request." :
           "Honor the specific answer already given. Do not ask again for settled consent or extend it to another offer. An agreement does not move an object. If nothing changed, identify who can help or what evidence would change their mind."} : undefined,

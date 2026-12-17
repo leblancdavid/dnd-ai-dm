@@ -22,7 +22,7 @@ import { newId } from "./db";
 import { resolveExplorationConcentration } from "./exploration-spells";
 import { activateSceneWard } from "./construction-spells";
 import { activateTravelEffect } from "./travel-spells";
-import { guardedExit, passageGate } from "./story-route";
+import { guardedExit, passageGate, travelParty } from "./story-route";
 import { settledPuzzles } from "./story-state";
 import { resolveInfluenceAction } from "./influence-spells";
 import { keepsPhysicalResult, resolveEnvironmentAction } from "./environment-spells";
@@ -128,6 +128,8 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
         return {ok:false,error:"The passage is still closed. Finish the mechanism or accept its bypass before travelling through."};
       if (guardedExit(play.plan,from,to,play.narrative))
         return {ok:false,error:"The route ahead is still guarded. Resolve the encounter before travelling through."};
+      const travelers=travelParty(party,command.carriedHeroIds);
+      if ("error" in travelers) return {ok:false,error:travelers.error!};
       progress.currentAreaId = to;
       progress.marketOpen = undefined;
       progress.elapsedMinutes += command.minutes ?? 0;
@@ -137,7 +139,8 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
         progress.travelledPaths = [...current.travelledPaths, { from, to }];
       }
       const duration = command.minutes ? ` after ${command.minutes} min of travel` : "";
-      return { ok: true, progress, log: `**Travel.** The party arrives at ${area.name}${duration}.${chestLosses}` };
+      const subject=travelers.carrying ? `${travelers.walkers} ${travelers.verb} to` : "The party arrives at";
+      return { ok: true, progress, log: `**Travel.** ${subject} ${area.name}${travelers.carrying}${duration}.${chestLosses}` };
     }
     case "advance-time": {
       progress.activityMinutes = (current.activityMinutes ?? 0) + command.minutes;

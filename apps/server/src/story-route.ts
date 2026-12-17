@@ -1,4 +1,31 @@
-import type { CampaignPlan, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
+import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
+import { characterNarrationName } from "./story-narration";
+
+// Whole-party travel is one edge. A passenger needs explicit authorization
+// on this leg, even if the same group carried them on the previous one.
+export function travelParty(party:Character[],carriedHeroIds:string[]=[]) {
+  const heroes=party.filter(h=>h.playerId);
+  const walking=heroes.filter(h=>h.hp>0);
+  const passengers=heroes.filter(h=>h.hp<=0);
+  const names=(list:Character[])=>list.map(h=>characterNarrationName(h,party)).join(" and ");
+  if (passengers.length && !walking.some(h=>!h.supplies?.contactMadness))
+    return {error:"A conscious party member must be able to carry the others."};
+  if (passengers.length!==carriedHeroIds.length || passengers.some(h=>!carriedHeroIds.includes(h.id)))
+    return {error:passengers.length ? `To travel together, carry ${names(passengers)} on this leg.` : "Check who needs carrying before travelling."};
+  return {walkers:names(walking),verb:walking.length===1 ? "travels" : "travel together",
+    carrying:passengers.length ? `, carrying ${names(passengers)}` : ""};
+}
+
+// Commit only after the travel command succeeds. A permission is local,
+// and neither holding a control nor owning a prop orders it transported.
+export function moveCargo(memory:NarrativeMemory|undefined,party:Character[],from:string,to:string) {
+  for (const c of memory?.custody ?? []) {
+    delete c.permission;
+    if (c.areaId!==from || c.mode!=="carrying" || !c.holderId) continue;
+    const carrier=party.find(h=>h.id===c.holderId && h.hp>0 && !h.supplies?.contactMadness);
+    if (carrier?.playerId && c.witnesses.includes(carrier.playerId)) c.areaId=to;
+  }
+}
 
 // A prediction or negated change is not evidence of a physical barrier.
 const qualified = (sentence:string) =>

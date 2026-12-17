@@ -99,7 +99,7 @@ export function clauses(text:string) {
 type Custody = NonNullable<NarrativeMemory["custody"]>[number];
 // A shortened reference must resolve to the same saved label on both the
 // validation and write paths. Never merge two differently qualified objects.
-function custodyLabel(memory:NarrativeMemory | undefined,item:string) {
+export function custodyLabel(memory:NarrativeMemory | undefined,item:string) {
   const labels = new Set<string>();
   for (const row of memory?.custody ?? []) {
     if (row.item === item || row.item.endsWith(` ${item}`) || item.endsWith(` ${row.item}`) ||
@@ -136,6 +136,14 @@ export function bindCustody(memory:NarrativeMemory | undefined,party:Character[]
     if (changed.includes(c)) {
       c.holderId = identify(c.holder);
       c.ownerId = identify(c.owner);
+      // Inventory is portable by default. Pin scene props, NPC-held goods
+      // and delivery targets, whose physical location affects adjudication.
+      if (area && plan?.length==="one-off" && (c.mode==="carrying" || c.mode==="control" || !c.holderId ||
+          plan.mainStory.climax?.routes?.some(r=>r.objective?.commands.some(label=>{
+            const target=deliveryTarget(label);
+            return target && (c.item===target || c.item.endsWith(` ${target}`));
+          })))) c.areaId=area;
+      if (c.areaId) c.holderPlayerId=party.find(h=>h.id===c.holderId)?.playerId ?? undefined;
       const objects = plan && interactions(plan).filter(e => e.area === area && e.id.startsWith("object:") && e.aliases.includes(c.item));
       if (!c.objectId && objects?.length === 1) c.objectId = objects[0].id;
       if (!c.objectId && !objects?.length) {
@@ -148,6 +156,10 @@ export function bindCustody(memory:NarrativeMemory | undefined,party:Character[]
     if (holder) c.holder = command(characterNarrationName(holder,party));
     if (owner) c.owner = command(characterNarrationName(owner,party));
   }
+}
+export function deliveryTarget(label:string) {
+  const item=command(label).match(/^(?:return|deliver|give|hand over|bring) ([\p{L} -]+?)(?: to .+)?$/u)?.[1];
+  if (item && !/^(?:it|them|this|that|him|her)$/.test(item)) return item;
 }
 const outbound = /^(?:give|pass|hand|return|deliver|transfer|sell|lend)$/;
 const inbound = /^(?:take|accept|receive|collect|retrieve|grab|pick|buy|keep|pocket|borrow|carry|hold|use|claim|steal)$/;
@@ -244,6 +256,7 @@ export function permitsTransfer(text:string, observed:ReturnType<typeof transfer
   const wanted = transfer(text);
   if (!wanted || !observed || (wanted.mode === "handoff") !== (observed.mode === "handoff")) return false;
   if ((wanted.mode === "use") !== (observed.mode === "use")) return false;
+  if (wanted.mode==="carrying" && observed.mode!=="carrying") return false;
   if (wanted.verb !== observed.verb && [wanted.verb, observed.verb].some(v => /^(?:give|sell|buy|lend|borrow|return|steal)$/.test(v))) return false;
   if (observed.verb === "claim" && wanted.verb !== "claim") return false;
   const label = custodyLabel(memory,wanted.item);
@@ -384,7 +397,7 @@ export function recordTransfer(memory:NarrativeMemory, actor:string, text:string
     c.owner === owner && c.objectId === prior?.objectId && c.witnesses.length === witnesses.length &&
     witnesses.every(id => c.witnesses.includes(id)));
   const quantity = merge ? moved + (merge.quantity ?? 1) : request.quantity ?? (prior?.quantity ? moved : undefined);
-  memory.custody = [{item,mode,holder,previous,owner,witnesses,quote,objectId:prior?.objectId,quantity},
+  memory.custody = [{item,mode,holder,previous,owner,witnesses,quote,objectId:prior?.objectId,quantity,areaId:prior?.areaId},
     ...(prior && remainder > 0 ? [{...prior,quantity:remainder}] : []),
     ...memory.custody?.filter(c => c !== prior && c !== merge) ?? []];
   return event;

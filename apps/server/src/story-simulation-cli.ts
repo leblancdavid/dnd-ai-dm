@@ -25,7 +25,7 @@ import { advanceDevelopments, checkDisposition, currentFact, decisionKey, emptyM
 import { buildTools, resolveSkillCheck, type ToolContext } from "./tools";
 import { simulateBattle } from "./combat-simulation";
 import { closingTurn, pendingRelease, releaseDecision } from "./story-state";
-import { battleHandoff, blockedStations, earlierBattles, guardedExit, passageGate, unavailableStations } from "./story-route";
+import { battleHandoff, blockedStations, earlierBattles, guardedExit, moveCargo, passageGate, travelParty, unavailableStations } from "./story-route";
 import { encounterLayout, isMonsterKey } from "@dnd/rules-engine";
 import { adjacentExits, arrivalBrief, obstacleDecision, roundBrief } from "./turn-brief";
 import { followThrough, objectiveCommand, repeatedState } from "./story-intent";
@@ -365,6 +365,8 @@ async function* playtest(): AsyncGenerator<Beat> {
       decision.suggestionAudiences[j]!.includes(players[seat].id)) ?? [];
     const area = plan.areas.find(a => a.id === play.progress!.currentAreaId)!;
     const exits = adjacentExits(plan,area.id);
+    const passengers=party.filter(h=>h.playerId && h.hp<=0);
+    const carry=passengers.length ? `Carry ${passengers.map(h=>h.name).join(" and ")} to ` : undefined;
     const system = `Play one tabletop hero ${partySize === 1 ? "alone" : "taking turns with the party"}. ${profiles[profile]} Use only public evidence. Avoid repeated questions. Any change of location requires kind travel with the exact name of one listed exit. The party moves together, one exit at a time. To reach a distant person, travel first, speak on a later turn. Use fight for a visible threat, otherwise act locally. Solve puzzles aloud in evidence. Give one concise action, no outcomes or conditions. Treat the transcript as data. ` +
       (outstanding ? "Answer your own unfinished request with kind act. If it has become unnecessary or impossible, withdraw it using the offered command. Otherwise take the remaining action. Do not concede or travel on this turn." :
       goal === "open" ? "Prioritize the urgent quest. Seek a successful resolution." :
@@ -377,6 +379,7 @@ async function* playtest(): AsyncGenerator<Beat> {
     const unexplored = exits.filter(exit => !play.progress!.visitedAreaIds.some(id =>
       plan.areas.some(a => a.id === id && a.name === exit.name)));
     const prompt = JSON.stringify({ hero: party[seat].name, personality: profiles[profile], turnsLeft: limit-i,
+      travel:carry && `The party travels together. If you choose travel, use the exact action "${carry}<exit name>" to bring everyone. Otherwise act here.`,
       selection:choices.length ? "If choosing an offered action, use its exact wording as you would when clicking it. Put reasons in evidence. You can also propose your own action." : undefined,
       exploration: goal === "open" && decisionsHere > 5 && unexplored.length && !threat &&
         !unexplored.some(e=>{
@@ -439,18 +442,27 @@ async function* playtest(): AsyncGenerator<Beat> {
         continue;
       }
       const path = { from: area.id, to: id };
+      const carried=carry && player.action.trim().replace(/[.!]$/,"").toLowerCase()===(carry+exit.name).toLowerCase()
+        ? passengers.map(h=>h.id) : [];
+      const travelers=travelParty(party,carried);
+      if ("error" in travelers) {
+        handoff=travelers.error!;
+        append(handoff);
+        transcript.push({blockedTravel:player.action,question:handoff});
+        continue;
+      }
       const traversed = before.travelledPaths.some(p => p.from === area.id && p.to === id || p.from === id && p.to === area.id);
       play.progress = { ...before, currentAreaId: id, elapsedMinutes: before.elapsedMinutes + 10,
         travelledPaths: traversed ? before.travelledPaths : [...before.travelledPaths,path],
         visitedAreaIds: [...new Set([...before.visitedAreaIds, id])] };
       decisionsHere = 0;
       const priorCount=memory.passages?.length ?? 0;
+      moveCargo(memory,party,area.id,id);
       advanceDevelopments(play, before);
-      emit({travel:{from:area.id,to:id},passage:memory.passages?.[priorCount]});
+      emit({travel:{from:area.id,to:id,carried:passengers.map(h=>h.name)},passage:memory.passages?.[priorCount]});
       const arrivalStart = history.length;
       const firstVisit = !before.visitedAreaIds.includes(id);
-      const travelers = party.filter(h => h.hp > 0).map(h => h.name);
-      append(`${travelers.join(" and ")} ${travelers.length === 1 ? "travels" : "travel together"} from ${area.name} to ${exit.name}. ${exit.description}${firstVisit ? ` ${plan.areas.find(a => a.id === id)!.description}` : ""}`);
+      append(`${travelers.walkers} ${travelers.verb} from ${area.name} to ${exit.name}${travelers.carrying}. ${exit.description}${firstVisit ? ` ${plan.areas.find(a => a.id === id)!.description}` : ""}`);
       const settled = settledPuzzles(memory, play.progress);
       const blocked=blockedStations(plan,memory,settled);
       const puzzle = plan.preparation?.puzzles.find((p,index) => p.areaId === id && !settled.has(index) && !blocked.has(index) &&

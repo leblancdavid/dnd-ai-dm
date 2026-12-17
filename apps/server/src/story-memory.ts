@@ -11,7 +11,7 @@ import { climaxArea, direct, localContacts, oppositionAt, record } from "./story
 import { helpAndAsk, helpExchange, inspectionKey } from "./story-intent";
 import type { InspectionProof } from "./story-round";
 import { permissionFor, permissionRequest, promisedCollection, witnessedOffer } from "./story-operations";
-import { ambiguousCustody, clauses, conflict, interception, narratedTransfer, nonPossessive, permitsTransfer, receivedFrom, reciprocal, transfer, transferEvidence, witnessedInterception } from "./story-operations";
+import { ambiguousCustody, clauses, conflict, custodyLabel, interception, narratedTransfer, nonPossessive, permitsTransfer, receivedFrom, reciprocal, transfer, transferEvidence, witnessedInterception } from "./story-operations";
 
 const quote = z.string().trim().min(1).max(400);
 const index = z.number().int().min(0).max(15);
@@ -289,6 +289,12 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
     const hero = party.find(h => h.playerId && h.playerId === actorIds[entry.action]);
     const actor = hero && characterNarrationName(hero, party);
     const request = transfer(intent);
+    if (actor && request?.mode==="use" && view) {
+      const label=custodyLabel(memory,request.item);
+      const items=memory?.custody?.filter(c=>c.item===label);
+      if (items?.length && items.every(c=>c.areaId && c.areaId!==view.areaId))
+        return "This item is elsewhere. Bring it here before using it.";
+    }
     if ((route || request && request.mode !== "use" || plan?.preparation?.branches?.some(b => matchesAction(intent,b.commands))) &&
         !assertedEvidence(spoken,entry.quote))
       return "Cite the full, unique sentence stating the completed operation, including its context. Do not cite a prediction or a fragment.";
@@ -296,6 +302,8 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
       const event = transferEvidence(memory,actor,intent,entry.quote);
       if (!event) return "Show the acting hero actually completing the requested transfer, with the correct item, source and recipient. Otherwise record the obstacle.";
       const {holder,owner} = event;
+      if (event.prior?.areaId && view && event.prior.areaId!==view.areaId)
+        return "This item has not reached the current location. Establish transport before transferring it.";
       if (/\b(?:puts?|places?) it (?:right )?back\b/i.test(entry.quote))
         return "Do not record possession when the item was put back.";
       for (const sentence of sentences) {

@@ -345,7 +345,7 @@ import { addQuestUpdate, applyProgressCommand } from "./campaign-progress";
 import { combatEvents, combatFallback, combatFalls, combatScene, consistentCombatProse, narrateCombat } from "./combat-narration";
 import { playerCombat, playerExplorationSpell, playerMessage } from "./combat-view";
 import { prepareCombatTravel } from "./combat-travel";
-import { battleHandoff, earlierBattles, nextBattle, recordPassage, unavailableStations } from "./story-route";
+import { battleHandoff, earlierBattles, moveCargo, nextBattle, recordPassage, unavailableStations } from "./story-route";
 import { syncSummonJournal } from "./summon-journal";
 import { settleStoppedTime } from "@dnd/rules-engine";
 import { advanceCounterspellChain, applyAttackReaction, canReact, canReleaseReadiedSpell, counterspellResponseSlots, finishMonsterCounterspell, monsterStats,
@@ -3557,6 +3557,8 @@ app.patch("/api/table/progress", async (request, reply) => {
     if (error) return reply.code(409).send({ error });
   }
   const returning = command.kind === "travel" && play.progress?.visitedAreaIds.includes(command.areaId);
+  if (command.kind==="travel" && play.progress?.currentAreaId && !play.session.partyScenes?.length)
+    moveCargo(play.narrative,getCharacters(campaignId),play.progress.currentAreaId,command.areaId);
   play.progress = result.progress;
   if (pinOnly) {
     commitPlayUpdate(campaignId, play, []);

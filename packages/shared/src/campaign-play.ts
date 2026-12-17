@@ -1378,7 +1378,8 @@ export const InfluenceActionSchema = z.discriminatedUnion("kind", [
 ]);
 
 export const CampaignProgressCommandSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("travel"), revision: progressRevision, areaId: key, minutes: z.number().int().min(1).max(43_200).optional() }),
+  z.object({ kind: z.literal("travel"), revision: progressRevision, areaId: key, minutes: z.number().int().min(1).max(43_200).optional(),
+    carriedHeroIds:z.array(key).optional() }),
   z.object({ kind: z.literal("advance-time"), revision: progressRevision, minutes: z.number().int().min(1).max(43_200) }),
   z.object({ kind: z.literal("market"), revision: progressRevision, open: z.boolean() }),
   z.object({ kind: z.literal("encumbrance"), revision: progressRevision, recipientId: key, enabled: z.boolean() }),
@@ -1469,7 +1470,8 @@ const narrativeMemory = z.object({
   custody: z.array(z.object({
     permission:z.object({recipient:key,location:memoryLine,witnesses:z.array(key),quote:memoryLine}).optional(),
     quantity:z.number().int().positive().optional(),
-    holderId:key.optional(), ownerId:key.optional(), objectId:memoryLine.optional(),
+    holderId:key.optional(), ownerId:key.optional(), objectId:memoryLine.optional(), areaId:key.optional(),
+    holderPlayerId:key.optional(),
     item: z.string().min(1).max(2000), holder: memoryLine, previous: memoryLine.optional(),
     owner: memoryLine.optional(), mode: z.enum(["possession","loan","carrying","control","use","handoff"]),
     witnesses: z.array(key), quote: memoryLine,

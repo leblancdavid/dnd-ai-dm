@@ -159,6 +159,24 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
   assert.equal(storyReport([logs[0],logs[0]]).metrics.cleanEndings,1);
   const detour=logs[0].split("\n").map(s=>JSON.parse(s));
   const path={from:"square",to:"mill"};
+  const transport=logs[3].split("\n").map(s=>JSON.parse(s));
+  transport[0].start.encounters=[0];
+  transport[0].start.map={opening:"square",areas:[{id:"mill",name:"Old Mill"},{id:"square",name:"Square"}],
+    routes:[path],encounters:["square"]};
+  transport[7].encounterIndex=0;
+  transport[7].contributions[1].hp=0;
+  transport[9].turn++;
+  transport.find(r=>r.termination).playerDecisions++;
+  transport.splice(9,0,{turn:2,seatId:"a",player:{kind:"travel",action:"Carry b to Old Mill",destination:"Old Mill"}},
+    {travel:{...path,carried:["b"]}},{speech:{content:"a travels from Square to Old Mill, carrying b.",addressed:{}}});
+  const verifyTravel=()=>storyReport([transport.map((r,ordinal)=>JSON.stringify({...r,ordinal,
+    runId:transport[0].runId,planHash:transport[0].planHash})).join("\n")]).metrics.cleanEndings;
+  assert.equal(verifyTravel(),1);
+  transport[9].player.action="Travel to Old Mill";
+  assert.equal(verifyTravel(),0);
+  transport[9].player.action="Carry b to Old Mill";
+  transport[11].speech.content="a travels from Square to Old Mill.";
+  assert.equal(verifyTravel(),0);
   detour[0].start.map={opening:"square",areas:[{id:"mill",name:"Old Mill"},{id:"square",name:"Square"}],
     routes:[path],encounters:["market","mill","mill","store"]};
   detour.splice(6,3,{turn:1,seatId:"a",player:{kind:"travel",action:"Take the lane",destination:"Old Mill"}},

@@ -22,6 +22,8 @@ import { pairedObservations, retireOpposition, witnessedReplies } from "../src/s
 import { objectivePassage } from "../src/story-intent";
 import {beforeBattle,preparation,readyRoute,savePreparation} from "../src/story-readiness";
 import {pendingDecision,recoveryDecision} from "../src/story-state";
+import { moveCargo, travelParty } from "../src/story-route";
+import { applyProgressCommand } from "../src/campaign-progress";
 
 test("only fully tested roster substitutions inside the original cast get narrow prose repairs",()=>{
   const draft=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:3}});
@@ -2416,7 +2418,58 @@ test("an objective description cannot relocate an inspected object or substitute
   memory.actions.shift();
   trackActions(memory,area.name,{party:true,results:[],actions:[{actionId:"carry",playerId:"a",text:"Take the brass trunk."}]},
     [{action:0,status:"resolved",quote:"Ada takes the brass trunk."}],undefined,false,false,shared.witnesses,["Ada"]);
-  assert.equal(available(),true);
+  // A pickup used to unlock delivery even before the carrier travelled.
+  assert.equal(available(),false);
+  const party=[{id:"hero-a",name:"Ada",playerId:"a",hp:10},{id:"hero-b",name:"Ben",playerId:"b",hp:10}] as Character[];
+  bindCustody(memory,party,plan,"inn",memory.custody);
+  moveCargo(memory,party,"inn","bell");
+  assert.equal(available(),false);
+  const view={areaId:"inn",location:area.name,witnesses:shared.witnesses};
+  const intent="Carry the brass trunk";
+  const check=(quote:string,areaId="inn")=>checkStoryUpdate({outcomes:[{action:0,status:"resolved",quote}]},
+    quote,plan,memory,{...view,areaId},[],party,[intent],["a"]);
+  const quote="Ada carries the brass trunk.";
+  assert.ok(check("Ada takes the brass trunk."));
+  assert.ok(check(quote,"bell"));
+  assert.equal(check(quote),null);
+  const original=memory.custody![0].objectId;
+  trackActions(memory,area.name,{party:true,results:[],actions:[{actionId:"lift",playerId:"a",text:intent}]},
+    [{action:0,status:"resolved",quote}],undefined,false,false,shared.witnesses,["Ada"]);
+  bindCustody(memory,party,plan,"inn",memory.custody);
+  moveCargo(memory,[party[1]],"inn","bell");
+  assert.equal(available(),false);
+  moveCargo(memory,party,"inn","marsh");
+  moveCargo(memory,party,"inn","bell");
+  assert.equal(available(),false);
+  progress.visitedAreaIds=["inn","marsh","bell"];
+  const saved=CampaignPlaySchema.parse(JSON.parse(JSON.stringify(play)));
+  assert.equal(saved.narrative!.custody![0].areaId,"marsh");
+  moveCargo(saved.narrative,party,"marsh","bell");
+  assert.equal(saved.narrative!.custody![0].objectId,original);
+  assert.ok(availableRoutes(saved.plan!,saved.narrative,stages,progress)?.includes(saved.plan!.mainStory.climax!.routes![0]));
+  const outcomes=[{action:0,status:"resolved" as const,quote:`Ada returns the trunk. ${objective.result}`}];
+  assert.equal(objectiveError(saved,"bell",stages,true,round,outcomes,["Ada"]),null);
+  assert.match(objectiveError(saved,"bell",stages,true,{...round,actions:[{...round.actions[0],playerId:"b"}]},
+    outcomes,["Ada"])!,/carrier/);
+  assert.match(objectiveError(saved,"bell",stages,true,{...round,actions:[{...round.actions[0],playerId:"b"}]},
+    [{...outcomes[0],quote:outcomes[0].quote.replace("Ada","Ben")}],["Ben"])!,/carrier/);
+});
+
+test("each leg of whole-party travel requires the current passengers and a conscious carrier",()=>{
+  const {play,plan,progress}=fixture();
+  const party=[{id:"hero-a",name:"Ada",playerId:"a",hp:10},{id:"hero-b",name:"Ben",playerId:"b",hp:0}] as Character[];
+  const areaId=plan.routes.find(r=>r.from==="inn")!.to;
+  const travel=(carriedHeroIds?:string[])=>applyProgressCommand(play,{kind:"travel",revision:0,areaId,carriedHeroIds},party);
+  for (const passengers of [undefined,[],["hero-a"],["hero-b","hero-b"]]) assert.equal(travel(passengers).ok,false);
+  assert.equal(progress.currentAreaId,"inn");
+  const success=travel(["hero-b"]);
+  assert.ok(success.ok);
+  assert.match(success.log,/Ada travels to .+, carrying Ben\./);
+  const restored=CampaignPlaySchema.parse(JSON.parse(JSON.stringify({...play,progress:success.progress})));
+  assert.equal(applyProgressCommand(restored,{kind:"travel",areaId:"inn",revision:1},party).ok,false);
+  assert.equal(party[1].hp,0);
+  party[0].hp=0;
+  assert.ok(travelParty(party,["hero-a","hero-b"]).error);
 });
 
 test("victory retires only the witnessed opponent; saved physical blocks still constrain equivalent choices",()=>{
