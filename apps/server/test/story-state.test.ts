@@ -36,6 +36,25 @@ test("a rehearsal can repair named passages without rewriting the cast, controls
   assert.equal(dependencyPassages(draft,["story.endings[0]: edit","story.climax.routes[0].objective.commands: replace"]),undefined);
 });
 
+test("repeated deferrals give the owner a way out, never a substitute decision from another seat",()=>{
+  const memory=emptyMemory();
+  const witnesses=["a","b"];
+  const round={party:true,results:[],actions:[{actionId:"old",playerId:"a",text:"Raise the gate"}]};
+  const follow=(eligible:string[])=>recoveryDecision(memory,witnesses,eligible,false,["old"]);
+  const attempt=()=>trackActions(memory,"Bridge",round,[{action:0,status:"deferred",quote:"Ada waits at the gate."}],
+    undefined,false,false,witnesses);
+  attempt();
+  assert.equal(follow(witnesses),undefined);
+  trackActions(memory,"Bridge",round,undefined,undefined,false,false,witnesses);
+  assert.equal(follow(witnesses),undefined);
+  attempt();
+  assert.equal(follow(["b"]),undefined);
+  const decision=follow(witnesses)!;
+  assert.equal(decision.playerId,"a");
+  assert.equal(withdrawIntent(memory,"b",decision.suggestions[0]),undefined);
+  assert.equal(withdrawIntent(memory,"a",decision.suggestions[0]),"old");
+});
+
 test("a witnessed change prompts the earlier owner without transferring credit or leaking private work",()=>{
   const memory=emptyMemory();
   const witnesses=["a","b"];
@@ -210,6 +229,10 @@ test("a recorded check follows its actor; withdrawal cannot erase a price or rev
   const result={playerId:"a",summary:"Check",skill:task.check.skill,success:true};
   const compiled=recordedOutcomes(plan,"inn",{actions,results:[result]},["Iris"]);
   assert.equal(compiled?.outcomes[0].quote,"Iris steadies the loom. The shuttle slides freely.");
+  const spoken=(text:string)=>recordedOutcomes(plan,"inn",{actions:[{...actions[0],text}],results:[result]},["Iris"]);
+  assert.deepEqual(spoken("I'll steady the loom."),compiled);
+  assert.equal(spoken("I'll steady the loom unless the thread breaks."),undefined);
+  assert.equal(spoken("I'll steady the loom and pull the shuttle."),undefined);
   assert.equal(recordedOutcomes(plan,"inn",{actions,results:[{...result,playerId:"b"}]},["Iris"]),undefined);
   assert.equal(recordedOutcomes(plan,"inn",{actions,results:[{...result,success:false}]},["Iris"])?.outcomes[0].quote,
     "Iris cannot steady the loom. The thread snaps.");
@@ -1431,6 +1454,12 @@ test("simultaneous observations persist both discoveries without lending prerequ
   assert.equal(saved.ledger?.filter(e=>e.kind==="discovery").length,2);
   const joint=pairedObservations(plan,area.id,memory,[actions[0],{...actions[1],text:actions[0].text}],["Ada","Ben"],view.witnesses)!;
   assert.match(joint.text,/Ada and Ben examine the window lamp/);
+  const spoken=[actions[0],{...actions[1],text:"I'll take a closer look at the window lamp."}];
+  const equivalent=pairedObservations(plan,area.id,memory,spoken,["Ada","Ben"],view.witnesses)!;
+  assert.equal(equivalent.text,joint.text);
+  assert.equal(checkStoryUpdate(equivalent.prompt.story,equivalent.text,plan,memory,view,[],[],spoken.map(a=>a.text)),null);
+  spoken[1].text="Take a closer look at the window lamp and pocket it.";
+  assert.equal(pairedObservations(plan,area.id,memory,spoken,["Ada","Ben"],view.witnesses),undefined);
   assert.equal(checkStoryUpdate(joint.prompt.story,joint.text,plan,memory,view,[],[],actions.map(()=>actions[0].text)),null);
   area.observations!.find(o=>o.kind==="read")!.requires=area.observations![0].finding;
   assert.equal(pairedObservations(plan,area.id,memory,actions,["Ada","Ben"],view.witnesses),undefined);

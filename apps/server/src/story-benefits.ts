@@ -1,6 +1,6 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import { lifeAtZero } from "@dnd/rules-engine";
-import { carefulAccess, command, helpAndAsk, interpret, matchesAction } from "./story-intent";
+import { carefulAccess, command, directRequest, helpAndAsk, interpret, matchesAction } from "./story-intent";
 import type { StoryUpdate } from "./story-memory";
 
 type Challenge = NonNullable<CampaignPlan["mainStory"]["milestones"][number]["skillChallenges"]>[number];
@@ -56,7 +56,7 @@ export function inspectionMethod(text:string) {
 }
 
 export function inspectionSubject(text:string) {
-  return (inspectionMethod(text)?.action ?? text).replace(/\s+towards? (?:its |the )?[\p{L}-]+ and [\p{L}-]+ (?:controls|markings|connections)[.!]?$/iu,"")
+  return (inspectionMethod(text)?.action ?? directRequest(text)).replace(/\s+towards? (?:its |the )?[\p{L}-]+ and [\p{L}-]+ (?:controls|markings|connections)[.!]?$/iu,"")
     .replace(/\s+from a safe distance[.!]?$/i,"")
     .replace(/\s+from its (dry|safe) side\b/i," from the $1 side");
 }
@@ -126,11 +126,12 @@ export function recordedOutcomes(plan:CampaignPlan,area:string,round:Pick<SkillC
     const earned=effects.filter(e=>e.playerId===submission.playerId);
     const task=authoredCheck(plan,area,submission.text);
     const actor=names[action];
+    const request=directRequest(submission.text).replace(/^I /i,"");
     if (!actor || earned.length!==1 || !task || interpret(submission.text).clarify ||
-        !task.commands?.some(c=>command(c)===command(submission.text)) ||
-        !/^(?:steady|brace|hold|sort|organize|search|examine|study|trace|inspect|secure|lift|ease|disarm|check|investigate) [\p{L} -]+[.!]?$/iu.test(submission.text)) return;
+        !task.commands?.some(c=>command(c)===command(request)) ||
+        !/^(?:steady|brace|hold|sort|organize|search|examine|study|trace|inspect|secure|lift|ease|disarm|check|investigate) [\p{L} -]+[.!]?$/iu.test(request)) return;
     const {success,consequence}=earned[0];
-    const [verb,...rest]=submission.text.replace(/[.!]$/,"").split(/\s+/);
+    const [verb,...rest]=request.replace(/[.!]$/,"").split(/\s+/);
     const base=verb.toLowerCase();
     const active=base.endsWith("y") ? base.slice(0,-1)+"ies" : base.endsWith("ch") ? base+"es" : base+"s";
     const quote=`${actor} ${success ? active : `cannot ${base}`} ${rest.join(" ")}. ${consequence}`;

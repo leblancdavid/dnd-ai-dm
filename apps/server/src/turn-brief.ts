@@ -8,7 +8,7 @@ import { recallScene, viewpoint } from "./story-memory";
 import type { StoryUpdate } from "./story-memory";
 import { availableRoutes, openAction, pendingBattlePuzzle, settledPuzzles, superseded, unverifiedEnding } from "./story-state";
 import { climaxArea, direct, directorBrief, localContacts, puzzleLead, puzzleReturn } from "./story-director";
-import { command, interpret, objectiveCommand } from "./story-intent";
+import { command, directRequest, inspectionKey, interpret, objectiveCommand } from "./story-intent";
 import { challengeArea } from "./story-benefits";
 import { writtenClue } from "./story-puzzles";
 import { clauses, interactions, transfer } from "./story-operations";
@@ -173,12 +173,12 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   const visible = (witnesses: string[]) => view.witnesses.length > 0 && view.witnesses.every((id) => witnesses.includes(id));
   const direction=oneOffDirection(plan,memory,view.witnesses,activePlayMs,battleWon,!!prerequisite,atClimax);
   const repeated=direction && actions.flatMap(a=>{
-    const target=command(a.text).match(/^(?:inspect|examine|study|check|look at|read) ([\p{L} ]+)$/u)?.[1];
-    if (!target || interpret(a.text).clarify) return [];
+    const target=inspectionKey(a.text);
+    if (!target) return [];
     const previous=memory?.actions?.find(p=>!submitted.has(p.actionId) && p.location===view.location &&
       p.witnesses && visible(p.witnesses) && p.evidence && !superseded(memory,p.evidence) &&
-      ["resolved","success"].includes(p.status) && !interpret(p.intent).clarify &&
-      command(p.intent).match(/^(?:inspect|examine|study|check|look at|read) ([\p{L} ]+)$/u)?.[1]===target);
+       ["resolved","success"].includes(p.status) && inspectionKey(p.intent)?.kind===target.kind &&
+       inspectionKey(p.intent)?.subject===target.subject);
     return previous ? [previous.evidence] : [];
   });
   const puzzles = plan.preparation?.puzzles.flatMap((puzzle, index) =>
@@ -193,9 +193,9 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
     // Keep detailed evidence local; resolved indices above apply across the whole world.
     recalled.puzzles = recalled.puzzles.filter(({ index }) => puzzles?.some((item) => item.index === index));
   }
-  const changes = memory?.ledger?.some(e => e.areaId === view.areaId && ["branch","combat","choice"].includes(e.kind));
+  const changes = memory?.ledger?.some(e => e.areaId === view.areaId && visible(e.witnesses) && ["branch","combat","choice"].includes(e.kind));
   const arrival = !recalled?.scene ? "first" : recalled.scene.danger ? "urgent" : changes ? "changed"
-    : memory?.actions?.some(a => a.location === view.location && a.status === "failure" && view.witnesses.includes(a.playerId)) ? "setback" : "peaceful";
+    : memory?.actions?.some(a => a.location === view.location && a.status === "failure" && a.witnesses && visible(a.witnesses)) ? "setback" : "peaceful";
   const active = atClimax
     ? routes.find(r => actions.some(a => r.objective && objectiveCommand(a.text,r.objective))) : undefined;
   const priorArea = memory?.scenes.find(s => visible(s.witnesses))?.location;
@@ -206,15 +206,16 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   // a partial noun match as authority to resolve the player's action.
   const findings = area?.observations?.flatMap(o => {
     if (o.requires || o.kind && !["inspect","read"].includes(o.kind) || superseded(memory,o.finding)) return [];
-    return actions.some(a => /^(read|look|inspect|examine|study|check|search)$/.test(interpret(a.text).verb) &&
+    return actions.some(a => /^(read|look|inspect|examine|study|check|search)$/.test(interpret(directRequest(a.text)).verb) &&
       o.subjects.some(s => ` ${command(a.text)} `.includes(` ${command(s)} `))) ? [o.finding] : [];
   });
   const entities = interactions(plan).filter(e => e.area === view.areaId);
   const contacts = localContacts(plan,memory,view,submissions);
   const operations = actions.map(a => {
     const parts = clauses(a.text);
+    const request=command(directRequest(a.text));
     const matches = entities.filter(e => e.aliases.some(alias =>
-      command(a.text) === alias || command(a.text).endsWith(` ${alias}`)));
+      request === alias || request.endsWith(` ${alias}`)));
     return {target:matches.length === 1 ? matches[0].id : undefined, ordered:parts.length > 1 ? parts : undefined,
       requestedTransfer:transfer(a.text)};
   });
@@ -223,6 +224,8 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
     /^(?:ask|talk|speak|tell|negotiate|discuss)$/.test(interpret(a.intent).verb))
     .slice(0,3).map(a => ({topic:a.intent.slice(0,100),answer:a.evidence}));
   const source = puzzles?.length === 1 && actions.length ? puzzleLead(plan,puzzles[0].index,memory,view) : undefined;
+  const retry=direction && memory?.actions?.find(a=>submitted.has(a.actionId) && a.status==="deferred" &&
+    a.location===view.location && a.witnesses && visible(a.witnesses) && a.evidence && !superseded(memory,a.evidence));
   const exchanges = pressure && memory?.actions?.filter(a => a.location === view.location && a.witnesses &&
     visible(a.witnesses) && !submitted.has(a.actionId) && a.evidence && !superseded(memory,a.evidence) &&
     /^(ask|offer|tell|talk|speak|persuade|negotiate|bargain|discuss)$/.test(interpret(a.intent).verb)).slice(0,3);
@@ -255,13 +258,17 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
           ? "Answer now. Honor earned cooperation and state its limit. Never suggest an invented prerequisite could change a fixed refusal. If delayed, show the prepared escalation once. Offer a concrete way to confront the opposition or withdraw; never decide for them."
           : "Show the foe contesting this action and state their hard limit now. Offer a concrete way to face the opposition, prepare here or withdraw. Do not make a future repair or fundraising obligation a prerequisite to acting now." },
       oneOff: direction,
+      retry:retry ? {prior:retry.evidence,direction:"The owner has tried again. Resolve the stated operation against current conditions now. If blocked, name the concrete obstacle and offer a different reachable approach. Ask only for a missing choice. Do not repeat the same deferral."} : undefined,
       revisiting:repeated?.length ? {prior:repeated,direction:"Check for a real change first. Otherwise confirm the prior finding briefly and offer one different witnessed lead. Do not repeat a check for the same information."} : undefined,
-      endingEvidence:direction && !scene && (battleWon || memory?.finale || !actions.length) ? {
+      endingEvidence:direction && !scene && (battleWon || memory?.finale || !actions.length || storyStages?.at(-1)==="climax") ? {
         objective:quest?.title,
         contributions:party.flatMap(hero=>{
           if (!hero.playerId || !view.witnesses.includes(hero.playerId)) return [];
-          const evidence=memory?.actions?.find(a=>a.playerId===hero.playerId && a.witnesses && visible(a.witnesses) &&
-            ["resolved","success"].includes(a.status) && a.evidence && !superseded(memory,a.evidence))?.evidence;
+          const work=memory?.actions?.filter(a=>a.playerId===hero.playerId && a.witnesses && visible(a.witnesses) &&
+            ["resolved","success"].includes(a.status) && !/^(withdraw|cancel|abandon)\b/.test(command(a.intent)) &&
+            a.evidence && !superseded(memory,a.evidence)) ?? [];
+          const evidence=(work.find(a=>a.status==="success" || memory?.ledger?.some(e=>visible(e.witnesses) &&
+            ["personal","choice","branch"].includes(e.kind) && e.quote===a.evidence)) ?? work[0])?.evidence;
           return evidence ? [{hero:hero.name,evidence}] : [];
         }),
         costs:memory?.mechanisms?.flatMap(m=>m.cost && m.witnesses && visible(m.witnesses) ? [m.cost] : []),
@@ -304,7 +311,8 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
       }),
       outstanding: memory?.actions?.filter((action) => !submitted.has(action.actionId) && openAction(action) && view.witnesses.includes(action.playerId) &&
         (!action.witnesses || visible(action.witnesses)) &&
-        (action.location === view.location || action.status === "interrupted")).slice(0, 12),
+        (action.location === view.location || action.status === "interrupted")).slice(0, 12)
+        .map(({controlSnapshot,...action})=>action),
       achieved: memory?.finale && {route:memory.finale.route,condition:memory.finale.condition},
       choiceDue: choiceDue ? "Before handing back play, show BOTH paths through visible evidence. Explain how each works, who it protects and what it risks. Suggestions MUST use the exact objective.commands strings without elaboration. If a submission resembles an objective but has no requiredResult, ask for confirmation with the exact command; do not narrate success." : undefined,
       requiredResult: active?.objective && `Show the acting hero performing the command with its verb and object, then this exact sentence in the same paragraph: ${active.objective.result} Otherwise use blocked or denied.`,

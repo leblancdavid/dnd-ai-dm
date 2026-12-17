@@ -1,6 +1,6 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import { characterNarrationName } from "./story-narration";
-import { carefulAccess, command, interpret, words, thwarted, spokenQuestion } from "./story-intent";
+import { carefulAccess, command, directRequest, interpret, words, thwarted, spokenQuestion } from "./story-intent";
 
 // IDs are derived from immutable plan coordinates, never model-generated names.
 // Rebuild the private lookup on load, including for campaigns predating this index.
@@ -153,7 +153,7 @@ export function permissionFor(memory:NarrativeMemory|undefined,actor:string,text
 }
 
 export function transfer(text:string) {
-  const first = promisedCollection(text)?.collection ?? clauses(text)[0];
+  const first = directRequest(promisedCollection(text)?.collection ?? clauses(text)[0]);
   if (interpret(first).clarify || /[.!]\s*\S/.test(first)) return;
   const recipientFirst = first.match(/^(?:I )?(?:hand|give|pass|lend|return|sell) ([\p{Lu}][\p{L}'’-]+(?: [\p{L}'’-]+)?) ((?:the|a|an|one of the|my) .+)$/iu);
   const direct = recipientFirst && !/^(?:the|a|an|my|over|one)$/i.test(recipientFirst[1]) &&

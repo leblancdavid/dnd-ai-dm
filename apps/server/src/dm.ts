@@ -329,9 +329,10 @@ export async function runDmTurn(args: SkillActions & {
         if (inspection && quote.length<=400) {
           onEvent({type:"text",value:quote});
           const result = await ask.execute({playerId:null,
-            question:earned.cover ? `Do you follow the sheltered approach or investigate the ${target} further?` :
-              `What else might explain the ${target}, and where do you look next?`,
-            suggestions:earned.cover ? ["Examine the sheltered approach",`Inspect the ${target}`] :
+            question:earned.cover ? "Do you take the sheltered approach or look for another way through?" :
+              earned.success ? `How do you use what you learned about the ${target}?` :
+              `What different approach could you try, or who could help with the ${target}?`,
+            suggestions:earned.cover ? ["Examine the sheltered approach","Look for another route"] :
               ["Inspect the surroundings","Discuss another approach"],suggestionChecks:[null,null],
             story:{fact:earned.consequence,outcomes:[{action:0,status:earned.success ? "success" : "failure",quote}]}});
           if (result.ok || !args.resetDraft?.()) return {text:quote,toolEvents:[],promptRejected:!result.ok};

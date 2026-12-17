@@ -4,7 +4,7 @@ import { campaignConclusion, campaignProgress, type CampaignPlay, type CampaignP
 import type { StoryUpdate } from "./story-memory";
 import { publicAftermath } from "./one-off";
 import { preparations,readyRoute } from "./story-readiness";
-import { preparedSequence, command, completed, completedIntent, matchesAction, objectiveCommand, subjectMatch, checkSetback, witnessedResult, confirmsVerb, causalResult } from "./story-intent";
+import { preparedSequence, command, completed, completedIntent, directRequest, interpret, matchesAction, objectiveCommand, subjectMatch, checkSetback, witnessedResult, confirmsVerb, causalResult } from "./story-intent";
 import { clauses, contestedActions, permissionRequest, reciprocal, recordTransfer, stepEvidence, transfer, transferEvidence } from "./story-operations";
 import { applyFollowUps, branchEffects, climaxArea } from "./story-director";
 
@@ -348,6 +348,14 @@ export function advanceDevelopments(play: CampaignPlay, before?: CampaignProgres
 }
 
 type Action = NonNullable<NarrativeMemory["actions"]>[number];
+// A continuation such as "keep pulling" cannot carry consent across a
+// different selection. Ignore purely narrative changes and audience ordering.
+export function controlSnapshot(memory:NarrativeMemory) {
+  const states=(memory.mechanisms ?? []).filter(m=>!m.outcome)
+    .map(m=>[m.index,m.setting,m.completedSteps ?? 0,!!m.locked] as const)
+    .sort((a,b)=>a[0]-b[0]);
+  return createHash("sha256").update(JSON.stringify(states)).digest("hex");
+}
 const actionRef=(entry:Action)=>createHash("sha256").update(entry.actionId).digest("hex").slice(0,10);
 const canWithdraw=(entry:Action)=>openAction(entry) && entry.status!=="awaiting-roll" && entry.status!=="pending-effect";
 function withdrawal(entry:Action,records:Action[],privateReference=false) {
@@ -374,6 +382,13 @@ export function recoveryDecision(memory:NarrativeMemory|undefined,witnesses:stri
   if (!memory?.actions || !witnesses.length) return;
   const shared=(a:Action)=>a.witnesses?.length===witnesses.length && witnesses.every(id=>a.witnesses!.includes(id));
   const records=memory.actions;
+  const stalled=records.find(a=>recentIds.includes(a.actionId) && shared(a) && a.repeatedDeferral &&
+    a.status==="deferred" && !a.conflict && !a.check && eligible.includes(a.playerId) && witnesses.includes(a.playerId));
+  if (stalled && !closing) {
+    const step=stalled.steps?.find(s=>!s.done)?.text ?? stalled.intent;
+    return {playerId:stalled.playerId,question:`“${step.slice(0,155)}” is still unfinished. What would you change about the approach, or do you withdraw that request?`,
+      suggestions:[withdrawal(stalled,records)],suggestionChecks:[null]};
+  }
   const completed=records.filter(a=>recentIds.includes(a.actionId) && shared(a) &&
     ["resolved","success"].includes(a.status) && a.evidence && !superseded(memory,a.evidence));
   for (const entry of records) {
@@ -382,15 +397,18 @@ export function recoveryDecision(memory:NarrativeMemory|undefined,witnesses:stri
     const privateTask=!shared(entry);
     if (privateTask && (!closing || !entry.witnesses?.includes(entry.playerId))) continue;
     const remaining=entry.steps?.find(s=>!s.done)?.text ?? entry.intent;
-    const operation=(s:string)=>command(s).match(/^(?:help .{1,50}? (?:to )?)?(move|open|close|secure|lift|repair|lower|raise|clear|unlock|light|extinguish) (.+?) (?:to|from|away|into|onto|with|for|at) .+$/)
-      ?? command(s).match(/^(move|open|close|secure|lift|repair|lower|raise|clear|unlock|light|extinguish) (.+)$/);
+    const operation=(s:string)=>{
+      if (interpret(s).condition || /[?;"“”]|[.!]\s*\S/.test(s)) return;
+      return command(directRequest(s)).match(/^(?:help .{1,50}? (?:to )?)?(move|open|close|secure|lift|repair|lower|raise|clear|unlock|light|extinguish|pull|press|turn|place|ring|strike) (.+?)(?: (?:to|from|away|into|onto|with|for|at) .+)?$/);
+    };
     const match=operation(remaining);
     const related=!privateTask && match && completed.find(a=>{
       const later=operation(a.intent);
       if (!later || entry.location!==a.location || later[1]!==match[1]) return false;
       const target=later[2];
-      return target.length>=3 && !/^(it|this|that|one|them|him|her)$/.test(target) &&
-        ` ${match[2]}`.endsWith(` ${target}`) && wordsIn(a.evidence!,target);
+      const shorter=target.length<=match[2].length ? target : match[2];
+      return shorter.length>=3 && !/^(it|this|that|one|them|him|her)$/.test(shorter) &&
+        ` ${target}`.endsWith(` ${shorter}`) && ` ${match[2]}`.endsWith(` ${shorter}`) && wordsIn(a.evidence!,shorter);
     });
     if (!closing && !related) continue;
     const context=related && related.evidence!.length<=180 ? `${related.evidence} ` : "";
@@ -480,6 +498,10 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
       }
     }
     return [{ actionId, playerId, location, intent: text, status, witnesses: previous?.witnesses ?? witnesses,
+      ...(["pending","attempted","deferred","interrupted"].includes(status) && {
+        controlSnapshot:previous?.controlSnapshot ?? controlSnapshot(memory)}),
+      ...(status==="deferred" && (previous?.repeatedDeferral || previous?.status==="deferred" && result) &&
+        {repeatedDeferral:true as const}),
       steps, conflict: resolved ? undefined : contested.get(i) ?? previous?.conflict,
       evidence: result?.quote ?? previous?.evidence, check: roll?.summary.slice(0, 400) ?? previous?.check }];
   });

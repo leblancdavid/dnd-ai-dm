@@ -11,6 +11,25 @@ import { achieved, branchEffects } from "../src/story-director";
 import { preparedMove } from "../src/story-puzzles";
 import { turnBrief } from "../src/turn-brief";
 
+test("a public finale credits meaningful work rather than a withdrawal or a private success",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,ruleset:RULESET,...brief});
+  const party=[{name:"Ada",playerId:"a"},{name:"Ben",playerId:"b"}] as Character[];
+  const memory=emptyMemory();
+  const shared={playerId:"a",location:plan.areas[0].name,witnesses:["a","b"]};
+  memory.actions=[
+    {...shared,actionId:"withdraw",intent:"Withdraw my action: open the gate",status:"resolved",evidence:"Ada withdraws her request."},
+    {...shared,actionId:"private",intent:"Inspect the letter",status:"success",witnesses:["a"],evidence:"Ada learns the passphrase."},
+    {...shared,actionId:"small",intent:"Inspect the rail",status:"resolved",evidence:"The rail is undamaged."},
+    {...shared,actionId:"rescue",intent:"Raise the net",status:"success",evidence:"Ada raises the net and two swimmers climb out."}
+  ];
+  const text=turnBrief(plan,{currentAreaId:plan.areas[0].id,quests:[],revision:0,areas:[],paths:[],elapsedMinutes:0,
+    exploration:[]},undefined,memory,party,true);
+  const packet=JSON.parse(text.split("\n").at(-1)!);
+  assert.deepEqual(packet.endingEvidence.contributions,[{hero:"Ada",evidence:memory.actions[3].evidence}]);
+  assert.doesNotMatch(text,/passphrase/);
+});
+
 test("a hundred narrated actions carry an evacuation, a courier and a changing flood through the final choice", () => {
   const brief = { length: "one-off", oneOffHours: 1, partyRange: { min: 2, max: 2 } } as const;
   const plan = CampaignPlanSchema.parse({ ...mockScenario(brief).blueprint, ruleset: RULESET, ...brief });

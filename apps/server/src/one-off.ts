@@ -55,7 +55,10 @@ export function oneOffDirection(plan:CampaignPlan, memory:NarrativeMemory|undefi
     atClimax ? "confrontation" : "discovery";
   const direction = focus === "closure" ? "Answer the opening question explicitly. Show who was saved or lost, the price, each hero’s witnessed contribution and one changed routine. Acknowledge unfinished promises as unfinished. No new errands." :
     won ? "The opposition is defeated. Resolve a submitted eligible choice now; otherwise explain the cost of each option once. No new prerequisites." :
-    stalled || late ? "Resolve this request first. Cut optional errands. Offer one actionable next step from shared evidence or a visible exit. No automatic travel, hints, costs or commitments." :
+    stalled || late ? "Resolve this request first. Cut optional errands. Offer one actionable next step from shared evidence or a visible exit. No automatic travel, hints, costs or commitments." +
+      (looping ? " Name what remains to be learned and where. Avoid another round trip to the same two places without a new reason." :
+        waiting ? " Point to an accessible source or offer a hint without disclosing it." : "") +
+      (late ? " Summarize routine steps already taken. Save room for the confrontation and its aftermath; the clock imposes no fictional penalty." : "") :
     "Give a meaningful discovery or relationship room to breathe; keep routine results short.";
   return {focus,remainingMinutes:remaining,tempo:late ? "compress" : stalled ? "redirect" : "steady",
     repeatedTravel:looping || undefined,direction};

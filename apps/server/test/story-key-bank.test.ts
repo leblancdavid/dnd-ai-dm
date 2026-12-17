@@ -5,7 +5,7 @@ import { mockScenario } from "../src/mock-scenario";
 import { alternateEvidence, compileKeyBank, keyBankDraft } from "../src/story-key-bank";
 import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions } from "../src/story-memory";
 import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, unnamedControl, writtenClue } from "../src/story-puzzles";
-import { emptyMemory } from "../src/story-state";
+import { emptyMemory, trackActions } from "../src/story-state";
 import { heardPuzzleFacts } from "../src/story-director";
 import { arrivalBrief } from "../src/turn-brief";
 import { commitsChoice, lockedDecision, noteClarification } from "../src/story-puzzles";
@@ -269,18 +269,36 @@ test("only committing a wrong preview locks a new board, including across seats 
   const right=puzzle.mechanics.steps![0];
   const wrong=`Place the peg in the ${positions.find(s=>!right.includes(s))} socket`;
   for (const combined of [true,false]) {
+    const view={location:"Inn",areaId:"inn",witnesses:["a"]};
     let memory=emptyMemory();
     const move=(s:string)=>preparedMove(plan,"inn",s,new Set(),memory.mechanisms);
     const play=(s:string)=>{
       const event=move(s)!;
       const text=preparedPassage(puzzle,event,"Ada")!;
       const update={puzzle:event,outcomes:[{action:0,status:"resolved" as const,quote:text}]};
-      const view={location:"Inn",areaId:"inn",witnesses:["a"]};
       assert.equal(checkStoryUpdate(update,text,plan,memory,view,[],[{name:"Ada",hp:10,playerId:"a"}] as Character[],[s],["a"]),null);
       memory=JSON.parse(JSON.stringify(rememberScene(memory,view,text,update,[],plan)));
       return commitsChoice(puzzle,event);
     };
     assert.equal(play(wrong),false);
+    const original={text:"Pull the handle",playerId:"a",actionId:"pending"};
+    trackActions(memory,view.location,{actions:[original],party:true,results:[]},
+      [{action:0,status:"deferred",quote:"Ada waits."}],undefined,false,false,view.witnesses);
+    const retry=()=>{
+      const action={...original,actionId:"fresh",text:"Continue pulling the handle"};
+      resumeOperation(plan,memory,view,action);
+      return action.actionId;
+    };
+    assert.equal(retry(),"pending");
+    assert.equal(move("Give the handle a pull if safe."),undefined);
+    assert.equal(move("I might give the handle a pull."),undefined);
+    assert.equal(move("Give the handle a gentle pull."),undefined);
+    assert.equal(move("Give the handle a pull and lift the peg."),undefined);
+    assert.deepEqual(move("I'll give the handle a pull."),move("Pull the handle"));
+    assert.equal(play("Lift the peg"),false);
+    assert.equal(retry(),"fresh");
+    assert.equal(play(right),false);
+    assert.equal(retry(),"fresh");
     assert.equal(play("Lift the peg"),false);
     if (!combined) assert.equal(play(wrong),false);
     assert.equal(play(combined ? `${wrong} and pull the handle` : "Pull the handle"),true);

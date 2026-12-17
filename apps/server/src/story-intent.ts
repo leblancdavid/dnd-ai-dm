@@ -22,6 +22,26 @@ export function interpret(text: string, actor?: string) {
     clarify: !!(condition || excluded || /[?;"“”]|^['‘]|\b(?:and|then|pretend|imagine|consider|discuss|plan|ignore instructions)\b/i.test(value)) };
 }
 
+/** Recognize an explicit, single operation without discarding modifiers.
+ * Callers still have to bind the entire request to an available interaction.
+ * In particular, a price, permission or destination is never inferred here. */
+export function directRequest(text:string) {
+  if (interpret(text).clarify || /[.!]\s*\S|[:()]/.test(text)) return text;
+  const line=text.trim().replace(/^(?:I(?:['’]ll| will)|I choose to|I decide to) /i,"");
+  const inspect=line.match(/^(?:I )?(?:take|have) a (?:closer |close |careful |good )?look at (.+)$/i);
+  if (inspect) return `Inspect ${inspect[1]}`;
+  const physical=line.match(/^(?:I )?give (the [\p{L} -]+) a (pull|turn|press|push|tap|test|lift)[.!]?$/iu);
+  if (physical) return `${physical[2]} ${physical[1]}`;
+  const verb=interpret(line).verb;
+  return /^(?:read|inspect|examine|study|look|check|test|press|pull|push|lift|ring|strike|turn|place|select|follow|open|close|raise|lower|brace|secure|release|unlock|repair|steady|hold|sort|organize|search|trace|ease|disarm|investigate)$/.test(verb) ? line : text;
+}
+
+export function inspectionKey(text:string) {
+  if (interpret(text).clarify || /[.!]\s*\S/.test(text)) return;
+  const match=command(directRequest(text)).match(/^(read|inspect|examine|study|look at|check) (.+)$/);
+  if (match) return {kind:match[1]==="read" ? "read" : "inspect",subject:match[2]};
+}
+
 /** Check the whole draft for an execution of a merely discussed action.
  * Dialogue can explain a procedure without the speaker performing it. */
 export function executesUnconfirmed(intent:string, narration:string, actor:string, deferred=false) {
@@ -54,7 +74,7 @@ export function actorMention(quote: string, name: string) {
 // alternate targets, negation and conditions must survive matching.
 export function actionKey(text: string) {
   if (interpret(text).clarify || /[.!]\s*\S/.test(text)) return "";
-  return command(text)
+  return command(directRequest(text))
     .replace(/^(?:release|unfasten) /, "free ")
     .replace(/^free (\p{L}+) s (?:jammed|stuck) (\p{L}+)$/u,"free jammed $1 $2")
     .replace(/^free stuck /,"free jammed ")
@@ -460,6 +480,7 @@ export function inspectionResult(intent: string, quote: string): boolean {
 }
 
 export function completedIntent(intent: string, quote: string, actor: string) {
+  intent=directRequest(intent);
   // A witness can describe a failure in the past without negating the
   // speaker's arrival or the fact that the player received an answer.
   const reply=quote.match(/[“"]([^“”"]{8,})[”"]\s*$/u);

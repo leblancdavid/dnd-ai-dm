@@ -1062,7 +1062,12 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(created.statusCode, 200, created.body);
   assert.match(String(created.headers["content-type"]), /^application\/x-ndjson/);
   const creationEvents = created.body.trim().split("\n").filter(line => line.trim()).map((line) => JSON.parse(line) as CampaignCreationEvent);
-  assert.deepEqual(creationEvents.slice(0, -1), [
+  const progressEvents=creationEvents.slice(0,-1);
+  const reviewSteps=progressEvents.filter(e=>e.type==="progress" && (e.stage==="endings" || e.stage==="rehearsing"));
+  assert.deepEqual(reviewSteps,Array.from({length:3},()=>[
+    {type:"progress",stage:"endings"},{type:"progress",stage:"rehearsing"},
+  ]).flat());
+  assert.deepEqual(progressEvents.filter(e=>!reviewSteps.includes(e)), [
     { type: "progress", stage: "drafting" },
     { type: "progress", stage: "checking" },
     { type: "progress", stage: "retrying" },

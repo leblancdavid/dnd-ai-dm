@@ -1459,6 +1459,8 @@ const narrativeMemory = z.object({
     actionId: key, playerId: key, intent: z.string().min(1).max(2000), location: memoryLine, witnesses: z.array(key).optional(),
     status: ActionStatusSchema, evidence: memoryLine.optional(), check: memoryLine.optional(),
     pendingCommand: detail.optional(), fulfilledBy:key.optional(),
+    controlSnapshot:z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    repeatedDeferral:z.literal(true).optional(),
     conflict: z.string().max(2000).optional(),
     steps: z.array(z.object({ text: z.string().max(2000), done: z.boolean() })).max(6).optional(),
   })).optional(),

@@ -1,7 +1,7 @@
 import type { CampaignPlan, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
-import { keyOf } from "./story-state";
-import { command, interpret, words, nonEvent, thwarted, objectiveCommand, surveyRequest } from "./story-intent";
+import { controlSnapshot, keyOf } from "./story-state";
+import { command, directRequest, inspectionKey, interpret, words, nonEvent, thwarted, objectiveCommand, surveyRequest } from "./story-intent";
 
 type Puzzle = NonNullable<CampaignPlan["preparation"]>["puzzles"][number];
 type Event = NonNullable<StoryUpdate["puzzle"]> & {pin?:string};
@@ -181,6 +181,7 @@ export function unnamedControl(puzzle:Puzzle,intent:string,step=0) {
 }
 
 function operation(intent: string, puzzle: Puzzle) {
+  intent=directRequest(intent);
   const controls = `${puzzle.setup} ${puzzle.mechanics?.orientation ?? ""}`;
   const listen=intent.match(/^([^?;"“”.!]+?) (?:and |while )(?:listen|listening) (?:to|for) (?:its|the) (?:response|sound|note|pitch)[.!]?$/i);
   if (listen && !interpret(listen[1]).clarify && puzzle.mechanics?.moves?.some(m=>
@@ -581,6 +582,7 @@ export function relatedRecollection(puzzle:Puzzle,intent:string,names:string[]) 
 /** Legacy plans sometimes put public written observations and private NPC
  * recollections in one field. Read only a requested, explicitly free source. */
 export function writtenClue(puzzle:Puzzle,intent:string,actor:string) {
+  intent=directRequest(intent);
   if (/[?;"“”]|[.!]\s*\S/.test(intent) || interpret(intent).condition || interpret(intent).excluded) return;
   const request = command(intent);
   const read=request.match(/^(?:read|inspect|study|examine|check) (?:both )?([\p{L} ]+?)( aloud)?(?: (?:beside|in|near|at) ([\p{L} ]+)| for clues(?: (?:identifying|to) (\p{L}+) key)?| to (?:identify|locate|find) (\p{L}+) key)?$/u);
@@ -858,21 +860,25 @@ export function resumeOperation(plan:CampaignPlan|null, memory:NarrativeMemory|u
   if (interpret(text).condition || /[?;"“”]|[.!]\s*\S/.test(text)) return;
   const move = (s:string) => preparedMove(plan,view.areaId ?? null,s,new Set(),memory.mechanisms);
   const current = move(text);
+  const control=current || isControlRequest(plan,view.areaId,text);
+  const snapshot=control && controlSnapshot(memory);
   const routes = plan.mainStory.climax?.routes?.filter(r=>r.objective && objectiveCommand(text,r.objective));
   if (interpret(text).excluded && !current) return;
   const area=plan.areas.find(area=>area.id===view.areaId && area.name===view.location);
   const observation=(intent:string)=>{
     if (interpret(intent).clarify || /[.!]\s*\S/.test(intent)) return;
-    const subject=command(intent).match(/^(?:inspect|study|examine|check|look at|read) (.+)$/)?.[1];
+    const request=inspectionKey(intent);
+    if (!request) return;
     const matches=area?.observations?.filter(o=>!o.requires && ["inspect","read"].includes(o.kind ?? "inspect") &&
-      (o.kind==="read" || interpret(intent).verb!=="read") && o.subjects.some(s=>command(s)===subject));
+      (o.kind==="read" || request.kind!=="read") && o.subjects.some(s=>command(s)===request.subject));
     if (matches?.length===1) return matches[0];
   };
   const target=!current && !routes?.length && observation(text);
   const matches = memory.actions?.filter(a => {
     if (a.playerId !== action.playerId || a.location !== view.location || a.conflict || a.check ||
         !["attempted","deferred","interrupted"].includes(a.status) ||
-        a.witnesses && (a.witnesses.length !== view.witnesses.length || !view.witnesses.every(id => a.witnesses!.includes(id)))) return false;
+        !a.witnesses || a.witnesses.length !== view.witnesses.length || !view.witnesses.every(id => a.witnesses!.includes(id)) ||
+        a.steps?.some(s=>s.done) || snapshot && a.controlSnapshot && a.controlSnapshot!==snapshot) return false;
     if (current && current.kind !== "bypassed") {
       const prior = move(a.intent);
       if (!prior && a.witnesses && current.moves?.length===1 && !current.pin) {
@@ -890,7 +896,7 @@ export function resumeOperation(plan:CampaignPlan|null, memory:NarrativeMemory|u
         objectiveCommand(a.intent,routes[0].objective) && plan.mainStory.climax?.routes?.filter(r=>
           r.objective && objectiveCommand(a.intent,r.objective)).length===1) return true;
     if (target && a.witnesses && !a.steps?.some(s=>s.done)) {
-      if (observation(a.intent)===target && (interpret(a.intent).verb==="read")===(interpret(text).verb==="read")) return true;
+      if (observation(a.intent)===target && inspectionKey(a.intent)?.kind===inspectionKey(text)?.kind) return true;
       if (surveyRequest(a.intent) && target.subjects.some(s=>` ${command(area!.description)} `.includes(` ${command(s)} `))) return true;
     }
     // An explicit retry of the same unanswered request is still the same

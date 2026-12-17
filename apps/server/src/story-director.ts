@@ -1,6 +1,6 @@
 import type { CampaignPlan, CampaignProgress, Character, ChatMessage, CombatState, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
-import { actorMention, causalResult, command, completed, confirmsVerb, interpret, matchesAction as matches, objectiveCommand, surveyRequest, thwarted, witnessedResult, words } from "./story-intent";
+import { actorMention, causalResult, command, completed, confirmsVerb, directRequest, inspectionKey, interpret, matchesAction as matches, objectiveCommand, surveyRequest, thwarted, witnessedResult, words } from "./story-intent";
 import { currentFact, decisionKey, openAction, superseded, unverifiedEnding } from "./story-state";
 import { freeEvidence, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 
@@ -26,6 +26,7 @@ export function questionLead(plan:CampaignPlan,memory:NarrativeMemory|undefined,
 /** Prepared first observations and witnessed recalls. Changes and danger need adjudication. */
 export function preparedObservation(plan: CampaignPlan, areaId: string | null, memory: NarrativeMemory | undefined,
   intent: string, actor: string, actionId?: string, audience: string[] = []) {
+  intent=directRequest(intent);
   if (/[?;"“”]|[.!]\s*\S/.test(intent)) return;
   const lift = command(intent).match(/^(?:carefully )?lift ((?:\p{L}+ ){0,2}(\p{L}+))(?: (?:and |to )(?:inspect|look|check) (behind|under|beneath|underneath)(?: it)?)?$/u);
   const survey=surveyRequest(intent);
@@ -172,7 +173,7 @@ export function pairedObservations(plan:CampaignPlan,areaId:string,memory:Narrat
   if (actions.length!==2 || new Set(actions.map(a=>a.playerId)).size!==2 ||
       plan.preparation?.puzzles.some(p=>p.areaId===areaId) || memory.finale ||
       actions.some((a,i)=>!a.actionId || !names[i] || a.plannedCheck || !audience.includes(a.playerId) ||
-        !/^(inspect|read|check|examine|study|look)$/.test(interpret(a.text).verb) ||
+        !inspectionKey(a.text) ||
         plan.mainStory.milestones.some(m=>m.skillChallenges?.some(c=>matches(a.text,[c.trigger,...c.commands ?? []]))))) return;
   const snapshot={...memory,actions:memory.actions?.filter(r=>!actions.some(a=>a.actionId===r.actionId &&
     a.playerId===r.playerId && r.status==="pending" && !r.check && !r.conflict && !r.evidence))};
@@ -180,8 +181,9 @@ export function pairedObservations(plan:CampaignPlan,areaId:string,memory:Narrat
   if (!first || !second || !("fact" in first.prompt.story) || !("fact" in second.prompt.story)) return;
   if (first.prompt.story.fact===second.prompt.story.fact) {
     const fact=first.prompt.story.fact;
+    const [a,b]=actions.map(action=>inspectionKey(action.text)!);
     if (!fact || !first.text.endsWith(fact) || !second.text.endsWith(fact) || names[0]===names[1] ||
-        command(actions[0].text)!==command(actions[1].text)) return;
+        a.kind!==b.kind || a.subject!==b.subject) return;
     const quote=`${names[0]} and ${names[1]} ${first.text.slice(names[0].length+1).replace(/^(examines|reads) /,(_,v:string)=>v.slice(0,-1)+" ")}`;
     if (quote.length>400) return;
     return {text:quote,prompt:{...first.prompt,story:{fact,outcomes:[0,1].map(action=>({
@@ -550,7 +552,7 @@ export function directorBrief(plan: CampaignPlan, memory: NarrativeMemory | unde
         background: (personal.join(" ") || background).slice(0, 260) || undefined, hook: hook ?? area?.scene?.choice,
         connections: conversations.map(c => c.npc), setbacks, contributions } };
   }).sort((a,b) => b.score - a.score);
-  const localSubjects = new Set(memory?.ledger?.filter(e => e.areaId === view.areaId).map(e => e.subject));
+  const localSubjects = new Set(memory?.ledger?.filter(e => e.areaId === view.areaId && (shared(e) || !e.witnesses.length)).map(e => e.subject));
   const relevant = new Set(words(`${view.location} ${area?.description} ${area?.scene?.goal}`).filter(w => w.length > 4));
   const mentioned = new Set(words(submissions).filter(w => w.length > 2 && !/^(the|and|with|from|for|our|that|this)$/.test(w)));
   const ranked = memory?.world?.filter(e => shared(e) || (!e.witnesses.length && localSubjects.has(e.subject))).map(e => ({
@@ -579,11 +581,11 @@ export function directorBrief(plan: CampaignPlan, memory: NarrativeMemory | unde
     invitation: profiles[0]?.invitation,
     currentFacts: ranked,
     earnedCallbacks: excerpts("personal",2).filter(line => !memory?.scenes[0]?.recent.some(t => t.includes(line))),
-    heroContributions: crisis ? party.filter(h => h.playerId && view.witnesses.includes(h.playerId)).map(h =>
+    heroContributions: crisis && plan.length!=="one-off" ? party.filter(h => h.playerId && view.witnesses.includes(h.playerId)).map(h =>
       ({hero:h.name, evidence:recent.find(a => a.playerId === h.playerId &&
       ["resolved","success","failure"].includes(a.status) && a.evidence && !superseded(memory,a.evidence))?.evidence})) : undefined,
     leadsToRevisit: excerpts("discovery", 4).filter(line =>
-      !memory?.scenes.some(s => s.location === view.location && s.recent.some(t => t.includes(line)))).slice(0,2),
+      !memory?.scenes.some(s => shared(s) && s.location === view.location && s.recent.some(t => t.includes(line)))).slice(0,2),
     deductionsNotTruth: excerpts("deduction", 3),
     consequences: memory?.ledger?.filter(e => e.areaId === view.areaId && ["branch","combat"].includes(e.kind) && !superseded(memory, e.quote) &&
       (shared(e) || !e.witnesses.length)).slice(0, 5).map(e => e.quote),
