@@ -1622,6 +1622,11 @@ test("a witness's missing information does not negate another hero's physical su
   assert.equal(checkSetback(task,help.replace("it settles","the floor gives way")),true);
   assert.equal(checkSetback(task,help.replace("I never saw who took the lamps","It never settled")),true);
   assert.equal(checkSetback(task,help.replace("Mara says","The crate snaps. Mara says")),true);
+  const lifted='Ada helps bring the heavy crate upright; its base lands with a thump. Mara says, “Thank you. I never saw who took those lamps.”';
+  assert.equal(checkSetback(task,lifted),false);
+  assert.equal(checkSetback(task,lifted.replace("lands","gives way")),true);
+  assert.equal(checkSetback(task,lifted.replace("Thank you.","The crate is still stuck.")),true);
+  assert.equal(checkSetback(task,'Mara says, “I never saw the heavy crate.”'),true);
 });
 
 test("simultaneous observations persist both discoveries without lending prerequisites",()=>{

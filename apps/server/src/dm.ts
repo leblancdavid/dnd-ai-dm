@@ -281,8 +281,11 @@ export async function runDmTurn(args: SkillActions & {
     }
     if (args.recordedChecks?.length && (!solo || !investigationChallenge(args.plan,local.id,solo.text))) {
       const compiled=recordedOutcomes(args.plan,local.id,{actions:args.skillActions,results:args.recordedChecks},names);
-      if (compiled && !compiled.effects.some(e=>superseded(args.memory,e.consequence))) {
-        const passage=compiled.outcomes.map(o=>o.quote).join("\n\n");
+      if (compiled && !compiled.effects.some(e=>superseded(args.memory,e.consequence)) &&
+          args.skillActions.every(a=>interpret(a.text).verb!=="help" ||
+            localContacts(args.plan!,args.memory,{areaId:local.id,location:local.name,witnesses:audience},a.text).length===1 &&
+            !args.memory?.scenes.some(s=>s.location===local.name && s.danger))) {
+        const passage=compiled.outcomes.filter(o=>!o.together || o.together[0]===o.action).map(o=>o.quote).join("\n\n");
         const cover=compiled.effects.some(e=>e.cover);
         onEvent({type:"text",value:passage});
         const answer=await ask.execute({playerId:null,

@@ -349,11 +349,14 @@ export function checkSetback(intent:string, quote:string) {
   // physical task. Keep the rest of the dialogue and every narrated setback.
   if (/^(?:help|assist|steady|brace|lift|secure|repair|catch|hold|set)$/.test(interpret(intent).verb) &&
       !/\b(?:ask|tell|explain|learn|find out|persuade|convince|question|negotiate)\b/i.test(intent)) {
-    const narration=quote.replace(/“[^”]*”|"[^"]*"/g," ");
+    const narration=quote.replace(/“[^”]*”|"[^"]*"/g," ")
+      .replace(/(?:^|(?<=[.!?])\s+)[\p{L} ’'-]+ (?:says|answers|explains|replies|whispers)[,:]?\s*$/iu,"");
     const result=quote.replace(/“[^”]*”|"[^"]*"/g,line=>line.replace(
       /\b(?:I|we) (?:never (?:saw|heard|knew|learned)|(?:didn['’]t|did not) (?:see|hear|know|learn))\b/gi,""));
-    if (result!==quote && !thwarted(result) && !nonEvent(narration) && subjectMatch(intent,narration) &&
-        /\b(?:settles?|steadies|holds?|catches|secures|lifts|repairs|braces|stands upright)\b/i.test(narration)) return false;
+    // This checks for contradiction, not proof of success. The recorded
+    // roll and the actor's own cited action are validated independently.
+    if (result!==quote && !thwarted(result) && !nonEvent(narration) &&
+        subjectMatch(intent,narration) && !/\b(?:unresolved|unsuccessful|incomplete|unfinished)\b/i.test(narration)) return false;
   }
   // A separate continuing environmental observation is not another attempt.
   if (/^(?:trace|inspect|examine|study|investigate|check)$/.test(interpret(intent).verb)) {

@@ -84,6 +84,26 @@ export function authoredCheck(plan:CampaignPlan,area:string,text:string) {
   return choices.length===1 ? choices[0] : undefined;
 }
 
+// A helper may name the full local object where the command uses its
+// short name. Require one object and the actual participant in the trigger.
+function assisting(plan:CampaignPlan,area:string,text:string,c:Challenge) {
+  const request=directRequest(text);
+  if (interpret(request).clarify || !/^[\p{L} -]+[.!]?$/u.test(request)) return false;
+  const match=command(request).match(/^help (\p{L}+(?: \p{L}+)?) (steady|brace|lift|hold|secure|repair) ([\p{L} ]+)$/u);
+  if (!match || !` ${command(c.trigger)} `.includes(` ${match[1]} `)) return false;
+  const [,name,verb,item]=match;
+  if (plan.npcs.filter(n=>n.areaId===area && (command(n.name)===name || command(n.name).startsWith(`${name} `))).length!==1) return false;
+  return !!c.commands?.some(label=>{
+    const task=command(label);
+    if (task===`${verb} ${item}`) return true;
+    const noun=item.split(" ").at(-1)!;
+    if (task!==`${verb} ${noun}`) return false;
+    const objects=plan.areas.find(a=>a.id===area)?.geography?.objects.split(/[,;.!]/)
+      .map(s=>command(s).replace(/^and /,"")).filter(s=>s.split(" ").includes(noun));
+    return objects?.length===1 && objects[0]===item;
+  });
+}
+
 /** Bind at roll time. A successful roll of the same skill is not authority
  * to grant an unrelated discovery, even on the same object. */
 export function challengeId(plan:CampaignPlan, area:string, text:string, check:Challenge["check"]) {
@@ -95,7 +115,8 @@ export function challengeId(plan:CampaignPlan, area:string, text:string, check:C
     const exact = text.trim() === c.trigger.trim();
     const assisted=help && (!help.helper || ` ${command(c.trigger)} `.includes(` ${help.helper} `)) &&
       c.commands?.some(label=>command(label)===help.task);
-    if (!exact && !assisted && c !== access?.challenge && c !== inspection && (interpret(text).clarify || !matchesAction(text,c.commands ?? [c.check.reason]))) return [];
+    if (!exact && !assisted && c !== access?.challenge && c !== inspection && !assisting(plan,area,text,c) &&
+        (interpret(text).clarify || !matchesAction(text,c.commands ?? [c.check.reason]))) return [];
     return [`check:${i}:${j}`];
   }) ?? []);
   return choices.length === 1 ? choices[0] : null;
@@ -122,21 +143,24 @@ export function recordedOutcomes(plan:CampaignPlan,area:string,round:Pick<SkillC
   const effects=preparedBenefits(plan,area,round.actions,round.results);
   if (!effects.length || effects.length!==round.actions.length || effects.length!==round.results.length) return;
   const outcomes:NonNullable<StoryUpdate["outcomes"]>=[];
+  const pair=round.actions.length===2 && effects[0].id===effects[1].id;
+  if (pair && (effects[0].playerId===effects[1].playerId || effects[0].success!==effects[1].success ||
+      round.actions[0].text!==round.actions[1].text || !names[0] || !names[1] || names[0]===names[1])) return;
   for (const [action,submission] of round.actions.entries()) {
     const earned=effects.filter(e=>e.playerId===submission.playerId);
     const task=authoredCheck(plan,area,submission.text);
     const actor=names[action];
     const request=directRequest(submission.text).replace(/^I /i,"");
-    if (!actor || earned.length!==1 || !task || interpret(submission.text).clarify ||
-        !task.commands?.some(c=>command(c)===command(request)) ||
-        !/^(?:steady|brace|hold|sort|organize|search|examine|study|trace|inspect|secure|lift|ease|disarm|check|investigate) [\p{L} -]+[.!]?$/iu.test(request)) return;
+    if (!actor || earned.length!==1 || !task || interpret(submission.text).clarify) return;
+    if (!assisting(plan,area,request,task) && (!task.commands?.some(c=>command(c)===command(request)) ||
+        !/^(?:steady|brace|hold|sort|organize|search|examine|study|trace|inspect|secure|lift|ease|disarm|check|investigate) [\p{L} -]+[.!]?$/iu.test(request))) return;
     const {success,consequence}=earned[0];
     const [verb,...rest]=request.replace(/[.!]$/,"").split(/\s+/);
     const base=verb.toLowerCase();
-    const active=base.endsWith("y") ? base.slice(0,-1)+"ies" : base.endsWith("ch") ? base+"es" : base+"s";
-    const quote=`${actor} ${success ? active : `cannot ${base}`} ${rest.join(" ")}. ${consequence}`;
+    const active=pair ? base : base.endsWith("y") ? base.slice(0,-1)+"ies" : base.endsWith("ch") ? base+"es" : base+"s";
+    const quote=`${pair ? names.join(" and ") : actor} ${success ? active : `cannot ${base}`} ${rest.join(" ")}. ${consequence}`;
     if (quote.length>400) return;
-    outcomes.push({action,status:success ? "success" : "failure",quote});
+    outcomes.push({action,status:success ? "success" : "failure",quote,...(pair && {together:[0,1]})});
   }
   return {outcomes,effects};
 }

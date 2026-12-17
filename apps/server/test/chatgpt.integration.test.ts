@@ -12,7 +12,7 @@ import { sceneBlueprint, turnBrief } from "../src/turn-brief";
 import { checkStoryUpdate, recallScene, rememberScene, uncoveredActions } from "../src/story-memory";
 import { checkDisposition, decisionKey, emptyMemory, endingError, withdrawIntent } from "../src/story-state";
 import { compileKeyBank } from "../src/story-key-bank";
-import { challengeId } from "../src/story-benefits";
+import { benefitError, challengeId, recordedOutcomes, saveBenefits } from "../src/story-benefits";
 import { achieved } from "../src/story-director";
 import { preparedMove } from "../src/story-puzzles";
 import { draftNarration, spokenNames, storyNarration } from "../src/story-narration";
@@ -143,6 +143,47 @@ test("a prepared inspection and eligible post-battle command open validated deci
         onRequest:()=>assert.fail("Offered checks should stage locally"),onEvent:()=>assert.fail("Do not narrate before both rolls")});
     }
     assert.deepEqual(stagedActors,party.map(h=>h.id));
+  }
+  {
+    const shared=structuredClone(plan);
+    const area=shared.areas.find(a=>a.id==="inn")!;
+    area.geography={objects:"Sacks, blue loom, stools.",entry:"Door",distances:"Near",elevation:"Flat",sight:"Clear",concealed:"None",hazards:"None"};
+    Object.assign(shared.npcs[0],{areaId:"inn",name:"Nia Vale",role:"Weaver"});
+    const task=shared.mainStory.milestones[0].skillChallenges![0];
+    Object.assign(task,{areaId:"inn",trigger:"Nia struggles with the loom.",commands:["Steady the loom"],
+      success:"The loom settles upright. Nia offers a spool of thread.",setback:"The frame slips and the thread snaps."});
+    const text="Help Nia steady the blue loom.";
+    const id=challengeId(shared,"inn",text,task.check);
+    assert.ok(id);
+    for (const other of ["Help Ivo steady the blue loom.","Help Nia steady the red loom.","Help Nia steady the blue loom if safe."])
+      assert.equal(challengeId(shared,"inn",other,task.check),null);
+    area.geography.objects+=" Red loom.";
+    assert.equal(challengeId(shared,"inn",text,task.check),null);
+    area.geography.objects="Sacks, blue loom, stools.";
+    const actions=party.map(h=>({playerId:h.playerId!,characterId:h.id,text,plannedCheck:task.check}));
+    for (const success of [true,false]) {
+      const results:import("@dnd/shared").SkillCheckRound["results"]=actions.map(({playerId})=>({
+        playerId,skill:task.check.skill,challengeId:id,success,summary:"Check"})).reverse();
+      const round={actions,results,party:true};
+      const memory=emptyMemory();
+      let spoken="";
+      const tools=buildTools(context,(_,__,update)=>{
+        assert.equal(checkDisposition(round,update?.outcomes),null);
+        assert.equal(benefitError(shared,"inn",round,update?.outcomes),undefined);
+        assert.deepEqual(uncoveredActions(actions,party,spoken,update),[]);
+        assert.equal(checkStoryUpdate(update!,spoken,shared,memory,view,[],party,[text,text],view.witnesses),null);
+        saveBenefits(shared,memory,"inn",round,view.witnesses,update?.outcomes);
+        return null;
+      },true,{storyMemory:true,outgoingProse:()=>spoken});
+      const response=await runDmTurn({context,history:[],plan:shared,tools,memory,localCheck:true,skillActions:actions,recordedChecks:results,
+        progress:{currentAreaId:"inn",quests:[],revision:1,areas:[],paths:[],elapsedMinutes:0,exploration:[]},
+        onRequest:()=>assert.fail("Joint checks should resolve locally"),onEvent:e=>{if(e.type==="text") spoken+=e.value;}});
+      assert.equal(response.promptRejected,false);
+      assert.equal(spoken.split(success ? task.success : task.setback).length,2);
+      assert.equal(memory.benefits?.length ?? 0,success?1:0);
+      results[0].success=!success;
+      assert.equal(recordedOutcomes(shared,"inn",round,party.map(h=>h.name)),undefined);
+    }
   }
   const tools = buildTools(context, (input, _, update) => {
     prompts++;
