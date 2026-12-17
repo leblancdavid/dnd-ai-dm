@@ -3,7 +3,7 @@ import { NpcFacetSchema, RecordQuestUpdateSchema, StoryStageSchema, storyNarrati
   type PartyScenes, type SkillCheckRound } from "@dnd/shared";
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { currentFact, keyOf, meaningfulOutcome, openAction, superseded } from "./story-state";
-import { isControlRequest, lockedKeys, locksBoard, puzzleActionEvidence, puzzleTransition, socketPreview } from "./story-puzzles";
+import { inspectionPassage, inspectionPreview, isControlRequest, lockedKeys, locksBoard, puzzleActionEvidence, puzzleTransition, socketPreview } from "./story-puzzles";
 import {preparationClarification} from "./story-readiness";
 import { blockedStations } from "./story-route";
 import { actorMention, preparedSequence, subjectMatch, command, thwarted, checkSetback, causalResult, matchesAction, objectiveCommand, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence, introductionQuestion, introExchange, executesUnconfirmed, nonEvent } from "./story-intent";
@@ -795,6 +795,8 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
         if (hero && !actorMention(o.quote,characterNarrationName(hero,party))) return false;
         if (hero && puzzle.moves?.length && !o.quote.includes(puzzle.quote) &&
             !assertedEvidence(spoken,`${o.quote} ${puzzle.quote}`)) return false;
+        if (inspectionPreview(prepared,intents[o.action]) &&
+            (!hero || !o.quote.startsWith(inspectionPassage(characterNarrationName(hero,party))+" "))) return false;
         return (!hero || assertedEvidence(spoken,o.quote) && puzzleActionEvidence(prepared,puzzle,characterNarrationName(hero,party),o.quote)) &&
           !puzzleTransition(prepared,physical?.completedSteps ?? 0,{...puzzle},[intents[o.action]],physical?.setting);
       }) ?? [];

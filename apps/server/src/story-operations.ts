@@ -82,6 +82,9 @@ export function clauses(text:string) {
   const coordinated=text.match(/^((?:(?:I|we) )?(?:check|inspect|examine|study)) and ((?:steady|repair|secure|lift|brace|hold|move|close|unlock|open) ((?:the|my|our|this|that) [\p{L} -]+))[.!]?$/iu);
   if (coordinated && !interpret(coordinated[3]).clarify)
     return [`${coordinated[1]} ${coordinated[3]}`,coordinated[2]];
+  const sharedObject=text.match(/^((?:I )?(?:unfold|unroll|unpack|lift|carry|raise|steady)) and (help (?:hang|attach|tie|secure|mount|fasten) (the [\p{L} -]+?) (?:on|to|across|against) the [\p{L} -]+)[.!]?$/iu);
+  if (sharedObject && !/\b(?:and|or|then)\b/i.test(sharedObject[2]))
+    return [`${sharedObject[1]} ${sharedObject[3]}`,sharedObject[2]];
   const parts = text.replace(/\s+while asking /i," and ask ").split(/,?\s+(?:and then|then|and)\s+(?=(?:ask|tell|thank|explain|brace|secure|use|inspect|examine|light|open|close|carry|help|place|set|tie|attach|fit|repair|give|take|pull|move|turn|read|press|check|steady|hold|lift|unlock)\b)/i);
   if (parts.every(p => /^(?:promise|ask|tell|thank|explain|greet|offer|say)$/.test(interpret(p).verb))) return [text];
   return parts.length > 6 ? [text] : parts;

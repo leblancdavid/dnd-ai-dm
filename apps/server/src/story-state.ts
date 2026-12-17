@@ -439,6 +439,21 @@ export function withdrawIntent(memory: NarrativeMemory, playerId: string, text: 
   }
   return entry.actionId;
 }
+// A shortened continuation needs independent evidence for the full object
+// and destination. Merely mentioning a similar object cannot finish the job.
+function continuedWork(step:string,text:string,quote:string,actor:string) {
+  if (interpret(text).clarify || /[?;"“”]|[.!]\s*\S/.test(text)) return false;
+  const job=command(step).match(/^help (hang|attach|tie|secure|mount|fasten) ([\p{L} -]+) (?:on|to|across|against) ([\p{L} -]+)$/u);
+  const retry=command(text).match(/^continue helping (\p{L}+) ([\p{L} -]+)$/u);
+  if (!job || !retry || retry[1]!==job[1] || !` ${job[2]}`.endsWith(` ${retry[2]}`)) return false;
+  const line=command(quote.split(/[.!?;,]/)[0]);
+  return ["on","to","across","against"].some(prep=>{
+    const target=`${job[2]} ${prep} ${job[3]}`;
+    if (line===`${command(actor)} ${job[1]}s ${target}` || line===`${command(actor)} helps ${job[1]} ${target}`) return true;
+    return job[1]==="hang" && line===`${command(actor)} secures ${target}` && /\bnow hangs\b/i.test(quote.split(/[.!?]/)[0]);
+  });
+}
+
 export function trackActions(memory: NarrativeMemory, location: string, round: SkillCheckRound,
   outcomes: StoryUpdate["outcomes"], awaiting?: string, combat = false, simulated = false, witnesses?: string[],
   actors?: string[]) {
@@ -488,8 +503,10 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
         !contested.has(i) && completed(round,i,status) && completedIntent(text,result.quote,actor)) {
       const candidates=records.filter(r=>r.status==="partial" && r.playerId===playerId && r.location===location &&
         !r.conflict && !r.check && r.witnesses?.length===witnesses.length && witnesses.every(id=>r.witnesses!.includes(id)) &&
-        !round.actions.some(a=>a.actionId===r.actionId) && r.steps?.[0]?.done &&
-        command(r.steps.find(s=>!s.done)?.text ?? "")===command(text));
+        !round.actions.some(a=>a.actionId===r.actionId) && r.steps?.[0]?.done).filter(r=>{
+          const step=r.steps?.find(s=>!s.done)?.text;
+          return step && (command(step)===command(text) || continuedWork(step,text,result.quote,actor));
+        });
       if (candidates.length===1) {
         const prior=candidates[0];
         const next=prior.steps!.find(s=>!s.done)!;

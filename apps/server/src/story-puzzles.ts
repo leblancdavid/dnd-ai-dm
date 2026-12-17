@@ -4,7 +4,7 @@ import { controlSnapshot, keyOf } from "./story-state";
 import { command, directRequest, inspectionKey, interpret, words, nonEvent, thwarted, objectiveCommand, surveyRequest } from "./story-intent";
 
 type Puzzle = NonNullable<CampaignPlan["preparation"]>["puzzles"][number];
-type Event = NonNullable<StoryUpdate["puzzle"]> & {pin?:string; reposition?:"lift"|"keep"};
+type Event = NonNullable<StoryUpdate["puzzle"]> & {pin?:string; reposition?:"lift"|"keep"; inspected?:true};
 const sides = ["left","middle","right"];
 const freeReset = (p:Puzzle)=>p.mechanics?.socketBoard?.reset==="free" || /\breset freely\b/i.test(p.mechanics?.rule ?? "");
 const hasPreview = (p:Puzzle)=>!!p.mechanics?.socketBoard || /\bpreview\w*/i.test(p.mechanics?.rule ?? "");
@@ -191,11 +191,20 @@ export function unnamedControl(puzzle:Puzzle,intent:string,step=0) {
   return {object,positions:positions.sort((a,b)=>spoken.indexOf(a.position)-spoken.indexOf(b.position))};
 }
 
+function listeningTest(intent:string,puzzle:Puzzle) {
+  if (!/\bsay [“"]test[”"] with a pitch and instrument to listen safely/i.test(puzzle.mechanics?.orientation ?? "")) return;
+  const target=intent.match(/^say [“"]test (?:the )?((?:low|middle|high)[ -](?:bell|gong))[.!]?[”"](?: to listen safely)?[.!]?$/i)?.[1]
+    ?? intent.match(/^(?:carry out|do|perform|complete) (?:the )?((?:low|middle|high)[ -](?:bell|gong)) test[.!]?$/i)?.[1]
+    ?? intent.match(/^test (?:the )?((?:low|middle|high)[ -](?:bell|gong)) to listen safely[.!]?$/i)?.[1];
+  if (!target) return;
+  const label=`test ${target.toLowerCase().replace("-"," ")}`;
+  const matches=puzzle.mechanics?.moves?.filter(m=>command(m.action)===label);
+  if (matches?.length && matches.every(m=>m.effect==="test" && !m.locksUntilBypass)) return label;
+}
+
 function operation(intent: string, puzzle: Puzzle) {
   intent=directRequest(intent);
-  const spokenTest=intent.match(/^say [“"](test (?:low|middle|high) (?:bell|gong))[.!]?[”"][.!]?$/i);
-  if (spokenTest && /\bsay [“"]test[”"] with a pitch and instrument to listen safely/i.test(puzzle.mechanics?.orientation ?? ""))
-    intent=spokenTest[1];
+  intent=listeningTest(intent,puzzle) ?? intent;
   const controls = `${puzzle.setup} ${puzzle.mechanics?.orientation ?? ""}`;
   const listen=intent.match(/^([^?;"“”.!]+?) (?:and |while )(?:listen|listening) (?:to|for) (?:its|the) (?:response|sound|note|pitch)[.!]?$/i);
   if (listen && !interpret(listen[1]).clarify && puzzle.mechanics?.moves?.some(m=>
@@ -278,7 +287,19 @@ function namedControl(text:string,puzzle:Puzzle) {
     ? `pull ${request.slice(prefix.length)}` : text;
 }
 
+export function inspectionPreview(puzzle:Puzzle,intent:string) {
+  if (puzzle.mechanics?.socketBoard?.reset!=="free" ||
+      !/\bplace the peg to preview a light on the glass strip\b/i.test(puzzle.mechanics.orientation ?? "")) return;
+  return intent.trim().match(/^(?:inspect|examine|check) (?:the )?(?:mechanism|controls|board) (?:and|then|and then) ((?:place|put|insert) (?:the )?peg (?:in|into) (?:the )?(?:left|middle|right) socket(?: to preview (?:the )?(?:glass strip|light))?)[.!]?$/i)?.[1];
+}
+
+export function inspectionPassage(actor:string) {
+  return `${actor} examines the mechanism. The peg previews a light on the glass strip; the handle commits the choice.`;
+}
+
 function selected(action: string, intent: string, puzzle: Puzzle, setting?:string): boolean {
+  const placement=inspectionPreview(puzzle,intent);
+  if (placement) return !setting && !!socketPreview(puzzle,action) && selected(action,placement,puzzle);
   const request = namedControl(operation(intent,puzzle),puzzle);
   const replace=request.match(/^(?:lift|remove) (?:the )?peg(?:,? then| and(?: then)?) (?:place|put|insert|set) (?:it|the peg) (?:in|into) (?:the )?(left|middle|right) socket(?: to preview (?:its |the )?(?:light|colou?r|setting))?(?: without pulling (?:the )?handle)?[.!]?$/i);
   if (replace) {
@@ -312,7 +333,7 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
   if (keep && !/[?;"“”]|[.!]\s*\S/.test(intent))
     return selected(action,`Pull the signal lever to commit the lit ${keep[1]} selection`,puzzle,setting);
   const parsed = interpret(request);
-  if (parsed.clarify || /[.!]\s*\S/.test(intent) && !/^say [“"]test (?:low|middle|high) (?:bell|gong)[.!][”"][.!]?$/i.test(intent)) return false;
+  if (parsed.clarify || /[.!]\s*\S/.test(intent) && !listeningTest(intent,puzzle)) return false;
   const label = command(action);
   if (/^(?:press|test|select) (?:left|middle|right) key$/.test(label) && (puzzle.mechanics?.keyBank || /\bspring keys\b/i.test(puzzle.setup))) {
     const pin = bankSide(puzzle) && directPin(request);
@@ -906,6 +927,7 @@ export function preparedMove(plan: CampaignPlan | null, areaId: string | null, i
       const result: Event = { index, moves: [i], kind, quote: lamp ?? move.response, ...(bypass && { cost }),
         ...(pin && {pin:`${pin.side} pin${pin.tool ? ` with a ${pin.tool}` : ""}`}) };
       const preview=!move.at && puzzle.mechanics?.socketBoard?.reset==="free" && socketPreview(puzzle,move.action);
+      if (preview && inspectionPreview(puzzle,intent)) result.inspected=true;
       if (preview && socketPreview(puzzle,physical?.setting)) {
         result.reposition=physical?.setting!==move.action || /^(lift|remove) peg /.test(command(intent)) ? "lift" : "keep";
         if (result.reposition==="keep") result.quote=`The ${preview.color} line stays lit.`;
@@ -941,13 +963,18 @@ export function resumeOperation(plan:CampaignPlan|null, memory:NarrativeMemory|u
   const text = action.text.replace(/^(?:complete|continue) (?:the |my )?attempt to /i,"")
     .replace(/^(?:continue|keep|complete) (placing|pulling|turning|setting|forcing|moving|trying|pressing|testing) /i,
     (_,verb:string) => ({placing:"place",pulling:"pull",turning:"turn",setting:"set",forcing:"force",moving:"move",trying:"try",pressing:"press",testing:"test"} as Record<string,string>)[verb.toLowerCase()]+" ");
-  if (interpret(text).condition || /[?;"“”]|[.!]\s*\S/.test(text)) return;
+  if (interpret(text).condition || /[?;"“”]|[.!]\s*\S/.test(text) &&
+      !plan.preparation?.puzzles.some(p=>p.areaId===view.areaId && listeningTest(text,p))) return;
   const move = (s:string) => preparedMove(plan,view.areaId ?? null,s,new Set(),memory.mechanisms);
   const current = move(text);
   const control=current || isControlRequest(plan,view.areaId,text);
   const snapshot=control && controlSnapshot(memory);
+  // "Toward" is not arrival. It can continue an approach only when both
+  // its route and its destination repeat the same unqualified request.
+  const approach=!control && !interpret(text.replace(/\btowards?\b/i,"to")).clarify &&
+    command(text).match(/^continue along ([\p{L} -]+) towards? ([\p{L} -]+)$/u);
   const routes = plan.mainStory.climax?.routes?.filter(r=>r.objective && objectiveCommand(text,r.objective));
-  if (interpret(text).excluded && !current) return;
+  if (interpret(text).excluded && !current && !approach) return;
   const area=plan.areas.find(area=>area.id===view.areaId && area.name===view.location);
   const observation=(intent:string)=>{
     if (interpret(intent).clarify || /[.!]\s*\S/.test(intent)) return;
@@ -967,6 +994,8 @@ export function resumeOperation(plan:CampaignPlan|null, memory:NarrativeMemory|u
         !["attempted","deferred","interrupted"].includes(a.status) ||
         !a.witnesses || a.witnesses.length !== view.witnesses.length || !view.witnesses.every(id => a.witnesses!.includes(id)) ||
         a.steps?.some(s=>s.done) || snapshot && a.controlSnapshot && a.controlSnapshot!==snapshot) return false;
+    if (approach && a.status==="deferred" && a.controlSnapshot===controlSnapshot(memory) &&
+        !interpret(a.intent).clarify && command(a.intent)===`approach ${approach[2]} along ${approach[1]}`) return true;
     if (current && current.kind !== "bypassed") {
       const prior = move(a.intent);
       if (!prior && a.witnesses && current.moves?.length===1 && !current.pin) {
@@ -978,7 +1007,7 @@ export function resumeOperation(plan:CampaignPlan|null, memory:NarrativeMemory|u
         return candidates?.length===1 && candidates[0].index===current.index &&
           candidates[0].group.positions.some(p=>p.index===current.moves![0]);
       }
-      return prior?.index === current.index && prior.moves?.join() === current.moves?.join();
+      return prior?.index === current.index && (!prior.inspected || current.inspected) && prior.moves?.join() === current.moves?.join();
     }
     if (a.witnesses && routes?.length===1 && routes[0].objective &&
         objectiveCommand(a.intent,routes[0].objective) && plan.mainStory.climax?.routes?.filter(r=>
@@ -1171,7 +1200,14 @@ export function socketFinding(puzzle:Puzzle,event:Event) {
 
 /** Compose only from validated move coordinates. Keep the exact feedback
  * together so one citation proves both the actor and the ordered effects. */
-export function preparedPassage(puzzle:Puzzle,event:Event,actor:string) {
+export function preparedPassage(puzzle:Puzzle,event:Event,actor:string):string|undefined {
+  if (event.inspected) {
+    const placement=preparedPassage(puzzle,{...event,inspected:undefined},actor);
+    if (!placement) return;
+    const passage=`${inspectionPassage(actor)} ${placement}`;
+    if (passage.length<=400 && puzzleActionEvidence(puzzle,event,actor,passage)) return passage;
+    return;
+  }
   if (event.kind==="test" && event.moves?.length===1) {
     const tap=puzzle.mechanics?.moves?.[event.moves[0]];
     if (tap?.effect==="test" && !tap.locksUntilBypass && tap.attempt && tap.response===event.quote &&

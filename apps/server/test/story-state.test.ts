@@ -1079,6 +1079,41 @@ test("a setback preserves a completed prefix and reciprocal transfers commit onc
   assert.deepEqual(restored.custody?.map(c => [c.previous,c.holder,c.owner]),[["ada","ben","ben"]]);
 });
 
+test("continuing an approach requires the same route, destination, actor and audience",()=>{
+  const {plan,memory}=fixture();
+  const view={location:"Quay",areaId:"inn",witnesses:["a","b"]};
+  const first={actionId:"walk",playerId:"a",text:"Approach the mill along the south bank."};
+  trackActions(memory,view.location,{party:true,results:[],actions:[first]},
+    [{action:0,status:"deferred",quote:"Ada waits."}],undefined,false,false,view.witnesses,["Ada"]);
+  const resume=(text:string,playerId="a",witnesses=view.witnesses)=>{
+    const action={actionId:"new",playerId,text};
+    resumeOperation(plan,memory,{...view,witnesses},action);
+    return action.actionId;
+  };
+  const retry="Continue along the south bank toward the mill.";
+  assert.equal(resume(retry,"b"),"new");
+  assert.equal(resume(retry,"a",["a"]),"new");
+  assert.equal(resume(retry.replace("south","north")),"new");
+  assert.equal(resume(retry.replace("mill","lock")),"new");
+  assert.equal(resume(retry),"walk");
+});
+
+test("a short continuation of shared work requires proof of the original object and destination",()=>{
+  const {memory}=fixture();
+  const apply=(text:string,quote:string,status:"partial"|"resolved")=>trackActions(memory,"Quay",
+    {party:true,results:[],actions:[{actionId:`id${memory.actions?.length ?? 0}`,playerId:"a",text}]},
+    [{action:0,status,quote}],undefined,false,false,["a","b"],["Ada"]);
+  apply("Unroll and help hang the blue sail on the aft mast.","Ada unrolls the blue sail; hanging it remains unfinished.","partial");
+  const prior=memory.actions![0];
+  assert.deepEqual(prior.steps?.map(s=>s.done),[true,false]);
+  const retry="Continue helping hang the sail.";
+  apply(retry,"Ada hangs the red sail on the aft mast.","resolved");
+  apply(retry,"Ada hangs the blue sail on the fore mast.","resolved");
+  assert.equal(prior.status,"partial");
+  apply(retry,"Ada secures the blue sail across the aft mast, where it now hangs above the deck.","resolved");
+  assert.equal(prior.status,"resolved");
+});
+
 test("a later validated step finishes only one compatible partial action and preserves custody",()=>{
   const {memory,play}=fixture();
   const group=["a","b"];

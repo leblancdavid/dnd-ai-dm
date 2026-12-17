@@ -590,6 +590,15 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           return events({type:"response.output_text.delta",delta:JSON.stringify({revisions})},
             {type:"response.completed",response:{output:[]}});
         }
+        if (body.text?.format.name === "missing_endings") {
+          const {story}=JSON.parse(body.input[0].content);
+          assert.equal(draftRequests,2);
+          assert.equal(story.endings,undefined);
+          assert.equal(story.climax.routes.length,2);
+          return events({type:"response.output_text.delta",delta:JSON.stringify({
+            endings:mockScenario(brief).blueprint.mainStory.endings.slice(0,3),
+          })},{type:"response.completed",response:{output:[]}});
+        }
         if (body.text?.format.name === "ending_images") {
           const {cast,routes} = JSON.parse(body.input[0].content);
           assert.equal(cast[0],"Mara Vell");
@@ -655,6 +664,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             draft.blueprint.encounters[0]!.monsterKeys = ["zombie"];
            if (++draftRequests === 1) draft.blueprint.mainStory.climax.encounterIndex = 1;
             if (draftRequests === 2) {
+              Reflect.deleteProperty(draft.blueprint.mainStory,"endings");
               draft.blueprint.mainStory.climax.routes![0].objective!.aftermath = "Show the change at the ferry steps.";
               draft.blueprint.mainStory.climax.routes![0].objective!.commands.push("Free the bell if Mara agrees");
               draft.blueprint.mainStory.climax.routes![0].objective!.commands.unshift("Free the bell if the tide turns");

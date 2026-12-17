@@ -12,7 +12,7 @@ export const keyBankDraft = z.object({
   purpose:z.string().trim().min(6).max(70).describe("Verb phrase after 'To', e.g. prime the harbor pump"),
   result:z.string().trim().min(10).max(140).describe("Spoken success at this station, not the finale."),
   bypass:z.string().trim().min(4).max(60).describe("Direct imperative, e.g. Open the bypass valve"),
-  cost:z.string().trim().min(10).max(150).describe("Complete spoken consequence of taking this alternative."),
+  cost:z.string().trim().min(10).max(150).describe("Spoken consequence: state what access this opens AND what is lost immediately."),
 }).superRefine(({target,other,third},ctx)=>{
   const names = [target,other,third];
   if (new Set(names).size !== 3 || names.some(s=>/^(left|middle|right|first|second|third|key|pin|test)$/.test(s)))
@@ -114,7 +114,7 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>, practice=false
   } else if (seed.reasoning==="testimony") {
     adjacent = order=>(order[excluded]===1)!==(order[1]===0);
     allowed = order=>order[1]===2;
-    plaque = `exactly one keeper was right: one claimed ${x} was on the ${end}, the other said ${y} was in the middle`;
+    plaque = `exactly one keeper told the truth: one claimed ${x} was on the ${end}, the other said ${y} was in the middle`;
     book = `the middle key serves ${z}`;
     compare = "Which position does the true claim occupy? What does the other record exclude?";
     deduction = `The second keeper was wrong because ${z} occupies the middle. So ${x} is on the ${end}.`;

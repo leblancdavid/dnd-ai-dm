@@ -148,6 +148,11 @@ test("a musical exchange commits the first note, persists the second-stage lock 
   assert.deepEqual(move("Test the low bell safely."),move("Test the low bell"));
   assert.equal(move("Ring the middle gong."),undefined);
   assert.deepEqual(move('Say "test low bell."'),move("Test the low bell"));
+  for (const request of ['Say "test low bell" to listen safely.',"Carry out the low-bell test.",
+    "Test the low bell to listen safely.",'Say “test low bell.” to listen safely.'])
+    assert.deepEqual(move(request),move("Test the low bell"),request);
+  assert.equal(move('Say "test low bell" to listen safely, then ring it.'),undefined);
+  assert.equal(move('Say "test low bell" if the dial is ready.'),undefined);
   assert.equal(move('Say "ring low bell."'),undefined);
   assert.equal(writtenClue(puzzle,"Read the diary beside the instruments.","Iris")?.target,"diary");
   for (const pitch of ["high","low","middle"]) {
@@ -317,6 +322,18 @@ test("cautious source readings and a later named socket keep their actor and phy
   for (const intent of ["Read the logbook beside the tower.","Read the plaque while keeping clear of the crack and pull the handle."])
     assert.equal(writtenClue(puzzle,intent,"Ada"),undefined);
   const vague="Choose a socket for the peg";
+  const inspectFirst="Inspect the mechanism and place the peg in the left socket to preview the glass strip.";
+  const inspected=preparedMove(plan,"inn",inspectFirst,new Set())!;
+  assert.equal(inspected.moves?.length,1);
+  assert.equal(commitsChoice(puzzle,inspected),false);
+  const passage=preparedPassage(puzzle,inspected,"Ada")!;
+  assert.match(passage,/Ada examines the mechanism.*Ada places the peg in the left socket/);
+  const confirm=(quote:string)=>checkStoryUpdate({puzzle:inspected,outcomes:[{action:0,status:"resolved",quote}]},
+    quote,plan,memory,view,[],party,[inspectFirst],["a"]);
+  assert.equal(confirm(passage),null);
+  assert.ok(confirm(passage.slice(passage.indexOf("Ada places"))));
+  assert.equal(preparedMove(plan,"inn",inspectFirst.replace("left ",""),new Set()),undefined);
+  assert.equal(preparedMove(plan,"inn",inspectFirst.replace("place","do not place"),new Set()),undefined);
   assert.deepEqual(unnamedControl(puzzle,"Choose a socket and place the peg to preview its setting."),unnamedControl(puzzle,vague));
   assert.deepEqual(preparedMove(plan,"inn","Choose the left socket to preview.",new Set()),
     preparedMove(plan,"inn","Place the peg in the left socket",new Set()));
@@ -472,6 +489,17 @@ test("inspection immediately after a solve recalls the witnessed result without 
   assert.equal(inspect(view.witnesses)?.text,observed.text);
   memory.scenes[0].recent.push("A different incident has just occurred.");
   assert.equal(inspect(view.witnesses),undefined);
+});
+
+test("shuffling positions keeps testimony about truth distinct from the right-hand position",()=>{
+  const answers=new Set<string>();
+  for(let i=0;i<40;i++) {
+    const puzzle=compileKeyBank({...seed,title:`Crossing ${i}`,device:"crossing",reasoning:"testimony"});
+    assert.match(puzzle.clues,/exactly one keeper told the truth/);
+    assert.equal(puzzle.mechanics.proof!.evidence,puzzle.clues);
+    answers.add(puzzle.mechanics.steps![0]);
+  }
+  assert.equal(answers.size,3);
 });
 
 test("compiled banks survive rewritten instructions and a different audience after a wrong pin",()=>{
