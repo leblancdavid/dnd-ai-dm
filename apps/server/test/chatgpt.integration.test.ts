@@ -10,7 +10,7 @@ import { CAMPAIGN_CREATION_STREAM, CampaignPlanSchema, RULESET, ScenarioSchema, 
 import { mockScenario } from "../src/mock-scenario";
 import { sceneBlueprint, turnBrief } from "../src/turn-brief";
 import { checkStoryUpdate, recallScene, rememberScene, uncoveredActions } from "../src/story-memory";
-import { checkDisposition, emptyMemory } from "../src/story-state";
+import { checkDisposition, emptyMemory, endingError, withdrawIntent } from "../src/story-state";
 import { challengeId } from "../src/story-benefits";
 import { achieved } from "../src/story-director";
 import { preparedMove } from "../src/story-puzzles";
@@ -1491,6 +1491,13 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     assert.equal(saved.progress?.storyCheckpoints?.at(-1)?.evidence, text);
   }
   finalScene.progress!.currentAreaId = "bell";
+  // Jumping to the final scene doesn't settle Lookout's interrupted private action.
+  const interrupted=finalScene.narrative!.actions!.find(a=>a.status==="interrupted")!;
+  assert.equal(interrupted.playerId,secondPlayer.state.me.id);
+  assert.match(endingError(finalScene,finalScene.progress!,["climax"],"completed",0,bellEnding,true,
+    {host:"Free the bell"})!,/outstanding actions/);
+  assert.equal(withdrawIntent(finalScene.narrative!,secondPlayer.state.me.id,
+    `Withdraw my action: ${interrupted.intent}`),interrupted.actionId);
   saveCampaignPlay(host.state.campaign.id, finalScene);
   insertMessage({
     id: randomUUID(), campaignId: host.state.campaign.id, role: "assistant", authorName: "Dungeon Master", authorId: null,

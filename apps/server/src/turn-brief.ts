@@ -126,7 +126,7 @@ export function scenePacket(plan: CampaignPlan, area: CampaignPlan["areas"][numb
     geography: conversation ? undefined : area.geography,
     people: plan.npcs.flatMap((n,i) => n.areaId === local ?
       [{ index:i, name:n.name, role:n.role, voice:conversation ? n.portrayal : undefined,
-        conversation: conversation ? n.conversation : undefined }] : []),
+        conversation: conversation ? n.conversation : undefined, offer:conversation ? n.offer : undefined }] : []),
     challenges: plan.mainStory.milestones.flatMap(m => m.skillChallenges?.flatMap(c =>
       challengeArea(plan,m.areaId,c) === local ? [{trigger:c.trigger,check:c.check,commands:c.commands}] : []) ?? []),
     traps: conversation ? undefined : plan.preparation?.traps.filter(t => t.areaId === local),

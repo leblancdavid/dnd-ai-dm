@@ -83,6 +83,7 @@ const climax = z.object({
   // Any one route suffices. Empty requirements allow a direct approach.
   routes: z.array(z.object({
     approach: detail, consequence: detail,
+    readyTarget:key.optional().describe("Only if a route requires a physical selection before battle: plain noun phrase for 'Ready ...'. Omit for unrestricted routes."),
     objective: z.object({ condition: key, commands: z.array(key).min(1).max(6), result: z.string().trim().min(4).max(200),
       explanation: z.string().max(240).optional(), aftermath: z.string().max(300).optional() }).optional(),
     discovery: z.number().int().min(0).max(11).optional(),
@@ -93,6 +94,7 @@ const climax = z.object({
   decision: detail.describe("What the revelation lets the heroes decide, with meaningful trade-offs."),
   payoff: detail.describe("What the heroes can see afterward that shows how their choices changed the outcome."),
   requiredBattle: z.object({
+    identities:z.array(key).min(1).max(8).optional().describe("Names or short labels of actual opposing participants, not obstacles or bystanders."),
     afterPuzzle: z.number().int().nonnegative().optional().describe("Zero-based puzzle index only if the fight requires its solution or accepted bypass."),
     opposition: detail.describe("The established hostile force that must be defeated in battle to achieve the main objective, and why it will not stand down."),
     leverage: detail.describe("How earlier choices can change the fight's starting conditions, allies, or risks."),
@@ -120,6 +122,7 @@ const encounterPrep = z.object({
 });
 const puzzle = z.object({
   areaId: key, title: detail, setup: detail, clues: detail, solution: detail, fallback: detail,
+  writtenSources:z.array(key).min(1).max(8).optional().describe("Names of freely readable objects in setup, each with one 'The <name> says ...' clue. No witnesses or gated sources."),
   mechanics: z.object({
     // Compiled controls. Positions are indexes in left-to-right order.
     // Omitted on older plans and on independently authored mechanisms.
@@ -230,6 +233,8 @@ export const CampaignBlueprintSchema = z.object({
   })).max(8),
   npcs: z.array(z.object({
     name: detail,
+    offer:z.object({item:key,promise:key,terms:z.string().trim().min(8).max(180)})
+      .optional().describe("For a physical item offered for a promise: plain item name, verb phrase the hero must promise, and exact spoken terms containing both. No other conditions."),
     role: detail,
     motive: detail,
     conversation: z.object({ knows: detail, suspects: detail, mistaken: detail, conceals: detail, trade: detail, initiates: detail,
@@ -1417,16 +1422,20 @@ const memoryLine = z.string().trim().min(1).max(400);
 export const ActionStatusSchema = z.enum(["pending", "awaiting-roll", "success", "failure", "resolved", "blocked", "attempted", "deferred", "interrupted", "partial", "denied", "pending-effect", "abandoned"]);
 export const NpcFacetSchema = z.enum(["attitude", "promise", "knowledge", "grievance", "favor", "location", "objective", "availability", "suspects", "mistaken", "conceals", "disclosed", "trade", "fulfilled", "broken"]);
 const narrativeMemory = z.object({
+  readiness:z.object({route:entryIndex,areaId:key,actionId:key,playerId:key,witnesses:z.array(key),quote:memoryLine}).optional(),
   benefits: z.array(z.object({
     id:key, areaId:key, witnesses:z.array(key), consequence:detail, cover:z.boolean(), spent:z.boolean(),
   })).optional(),
   custody: z.array(z.object({
+    permission:z.object({recipient:key,location:memoryLine,witnesses:z.array(key),quote:memoryLine}).optional(),
     quantity:z.number().int().positive().optional(),
     holderId:key.optional(), ownerId:key.optional(), objectId:memoryLine.optional(),
     item: z.string().min(1).max(2000), holder: memoryLine, previous: memoryLine.optional(),
     owner: memoryLine.optional(), mode: z.enum(["possession","loan","carrying","control","use","handoff"]),
     witnesses: z.array(key), quote: memoryLine,
   })).optional(),
+  offers:z.array(z.object({npc:entryIndex,playerId:key,location:memoryLine,item:key,
+    promise:key.optional(),quote:memoryLine,witnesses:z.array(key)})).optional(),
   commitments: z.array(z.object({ subject: key, playerId: key, witnesses: z.array(key),
     phase: z.enum(["accepted","dispatched","fulfilled","failed"]), quote: memoryLine })).optional(),
   branchResults: z.array(z.object({ subject: key, outcome: z.enum(["success","failure","delay","negotiation","detour"]) })).optional(),
@@ -1450,11 +1459,13 @@ const narrativeMemory = z.object({
   })).optional(),
   world: z.array(z.object({
     subject: key, quote: memoryLine, witnesses: z.array(key), history: z.array(memoryLine),
+    condition:z.enum(["locked","barred","broken","jammed","destroyed","missing","disconnected","damaged","obstructed","consumed","prepared","connected","unlocked","repaired"]).optional(),
     version: z.number().int().positive().optional(),
   })).optional(),
   relationships: z.array(z.object({
     npc: entryIndex, facet: NpcFacetSchema, hero: key.optional(), quote: memoryLine, witnesses: z.array(key),
     areaId:key.optional(),
+    availability:z.enum(["dead","absent","present"]).optional(),
   })).optional(),
   developments: z.array(z.object({ index: entryIndex, minute: z.number().int().nonnegative(), shown: z.boolean() })).max(8).optional(),
   pronunciations: z.array(z.object({ name: key, sounds: key })).max(48).optional(),

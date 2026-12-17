@@ -50,7 +50,10 @@ export function clauses(text:string) {
       /^[^,;.!?]+ and open (?:shutter|door|window|gate|drawer|box|chest)[.!]?$/i.test(text)) return [text];
   // Declining a distraction isn't an additional physical operation.
   if (/^(?:(?:i|we) )?(?:ignore|leave aside|set aside) [^.!?;,]+? and (?:help|assist|aid|inspect|examine|read|ask)\b/i.test(text)) return [text];
-  const parts = text.split(/\s+(?:and then|then|and)\s+(?=(?:ask|tell|thank|explain|brace|secure|use|inspect|examine|light|open|close|carry|help|place|set|tie|attach|fit|repair|give|take|pull|move|turn|read|press|check)\b)/i);
+  const coordinated=text.match(/^((?:(?:I|we) )?(?:check|inspect|examine|study)) and ((?:steady|repair|secure|lift|brace|hold|move|close|unlock|open) ((?:the|my|our|this|that) [\p{L} -]+))[.!]?$/iu);
+  if (coordinated && !interpret(coordinated[3]).clarify)
+    return [`${coordinated[1]} ${coordinated[3]}`,coordinated[2]];
+  const parts = text.replace(/\s+while asking /i," and ask ").split(/,?\s+(?:and then|then|and)\s+(?=(?:ask|tell|thank|explain|brace|secure|use|inspect|examine|light|open|close|carry|help|place|set|tie|attach|fit|repair|give|take|pull|move|turn|read|press|check|steady|hold|lift|unlock)\b)/i);
   if (parts.every(p => /^(?:promise|ask|tell|thank|explain|greet|offer|say)$/.test(interpret(p).verb))) return [text];
   return parts.length > 6 ? [text] : parts;
 }
@@ -70,7 +73,7 @@ function custodyLabel(memory:NarrativeMemory | undefined,item:string) {
 export function nonPossessive(verb:string,object:string) {
   if (/^keeps?$/.test(verb) && /^clear(?: of\b.*)?$/.test(object)) return true;
   return /^keeps?$/.test(verb) && /^(?:(?:forcing|trying|moving|working|walking|going|looking|pulling|pushing|watching|asking|searching|attempting)\b|(?:his|her|their|my|our) balance\b|.+ (?:closed|open|intact|safe|quiet|still)$)/.test(object) ||
-    /^takes?$/.test(verb) && /^(?:closer look|deep breath|slow breath|careful look)\b/.test(object);
+    /^takes?$/.test(verb) && /^(?:closer look|deep breath|slow breath|careful look|leave of|(?:quiet |brief |short )?moment)\b/.test(object);
 }
 /** A bare label cannot distinguish two prepared objects in the same room,
  * or a carried object from a different local one with the same label. */
@@ -109,8 +112,48 @@ export function bindCustody(memory:NarrativeMemory | undefined,party:Character[]
 }
 const outbound = /^(?:give|pass|hand|return|deliver|transfer|sell|lend)$/;
 const inbound = /^(?:take|accept|receive|collect|retrieve|grab|pick|buy|keep|pocket|borrow|carry|hold|use|claim|steal)$/;
+export function promisedCollection(text:string) {
+  if (/[?;"“”]|[.!]\s*\S/.test(text) || interpret(text).condition || interpret(text).excluded) return;
+  const pair=command(text).match(/^promise ([\p{L}]+) (?:ll |will |to )([\p{L}]+ [\p{L} ]+) and ((?:take|accept|collect) offered [\p{L} -]+)$/u);
+  if (!pair || /\b(?:and|then)\b/.test(pair[2]+" "+pair[3])) return;
+  return {npc:pair[1],promise:pair[2],collection:pair[3]};
+}
+
+/** Only a spoken, plan-owned offer can issue a collection right. Dialogue
+ * attribution and availability are checked against the outgoing scene. */
+export function witnessedOffer(npc:CampaignPlan["npcs"][number],names:string[],quote:string) {
+  const offer=npc.offer;
+  if (!offer) return;
+  const {terms}=offer;
+  const item=command(offer.item), promise=command(offer.promise);
+  const line=` ${command(terms)} `;
+  if (!item || !promise || !line.includes(` ${item} `) || !line.includes(` ${promise} `) ||
+      interpret(offer.promise).clarify || /\b(?:not|never|unless|might|cannot|instead|pretend)\b/i.test(terms)) return;
+  const spoken=quote.split(/(?<=[.!?])\s+(?=\p{Lu})/u);
+  const matches=spoken.filter(s=>{
+    const match=s.match(/^([\p{L} ’'-]+) (?:says|offers|asks|replies|answers|promises),? [“"]([^"”]+)[”"]$/u);
+    return match && names.includes(command(match[1])) && match[2]===terms;
+  });
+  if (matches.length===1) return {item,promise};
+}
+
+export function permissionRequest(text:string) {
+  if (interpret(text).clarify || /[.!]\s*\S/.test(text)) return;
+  const grant=command(text).match(/^(?:let|allow) ([\p{L}]+) (?:to )?take ([\p{L} ]+)$/u);
+  if (grant) return {recipient:grant[1],item:grant[2]};
+}
+
+export function permissionFor(memory:NarrativeMemory|undefined,actor:string,text:string,location:string,witnesses:string[]) {
+  const take=transfer(text);
+  if (!take || !["take","accept","collect"].includes(take.verb) || take.quantity || take.whole || take.destination) return;
+  const valid=memory?.custody?.filter(c=>c.item===take.item && (!take.from || c.holder===take.from) &&
+    c.permission?.recipient===command(actor) && c.permission.location===location &&
+    witnesses.length===c.permission.witnesses.length && witnesses.every(id=>c.permission!.witnesses.includes(id)));
+  return valid?.length===1 ? valid[0] : undefined;
+}
+
 export function transfer(text:string) {
-  const first = clauses(text)[0];
+  const first = promisedCollection(text)?.collection ?? clauses(text)[0];
   if (interpret(first).clarify || /[.!]\s*\S/.test(first)) return;
   const recipientFirst = first.match(/^(?:I )?(?:hand|give|pass|lend|return|sell) ([\p{Lu}][\p{L}'’-]+(?: [\p{L}'’-]+)?) ((?:the|a|an|one of the|my) .+)$/iu);
   const direct = recipientFirst && !/^(?:the|a|an|my|over|one)$/i.test(recipientFirst[1]) &&
@@ -292,6 +335,7 @@ export function recordTransfer(memory:NarrativeMemory, actor:string, text:string
   if (!event) return;
   const {request,item,prior,holder,previous,owner,moved} = event;
   const {mode} = request;
+  if (memory.offers) memory.offers=memory.offers.filter(o=>o.item!==item);
   const remainder = (prior?.quantity ?? 1) - moved;
   const merge = memory.custody?.find(c => c !== prior && c.item === item && c.holder === holder &&
     c.owner === owner && c.objectId === prior?.objectId && c.witnesses.length === witnesses.length &&
@@ -337,9 +381,11 @@ export function conflict(actions:SkillCheckRound["actions"],actors?:string[]): s
   const [first,second] = actions.map(a => transfer(a.text));
   if (first && second && first.item === second.item && [first.mode,second.mode].includes("handoff") &&
       [first,second].some(t => t.whole || /^(?:lend|borrow|sell|buy)$/.test(t.verb))) return first.item;
-  const settings = actions.map(({text}) => command(text).match(/^(?:select |choose |(?:move|turn|set) selector to )(north|south|middle)(?: siding)?$/)?.[1]);
-  if (settings[0] && settings[1] && settings[0] !== settings[1]) return "selector";
-  const sockets = actions.map(({text}) => command(text).match(/^(?:place|put|insert|move|set) peg (?:in|into|to) (left|middle|right) socket$/)?.[1]);
+  const settings = actions.map(({text}) => command(text).match(/^(?:select |choose |(?:move|turn|set) selector to )(\p{L}+)(?: (\p{L}+))?$/u));
+  if (settings[0] && settings[1] && settings[0][1]!==settings[1][1] && settings[0][2]===settings[1][2] &&
+      (settings[0][2] || [a,b].some(o=>o.object==="selector") ||
+       settings.every(s=>/^(north|south|east|west|middle|left|right)$/.test(s![1])))) return "selector";
+  const sockets = actions.map(({text}) => command(text).match(/^(?:place|put|insert|move|set) peg (?:in|into|to) (\p{L}+) socket$/u)?.[1]);
   if (sockets[0] && sockets[1] && sockets[0] !== sockets[1]) return "peg";
   if (a.object === b.object && a.destination && b.destination && a.destination !== b.destination &&
       [a,b].every(o => !o.clarify && /^(turn|set|move|slide|place|insert)$/.test(o.verb))) return a.object;

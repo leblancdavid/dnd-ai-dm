@@ -32,9 +32,9 @@ test("a hundred narrated actions carry an evacuation, a courier and a changing f
     assert.equal(checkStoryUpdate(update,quote,plan,play.narrative,view,[...settledPuzzles(play.narrative,play.progress)],
       party,[intent],[hero.playerId!]),null,quote);
     const memory = play.narrative = rememberScene(play.narrative,view,quote,update,[],plan);
-    trackActions(memory,view.location,round,update.outcomes);
+    trackActions(memory,view.location,round,update.outcomes,undefined,false,false,view.witnesses,[hero.name]);
     branchEffects(plan,memory,view,round,update.outcomes);
-    memory.finale ??= achieved(plan,view,round,update.outcomes,undefined,won);
+    memory.finale ??= achieved(plan,view,round,update.outcomes,undefined,won,[hero.name],play.progress.revision);
     play = CampaignPlaySchema.parse(JSON.parse(JSON.stringify(play)));
     assert.equal(play.narrative?.actions?.find(a => a.actionId === `turn-${turn}`)?.evidence,quote);
     turn++;

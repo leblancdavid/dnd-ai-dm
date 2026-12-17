@@ -55,12 +55,12 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>):Scenario["blue
     compare = "Cross off the assigned key first. Which of the remaining functions can fit in the middle?";
     deduction = `${x} occupies the ${positions[second]} end. The middle cannot serve ${z}, leaving only ${y} there.`;
   } else if (seed.reasoning==="sequence") {
-    adjacent = order=>order.indexOf(1)<order.indexOf(0);
-    allowed = order=>order.indexOf(0)<order.indexOf(2);
-    plaque = `reading from left to right, ${x} comes before ${y}`;
-    book = `on that same row ${z} comes after ${y}`;
+    adjacent = order=>order.indexOf(a)<order.indexOf(b);
+    allowed = order=>order.indexOf(b)<order.indexOf(c);
+    plaque = `reading from left to right, ${circuits[a]} comes before ${circuits[b]}`;
+    book = `on that same row ${circuits[c]} comes after ${circuits[b]}`;
     compare = "Which key needs room on both sides?";
-    deduction = `${y} must have ${x} to its left and ${z} to its right.`;
+    deduction = `${circuits[b]} must have ${circuits[a]} to its left and ${circuits[c]} to its right.`;
   } else if (seed.reasoning==="testimony") {
     adjacent = order=>(order[excluded]===1)!==(order[1]===0);
     allowed = order=>order[1]===2;
@@ -79,6 +79,17 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>):Scenario["blue
     compare = "Which two keys share the same feature, and what distinguishes them?";
     deduction = `The middle and ${side} keys must be ${x} and ${y}. Only the middle can be ${y}.`;
   }
+  // Except for genuinely ordered clues the positions are interchangeable.
+  // Apply the same bijection to the spoken clues and both proof predicates.
+  if (seed.reasoning && !["adjacency","sequence"].includes(seed.reasoning)) {
+    const mapping=permutations[hash[2]%6];
+    const rename=(line:string)=>line.replace(/\b(left|middle|right)(?: end)?\b/g,
+      (_,side:string)=>positions[mapping[positions.indexOf(side)]]);
+    [plaque,book,compare,deduction]=[plaque,book,compare,deduction].map(rename);
+    const reorder=(rule:typeof adjacent)=>(order:number[])=>rule(mapping.map(i=>order[i]));
+    adjacent=reorder(adjacent);
+    allowed=reorder(allowed);
+  }
   const solutions = permutations.filter(order=>adjacent(order) && allowed(order));
   if (new Set(solutions.map(order=>order.indexOf(0))).size !== 1 || [adjacent,allowed].some(rule=>
       new Set(permutations.filter(rule).map(order=>order.indexOf(0))).size < 2))
@@ -91,7 +102,7 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>):Scenario["blue
     const select = `Place the peg in the ${answer} socket`;
     const previews = ["blue","amber","green"] as const;
     const backup = (at:number)=>({at,action:bypass,effect:"bypass" as const,response:cost});
-    return {areaId,title,clues,fallback:`${bypass}. ${cost}`,
+    return {areaId,title,clues,writtenSources:["plaque","logbook"],fallback:`${bypass}. ${cost}`,
       setup:`A brass plaque and a logbook flank a loose peg and a handle. Three sockets run left to right. Backup: ${bypass}. The price: ${cost}`,
       solution:`${sockets(deduction)} ${select}, then pull the handle.`,
       hints:{notice:"Read both the brass plaque and the logbook.",compare:sockets(compare)},
@@ -102,7 +113,7 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>):Scenario["blue
         steps:[select,"Pull the handle"],distinguishingTest:sockets(compare),alternative:`Move the peg to the ${answer} socket, then pull the handle.`,
         bypassCost:cost,proof:{evidence:clues,condition:`Pull the handle with the peg in the ${answer} socket.`,requirements:[["handle"],["pull"]],result},
         moves:[...positions.map((side,i)=>{
-          const response=`A ${previews[i]} line appears while the peg rests there.`;
+          const response=`${previews[i]==="amber" ? "An" : "A"} ${previews[i]} line appears while the peg rests there.`;
           return side===answer ? {at:0,action:select,effect:"advance" as const,response} :
             {at:0,action:`Test the ${side} socket`,effect:"test" as const,response,
               demonstration:`The ${side} channel clicks through a practice cycle. Lift the peg to reset it freely.`};
@@ -113,7 +124,7 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>):Scenario["blue
   const orientation = `To ${purpose.replace(/[.!]$/,"")}, press the ${target} key. Left, middle and right serve ${[...circuits].sort().join(", ")}, one each in unknown order. Light tests are safe. A wrong press locks all keys and pins. Only the backup will work then. Read the plaque and logbook.`;
   const clues = `The plaque says ${plaque}. The logbook says ${book}. Both clues are available without a roll.`;
   const step = `Press the ${answer} key`;
-  return {areaId,title,setup,clues,
+  return {areaId,title,setup,clues,writtenSources:["plaque","logbook"],
     solution:`${deduction} ${step}.`,
     fallback:`${bypass}. ${cost}`,
     hints:{notice:"Check both the brass plaque and the logbook.",compare},

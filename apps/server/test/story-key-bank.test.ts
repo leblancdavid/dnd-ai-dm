@@ -4,7 +4,7 @@ import { CampaignPlanSchema, RULESET, type Character } from "@dnd/shared";
 import { mockScenario } from "../src/mock-scenario";
 import { compileKeyBank, keyBankDraft } from "../src/story-key-bank";
 import { checkStoryUpdate, rememberScene, uncoveredActions } from "../src/story-memory";
-import { preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, socketPreview, writtenClue } from "../src/story-puzzles";
+import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, unnamedControl, writtenClue } from "../src/story-puzzles";
 import { emptyMemory } from "../src/story-state";
 import { heardPuzzleFacts } from "../src/story-director";
 
@@ -12,6 +12,65 @@ const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third
   purpose:"fill the reservoir",result:"The water climbs to the brass rim.",
   bypass:"Use the spare tank",cost:"The last tank of clean water empties."};
 const positions = ["left","middle","right"];
+
+test("an abbreviated purpose keeps the chosen position and a guarded alternative still needs payment",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const draft=mockScenario(brief).blueprint;
+  const puzzle=compileKeyBank({...seed,device:"keys",reasoning:"testimony",title:"Winter theatre",
+    target:"dusk",other:"dawn",third:"noon",purpose:"raise the velvet curtain",result:"The curtain rises.",
+    bypass:"Release the counterweight",cost:"The stage goes dark and the ropes snap."});
+  draft.preparation.puzzles[0]=puzzle;
+  const plan=CampaignPlanSchema.parse({...draft,...brief,ruleset:RULESET});
+  const move=(s:string)=>preparedMove(plan,"inn",s,new Set());
+  const intent="Press a key to raise the curtain.";
+  assert.equal(move(intent),undefined);
+  assert.deepEqual(unnamedControl(puzzle,intent)?.positions.map(p=>p.position),positions);
+  const memory=emptyMemory();
+  const view={areaId:"inn",location:"Theatre",witnesses:["a","b"]};
+  memory.actions=[{actionId:"press",playerId:"a",intent,status:"attempted",location:view.location,witnesses:view.witnesses}];
+  const retry=(text:string,playerId="a",witnesses=view.witnesses)=>{
+    const action={text,playerId,actionId:"new"};
+    resumeOperation(plan,memory,{...view,witnesses},action);
+    return action.actionId;
+  };
+  assert.equal(retry("Test the left key."),"new");
+  assert.equal(retry("Press the left key.","b"),"new");
+  assert.equal(retry("Press the left key.","a",["a"]),"new");
+  assert.equal(retry("Press the left key."),"press");
+  memory.actions.push({...memory.actions[0],actionId:"another"});
+  assert.equal(retry("Press the left key."),"new");
+  for (const side of positions) {
+    const press=move(`Press the ${side} key`)!;
+    assert.deepEqual(move(`Press the ${side} dusk key to raise the curtain.`),press);
+    assert.deepEqual(move(`Make a light test of the ${side} spring key.`),move(`Test the ${side} key`));
+    assert.notDeepEqual(press.moves,move(`Test the ${side} key`)?.moves);
+    for (const qualifier of ["to raise the gate","if safe","and raise the curtain","to lower the curtain"])
+      assert.equal(move(`Press the ${side} key ${qualifier}.`),undefined);
+  }
+  const attempt="Continue releasing the marked counterweight from a sheltered position, clear of the ropes and stage.";
+  assert.ok(isControlRequest(plan,"inn",attempt));
+  assert.equal(move(attempt),undefined);
+  const offer=bypassDecision(puzzle,attempt,"Iris")!;
+  assert.ok(offer.question.includes(puzzle.mechanics.bypassCost));
+  assert.equal(move(offer.suggestions[0])?.kind,"bypassed");
+  assert.equal(move("Release the counterweight and accept the ropes snap."),undefined);
+});
+
+test("no deduction family gives away a fixed answer position",()=>{
+  for (const reasoning of ["adjacency","elimination","testimony","sequence","matching","experiment","allocation","traces"] as const) {
+    for (const device of ["keys","sockets"] as const) {
+      const counts=[0,0,0];
+      for (let i=0;i<120;i++) {
+        const puzzle=compileKeyBank({...seed,title:`Station ${i}`,reasoning,device});
+        assert.equal(puzzlePlanError(puzzle),null);
+        const position=positions.findIndex(p=>puzzle.mechanics.steps![0].includes(p));
+        assert.ok(position>=0);
+        counts[position]++;
+      }
+      assert.ok(counts.every(n=>n>=20 && n<=60),`${reasoning}: ${counts}`);
+    }
+  }
+});
 
 test("socket selections survive reload and a wrong demonstration cannot borrow the winning response",()=>{
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;

@@ -28,25 +28,42 @@ export function recordDrawerChallenge(plan:CampaignPlan,area:string,text:string)
 
 // Only cosmetic inspection variants, never a different method or a second
 // operation. Preserve color, direction, ownership and the named object.
+export function inspectionMethod(text:string) {
+  const match=text.match(/,?\s+((?:keeping clear of|staying clear of|without touching) ([\p{L} -]+))[.!]?$/iu);
+  if (!match || match[2].length>90 || match[2].split(/\s+and\s+/i).some(s=>interpret(s).clarify ||
+      /\b(?:or|but|then|instead|except|touch|open|move|press|pull|take|use|turn|push|give|drop|lift|remove|break|cut|to)\b/i.test(s))) return;
+  const action=text.slice(0,match.index);
+  if (interpret(action).clarify || /[.!]\s*\S/.test(action)) return;
+  return {action,precaution:match[1]};
+}
+
 export function inspectionSubject(text:string) {
-  return text.replace(/\s+towards? (?:its |the )?supply and bypass controls[.!]?$/i,"")
+  return (inspectionMethod(text)?.action ?? text).replace(/\s+towards? (?:its |the )?[\p{L}-]+ and [\p{L}-]+ (?:controls|markings|connections)[.!]?$/iu,"")
+    .replace(/\s+from a safe distance[.!]?$/i,"")
     .replace(/\s+from its (dry|safe) side\b/i," from the $1 side");
 }
 
 function investigation(text:string) {
   text = inspectionSubject(text);
   if (interpret(text).clarify || /[.!]\s*\S/.test(text)) return;
-  return command(text).match(/^(?:inspect|study|trace|examine|investigate|check) ([\p{L} ]+?)(?: from (?:dry|safe) side)?(?: (?:to find (?:obstruction|what is restricting (?:water|(?:water )?flow)|cause of (?:weak flow|failure))|(?:inspecting )?for (?:obstruction|cause of (?:weak flow|failure)|signs of damage)))?$/u)?.[1]
-    .replace(/^(?:weak )?(?:(?:waterwheel|water) )?channel(?: upstream)?$/,"channel");
+  return command(text).match(/^(?:inspect|study|trace|examine|investigate|check) ([\p{L} ]+?)(?: from (?:dry|safe) side)?(?: (?:to find (?:obstruction|what is restricting [\p{L} ]+|cause of [\p{L} ]+)|(?:inspecting )?for (?:obstruction|cause of [\p{L} ]+|signs of damage)))?$/u)?.[1]
+    .replace(/ upstream$/,"");
 }
 
 export function investigationChallenge(plan:CampaignPlan,area:string,text:string) {
   const target = investigation(text);
   if (!target) return;
-  const candidates = plan.mainStory.milestones.flatMap(m=>m.skillChallenges?.filter(c=>
-    c.check.skill==="investigation" && challengeArea(plan,m.areaId,c)===area &&
-    c.commands?.some(label=>investigation(label)===target)) ?? []);
+  const local=plan.mainStory.milestones.flatMap(m=>m.skillChallenges?.filter(c=>
+    c.check.skill==="investigation" && challengeArea(plan,m.areaId,c)===area) ?? []);
+  const candidates=local.filter(c=>c.commands?.some(label=>investigation(label)===target));
   return candidates.length===1 ? candidates[0] : undefined;
+}
+
+/** Resolve the prepared task before asking for a roll. Never select by skill alone. */
+export function authoredCheck(plan:CampaignPlan,area:string,text:string) {
+  const choices=plan.mainStory.milestones.flatMap((m,i)=>m.skillChallenges?.filter((c,j)=>
+    challengeArea(plan,m.areaId,c)===area && challengeId(plan,area,text,c.check)===`check:${i}:${j}`) ?? []);
+  return choices.length===1 ? choices[0] : undefined;
 }
 
 /** Bind at roll time. A successful roll of the same skill is not authority
@@ -58,7 +75,8 @@ export function challengeId(plan:CampaignPlan, area:string, text:string, check:C
   const choices = plan.mainStory.milestones.flatMap((m,i) => m.skillChallenges?.flatMap((c,j) => {
     if (challengeArea(plan,m.areaId,c) !== area || c.check.skill !== check.skill || c.check.dc !== check.dc) return [];
     const exact = text.trim() === c.trigger.trim();
-    const assisted=help && command(c.trigger).split(" ").includes(help.helper) && c.commands?.some(label=>command(label)===help.task);
+    const assisted=help && (!help.helper || ` ${command(c.trigger)} `.includes(` ${help.helper} `)) &&
+      c.commands?.some(label=>command(label)===help.task);
     if (!exact && !assisted && c !== drawer && c !== inspection && (interpret(text).clarify || !matchesAction(text,c.commands ?? [c.check.reason]))) return [];
     return [`check:${i}:${j}`];
   }) ?? []);
@@ -80,6 +98,30 @@ export function preparedBenefits(plan:CampaignPlan, area:string, actions:SkillCh
   });
 }
 
+/** Compile a complete check round before narration. This path has no mutable
+ * tools: the recorded roll, authored consequence and acting seat travel together. */
+export function recordedOutcomes(plan:CampaignPlan,area:string,round:Pick<SkillCheckRound,"actions"|"results">,names:string[]) {
+  const effects=preparedBenefits(plan,area,round.actions,round.results);
+  if (!effects.length || effects.length!==round.actions.length || effects.length!==round.results.length) return;
+  const outcomes:NonNullable<StoryUpdate["outcomes"]>=[];
+  for (const [action,submission] of round.actions.entries()) {
+    const earned=effects.filter(e=>e.playerId===submission.playerId);
+    const task=authoredCheck(plan,area,submission.text);
+    const actor=names[action];
+    if (!actor || earned.length!==1 || !task || interpret(submission.text).clarify ||
+        !task.commands?.some(c=>command(c)===command(submission.text)) ||
+        !/^(?:steady|brace|hold|sort|organize|search|examine|study|trace|inspect|secure|lift|ease|disarm|check|investigate) [\p{L} -]+[.!]?$/iu.test(submission.text)) return;
+    const {success,consequence}=earned[0];
+    const [verb,...rest]=submission.text.replace(/[.!]$/,"").split(/\s+/);
+    const base=verb.toLowerCase();
+    const active=base.endsWith("y") ? base.slice(0,-1)+"ies" : base.endsWith("ch") ? base+"es" : base+"s";
+    const quote=`${actor} ${success ? active : `cannot ${base}`} ${rest.join(" ")}. ${consequence}`;
+    if (quote.length>400) return;
+    outcomes.push({action,status:success ? "success" : "failure",quote});
+  }
+  return {outcomes,effects};
+}
+
 export function benefitError(plan:CampaignPlan|null, area:string|null|undefined, round:SkillCheckRound, outcomes:StoryUpdate["outcomes"]) {
   if (!plan || !area || !round.results.length) return;
   for (const benefit of preparedBenefits(plan,area,round.actions,round.results)) {
@@ -94,8 +136,14 @@ export function saveBenefits(plan:CampaignPlan, memory:NarrativeMemory, area:str
   for (const benefit of preparedBenefits(plan,area,round.actions,round.results)) {
     if (outcomes && !outcomes.some(o=>round.actions[o.action]?.playerId===benefit.playerId &&
         o.status==="success" && o.quote.includes(benefit.consequence))) continue;
-    if (!benefit.success || !witnesses.includes(benefit.playerId) || memory.benefits?.some(b => b.id === benefit.id)) continue;
+    if (!benefit.success || !witnesses.includes(benefit.playerId)) continue;
     const {id,areaId,consequence,cover} = benefit;
+    const prior = memory.benefits?.find(b=>b.id===id);
+    if (prior) {
+      if (prior.areaId===areaId && prior.consequence===consequence)
+        prior.witnesses=[...new Set([...prior.witnesses,...witnesses])];
+      continue;
+    }
     (memory.benefits ??= []).push({id,areaId,consequence,cover,spent:false,witnesses});
   }
 }

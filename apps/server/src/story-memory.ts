@@ -4,9 +4,11 @@ import { NpcFacetSchema, RecordQuestUpdateSchema, StoryStageSchema, storyNarrati
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { currentFact, keyOf, meaningfulOutcome, openAction, superseded } from "./story-state";
 import { isControlRequest, lockedKeys, puzzleActionEvidence, puzzleTransition, socketPreview } from "./story-puzzles";
-import { actorMention, bankSequence, subjectMatch, command, thwarted, checkSetback, causalResult, matchesAction, objectiveCommand, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence, introductionQuestion, introExchange, executesUnconfirmed, nonEvent } from "./story-intent";
+import {preparationClarification} from "./story-readiness";
+import { actorMention, preparedSequence, subjectMatch, command, thwarted, checkSetback, causalResult, matchesAction, objectiveCommand, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence, introductionQuestion, introExchange, executesUnconfirmed, nonEvent } from "./story-intent";
 import { climaxArea, direct, localContacts, oppositionAt } from "./story-director";
 import { helpAndAsk, helpExchange } from "./story-intent";
+import { permissionFor, permissionRequest, promisedCollection, witnessedOffer } from "./story-operations";
 import { ambiguousCustody, clauses, conflict, narratedTransfer, nonPossessive, permitsTransfer, receivedFrom, reciprocal, transfer, transferEvidence } from "./story-operations";
 
 const quote = z.string().trim().min(1).max(400);
@@ -118,6 +120,25 @@ export function expandEvidence(note: z.infer<typeof decisionStorySchema>, draft:
     const actor = actors[entry.action];
     if (actor && !entry.together) {
       const supports = (line: string) => actorMention(line, actor.name) && subjectMatch(actor.text, line, entry.status);
+      // A single long paragraph may contain several complete actor turns.
+      // Partition only at an explicit change of actor, never inside dialogue
+      // or at a qualifying sentence. Keep each result and its consequences.
+      if (reference!==undefined && quote?.length>400 && actors.length>1 && !/["“”]/.test(quote)) {
+        const passages:{owner:string;line:string}[]=[];
+        for (const sentence of quote.split(/(?<=[.!?])\s+/)) {
+          const names=actors.filter(a=>actorMention(sentence,a.name));
+          if (names.length>1 || names.length && !command(sentence).startsWith(`${command(names[0].name)} `)) {
+            passages.length=0;
+            break;
+          }
+          const prior=passages.at(-1);
+          if (names.length && names[0].name!==prior?.owner) passages.push({owner:names[0].name,line:sentence});
+          else if (prior) prior.line+=` ${sentence}`;
+          else break;
+        }
+        const own=passages.filter(p=>p.owner===actor.name);
+        if (own.length===1 && supports(own[0].line)) quote=own[0].line;
+      }
       if (reference === undefined && quote && !supports(quote)) {
         // Dialogue often omits the speaker or object named in the lead-in.
         // Widen only a verbatim excerpt in one uniquely attributable paragraph.
@@ -165,7 +186,7 @@ const recent = (lines: string[], line: string | undefined, limit: number) =>
 
 /** Check the complete draft as well as its excerpts: a short citation can omit "but it jams". */
 export function consistencyError(update: StoryUpdate, spoken: string, plan: CampaignPlan | null,
-  memory: NarrativeMemory | undefined, intents: string[], party: Character[], actorIds: (string | undefined)[] = []) {
+  memory: NarrativeMemory | undefined, intents: string[], party: Character[], actorIds: (string | undefined)[] = [], view?:View) {
   const mentions = (line: string, subject: string) => ` ${command(line)} `.includes(` ${command(subject)} `);
   const sentences = spoken.split(/(?<=[.!?])\s+/);
   const claims = [spoken,update.fact,update.goal,update.danger,update.deduction,update.callback?.quote,
@@ -251,7 +272,8 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
           event.observed.item.startsWith(`${name} s `)));
       if (event.observed.from && party.some(h => h !== hero && command(h.name).startsWith(`${event.observed.from} `)) && !source)
         return "The source is ambiguous. Use the full name before moving the item.";
-      if (source && !intents.some((other,i) => actorIds[i] === source.playerId &&
+      const permission=view && permissionFor(memory,actor,intent,view.location,view.witnesses);
+      if (source && (!permission || permission!==event.prior) && !intents.some((other,i) => actorIds[i] === source.playerId &&
           reciprocal(other,intent,characterNarrationName(source,party),actor) &&
           update.outcomes?.some(o => o.action === i && ["success","resolved"].includes(o.status))))
         return "The other hero must authorize the handoff first. Leave the item with its holder.";
@@ -290,6 +312,11 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
       .replace(/\bslips? ([^.,;!?]+?) into (?:his|her|their|a|the) (?:pocket|bag|pack)\b/gi,"pockets $1");
     for (const match of line.matchAll(/\b(pockets?|collects?|takes?|receives?|grabs?|keeps?|hands? over|hands?|gives?|owns?|transfers?|borrows?|passes|delivers?|accepts?|retrieves?|picks? up|sells?|lends?|buys?|returns?(?= [^.,;!?]+ to ))\s+/gi)) {
       const prefix = line.slice(0,match.index).trim();
+      if (match[1]==="take" && intents.some((text,i)=>{
+        const grant=permissionRequest(text);
+        return grant && grant.recipient===command(name) && update.outcomes?.some(o=>o.action===i &&
+          o.quote===sentence && o.status==="resolved" && command(prefix).endsWith(` lets ${grant.recipient}`));
+      })) continue;
       if (!acts(prefix,name) || /\b(?:may|would|could|might|can|to|cannot|never|not|will|won['’]t|doesn['’]t)$/i.test(prefix)) continue;
       const object = line.slice(match.index+match[0].length).split(/\s+(?:and|then|but|while|as)\s+|[;,.!?]/i)[0].trim();
       if (nonPossessive(match[1].trim().toLowerCase(),command(object))) continue;
@@ -313,6 +340,8 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
   // An explicit first transfer can finish before a second action. Only the
   // first clause supplies an object; it never authorizes a second transfer.
   const transfersRequested = intents.map(intent => {
+    const promised=promisedCollection(intent);
+    if (promised) return interpret(promised.collection);
     const parsed = interpret(intent);
     const pair = intent.match(/^([^.!?;]+?)\s+and\s+(?:then\s+)?(?:ask|tell|thank|explain|brace|secure|use|inspect|examine|light|open|close|carry|help|place|set|tie|attach|fit|repair)\s+(.+)$/i);
     return pair && !parsed.condition && !parsed.excluded && !/[?;"“”]|\b(?:and|then)\b/i.test(pair[2])
@@ -428,14 +457,16 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
     for (const [index,npc] of plan.npcs.entries()) {
       const prior = memory?.relationships?.find(n=>n.npc===index && n.facet==="location");
       const unavailable = memory?.relationships?.find(n=>n.npc===index && n.facet==="availability");
-      if ((prior ? prior.areaId : npc.areaId)===view.areaId &&
+      if ((prior ? prior.areaId : npc.areaId)===view.areaId && (!unavailable || unavailable.availability==="present") &&
           !/\b(dead|deceased|absent|departed|unavailable)\b/i.test(unavailable?.quote ?? "")) continue;
       const first = words(npc.name)[0];
       const names = [command(npc.name)];
       if (plan.npcs.filter(n=>words(n.name)[0]===first).length===1) names.push(first);
       const actsHere = spoken.split(/(?<=[.!?])\s+/).some(s=>names.some(name=>
-        new RegExp(`^${name} (?:says|answers|replies|nods|smiles|whispers|hands|takes|steps forward|points)\\b`).test(command(s)) &&
+        new RegExp(`(?:^| )${name} (?:says|answers|replies|nods|smiles|whispers|murmurs|asks|speaks|calls out|hands|takes|steps forward|points)\\b`).test(command(s.replace(/“[^”]*”|"[^"]*"/g," "))) &&
         !/\b(?:letter|note|recording|message|through|from|across|over the)\b/i.test(s)));
+      if (actsHere && (unavailable?.availability==="dead" || /\b(?:dead|deceased)\b/i.test(unavailable?.quote ?? "")))
+        return "That person is dead. Use a living witness or an established recorded message.";
       if (actsHere && !update.npcs?.some(n=>n.npc===index && n.facet==="location" && arrival(n.quote,npc.name)) &&
           !plan.preparation?.developments?.some((d,i)=>d.npc===index && d.areaId===view.areaId &&
             (update.developments?.some(e=>e.index===i) || memory?.developments?.some(e=>e.index===i && e.shown)) && arrival(d.change,npc.name)))
@@ -462,11 +493,38 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
         (isControlRequest(plan,view.areaId,intent) || parts.some(part => isControlRequest(plan,view.areaId,part))))
       return "That operation requires a recorded move. Resolve the control or explain why it cannot move.";
     const routes = plan?.mainStory.climax?.routes;
-    if (!memory?.finale && puzzle?.kind!=="bypassed" && routes && plan?.encounters[plan.mainStory.climax!.encounterIndex]?.areaId === view.areaId &&
+    if (plan && routes && plan.encounters[plan.mainStory.climax!.encounterIndex]?.areaId===view.areaId &&
+        preparationClarification(plan,intent))
+      return "Ask for the exact preparation before claiming it is ready. Keep the qualified request blocked.";
+    if (!memory?.finale && !puzzle?.moves?.length && puzzle?.kind!=="bypassed" && routes && plan?.encounters[plan.mainStory.climax!.encounterIndex]?.areaId === view.areaId &&
         !routes.some(r => r.objective && objectiveCommand(intent,r.objective)) &&
         routes.some(r => r.objective && resemblesObjective(intent,r.objective)))
       return "The operation resembles a final choice. Ask for the exact approach before applying the result; mark deferred.";
     const requested = transfer(intent);
+    const grant=permissionRequest(intent);
+    if (grant && hero) {
+      const name=command(characterNarrationName(hero,party));
+      if (!memory?.custody?.some(c=>c.item===grant.item && c.holder===name && (!c.holderId || c.holderId===hero.id) &&
+          !c.quantity && view.witnesses.every(id=>c.witnesses.includes(id))) ||
+          party.filter(h=>h!==hero && h.playerId && view.witnesses.includes(h.playerId) &&
+            command(characterNarrationName(h,party))===grant.recipient).length!==1 ||
+          command(entry.quote)!==`${name} lets ${grant.recipient} take ${grant.item}`)
+        return "Only the recorded holder can grant permission to a present recipient. State who lets whom take the item.";
+    }
+    const offer=promisedCollection(intent);
+    if (offer && hero && entry.status!=="partial") {
+      const name=characterNarrationName(hero,party);
+      const matching=memory?.offers?.filter(o=>o.playerId===playerId && o.item===requested?.item && o.location===view.location &&
+        o.promise===offer.promise && command(plan?.npcs[o.npc]?.name ?? "").split(" ")[0]===offer.npc &&
+        view.witnesses.every(id=>o.witnesses.includes(id)));
+      if (matching?.length!==1 || hero.hp<=0 || hero.supplies?.contactMadness || !view.witnesses.includes(playerId) ||
+          memory?.custody?.some(c=>c.item===requested?.item) ||
+          !plan || localContacts(plan,memory,view,intent).filter(n=>n.index===matching[0].npc).length!==1 ||
+          command(entry.quote)!==`${command(name)} promises ${offer.npc} to ${offer.promise} ${command(name)} takes ${requested?.item} from ${offer.npc}` ||
+          !update.npcs?.some(n=>n.npc===matching[0].npc && n.hero===hero.id && n.facet==="promise"))
+        return "Use the actual offer, promise and named transfer from the speaker. Otherwise leave the unearned item with its holder.";
+      continue;
+    }
     if (requested && requested.mode !== "use" && plan && view.areaId && ambiguousCustody(plan,view.areaId,requested.item,memory))
       return "Several objects share that name. Ask which specific item the hero means before changing possession.";
     if ((requested || plan?.mainStory.climax?.routes?.some(r => r.objective && objectiveCommand(intent,r.objective))) &&
@@ -488,7 +546,7 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
     // The rehearsed passage proves the actor, ordered operations, cost and
     // result. Generic clause matching can lose the "visible" modifier.
     if (hero && parts.length > 1 && routes?.some(r => r.objective &&
-        bankSequence(intent,r.objective,characterNarrationName(hero,party)) === entry.quote)) {
+        preparedSequence(intent,r.objective,characterNarrationName(hero,party))?.quote === entry.quote)) {
       if (entry.status === "partial") return "The complete sequence cannot be recorded as partial.";
       continue;
     }
@@ -502,7 +560,9 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
       let last = -1;
       for (const [index,part] of parts.entries()) {
         const verb = interpret(part).verb;
-        const at = tokens.findIndex((w,i) => i > last && [verb,verb+"s",verb+"es",verb+"d",verb+"ed"].includes(w));
+        const forms=[verb,verb+"s",verb+"es",verb+"d",verb+"ed"];
+        if (/[^aeiou]y$/.test(verb)) forms.push(verb.slice(0,-1)+"ies",verb.slice(0,-1)+"ied");
+        const at = tokens.findIndex((w,i) => i > last && forms.includes(w));
         if (at < 0 && (entry.status !== "partial" || parts.slice(index+1).some(p => hero && confirmsVerb(p,entry.quote,characterNarrationName(hero,party)))))
           return "Resolve the requested steps in order. Stop at the first unmet prerequisite.";
         if (at < 0) break;
@@ -526,7 +586,7 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
       return "Puzzle evidence is missing. Narrate the exact prepared response once and quote it verbatim.";
     return "Use verbatim spoken excerpts from this turn for story notes. Retry ask_player with zero-based paragraph numbers (0 for the first paragraph) instead of paraphrases. Omit unsupported optional notes.";
   }
-  const contradiction = consistencyError(update, spoken, plan, memory, intents, party, actorIds);
+  const contradiction = consistencyError(update, spoken, plan, memory, intents, party, actorIds,view);
   if (contradiction) return contradiction;
   if ([...update.outcomes ?? [], ...update.complete ?? [], ...update.settled ?? []].some(({ quote }) =>
     !meaningfulOutcome(quote, party.map(({ name }) => name)))) return "Quote the action's observable result, not an actor or fragment.";
@@ -584,14 +644,14 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
   // disappear on the next visit. Require the corresponding state change.
   const unrecorded = plan?.preparation?.puzzles.some((p,index) => p.areaId === view.areaId &&
     !resolved.includes(index) && !memory?.mechanisms?.some(m => m.index === index && m.outcome) &&
-    p.mechanics?.moves?.some((move,i) => (move.effect === "advance" ||
-      move.effect === "bypass" && move.response !== p.mechanics?.bypassCost) &&
+    p.mechanics?.moves?.some((move,i) => (move.effect === "advance" || move.locksUntilBypass ||
+      lockedKeys(p,move.action) || move.effect === "bypass") &&
       move.at >= (memory?.mechanisms?.find(m => m.index === index)?.completedSteps ?? 0) &&
-      (` ${command(spoken)} `.includes(` ${command(move.response)} `) ||
+       (` ${command(move.effect==="bypass" ? spoken.replace(/“[^”]*”|"[^"]*"/g," ") : spoken)} `.includes(` ${command(move.response)} `) ||
         // A shortened description of an authored opening is still an opening.
         [...command(move.response).matchAll(/\b(\w+) (?:clicks open|swings open|opens)\b/g)].some(([,subject]) =>
           spoken.split(/(?<=[.!?])\s+/).some(s => new RegExp(`^${subject} (?:clicks open|swings open|opens)\\b`).test(command(s))))) &&
-      !(puzzle?.index === index && (puzzle.moves?.includes(i) ||
+       !(puzzle?.index === index && (puzzle.moves?.includes(i) || move.effect==="bypass" && puzzle.kind==="bypassed" ||
         puzzle.kind === "solved" && puzzle.alternative))));
   if (unrecorded) return "That response requires a recorded move. Record the completed moves or defer the unconfirmed operation without narrating its result.";
   for (const saved of memory?.mechanisms ?? []) {
@@ -632,6 +692,10 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
         const hero = party.find(h => h.playerId && h.playerId === actorIds[o.action]);
         if (!intents[o.action] || (actorIds.length && (!hero || hero.hp <= 0 || hero.supplies?.contactMadness || !view.witnesses.includes(actorIds[o.action]!)))) return false;
         if (!["resolved","success"].includes(o.status) && !(o.status === "pending-effect" && puzzle.kind === "bypassed")) return false;
+        const tool=command(intents[o.action]).match(/\bwith (?:my )?(stick|pencil|rod|stylus|dowel)$/)?.[1];
+        if (tool && hero && (memory?.custody?.some(c=>c.item.split(" ").at(-1)===tool &&
+          (c.holderId ? c.holderId!==hero.id : c.holder!==command(characterNarrationName(hero,party)))) ||
+          memory?.world?.some(f=>command(f.subject).split(" ").includes(tool) && ["consumed","destroyed","missing"].includes(f.condition ?? "")))) return false;
         if (hero && !actorMention(o.quote,characterNarrationName(hero,party))) return false;
         if (hero && puzzle.moves?.length && !o.quote.includes(puzzle.quote) &&
             !assertedEvidence(spoken,`${o.quote} ${puzzle.quote}`)) return false;
@@ -668,7 +732,7 @@ function arrival(line:string,name:string) {
 
 /** Persist only the outgoing viewpoint, never a handoff, a proposed choice or secret input. */
 export function rememberScene(memory: NarrativeMemory | undefined, view: View, text: string, update: StoryUpdate = {},
-  interrupted: string[] = [], plan?: CampaignPlan | null): NarrativeMemory {
+  interrupted: string[] = [], plan?: CampaignPlan | null, actions:SkillCheckRound["actions"]=[]): NarrativeMemory {
   const { scenes = [], callbacks = [], puzzles = [] } = memory ?? {};
   const prior = memory && recallScene(memory, view).scene;
   const passage = storyNarration(text);
@@ -700,7 +764,10 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
   for (const entry of update.npcs ?? []) {
     const name = plan?.npcs[entry.npc]?.name;
     const areaId = entry.facet==="location" && name && arrival(entry.quote,name) ? view.areaId ?? undefined : undefined;
-    next.relationships = [{ ...entry, areaId, witnesses: view.witnesses }, ...(next.relationships ?? []).filter((item) =>
+    const availability=entry.facet!=="availability" ? undefined : /\b(dead|deceased|dies|died)\b/i.test(entry.quote) ? "dead" as const :
+      /\b(absent|departed|unavailable|gone|left)\b/i.test(entry.quote) ? "absent" as const :
+      /\b(present|available|returns|arrives|revived)\b/i.test(entry.quote) ? "present" as const : undefined;
+    next.relationships = [{ ...entry, areaId, availability, witnesses: view.witnesses }, ...(next.relationships ?? []).filter((item) =>
       item.npc !== entry.npc || item.facet !== entry.facet || item.hero !== entry.hero ||
       (["knowledge", "favor", "grievance", "promise", "disclosed"].includes(item.facet) && entry.quote !== item.quote))];
   }
@@ -718,6 +785,18 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
   // A verbatim occurrence is enough to retire a queued event even if the model
   // omitted its bookkeeping. Observing the result doesn't repeat the event.
   const spoken = passage.join(" ");
+  // A trade in preparation is not an offer until this hero hears its terms.
+  if (plan) for (const outcome of update.outcomes ?? []) {
+    const action=actions[outcome.action];
+    if (!action || !view.witnesses.includes(action.playerId) || !["resolved","success"].includes(outcome.status)) continue;
+    for (const npc of localContacts(plan,memory,view,action.text)) {
+      const terms=witnessedOffer(plan.npcs[npc.index],npc.names,outcome.quote);
+      if (!terms || next.custody?.some(c=>c.item===terms.item)) continue;
+      const {item,promise}=terms;
+      next.offers=[{npc:npc.index,playerId:action.playerId,location:view.location,item,promise,quote:outcome.quote,witnesses:view.witnesses},
+        ...next.offers?.filter(o=>o.npc!==npc.index || o.playerId!==action.playerId) ?? []];
+    }
+  }
   next.developments = next.developments?.map((event) => {
     if (event.shown) return event;
     const prepared = plan?.preparation?.developments?.[event.index];

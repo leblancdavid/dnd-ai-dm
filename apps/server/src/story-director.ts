@@ -27,7 +27,7 @@ export function questionLead(plan:CampaignPlan,memory:NarrativeMemory|undefined,
 export function preparedObservation(plan: CampaignPlan, areaId: string | null, memory: NarrativeMemory | undefined,
   intent: string, actor: string, actionId?: string, audience: string[] = []) {
   if (/[?;"“”]|[.!]\s*\S/.test(intent)) return;
-  const lift = command(intent).match(/^lift (?:loose )?((?:\w+ )?(board|panel|mat|cover))(?: (?:and |to )(?:inspect|look|check) (behind|under|beneath|underneath)(?: it)?(?: for cause of weak (?:water )?flow)?)?$/);
+  const lift = command(intent).match(/^(?:carefully )?lift ((?:\p{L}+ ){0,2}(\p{L}+))(?: (?:and |to )(?:inspect|look|check) (behind|under|beneath|underneath)(?: it)?)?$/u);
   if (!lift && interpret(intent).clarify) return;
   const subject = command(intent).match(/^(?:inspect|examine|study|look at|check|read|recall|remember|revisit|test|collect|take|ask) (.+)$/)?.[1];
   const area = plan.areas.find(a => a.id === areaId);
@@ -38,8 +38,10 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
   // matching operation can disclose it; leave reading or taking it for later.
   if (lift) {
     const hidden = area.geography?.concealed?.match(/^((?:A|An) [\p{L} -]+ lies (behind|under|beneath) the ([\p{L} -]+)), found by lifting it\.$/u);
-    if (!hidden || ![lift[1],lift[2]].includes(command(hidden[3])) || lift[3] && lift[3]!=="underneath" && lift[3]!==hidden[2] ||
-        !area.observations?.some(o=>o.subjects.some(s=>command(s)===lift[1])) ||
+    const relation=(s:string)=>s==="behind" ? s : "under";
+    const targets=area.observations?.filter(o=>o.subjects.some(s=>command(s)===lift[1]));
+    if (!hidden || targets?.length!==1 || targets[0].requires || !targets[0].subjects.some(s=>command(s)===command(hidden[3])) ||
+        lift[3] && relation(lift[3])!==relation(hidden[2]) ||
         plan.preparation?.puzzles.some(p=>p.areaId===areaId) ||
         plan.mainStory.milestones.some(m=>m.skillChallenges?.some(c=>matches(intent,c.commands ?? []))) ||
         memory?.world?.some(f=>words(f.subject).includes(lift[2])) ||
@@ -120,19 +122,20 @@ export function climaxArea(plan: CampaignPlan) {
  * every danger at the battle site disappears when combat ends. */
 export function oppositionAt(plan:CampaignPlan|undefined|null, area:string|null|undefined, danger?:string) {
   const climax = plan?.mainStory.climax;
-  // Paragraph citations can include a completed preparation before the
-  // actual threat. Only discard context that explicitly leaves a valve shut.
-  const lines = danger?.split(/(?<=[.!?])\s+/);
-  if (lines?.length===2 && /^[\p{L}’'-]+ (?:readies|prepares) the (?:salt|fresh)(?: water)? (?:supply )?line(?: behind the (?:hut )?wall)?, leaving its valve closed(?:; the primed pump is set to draw (?:salt|fresh) water when the valve opens, but none flows yet)?\.$/iu.test(lines[0]))
-    danger=lines[1];
-  danger=danger?.replace(/^(?:Behind|Beyond|Across) the (?:hut )?wall, /i,"");
   if (!danger || !plan || plan.length!=="one-off" || !climax?.requiredBattle || climaxArea(plan)!==area ||
-      /[;]|[.!?]\s*\S|\b(?:and|also|while|fire|smoke|trap|flood|water|falling|collapse|unstable|poison|gas|locked|broken|damaged|missing|needs?|must)\b/i.test(danger)) return;
-  const enemy = command(danger).match(/^(?:armed )?(\w+) (?:is |are )?(?:blocks?|blocking|threatens?|threatening|guards?|guarding|attacks?|attacking|charges?|approaches?|advances?|stands? in way|drags?|dragging|refuses?|demands?|holds?|grips?|wields?|raises?|won t let|will attack)\b/)?.[1];
+      /\b(?:and|also|while|beside|which|hazard|danger|jammed|disconnected|barred|obstructed|fire|smoke|trap|flood|falling|collapse|unstable|poison|gas|locked|broken|damaged|missing|needs?|must)\b/i.test(danger)) return;
+  // Legacy paragraph citations may include a completed preparation before
+  // the opponent's action. A second threat must never be retired with them.
+  const lines=danger.split(/(?<=[.!?])\s+/);
+  if (lines.length===2 && /^\p{Lu}[\p{L}’'-]+ (?:readies|prepares) [\p{L} -]+, leaving (?:its|the) [\p{L} -]+ (?:closed|idle|untouched)(?:; [\p{L} -]+ is set to [\p{L} -]+, but none [\p{L} -]+ yet)?\.$/u.test(lines[0]))
+    danger=lines[1];
+  danger=danger.replace(/^(?:Behind|Beyond|Across) the [\p{L} -]+, /iu,"");
+  if (/[;]|[.!?]\s*\S|\bwater\b/i.test(danger)) return;
+  const enemy = command(danger).match(/^(?:armed )?([\p{L} ]+?) (?:is |are )?(?:bars? way|blocks?|blocking|threatens?|threatening|guards?|guarding|attacks?|attacking|charges?|approaches?|advances?|stands? in way|drags?|dragging|refuses?|demands?|holds?|grips?|wields?|raises?|won t let|will attack)\b/u)?.[1];
   const encounter = plan.encounters[climax.encounterIndex];
-  if (enemy &&
-      words(`${climax.requiredBattle.opposition} ${encounter?.setup} ${encounter?.monsterKeys.join(" ")}`).includes(enemy) &&
-      /^(?:defenders?|opposition|enemies|enemy|guards?|scavengers?|bandits?|goblins?|thugs?|raiders?|soldiers?|cultists?|sentries|sentinel|sentry)$/.test(enemy))
+  const identities=[...encounter?.monsterKeys ?? [],...climax.requiredBattle.identities ?? []].map(command);
+  const described=command(climax.requiredBattle.opposition).match(/^(\w+) (?:guards?|blocks?|bars?|will|refuses?|stands?|attacks?|threatens?)\b/)?.[1];
+  if (enemy && (identities.includes(enemy) || enemy===described))
     return climax.encounterIndex;
 }
 
@@ -159,9 +162,12 @@ export function linkEffects(plan:CampaignPlan,memory:NarrativeMemory,round:Skill
   }
   const proof = memory.finale?.proof;
   if (!proof || !round?.actions.some(a => a.actionId === proof.actionId)) return;
-  for (const a of memory.actions ?? []) {
-    if (a.status !== "pending-effect" || !a.pendingCommand || a.playerId !== proof.playerId ||
-        a.conflict || !matches(proof.intent,[a.pendingCommand])) continue;
+  const pending=memory.actions?.filter(a=>a.status==="pending-effect" && a.pendingCommand && a.playerId===proof.playerId &&
+    (!proof.areaId || a.location===plan.areas.find(area=>area.id===proof.areaId)?.name) &&
+    !a.conflict && matches(proof.intent,[a.pendingCommand]) &&
+    (!a.witnesses || !!proof.witnesses && same(a.witnesses,proof.witnesses)));
+  if (pending?.length===1) {
+    const a=pending[0];
     a.fulfilledBy = proof.actionId;
     a.status = "resolved";
   }
@@ -280,7 +286,8 @@ export function localContacts(plan:CampaignPlan,memory:NarrativeMemory|undefined
     const moved = memory?.relationships?.find(r=>r.npc===index && r.facet==="location");
     if (!view.areaId || (moved ? moved.areaId : npc.areaId) !== view.areaId ||
         moved && !view.witnesses.every(id=>moved.witnesses.includes(id)) ||
-        memory?.relationships?.some(r => r.npc === index && r.facet==="availability") ||
+        memory?.relationships?.some(r => r.npc === index && r.facet==="availability" &&
+          (r.availability!=="present" || !view.witnesses.every(id=>r.witnesses.includes(id)))) ||
         memory?.world?.some(f => actorMention(f.subject,npc.name) && /\b(location|availability)\b/i.test(f.subject)) ||
         memory?.developments?.some(d => {
           const event = plan.preparation?.developments?.[d.index];
@@ -352,8 +359,9 @@ export function puzzleReturn(plan:CampaignPlan,memory:NarrativeMemory|undefined,
   const puzzle = plan.preparation!.puzzles[index];
   const reminder = `You have ${facts.length === 2 ? "two" : "several"} clues to compare. ${facts.join(" ")}`;
   if (reminder.length > 400 || unverifiedEnding(reminder)) return;
-  const signal = /\bsignal lever\b/i.test(puzzle.setup) && /\bselector\b/i.test(puzzle.setup);
-  return {reminder,question:signal ? "Which siding do you select, or do you check the signal controls first?" :
+  const choice=puzzle.setup.match(/^Choose (?:an? )?([\p{L} -]{1,40}) with the selector\b/iu)?.[1];
+  return {reminder,question:choice && !interpret(choice).clarify ?
+    `Which ${choice} do you select, or do you check the controls first?` :
     `How do you want to test those clues at ${puzzle.title}?`};
 }
 
@@ -471,6 +479,8 @@ export function directorBrief(plan: CampaignPlan, memory: NarrativeMemory | unde
   };
   return {
     pace: pace && { previous: pace.beat, streak: pace.streak, next },
+    offers:memory?.offers?.filter(o=>shared(o) && o.location===view.location && !superseded(memory,o.quote))
+      .map(o=>({speaker:plan.npcs[o.npc]?.name,to:cast.find(h=>h.playerId===o.playerId)?.name,item:o.item,promise:o.promise})),
     relationships:memory?.relationships?.filter(r=>shared(r) && !superseded(memory,r.quote) &&
       (crisis || plan.npcs[r.npc]?.areaId===view.areaId || r.areaId===view.areaId ||
         words(plan.npcs[r.npc]?.name ?? "").some(w=>mentioned.has(w))))

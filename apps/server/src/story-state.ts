@@ -1,9 +1,11 @@
+import {createHash} from "node:crypto";
 import { campaignConclusion, campaignProgress, type CampaignPlay, type CampaignPlan, type CampaignProgress,
   type NarrativeMemory, type StoryStage, type SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
 import { publicAftermath } from "./one-off";
-import { bankSequence, command, completed, matchesAction, objectiveCommand, subjectMatch, checkSetback, witnessedResult, confirmsVerb, causalResult } from "./story-intent";
-import { clauses, contestedActions, reciprocal, recordTransfer, stepEvidence, transfer, transferEvidence } from "./story-operations";
+import { preparations,readyRoute } from "./story-readiness";
+import { preparedSequence, command, completed, matchesAction, objectiveCommand, subjectMatch, checkSetback, witnessedResult, confirmsVerb, causalResult } from "./story-intent";
+import { clauses, contestedActions, permissionRequest, reciprocal, recordTransfer, stepEvidence, transfer, transferEvidence } from "./story-operations";
 import { applyFollowUps, branchEffects, climaxArea } from "./story-director";
 
 export const emptyMemory = (): NarrativeMemory => ({ scenes: [], callbacks: [], puzzles: [] });
@@ -32,6 +34,8 @@ export function checkDisposition(round: SkillCheckRound, entries: StoryUpdate["o
     const action = round.actions[entry.action];
     if (!action) return "Use submitted action indices.";
     const roll = round.results.find((item) => item.playerId === action.playerId);
+    if (roll && /\b(?:DC\s*\d+|d20|natural (?:20|1)|rolls? (?:is |of )?\d+)\b/i.test(entry.quote))
+      return "Show the physical result or the person's response. Keep the dice and difficulty in the roll display.";
     if (actors && ["resolved","success"].includes(entry.status) && round.actions.some((other,j) =>
       j !== entry.action && (reciprocal(action.text,other.text,actors[entry.action],actors[j]) ||
         reciprocal(other.text,action.text,actors[j],actors[entry.action])) &&
@@ -54,6 +58,16 @@ export function checkDisposition(round: SkillCheckRound, entries: StoryUpdate["o
   return null;
 }
 
+type Condition=NonNullable<NarrativeMemory["world"]>[number]["condition"];
+export function physicalCondition(subject:string,quote:string):Condition {
+  const target=command(subject).replace(/ (?:state|condition)$/,"");
+  const line=command(quote);
+  if (!target || !line.startsWith(target+" ") || /\b(?:if|unless|would|might|could|seems|appears)\b/.test(line)) return;
+  const state=line.slice(target.length+1).replace(/^(?:is |remains |stays |has been )?(?:still |now )?/,"");
+  if (/^(?:cannot be opened|can t be opened|won t open|blocked)\b/.test(state)) return "obstructed";
+  return state.match(/^(locked|barred|broken|jammed|destroyed|missing|disconnected|damaged|obstructed|consumed|prepared|connected|unlocked|repaired)\b/)?.[1] as Condition;
+}
+
 export function currentFact(memory: NarrativeMemory, subject: string, quote: string, witnesses: string[]) {
   const other = memory.world ?? [];
   const prior = other.find((entry) => keyOf(entry.subject) === keyOf(subject));
@@ -61,7 +75,8 @@ export function currentFact(memory: NarrativeMemory, subject: string, quote: str
   const unchanged = prior?.quote === quote;
   const version = unchanged ? prior.version ?? 1 : (prior?.version ?? (prior ? 1 : 0)) + 1;
   const audience = unchanged ? [...new Set([...prior.witnesses, ...witnesses])] : witnesses;
-  memory.world = [{ subject, quote, version, witnesses: audience, history: history.filter((line) => line !== quote) },
+  const condition=physicalCondition(subject,quote);
+  memory.world = [{ subject, quote, version, ...(condition && {condition}), witnesses: audience, history: history.filter((line) => line !== quote) },
     ...other.filter((entry) => entry !== prior)];
   if (prior && !unchanged) {
     const stale = (line?: string) => !!line?.includes(prior.quote);
@@ -117,15 +132,24 @@ export function availableRoutes(plan: CampaignPlan, memory: NarrativeMemory | un
   // This only excludes incompatible choices; it never finishes the action.
   const site = plan.areas.find(a => a.id === climaxArea(plan))?.name;
   const braced = site && memory?.actions?.some(a => a.location === site && a.status === "partial" &&
-    a.witnesses?.includes(a.playerId) && a.evidence && /\b(?:wedge|it) holds the snowbank above the homes\b/i.test(a.evidence) &&
+    a.witnesses?.includes(a.playerId) && a.evidence &&
     !/\b(?:if|would|could|unless|might|not|never|no longer)\b/i.test(a.evidence) &&
-    !superseded(memory,a.evidence) && routes?.some(r => r.objective && bankSequence(a.intent,r.objective,"")));
-  return routes?.filter(({ discovery, puzzle, blockedByEvent, objective }) =>
+    !superseded(memory,a.evidence) && routes?.some(r => r.objective && preparedSequence(a.intent,r.objective,"") &&
+      [command(r.objective.result),command(r.objective.result).replace(/^\p{L}+ holds /u,"it holds ")].some(result=>
+        command(a.evidence!).endsWith(` ${result}`))));
+  const required=preparations(plan);
+  const ready=readyRoute(plan,memory);
+  return routes?.filter(({ discovery, puzzle, blockedByEvent, objective },index) =>
+    (!required.some(p=>p.route===index) || ready===index) &&
     !objective?.commands.some(label=>memory?.world?.some(f=>{
       const target = command(f.subject).replace(/ (?:state|condition)$/,"");
-      return target && ` ${command(label)} `.includes(` ${target} `) &&
-        /^((?:is|remains|stays) )?(?:locked|barred|broken|jammed|destroyed|missing|disconnected)$/.test(
-          command(f.quote).replace(`${target} `,"")) && !/^(?:unlock|repair|restore|connect|unbar) /.test(command(label));
+      const state=f.condition ?? physicalCondition(f.subject,f.quote);
+      if (!target || !` ${command(label)} `.includes(` ${target} `) || !state) return false;
+      const repairs:Partial<Record<NonNullable<Condition>,string[]>>={
+        locked:["unlock"],barred:["unbar"],broken:["repair","restore"],damaged:["repair","restore"],
+        disconnected:["connect"],jammed:["free","repair"],obstructed:["clear","remove"]};
+      return !["prepared","connected","unlocked","repaired"].includes(state) &&
+        !repairs[state]?.includes(command(label).split(" ")[0]);
     })) &&
     !(braced && /\bopen without bracing\b/i.test(objective?.explanation ?? "")) &&
     (discovery === undefined || ["discovery", "climax", "resolved"].includes(stages[discovery] ?? "")) &&
@@ -141,6 +165,12 @@ export function victoryDecision(plan:CampaignPlan, memory:NarrativeMemory|undefi
       memory?.finale || stages.length !== plan.mainStory.milestones.length || stages.at(-1) !== "climax" ||
       stages.slice(0,-1).some(s => s !== "resolved")) return;
   const routes = availableRoutes(plan,memory,stages,progress);
+  if (routes?.length===1 && readyRoute(plan,memory)!==undefined && routes[0].objective?.explanation &&
+      !superseded(memory,routes[0].objective.explanation)) {
+    const objective=routes[0].objective;
+    return {playerId:null,question:`${objective.explanation} Do you commit to the prepared approach or hold back?`,
+      suggestions:[objective.commands[0],"Hold back for now"],suggestionChecks:[null,null]};
+  }
   if (routes?.length !== 2 || routes.some(r => r.discovery !== undefined || r.puzzle !== undefined ||
       !r.objective?.explanation || superseded(memory,r.objective.explanation))) return;
   const suggestions = routes.map(r => r.objective!.commands[0]);
@@ -188,6 +218,8 @@ export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, sta
   const source = narrative.actions?.find(a => a.actionId === finale.proof!.actionId);
   const objective = plan.mainStory.climax.routes?.[finale.route]?.objective;
   const epilogue = publicAftermath(plan,finale.route)?.text;
+  if (narrative.relationships?.some(r=>["availability","location"].includes(r.facet) &&
+      epilogue && plan.npcs[r.npc] && wordsIn(epilogue,plan.npcs[r.npc].name.split(" ")[0]))) return;
   if (!objective || !epilogue || !source?.witnesses?.includes(source.playerId) ||
       source.location !== plan.areas.find(a => a.id === progress.currentAreaId)?.name ||
       !witnesses.every(id => source.witnesses!.includes(id)) ||
@@ -196,10 +228,14 @@ export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, sta
   return {index:stages.length-1,route:finale.route,evidence:objective.result,epilogue};
 }
 
+function wordsIn(text:string,name:string) {
+  return ` ${command(text)} `.includes(` ${command(name)} `);
+}
+
 /** Every entry point, including a correction to a failed journal, uses the same gate. */
 export function endingError(play: CampaignPlay, progress: CampaignProgress, stages: (StoryStage | null)[],
   status: string | undefined, route: number | undefined, evidence: string | undefined, won: boolean,
-  authority?: { host?: string; defeat?: boolean; confirmed?: string; staged?:SkillCheckRound }) {
+  authority?: { host?: string; defeat?: boolean; confirmed?: string; staged?:SkillCheckRound; outcomes?:StoryUpdate["outcomes"] }) {
   if (!play.plan || stages.slice(0, -1).some((stage) => stage !== "resolved")) return "Resolve earlier acts before closing the story.";
   if (status !== "completed") {
     if (!status || !["abandoned","partial","failed"].includes(status)) return "Specify the final quest status.";
@@ -214,6 +250,15 @@ export function endingError(play: CampaignPlay, progress: CampaignProgress, stag
   }
   const climax = play.plan.mainStory.climax;
   if (play.plan.length === "one-off" && climax?.requiredBattle && !won) return "The required final battle has not been won.";
+  if (play.plan.length==="one-off" && authority?.staged && authority.staged.actions.some((a,i)=>
+      a.actionId!==play.narrative?.finale?.proof?.actionId &&
+      !play.narrative?.actions?.some(r=>r.actionId===a.actionId && r.playerId===a.playerId && !openAction(r)) &&
+      !authority.outcomes?.some(o=>o.action===i && ["success","failure","resolved","blocked","denied","abandoned"].includes(o.status))))
+    return "Resolve all submitted actions before the ending.";
+  if (play.plan.length==="one-off" && play.narrative?.actions?.some(a=>openAction(a) &&
+      !(a.actionId===play.narrative?.finale?.proof?.actionId && authority?.staged?.actions.some(s=>
+        s.actionId===a.actionId && s.playerId===a.playerId))))
+    return "Finish the outstanding actions or let their owners withdraw them before closing the adventure.";
   if (climax?.routes) {
     const selected = route === undefined ? undefined : climax.routes[route];
     if (!selected || !availableRoutes(play.plan, play.narrative, stages, progress)?.includes(selected))
@@ -221,6 +266,9 @@ export function endingError(play: CampaignPlay, progress: CampaignProgress, stag
     if (!evidence || !meaningfulOutcome(evidence) || /\b(?:fails?|failed|trapped|not|never|cannot|unable|remains? (?:closed|shut|locked))\b/i.test(evidence)) return "Quote the observable result of the chosen route.";
     if (selected.objective) {
       const proof = play.narrative?.finale?.proof;
+      if (!proof && play.plan.length==="one-off" && !objectiveCommand(authority?.host ?? "",selected.objective) &&
+          !(campaignConclusion(play)==="partial" && progress.storyCheckpoints?.some(c=>c.stage==="resolved" && c.partial && c.index===stages.length-1)))
+        return "The chosen approach requires a recorded action and result.";
       if (proof) {
         const records = play.narrative?.actions?.filter(a => a.actionId === proof.actionId);
         const record = records?.length === 1 ? records[0] : undefined;
@@ -290,13 +338,32 @@ export function advanceDevelopments(play: CampaignPlay, before?: CampaignProgres
 }
 
 type Action = NonNullable<NarrativeMemory["actions"]>[number];
+const actionRef=(entry:Action)=>createHash("sha256").update(entry.actionId).digest("hex").slice(0,10);
+const canWithdraw=(entry:Action)=>openAction(entry) && entry.status!=="awaiting-roll" && entry.status!=="pending-effect";
+function withdrawal(entry:Action,records:Action[],privateReference=false) {
+  const intent=entry.intent.replace(/[.!]$/,"");
+  const unique=records.filter(a=>a.playerId===entry.playerId && canWithdraw(a) && command(a.intent)===command(intent)).length===1;
+  const target=!privateReference && unique && intent.length<=130 && !/[?;"“”]/.test(intent) ? intent : `reference ${actionRef(entry)}`;
+  return `Withdraw my action: ${target}`;
+}
+export function pendingDecision(memory:NarrativeMemory|undefined,witnesses:string[],eligible:string[]) {
+  const entry=memory?.actions?.find(a=>canWithdraw(a) &&
+    eligible.includes(a.playerId) && witnesses.includes(a.playerId) &&
+    a.witnesses?.length===witnesses.length && witnesses.every(id=>a.witnesses!.includes(id)));
+  if (!entry) return;
+  const remaining=entry.steps?.filter(s=>!s.done).map(s=>s.text).join(", then ") || entry.intent;
+  const intent=remaining.length>190 ? `${remaining.slice(0,186)}…` : remaining.replace(/[.!?]$/,"");
+  return {playerId:entry.playerId,question:`Your earlier action at ${entry.location} is unfinished: “${intent}.” How do you want to finish it, or do you withdraw it?`,
+    suggestions:[withdrawal(entry,memory!.actions!)],suggestionChecks:[null]};
+}
 /** Only the originating seat may explicitly cancel its own unfinished action.
  * A departure leaves all other commitments open for the return visit. */
 export function withdrawIntent(memory: NarrativeMemory, playerId: string, text: string) {
   const target = text.trim().match(/^(?:I )?(?:withdraw|cancel|abandon) (?:my action: )?([^?;"“”]+)$/i)?.[1];
   if (!target) return;
-  const matches = memory.actions?.filter(a => a.playerId === playerId && openAction(a) &&
-    a.status !== "awaiting-roll" && command(a.intent) === command(target));
+  const ref=target.match(/^reference ([a-f0-9]{10})[.!]?$/i)?.[1]?.toLowerCase();
+  const matches = memory.actions?.filter(a => a.playerId === playerId && canWithdraw(a) &&
+    (ref ? actionRef(a)===ref : command(a.intent) === command(target)));
   if (matches?.length !== 1) return;
   const entry = matches[0];
   for (const scene of memory.scenes)
@@ -316,7 +383,8 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
   actors?: string[]) {
   const records = memory.actions ?? [];
   const contested = contestedActions(round.actions,actors);
-  for (const a of round.actions) if (!records.some(r => r.actionId === a.actionId)) withdrawIntent(memory, a.playerId, a.text);
+  for (const [i,a] of round.actions.entries()) if (!records.some(r => r.actionId === a.actionId && r.status!=="pending") &&
+      outcomes?.some(o=>o.action===i && ["resolved","abandoned"].includes(o.status))) withdrawIntent(memory, a.playerId, a.text);
   const current = round.actions.flatMap<Action>(({ playerId, text, actionId }, i) => {
     if (!actionId) return [];
     const previous = records.find((entry) => entry.actionId === actionId);
@@ -334,6 +402,12 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
     const parts = clauses(text);
     const actor = actors?.[i];
     const resolved = status === "success" || status === "resolved";
+    const grant=permissionRequest(text);
+    if (grant && resolved && actor && result && witnesses?.includes(playerId) &&
+        command(result.quote)===`${command(actor)} lets ${grant.recipient} take ${grant.item}`) {
+      const held=memory.custody?.find(c=>c.item===grant.item && c.holder===command(actor));
+      if (held) held.permission={recipient:grant.recipient,location,witnesses,quote:result.quote};
+    }
     let prefix = true;
     const steps = parts.length > 1 ? parts.map((part,j) => {
       const done = prefix && (resolved || !!previous?.steps?.[j]?.done ||
@@ -388,7 +462,11 @@ export function storyReminder(play: CampaignPlay, seat: string, host: boolean, r
     play.plan?.areas.find(({ id }) => id === play.plan?.preparation?.puzzles[entry.index]?.areaId)?.name === location);
   const superseded = new Set(play.narrative?.world?.flatMap(({ history }) => history));
   const current = play.narrative?.world?.find(shared);
-  return [...new Set([location, scene?.goal ?? quest?.title, scene?.danger, current?.quote, scene?.facts.at(-1),
+  const actions=play.narrative?.actions ?? [];
+  const privateWork=!host && actions.find(a=>a.playerId===seat && canWithdraw(a) && a.witnesses?.includes(seat) &&
+    (!roster.length || roster.some(id=>!a.witnesses!.includes(id))));
+  const reminder=privateWork ? `Unfinished: ${privateWork.intent.slice(0,150)}. To cancel: ${withdrawal(privateWork,actions,true)}` : undefined;
+  return [...new Set([location, scene?.goal ?? quest?.title, scene?.danger, current?.quote, scene?.facts.at(-1),reminder,
     puzzle?.clues.at(-1), scene?.recent.at(-1) ?? quest?.updates?.at(-1)?.text]
     .filter((line): line is string => !!line && (line === current?.quote || ![...superseded].some((old) => line.includes(old))))
     .map((line) => line.length > 280 ? `${line.slice(0, 276).replace(/\s+\S*$/, "")}…` : line))];

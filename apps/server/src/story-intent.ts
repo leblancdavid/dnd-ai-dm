@@ -48,9 +48,9 @@ export function actorMention(quote: string, name: string) {
 export function actionKey(text: string) {
   if (interpret(text).clarify || /[.!]\s*\S/.test(text)) return "";
   return command(text)
-    .replace(/^set shutter to share light(?: (?:between|across|through) both channels)?$/, "set shutter for both")
     .replace(/^(?:release|unfasten) /, "free ")
-    .replace(/^free (?:(?:jammed |stuck )?bell (?:s )?)?(?:jammed |stuck )?clapper$/, "free clapper")
+    .replace(/^free (\p{L}+) s (?:jammed|stuck) (\p{L}+)$/u,"free jammed $1 $2")
+    .replace(/^free stuck /,"free jammed ")
     .replace(/^ask (.+?) to (?:carry|deliver|take) warning to (.+)$/, "ask $1 to warn $2")
     .replace(/^(?:save|bring to safety) /, "rescue ");
 }
@@ -60,11 +60,18 @@ export function matchingCommand(text:string, commands:string[]) {
   if (!key) return;
   const exact = commands.find(c => actionKey(c) === key);
   if (exact) return exact;
-  // The two authored commands together identify both the bank and the
-  // implement. Never infer this for a river bank or a different tool.
-  if (/^brace (?:snowbank|(?:snow)?bank with (?:wooden )?wedge)$/.test(key) &&
-      commands.some(c => actionKey(c) === "wedge snowbank"))
-    return commands.find(c => actionKey(c) === "brace bank");
+  // A tool verb and a securing command must refer to the same target.
+  const brace=key.match(/^(brace|secure) (\p{L}+)(?: with (?:wooden )?(\p{L}+))?$/u);
+  if (!brace) return;
+  const aliases=commands.filter(c=>{
+    const base=actionKey(c).split(" ");
+    return base.length===2 && base[0]===brace[1] && commands.some(other=>{
+      const [tool,target,...rest]=actionKey(other).split(" ");
+      return !rest.length && /^(?:wedge|pin|clamp|bolt|strap|chain|lock)$/.test(tool) &&
+        target?.endsWith(base[1]) && (brace[2]===target || brace[2]===base[1]) && (!brace[3] || brace[3]===tool);
+    });
+  });
+  if (aliases.length===1) return aliases[0];
 }
 
 export function matchesAction(text: string, commands: string[]) {
@@ -75,12 +82,17 @@ type Objective = {commands:string[]; result:string; explanation?:string};
 
 /** Legacy routes may describe the complete sequence in their public
  * explanation. Require both steps in order, including the stated cost. */
-export function bankSequence(text:string,objective:Objective,actor:string) {
-  const plan = objective.explanation?.match(/^(?:After defeating the defenders, )?place the (?:visible )?wedge beneath the bank and open the gate\. (The bank stays put, but the (?:added )?delay spoils (?:some|part) of the (?:shipment|medicine)\.)$/i);
-  if (!plan || !/^(?:I )?place the (?:visible )?wedge beneath the bank(?:,? then| and) open the gate[.!]?$/i.test(text.trim()) ||
-      !matchingCommand("Brace the snowbank",objective.commands) || !/\bwedge holds the snowbank\b/i.test(objective.result)) return;
-  const cost = plan[1].replace(/^The bank stays put, but the /i,"The ");
-  return `${actor} places the wedge beneath the bank. ${actor} opens the gate. ${cost} ${objective.result}`;
+export function preparedSequence(text:string,objective:Objective,actor:string) {
+  const plan=objective.explanation?.match(/^(?:After defeating the defenders, )?place the (?:visible )?(\p{L}+) (beneath|under|against|on) the (\p{L}+) and (open|close|release|lift|lower) the ([\p{L} -]+)\. The \3 stays put, but the ([^.!?]+[.])$/iu);
+  if (!plan || /[?;"“”]|[.!]\s*\S/.test(text) || interpret(text).condition || interpret(text).excluded) return;
+  const [,tool,where,target,verb,object,cost]=plan;
+  const first=`place the ${tool} ${where} the ${target}`, second=`${verb} the ${object}`;
+  if (command(text).replace(/^place visible /,"place ").replace(" then "," and ")!==command(`${first} and ${second}`) ||
+      interpret(second).clarify || !command(objective.result).startsWith(`${command(tool)} holds `)) return;
+  const fullTarget=command(objective.result).split(" ")[2];
+  const label=matchingCommand(`brace ${target} with ${tool}`,objective.commands);
+  if (!label || !fullTarget?.endsWith(command(target)) || !objective.commands.some(c=>command(c)===command(`${tool} ${fullTarget}`))) return;
+  return {label,quote:`${actor} places ${first.slice(6)}. ${actor} ${verb}s the ${object}. The ${cost} ${objective.result}`};
 }
 
 /** Resolve a named pair only if both destinations are established together
@@ -88,27 +100,37 @@ export function bankSequence(text:string,objective:Objective,actor:string) {
 export function objectiveCommand(text:string, objective:Objective) {
   const direct = matchingCommand(text,objective.commands);
   if (direct) return direct;
-  if (bankSequence(text,objective,"")) return matchingCommand("Brace the snowbank",objective.commands);
+  const sequence=preparedSequence(text,objective,"");
+  if (sequence) return sequence.label;
   if (/[?;"“”]|[.!]\s*\S/.test(text) || interpret(text).excluded || interpret(text).condition) return;
   // A stated purpose must be the very effect the player was offered. Never
   // strip a second command or infer an unnamed target from a similar noun.
-  const valve = command(text).match(/^(?:open (?:prepared )?([a-z]+)(?: water supply)? valve(?: gradually| fully)?|turn ([a-z]+) valve handle fully open)(?: to feed (prepared )?pump)?$/);
-  if (valve) {
-    const name = valve[1] ?? valve[2];
-    if (command(text).includes(" water supply ") && !command(objective.result).includes(`${name} water `)) return;
-    if (command(objective.explanation ?? "").startsWith(`${name} valve feeds prepared pump `) &&
-        /\bpump\b/i.test(objective.result)) return matchingCommand(`open ${name} valve`,objective.commands);
-  }
-  if (/^set shutter to both channels(?: sharing light)?$/.test(command(text)) &&
-      /\bset the shutter to both channels\b/i.test(objective.explanation ?? "") &&
-      /\bboth channels\b/i.test(objective.result) && matchingCommand("Share the light",objective.commands))
-    return matchingCommand("Set the shutter for both",objective.commands);
-  const pair = command(text).match(/^set shutter to share light between (\w+) and (\w+)$/);
-  if (!pair || pair[1] === pair[2] || !/\bboth channels\b/i.test(objective.result)) return;
   const explanation = ` ${command(objective.explanation ?? "")} `;
-  if (![`${pair[1]} and ${pair[2]}`,`${pair[2]} and ${pair[1]}`].some(names =>
-    explanation.includes(` ${names} light `) || explanation.includes(` ${names} channels `))) return;
-  return matchingCommand("Set the shutter for both",objective.commands);
+  const effect=explanation.match(/^ (\p{L}+) (\p{L}+) feeds prepared (\p{L}+) /u);
+  if (effect && words(objective.result).includes(effect[3])) {
+    const [,source,control,destination]=effect;
+    const action=`open ${source} ${control}`;
+    const request=command(text).replace(/^open prepared /,"open ").replace(/ (?:gradually|fully)$/,"");
+    const material=command(objective.result).split(" ").slice(0,2).join(" ");
+    if ([action,`${action} to feed prepared ${destination}`,`${action} to feed ${destination}`,
+        `turn ${source} ${control} handle fully open`].includes(request) ||
+        material.startsWith(`${source} `) && request===`open ${material} supply ${control}`)
+      return matchingCommand(action,objective.commands);
+  }
+  const both=explanation.match(/ set (\p{L}+) to both (\p{L}+) /u);
+  if (!both || !` ${command(objective.result)} `.includes(` both ${both[2]} `)) return;
+  const [,control,outputs]=both;
+  const shares=objective.commands.map(command).filter(c=>/^share \p{L}+$/u.test(c));
+  if (shares.length!==1) return;
+  const resource=shares[0].split(" ")[1];
+  const prefix=`set ${control} to share ${resource}`;
+  const request=command(text);
+  const pair=request.slice(prefix.length).match(/^ between (\p{L}+) and (\p{L}+)$/u);
+  if ([prefix,`${prefix} between both ${outputs}`,`${prefix} across both ${outputs}`,`${prefix} through both ${outputs}`,
+      `set ${control} to both ${outputs}`,`set ${control} to both ${outputs} sharing ${resource}`].includes(request) ||
+      request.startsWith(prefix) && pair && pair[1]!==pair[2] && [resource,outputs].some(noun=>
+        explanation.includes(` ${pair[1]} and ${pair[2]} ${noun} `) || explanation.includes(` ${pair[2]} and ${pair[1]} ${noun} `)))
+    return matchingCommand(`set ${control} for both`,objective.commands);
 }
 
 /** The generator and runtime rehearse the same short, single-actor ending. */
@@ -117,7 +139,7 @@ export function objectivePassage(text:string, objective:Objective, actor:string)
   const operation = label?.match(/^(pull|turn|free|open|release|brace|secure|wedge|press|lift|close|push|set|share|light|direct|preserve|protect|divert|raise|lower|ring|unlock|restore|seal|activate|place|remove|return|repair|connect|align) ([\p{L} ’'-]+)[.!]?$/iu);
   if (!operation || /\b(?:or|then|and|unless|if|before|after)\b/i.test(operation[2])) return;
   const v = operation[1].toLowerCase();
-  const quote = bankSequence(text,objective,actor) ??
+  const quote = preparedSequence(text,objective,actor)?.quote ??
     `${actor} ${v}${/s$|sh$/.test(v) ? "es" : "s"} ${operation[2]}. ${objective.result}`;
   if (quote.length <= 400 && causalResult(text,quote,objective,actor)) return quote;
 }
@@ -171,10 +193,10 @@ export function introExchange(intent:string,text:string,actor:string) {
 }
 
 export function helpAndAsk(text:string) {
-  if (/[?;"“”]|[.!]\s*\S/.test(text) || interpret(text).condition || interpret(text).excluded) return;
-  const pair=command(text).match(/^help ([\p{L}]+) ((?:steady|hold|lift|sort|organize|carry|secure|repair) [\p{L} ]+?) and ask ([\p{L}]+) ((?:what|why|where|how|about) [\p{L} ]+)$/u);
+  if (/[?;"“”]|[.!]\s*\S/.test(text.trim().replace(/\?$/,"")) || interpret(text).condition || interpret(text).excluded) return;
+  const pair=command(text).match(/^help (?:([\p{L}]+(?: [\p{L}]+){0,2}?) )?((?:steady|hold|lift|sort|organize|carry|secure|repair) [\p{L} ]+?) (?:and ask|while asking) (?:([\p{L}]+(?: [\p{L}]+){0,2}?) )?((?:what|why|where|how|about|whether) [\p{L} ]+)$/u);
   if (!pair || /\b(?:and|then|pretend|instead)\b/.test(pair[2]+ " "+pair[4])) return;
-  return {helper:pair[1],task:pair[2],speaker:pair[3],topic:pair[4]};
+  return {helper:pair[1] ?? "",task:pair[2],speaker:pair[3] ?? "",topic:pair[4]};
 }
 
 export function helpExchange(intent:string,quote:string,actor?:string) {
@@ -183,12 +205,25 @@ export function helpExchange(intent:string,quote:string,actor?:string) {
   const reply=quote.match(/[“"]([^“”"]{8,})[”"]\s*$/u);
   if (!reply) return false;
   const lead=quote.slice(0,reply.index);
-  if (thwarted(lead) || nonEvent(lead) || /[“”"]/.test(lead)) return false;
-  const action=`helps ${pair.helper} ${pair.task}`;
+  const asserted=lead.replace(/“[^”]*”|"[^"]*"/g," ");
+  if (thwarted(asserted) || nonEvent(asserted)) return false;
+  const [verb,...object]=pair.task.split(" ");
+  const active=verb.endsWith("y") ? verb.slice(0,-1)+"ies" : verb+"s";
+  const speaker=actor ? command(actor) : command(lead).split(" ")[0];
+  const narrative=command(asserted);
+  const question=`${speaker} asks ${[pair.speaker,pair.topic].filter(Boolean).join(" ")}`;
+  const answer=narrative.split(` ${question} `);
+  const replied=answer.length===2 && (pair.speaker ?
+    new RegExp(`^(?:${pair.speaker} (?:says|replies|answers)|from among ${pair.speaker} [\\p{L} ]+ replies)$`,"u").test(answer[1]) :
+    /^[\p{L} ]+ (?:says|replies|answers)$/u.test(answer[1]));
+  if (narrative.startsWith(`${speaker} ${active} ${object.join(" ")} `) &&
+      (!pair.helper || narrative.includes(` ${pair.helper} `)) && replied) return true;
+  if (/[“”"]/.test(lead)) return false;
+  const action=["helps",pair.helper,pair.task].filter(Boolean).join(" ");
   const line=command(lead);
   if (actor && !line.startsWith(`${command(actor)} ${action} `)) return false;
   const after=line.split(` ${action} `);
-  return after.length===2 && (after[1].includes(`${after[0]} asks ${pair.speaker} ${pair.topic}`) ||
+  return after.length===2 && (replied ||
     after[1].includes(`in answer to ${after[0]} s question ${pair.speaker} says`));
 }
 
@@ -256,6 +291,14 @@ export const thwarted = (line: string) =>
 export function checkSetback(intent:string, quote:string) {
   if (!thwarted(quote)) return false;
   if (helpExchange(intent,quote)) return false;
+  // A separate continuing environmental observation is not another attempt.
+  if (/^(?:trace|inspect|examine|study|investigate|check)$/.test(interpret(intent).verb)) {
+    const lines=quote.split(/(?<=[.!?])\s+/);
+    const rest=lines.filter(line=>!/^The [\p{L} -]+ continues to \p{L}+(?: untouched)?\.$/iu.test(line) ||
+      thwarted(line.replace(/continues to /i,"")));
+    if (rest.length<lines.length && /\b(?:finds|discovers|learns|identifies|confirms|reveals)\b/i.test(rest.join(" ")) &&
+        !thwarted(rest.join(" "))) return false;
+  }
   const request = command(intent).match(/^ask (\w+) to show (?:us|me) ([\p{L} ]+) and explain (?:his |her |their )?([\p{L} ]+)$/u);
   if (!request || !spokenQuestion(intent) || interpret(intent).condition || interpret(intent).excluded) return true;
   const narration = quote.replace(/“[^”]*”|"[^"]*"/g," ");
@@ -314,8 +357,8 @@ export function confirmsVerb(intent: string, quote: string, actor?: string) {
 export function causalResult(intent: string, quote: string, objective: Objective, actor?: string) {
   const selected = objectiveCommand(intent,objective);
   if (!selected || !witnessedResult(quote, objective.result) || nonEvent(quote)) return false;
-  const sequence = bankSequence(intent,objective,actor ?? "");
-  if (sequence) return quote === sequence && !!actor;
+  const sequence = preparedSequence(intent,objective,actor ?? "");
+  if (sequence) return quote === sequence.quote && !!actor;
   const cause = quote.slice(0, quote.indexOf(objective.result));
   // A shared result does not make different controls interchangeable.
   // Require an asserted, independent clause. Stripping the lead-in would turn
@@ -326,11 +369,18 @@ export function causalResult(intent: string, quote: string, objective: Objective
   const line = words(assertion);
   const verb = interpret(selected).verb;
   const verbs = /^(free|release|unfasten)$/.test(verb) ? ["free","release","unfasten"] : [verb];
+  const performed=matchingCommand(`${verb} ${line.slice(subject.length+1).join(" ")}`,objective.commands);
+  // A short part name is interchangeable with a qualified one only when
+  // both were authored and no other parent has that part.
+  const part=(label:string)=>actionKey(label).match(/^free jammed (\p{L}+) (\p{L}+)$/u)?.[2];
+  const short=part(selected) ?? (performed && part(performed));
+  const equivalent=performed && short && [selected,performed].some(c=>actionKey(c)===`free ${short}`) &&
+    new Set(objective.commands.filter(c=>part(c)===short).map(actionKey)).size===1;
   return !!subject.length && subject.every((word,i) => line[i] === word) &&
     verbs.some(v => [v+"s",v+"es",v+"d",v+"ed"].includes(line[subject.length])) &&
     !/\b(?:dream|vision|imagines?|pretends?|before|unless|hypothetically|would|almost|nearly|halfway|fails?|breaks?|snaps?)\b/i.test(assertion) &&
-    matchingCommand(`${verb} ${line.slice(subject.length+1).join(" ")}`,objective.commands) === selected &&
-    confirmsVerb(selected, assertion, actor ?? subject.join(" "));
+    !!performed && (performed===selected || !!equivalent) &&
+    confirmsVerb(performed, assertion, actor ?? subject.join(" "));
 }
 
 export function inspectionResult(intent: string, quote: string): boolean {

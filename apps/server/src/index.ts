@@ -352,6 +352,7 @@ import { runDmTurn, type CombatAftermath, type PartyDecisionResponse } from "./d
 import { arrivalBrief, obstacleDecision, roundBrief } from "./turn-brief";
 import { activePlayMs, setPlayClock } from "./one-off";
 import { availableCover, benefitError, challengeId, heroStatus, saveBenefits } from "./story-benefits";
+import { beforeBattle,savePreparation } from "./story-readiness";
 import { bindCustody } from "./story-operations";
 import { checkStoryUpdate, consistencyError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
 import { endingError, objectiveError, checkDisposition, decisionKey, emptyMemory, openAction, pendingBattlePuzzle, preparedEnding, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, victoryDecision, withdrawCheck } from "./story-state";
@@ -2121,7 +2122,8 @@ async function runTurnChain(
     });
     const earned = () => achieved(play.plan, view, skillRound, storyUpdate?.outcomes, hostCommand, !requiredBattle || battleWon,actingNames,progress.revision);
     const recordStoryCheckpoint = storyStages?.some((stage) => stage !== "resolved")
-      ? (index: number, stage: StoryStage, questStatus: FinalQuestStatus, route?: number, evidence?: string) => {
+      ? (index: number, stage: StoryStage, questStatus: FinalQuestStatus, route?: number, evidence?: string,
+          validatedMemory?:typeof play.narrative) => {
           const previous = storyStages[index];
           if (previous === undefined) return { ok: false as const, error: "Choose an existing act from the plan." };
           if (previous && STORY_STAGE_PERCENT[previous] >= STORY_STAGE_PERCENT[stage]) {
@@ -2141,10 +2143,11 @@ async function runTurnChain(
           if (finalResolution) {
             if (restricted) return { ok: false as const, error: "Reunite the party before narrating a public ending." };
             const snapshot = getCampaignPlay(campaignId);
+            if (validatedMemory) snapshot.narrative=validatedMemory;
             const condition = earned();
             if (condition) (snapshot.narrative ??= emptyMemory()).finale = condition;
             const error = endingError(snapshot, current, storyStages, endingStatus, route, evidence,
-              !!battleWon || (toolVictory && wonStoryClimax(campaignId)), { host: hostCommand, staged:skillRound,
+              !!battleWon || (toolVictory && wonStoryClimax(campaignId)), { host: hostCommand, staged:skillRound,outcomes:storyUpdate?.outcomes,
                 defeat: typeof request === "object" && !!request?.finalDefeat });
             if (error) return { ok: false as const, error };
           }
@@ -2377,7 +2380,8 @@ async function runTurnChain(
         preparedRosters: play.plan?.encounters.flatMap(({ kind, monsterKeys, prep }) =>
           kind === "combat" ? [monsterKeys, ...(prep?.partyVariants ?? []).map((variant) => variant.monsterKeys)] : []),
         climaxBlocked: play.plan && !battleWon && pendingBattlePuzzle(play.plan,settledPuzzles(play.narrative,progress))
-          ? "Finish the prerequisite puzzle or its accepted bypass before staging the final battle." : undefined,
+          ? "Finish the prerequisite puzzle or its accepted bypass before staging the final battle." :
+          play.plan && !battleWon ? beforeBattle(play.plan,play.narrative)?.question : undefined,
         climaxRosters: climax?.kind === "combat" && climax.areaId === view.areaId
           ? [climax.monsterKeys, ...(climax.prep?.partyVariants ?? []).map(({ monsterKeys }) => monsterKeys)] : undefined,
         redirectDisruptiveActions: play.session.disruptiveActions === "redirect" && Boolean(decisionScope),
@@ -2594,7 +2598,7 @@ async function runTurnChain(
         }) ?? [] : [];
     // Mechanical tools can advance the clock and fire a development mid-turn.
     const nextMemory = outgoingStory || interrupted.length || skillRound
-      ? rememberScene(getCampaignPlay(campaignId).narrative, view, outgoingStory, storyUpdate, interrupted, play.plan) : undefined;
+      ? rememberScene(getCampaignPlay(campaignId).narrative, view, outgoingStory, storyUpdate, interrupted, play.plan,skillRound?.actions) : undefined;
     if (nextMemory && play.plan && aftermath==="victory" && battleWon && !storyUpdate?.danger)
       retireOpposition(play.plan,nextMemory,view);
     if (nextMemory && skillRound) {
@@ -2611,6 +2615,8 @@ async function runTurnChain(
     }
     if (nextMemory && play.plan && !outcomeMissing && !openingCombat && !stagedSkillCheck) {
       if (skillRound && view.areaId) saveBenefits(play.plan,nextMemory,view.areaId,skillRound,view.witnesses,storyUpdate?.outcomes ?? []);
+      if (skillRound && !restricted && !battleWon && !pendingBattlePuzzle(play.plan,settledPuzzles(nextMemory,progress)))
+        savePreparation(play.plan,nextMemory,view.areaId,view.witnesses,skillRound,actingNames ?? [],storyUpdate?.outcomes);
       branchEffects(play.plan, nextMemory, view, skillRound, storyUpdate?.outcomes);
       const condition = earned();
       if (condition && !restricted) {
@@ -2618,11 +2624,16 @@ async function runTurnChain(
         record(nextMemory, view, "objective", condition.condition, play.plan.mainStory.climax!.routes![condition.route].objective!.result);
       }
       linkEffects(play.plan,nextMemory,skillRound,storyUpdate);
-      if (condition?.proof && !restricted && !currentScene && !stagedScenes && !secretActions.length &&
+      // The objective may have been witnessed on an earlier turn. Check the
+      // same post-action snapshot that will be saved, including withdrawals.
+      const completedNow=condition?.proof && finalResult.text===condition.proof.quote;
+      const settledLast=play.narrative?.finale?.proof && play.narrative.actions?.some(openAction) &&
+        !nextMemory.actions?.some(openAction);
+      if ((completedNow || settledLast) && !restricted && !currentScene && !stagedScenes && !secretActions.length &&
           !conclusion && storyStages && recordStoryCheckpoint && skillRound?.actions.length === 1 &&
-          finalResult.text === condition.proof.quote) {
+          !storyUpdate?.danger) {
         const closing = preparedEnding({...play,narrative:nextMemory},updatedProgress ?? progress,storyStages,battleWon,view.witnesses);
-        if (closing && recordStoryCheckpoint(closing.index,"resolved","completed",closing.route,closing.evidence).ok) {
+        if (closing && recordStoryCheckpoint(closing.index,"resolved","completed",closing.route,closing.evidence,nextMemory).ok) {
           finalResult.text += `\n\n${closing.epilogue}`;
           narration = storyNarration(finalResult.text);
           stagedDecision = undefined;

@@ -2051,12 +2051,20 @@ export function importCampaign(input: unknown) {
         },
         narrative: archive.play.narrative && {
           ...archive.play.narrative,
+          readiness: archive.play.narrative.readiness && playerIds.has(archive.play.narrative.readiness.playerId) ? {
+            ...remapWitnesses(archive.play.narrative.readiness),
+            playerId:playerIds.get(archive.play.narrative.readiness.playerId)!,
+          } : undefined,
+          offers: archive.play.narrative.offers?.flatMap(o => playerIds.has(o.playerId)
+            ? [{...remapWitnesses(o),playerId:playerIds.get(o.playerId)!}] : []),
           finale: archive.play.narrative.finale?.proof ? {
             ...archive.play.narrative.finale,
             proof: {...archive.play.narrative.finale.proof,
+              witnesses:archive.play.narrative.finale.proof.witnesses?.flatMap(id=>playerIds.has(id) ? [playerIds.get(id)!] : []),
               playerId:playerIds.get(archive.play.narrative.finale.proof.playerId) ?? archive.play.narrative.finale.proof.playerId},
           } : archive.play.narrative.finale,
           custody: archive.play.narrative.custody?.map(c => ({...remapWitnesses(c),
+            permission:c.permission && remapWitnesses(c.permission),
             holderId:c.holderId && characterIds.get(c.holderId), ownerId:c.ownerId && characterIds.get(c.ownerId)})),
           benefits: archive.play.narrative.benefits?.map(remapWitnesses),
           mechanisms: archive.play.narrative.mechanisms?.map(m => ({ ...m,
