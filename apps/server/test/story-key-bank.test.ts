@@ -81,6 +81,11 @@ test("a musical exchange commits the first note, persists the second-stage lock 
   }
   const [first,last]=puzzle.mechanics.steps!;
   assert.equal(move("Test the low bell and listen to its response.")?.kind,"test");
+  assert.equal(move("Test the low-pitched bell and listen to its response.")?.kind,"test");
+  const pitched=(s:string)=>s.replace(/ (bell|gong)$/,"-pitched $1");
+  assert.equal(move(`${pitched(last)} for the final call.`),undefined);
+  assert.equal(move(`${pitched(first)} for the final call.`),undefined);
+  assert.equal(move(`If safe, ${pitched(first)}.`),undefined);
   assert.equal(move("Test the low bell and then ring it."),undefined);
   assert.equal(move(last),undefined);
   const wrongFirst=puzzle.mechanics.moves!.find(m=>m.at===0 && m.locksUntilBypass &&
@@ -98,13 +103,15 @@ test("a musical exchange commits the first note, persists the second-stage lock 
   assert.equal(memory.mechanisms?.[0].completedSteps,1);
   memory=emptyMemory();
   play("Test the low bell as an isolated pitch",false);
-  play(`${first} as the opening call`,true);
+  play(`${pitched(first)} as the opening call`,true);
   assert.equal(memory.mechanisms?.[0].completedSteps,1);
   const saved=structuredClone(memory);
-  play(last,true);
+  play("Test the middle-pitched gong softly.",false);
+  assert.equal(memory.mechanisms?.[0].completedSteps,1);
+  play(`${pitched(last)} for the final call.`,true);
   assert.equal(memory.mechanisms?.[0].outcome,"solved");
   memory=saved;
-  play(wrong.action,true);
+  play(`${pitched(wrong.action)} for the final call.`,true);
   assert.equal(memory.mechanisms?.[0].locked,true);
   assert.equal(move(last),undefined);
   assert.equal(move(seed.bypass),undefined);

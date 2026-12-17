@@ -58,11 +58,18 @@ export function controlVocabulary(puzzle:Puzzle) {
       if (pitch[1]==="test" && move.effect==="test" && !move.locksUntilBypass) {
         aliases.add(`${label} pitch`);
         aliases.add(`${label} as isolated pitch`);
+        aliases.add(`${label} softly`);
+        aliases.add(`softly ${label}`);
       } else if (pitch[1]!=="test") {
         aliases.add(`sound ${pitch[2]} ${pitch[3]}`);
-        for (const role of move.at===0 ? ["opening","first"] : ["last","final"])
-          aliases.add(`${label} as ${role} call`);
+        for (const role of move.at===0 ? ["opening","first"] : ["last","final"]) {
+          for (const verb of [pitch[1],"sound"]) for (const prep of ["as","for"])
+            aliases.add(`${verb} ${pitch[2]} ${pitch[3]} ${prep} ${role} call`);
+        }
       }
+      // "High-pitched" describes the selected note, never its place in the tune.
+      for (const phrase of [...aliases])
+        aliases.add(phrase.replace(`${pitch[2]} ${pitch[3]}`,`${pitch[2]} pitched ${pitch[3]}`));
     }
     const setting = label.match(/^(?:place peg in|test) (\w+) socket$/)?.[1];
     if (setting && hasPreview(puzzle) &&
@@ -149,7 +156,8 @@ function operation(intent: string, puzzle: Puzzle) {
   const listen=intent.match(/^([^?;"“”.!]+?) (?:and |while )(?:listen|listening) (?:to|for) (?:its|the) (?:response|sound|note|pitch)[.!]?$/i);
   if (listen && !interpret(listen[1]).clarify && puzzle.mechanics?.moves?.some(m=>
       m.effect==="test" && !m.locksUntilBypass && command(m.action).startsWith("test ") &&
-      command(m.action)===command(listen[1]))) intent=listen[1];
+      (command(m.action)===command(listen[1]) || /\b(?:bell|gong)$/.test(command(m.action)) &&
+        controlVocabulary(puzzle).get(command(m.action))?.has(command(listen[1]))))) intent=listen[1];
   // A purpose is not a second operation. Only remove it when the spoken
   // instructions give that same goal. Never infer the control from the goal.
   if (!interpret(intent).clarify && !/[.!]\s*\S/.test(intent)) {

@@ -55,7 +55,7 @@ function echoPuzzle(seed:z.infer<typeof keyBankDraft>,order:number[],reverse:boo
     writtenSources:["score","diary"],clues,solution:`The diary permits ${testimony.map(row=>row.map(i=>pitches[i]).join(", ")).join(" or ")}. Only ${first}, ${second}, ${last} fits the score. ${steps.join(", then ")}.`,
     fallback:`${bypass}. ${cost}`,hints:{notice:"Compare the score with the diary.",compare:"Try believing each singer in turn. When one is right, the other must be wrong. Which order fits the score?"},
     mechanics:{steps,moves,bypassCost:cost,
-      orientation:`To ${purpose.replace(/[.!]$/,"")}, replay the first and last calls of a lost tune. It used low, middle and high once each. Ring the first pitch on a bell, then strike the last on a gong. Both sets have all three pitches. Tests are safe. A wrong full note locks both sets until bypass.`,
+      orientation:`To ${purpose.replace(/[.!]$/,"")}, replay the first and last calls. The tune used low, middle and high once each. Both sets have all three pitches. Say “test” with a pitch and instrument to listen safely. Ring a bell to commit the first note, then strike a gong for the last. A wrong note locks both sets until bypass.`,
       rule:"The bell commits the opening call. The gong must answer with the final call. Neither can be undone.",
       misconception:"Pitch is not chronological order.",partialFeedback:"The opening call persists until the answer or bypass.",
       distinguishingTest:"Check the singers’ competing claims against the order in the score.",alternative:`Sound the ${first} bell followed by the ${last} gong.`,
