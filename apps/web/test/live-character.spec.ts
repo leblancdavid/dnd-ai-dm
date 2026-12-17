@@ -2090,7 +2090,9 @@ for (const ability of ["Divine Sense", "Holy Nimbus"]) {
     await page.getByRole("button", { name: "All actions", exact: true }).click();
     await page.getByRole("button", { name: "Class abilities", exact: true }).click();
     await page.getByRole("button", { name: new RegExp(`^${ability} `) }).click();
-    const active = page.getByText(sense ? /Divine Sense: No celestials/ : "Holy Nimbus", { exact: true }).first();
+    const active = sense
+      ? page.getByRole("region", { name: "Party status" }).getByRole("status").filter({ hasText: /^Divine Sense:/ })
+      : page.getByText("Holy Nimbus", { exact: true }).first();
     await expect(active).toBeVisible();
     await page.reload();
     await expect(active).toBeVisible();
@@ -3043,6 +3045,46 @@ test("a player proposes an improvised action and the host resolves it after relo
   await page.getByText("Propose a different action", { exact: true }).click();
   await expect(composer).toBeEnabled();
   await dmPage.close();
+});
+
+test("a delayed initial table response cannot replace live character state", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A roadside chapel", tone: "heroic" },
+  }));
+  let releaseResponse = () => {};
+  const responseGate = new Promise<void>((resolve) => { releaseResponse = resolve; });
+  let captureResponse: (state: TableState) => void = () => {};
+  const captured = new Promise<TableState>((resolve) => { captureResponse = resolve; });
+  await page.route("**/api/table", async (route) => {
+    const response = await route.fetch();
+    captureResponse(await response.json() as TableState);
+    await responseGate;
+    await route.fulfill({ response });
+  }, { times: 1 });
+
+  try {
+    await page.goto(`/#/play?code=${host.state.campaign.joinCode}`);
+    await page.getByLabel("Your name").fill("Ada");
+    const joined = page.waitForResponse((response) => response.url().endsWith("/api/join"));
+    await page.getByRole("button", { name: "Join the table" }).click();
+    const { token } = await (await joined).json() as SessionResponse;
+    expect((await captured).characters).toEqual([]);
+    await expect(page.getByText("Live", { exact: true })).toBeVisible();
+    await json(await request.post("/api/table/characters", {
+      headers: { authorization: `Bearer ${token}` },
+      data: { name: "Ada", className: "fighter", ancestry: "Human" },
+    }));
+    await page.getByRole("tab", { name: "Character" }).click();
+    const sheet = page.locator(".sheet").getByRole("heading", { name: "Ada" });
+    await expect(sheet).toBeVisible();
+
+    const initialResponse = page.waitForResponse((response) => response.url().endsWith("/api/table"));
+    releaseResponse();
+    await (await initialResponse).finished();
+    await expect(sheet).toBeVisible();
+  } finally {
+    releaseResponse();
+  }
 });
 
 test("open character sheets follow live progression, spell slots, and temporary armor", async ({ page: priestPage, browser, baseURL, request }) => {
