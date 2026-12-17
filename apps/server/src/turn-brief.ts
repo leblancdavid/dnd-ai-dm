@@ -438,6 +438,12 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
       location: scene?.location ?? area?.name,
       completedStations:stations?.length ? {receipts:stations,
         direction:"These results stand. Keep controls and sources at their recorded locations. Do not invent a repair, new control or missing clue. A repeat operation is blocked; explain the existing result."} : undefined,
+      priorReadings:memory?.puzzles.flatMap(p=>{
+        const station=plan.preparation?.puzzles[p.index];
+        if (!area || station?.areaId!==area.id || !visible(p.witnesses) ||
+            !station.writtenSources?.some(source=>` ${command(submissions)} `.includes(` ${command(source)} `))) return [];
+        return p.clues.filter(line=>!superseded(memory,line));
+      }).slice(0,3),
       changedOpportunity:checkAgain?.length ? {actions:checkAgain,
         direction:"The original incident has already played out. Do not restart it or repeat its check. Address the present task from what is visible now. Do not mention earlier actions or explain how the situation changed."} : undefined,
       contactsHere: contacts.length ? {people:contacts.map(c => c.name),

@@ -291,13 +291,16 @@ export function closingTurn(turn:{
  * can close immediately. Leave instructions and conditional costs to the DM. */
 // A route can require a second physical act beyond its named control.
 // Never infer a rescue from combat, access, or a prediction in the coda.
-function releaseTarget(intent:string,quote:string,actor:string,description?:string) {
+export function releaseTarget(intent:string,quote:string,actor:string,description?:string) {
   const target=intent.trim().match(/^(?:I )?(?:free|untie|release|untether|unbind|unshackle) (?:the )?([\p{L} -]+?)[.!]?$/iu)?.[1];
+  const [deed,...later]=quote.split(/(?<=[.!?])\s+/);
   if (!target || /\b(?:and|or|after|before|when|without)\b/i.test(intent) ||
-      /\b(?:if|unless|not|still|remains|cannot|never|might|could|would|fails?|tries|attempts?)\b/i.test(`${intent} ${quote}`) ||
-      !quote.startsWith(actor+" ")) return;
-  const result=quote.slice(actor.length+1);
-  const named=result.match(/^(?:frees|unties|releases|untethers|unbinds|unshackles) (?:the )?([\p{L} -]+?)(?:[.!]| from [\p{L} -]+[.!]| and )/iu)?.[1].toLowerCase();
+      /\b(?:if|unless|not|cannot|never|might|could|would|fails?|tries|attempts?|pretends?)\b/i.test(`${intent} ${quote}`) ||
+      /\b(?:still|remains?)\b/i.test(deed) ||
+      /\b(?:tethered|tied|bound|chained|shackled|caged|restrained|trapped|reties|rebinds|recaptures|relocks|still held)\b/i.test(later.join(" ")) ||
+      !deed.startsWith(actor+" ")) return;
+  const result=deed.slice(actor.length+1);
+  const named=result.match(/^(?:frees|unties|releases|untethers|unbinds|unshackles) (?:the )?([\p{L} -]+?)(?:[.!]| from [\p{L} -]+[.!]| by (?:unfastening|undoing|cutting|removing|loosening|unlocking|untying) (?:the |its )?[\p{L} -]+[.!]| and )/iu)?.[1].toLowerCase();
   if (!named) return;
   const requested=target.toLowerCase();
   if (named===requested) return requested;

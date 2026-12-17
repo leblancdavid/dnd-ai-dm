@@ -74,10 +74,25 @@ function passedEncounter(plan:CampaignPlan,memory:NarrativeMemory|undefined,inde
 }
 
 export function passageGrant(intent:string,quote:string,destination:string) {
-  const request=intent.trim().match(/^(?:ask|persuade) (?:the )?(?:armed )?(\p{L}+?)s? (?:for passage|to let (?:the party|us) (?:pass|through))(?: to (?:help|aid|rescue) [\p{L} -]+)?[.!]?$/iu);
+  const appeal=intent.trim().match(/^tell (?:the )?(\p{L}+?)s? about [\p{L} ’'-]+,? and ask for passage to (?:the )?([\p{L} -]+)[.!]?$/iu);
+  if (appeal && !` ${destination.toLowerCase()} `.includes(` ${appeal[2].toLowerCase()} `)) return;
+  const request=intent.trim().match(/^(?:ask|persuade) (?:the )?(?:armed )?(\p{L}+?)s? (?:for passage|to let (?:the party|us) (?:pass|through))(?: to (?:help|aid|rescue) [\p{L} -]+)?[.!]?$/iu) ??
+    intent.trim().match(/^tell (?:the )?(\p{L}+?)s [\p{L} ’'-]+ and (?:ask|urge) them to let (?:the party|us) (?:pass|through)(?: immediately)?(?: while they (?:hold|keep) their post)?[.!]?$/iu) ?? appeal;
   if (!request || qualified(intent) || qualified(quote.replace(/\byou may pass\b/gi,"you can pass")) ||
       /\b(?:only|provided|first|instead|refuses?|denies|pretends?|imagines?|jokes?|lies|recalls?|withdraws?)\b/i.test(quote)) return;
   const role=request[1];
+  // A spoken invitation alone can mean "continue talking". Require the
+  // same defenders to physically clear the barrier in this action's receipt.
+  const clearance=new RegExp(`(?:^|[.!] )the ${role}s? (?:shifts?|push(?:es)?|moves?|rolls?|pulls?) the (?:cart|crate|barrier|barricade|wagon|gate) aside(?:, [\\p{L} ’'-]+| with a \\p{L}+)?\\. `,"iu");
+  const invitation=/[“"](?:[^“”"!.]+\? )?(?:go (?:on|ahead|through)|pass through)(?:, then)?[.!](?: (?:we|i)(?:['’]ll| will) (?:stay here|hold (?:our|my) post)\.)?[”"](?: The (?:uphill |downhill )?(?:path|road|way|gate) is open\.)?$/iu;
+  const reply=quote.match(invitation);
+  if (reply && !/\b(?:but|before|after|until|instead|only|wait|stop|except|back|refuse|again|locked|blocked)\b/i.test(quote) &&
+      !/\b(?:or|pretend|imagine|unless|instead|after|before)\b/i.test(intent)) {
+    const lead=quote.slice(0,reply.index);
+    const cleared=lead.match(clearance);
+    if (cleared && !/[“”"]/.test(lead) && new RegExp(`^(?:(?:one|a|the) ${role} (?:says|answers|replies)[,:] )?$`,"iu")
+      .test(lead.slice(cleared.index!+cleared[0].length))) return role;
+  }
   const grant=quote.match(/[“"](?:[^"”?!]*[,.:] (?:but )?)?you (?:can|may) pass(?: to (?:the )?([\p{L} -]+))?\.[”"]$/iu);
   if (!grant || !new RegExp(`\\b(?:one|a|the) ${role} (?:says|answers|replies|lifts|raises|steps|moves|nods)\\b[^.!?"“”]*[.,:]?\\s*$`,"iu").test(quote.slice(0,grant.index))) return;
   if (grant[1] && !` ${destination.toLowerCase()} `.includes(` ${grant[1].toLowerCase()} `)) return;
@@ -105,7 +120,7 @@ export function recordPassage(plan:CampaignPlan,memory:NarrativeMemory,area:stri
         action.location!==plan.areas.find(a=>a.id===area)?.name) continue;
     const role=passageGrant(text,action.evidence,dest.name);
     if (!role || !guard.alternatives.split(/[.!?;,]/).some(line=>!qualified(line) &&
-        new RegExp(`^(?:persuade|ask) (?:the )?${role}s? to (?:open (?:the )?(?:barricade|gate|door|path|way)|allow passage|let (?:you|the party) (?:pass|through)|grant passage)\\b`,"iu").test(line.trim()))) continue;
+        new RegExp(`^(?:persuade|ask) (?:the )?${role}s? to (?:open (?:the )?(?:barricade|gate|door|path|way|road)|allow passage|let (?:you|the party) (?:pass|through)|grant passage)\\b`,"iu").test(line.trim()))) continue;
     (memory.passages??=[]).push({encounter:index,from:area,to:dest.id,grant:{actionId,playerId,quote:action.evidence,witnesses}});
     return;
   }

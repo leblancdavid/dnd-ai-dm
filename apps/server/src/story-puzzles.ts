@@ -301,7 +301,7 @@ function operation(intent: string, puzzle: Puzzle) {
       .replace(/^((?:place|put|move|insert|set) (?:the )?peg (?:in|into|to) (?:the )?(?:left|middle|right) socket) (?:and|to) preview (?:the |its )?light(?: on the glass[ -]strip)?[.!]?$/i,"$1")
       .replace(/^try to (?=pull (?:the )?handle\b)/i,"");
     if (/\bglass strip\b/i.test(puzzle.mechanics.orientation ?? ""))
-      intent=intent.replace(/^((?:place|put|move|insert|set) (?:the )?peg (?:in|into|to) (?:the )?(?:left|middle|right) socket)(?:,? then| and(?: then)?) (?:inspect|observe|watch|check|examine|read|look at) (?:the |its )?(?:glass[ -]strip(?:(?:['’]s)? (?:preview|light|line|colou?r))?|preview(?: on the glass[ -]strip)?)[.!]?$/i,"$1");
+      intent=intent.replace(/^((?:place|put|move|insert|set) (?:the )?peg (?:in|into|to) (?:the )?(?:left|middle|right) socket)(?:,? then| and(?: then)?) (?:inspect|observe|watch|check|examine|read|look at) (?:the |its )?(?:glass[ -]strip(?:(?:['’]s)? (?:preview(?: light)?|light|line|colou?r))?|preview(?: on the glass[ -]strip)?)[.!]?$/i,"$1");
   }
   intent=listeningTest(intent,puzzle) ?? intent;
   if (/\bfirst and last calls\b/i.test(puzzle.mechanics?.orientation ?? "")) {
@@ -417,11 +417,12 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
   if (placement) return !setting && !!socketPreview(puzzle,action) && selected(action,placement,puzzle);
   const request = namedControl(operation(intent,puzzle),puzzle);
   if (puzzle.mechanics?.keyBank) {
-    const safe=request.match(/^(?:lightly )?test (?:the )?(left|middle|right) (?:spring )?key (?:with a light press|without pressing it (?:fully|down))[.!]?$/i);
+    const safe=request.match(/^(?:lightly )?test (?:the )?(left|middle|right) (?:spring )?key (?:with a light press|without pressing it (?:fully|down))[.!]?$/i) ??
+      request.match(/^(?:use|make|perform) a (?:safe )?light test (?:on|of) (?:the )?(left|middle|right) (?:spring )?key(?: to identify (?:its service|what it serves))?[.!]?$/i);
     if (safe) return command(action)===`test ${safe[1].toLowerCase()} key` &&
       !!puzzle.mechanics.moves?.some(m=>m.action===action && m.effect==="test" && !m.locksUntilBypass);
   }
-  const replace=request.match(/^(?:lift|remove) (?:the )?peg(?:,? then| and(?: then)?) (?:place|put|insert|set) (?:it|the peg) (?:in|into) (?:the )?(left|middle|right) socket(?: to preview (?:its |the )?(?:light|colou?r|setting))?(?: without pulling (?:the )?handle)?[.!]?$/i);
+  const replace=request.match(/^(?:lift|remove) (?:the )?peg(?: to reset(?: it| the board)?)?(?:,? then| and(?: then)?) (?:place|put|insert|set) (?:it|the peg) (?:in|into) (?:the )?(left|middle|right) socket(?: to preview (?:its |the )?(?:light|colou?r|setting))?(?: without pulling (?:the )?handle)?[.!]?$/i);
   if (replace) {
     const board=puzzle.mechanics?.socketBoard;
     return board?.reset==="free" && !!socketPreview(puzzle,setting) &&
@@ -1410,7 +1411,7 @@ export function preparedPassage(puzzle:Puzzle,event:Event,actor:string):string|u
   if (event.kind==="bypassed" && event.moves?.length===1 && event.cost===event.quote) {
     const move = puzzle.mechanics?.moves?.[event.moves[0]];
     const operation = move?.effect==="bypass" && !move.pendingCommand &&
-      move.action.match(/^(Open|Use|Pull|Press|Turn|Break|Release|Cut|Lift|Remove|Force|Pry|Push|Smash|Drop|Lower|Raise|Ring|Strike|Take|Cross) ((?:the )?[\p{L} -]+)$/iu);
+      move.action.match(/^(Open|Use|Pull|Press|Turn|Break|Release|Cut|Lift|Remove|Force|Pry|Push|Smash|Drop|Lower|Raise|Ring|Strike|Take|Cross|Shout|Sound|Call) ((?:the )?[\p{L} -]+)$/iu);
     if (operation && !interpret(operation[0]).clarify) {
       const verb = operation[1].toLowerCase();
       const active=verb==="pry" ? "pries" : verb+(/(?:ss|sh)$/.test(verb) ? "es" : "s");

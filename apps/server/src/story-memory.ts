@@ -2,7 +2,7 @@ import { z } from "zod";
 import { NpcFacetSchema, RecordQuestUpdateSchema, StoryStageSchema, storyNarrationParts, type CampaignPlan, type Character, type NarrativeMemory,
   type PartyScenes, type SkillCheckRound } from "@dnd/shared";
 import { characterNarrationName, storyNarration } from "./story-narration";
-import { controlSnapshot, currentFact, keyOf, meaningfulOutcome, openAction, superseded } from "./story-state";
+import { controlSnapshot, currentFact, keyOf, meaningfulOutcome, openAction, pendingRelease, releaseTarget, superseded } from "./story-state";
 import { inspectionPassage, inspectionPreview, isControlRequest, lockedKeys, locksBoard, puzzleActionEvidence, puzzleTransition, socketPreview, stationRequest } from "./story-puzzles";
 import {preparationClarification} from "./story-readiness";
 import { blockedStations } from "./story-route";
@@ -621,6 +621,14 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
       return "The conflicting actions are still open. Ask their owners to withdraw the incompatible plan first.";
     const parts = clauses(intent);
     const hero = party.find(h => h.playerId === playerId);
+    if (plan && memory?.finale && entry.status!=="partial" && view.areaId===climaxArea(plan) &&
+        /^(?:I )?(?:free|untie|release|untether|unbind|unshackle) /i.test(intent)) {
+      const target=pendingRelease(plan,memory);
+      if (target && command(intent).split(" ").slice(1).join(" ")===command(target) &&
+          (!hero || releaseTarget(intent,entry.quote,characterNarrationName(hero,party),
+            plan.areas.find(a=>a.id===view.areaId)?.description)!==target))
+        return `A completed release needs direct evidence. Start the citation with the acting hero's name and “frees the ${target}.” If it did not happen, explain the obstacle instead.`;
+    }
     if ((!puzzle || puzzle.kind === "clue") &&
         (isControlRequest(plan,view.areaId,intent) || parts.some(part => isControlRequest(plan,view.areaId,part))))
       return "That operation requires a recorded move. Resolve the control or explain why it cannot move.";

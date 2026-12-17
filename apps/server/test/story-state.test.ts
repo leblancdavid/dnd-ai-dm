@@ -630,6 +630,13 @@ test("physical citations cannot drop context; saved objective proof needs its or
     assert.match(finish()!,/release/);
     const live=()=>liveVictory(rescue,rescue.progress!,["climax"],true,view.witnesses);
     assert.equal(live(),undefined);
+    const request="Ada frees the young mare by unfastening the tether.";
+    const cite=(line:string)=>checkStoryUpdate({outcomes:[{action:0,status:"resolved",quote:line}]},line,
+      rescue.plan!,rescue.narrative!,{...view,location:site.name,areaId:site.id},[],
+      [{name:"Ada",playerId:"a",hp:10}] as Character[],["Free the mare"],["a"]);
+    assert.ok(cite(`${request} The mare remains tethered.`));
+    assert.ok(cite(request.replace("young","older")));
+    assert.equal(cite(`${request} The saddle remains on her back.`),null);
     act("identified","Ada","Ada frees the young mare from the post. The rope drops to the ground.");
     assert.equal(finish(),null);
     assert.equal(live()?.route,1);

@@ -246,6 +246,19 @@ test("a public grant or a travelled detour clears only the earlier handoff, neve
   }
   const granted=attempt(quote);
   assert.equal(granted.passages?.[0].grant?.actionId,"7-0");
+  const appeal="Tell the worker about the stranded crew and ask for passage to the lock.";
+  const opened='Ben asks for passage. The worker shifts the crate aside with a scrape. “You came to help? Go on, then.” The uphill path is open.';
+  assert.equal(attempt(opened,true,witnesses,appeal).passages?.[0].grant?.playerId,"b");
+  for (const line of [opened.replace("the crate aside","the crate back"),opened.replace("Go on","If you pay, go on"),
+    opened.replace("The worker","The ferryman"),opened.replace("Go on, then.","Go on, then. Wait!"),
+    opened.replace("is open","is blocked"),opened.replace("The worker shifts the crate aside with a scrape. ","")])
+    assert.equal(attempt(line,true,witnesses,appeal).passages,undefined,line);
+  assert.equal(attempt(opened,true,witnesses,appeal.replace("lock","garden")).passages,undefined);
+  assert.equal(attempt(opened,false,witnesses,appeal).passages,undefined);
+  const request="Tell the workers help has arrived and urge them to let the party through immediately while they hold their post.";
+  const cleared='Ben asks for passage. The workers push the wagon aside, its wheels grinding over stone. One worker says, “Go on, then. We’ll stay here.”';
+  assert.equal(attempt(cleared,true,witnesses,request).passages?.[0].grant?.actionId,"7-0");
+  assert.equal(attempt(cleared.replace("One worker","One traveler"),true,witnesses,request).passages,undefined);
   assert.equal(granted.defeatedEncounters,undefined);
   assert.equal(nextBattle(plan,granted,settled),undefined);
   assert.equal(guardedExit(plan,from,to,granted),false);
@@ -518,6 +531,12 @@ test("a musical exchange commits the first note, persists the second-stage lock 
   const offer=lockedDecision(puzzle,last,"Iris",wrong.action)!;
   play(offer.suggestions[0],true);
   assert.equal(memory.mechanisms?.[0].cost,seed.cost);
+  const alarm=compileKeyBank({...seed,device:"echoes",bypass:"Shout the warning",cost:"The sentries hear the warning."});
+  plan.preparation!.puzzles=[alarm];
+  memory=emptyMemory();
+  assert.equal(move("Shout the warning"),undefined);
+  const paid=move(`Shout the warning and accept ${alarm.mechanics.bypassCost}`)!;
+  assert.equal(preparedPassage(alarm,paid,"Iris"),`Iris shouts the warning. ${alarm.mechanics.bypassCost}`);
 });
 
 test("an abbreviated purpose keeps the chosen position and a guarded alternative still needs payment",()=>{
@@ -621,7 +640,7 @@ test("cautious source readings and a later named socket keep their actor and phy
   for (const side of positions) {
     const request=`Place the peg in the ${side} socket`;
     const preview=preparedMove(plan,"inn",request,new Set())!;
-    for (const readout of ["and read the glass strip","and inspect the glass strip's light","and inspect the glass-strip preview",
+    for (const readout of ["and read the glass strip","and inspect the glass strip's light","and inspect the glass-strip preview","and inspect the glass strip’s preview light",
       "then check its preview","and preview the light","to preview its light on the glass strip","and look at the preview on the glass strip"]) {
       const move=preparedMove(plan,"inn",`${request} ${readout}.`,new Set());
       assert.deepEqual(move,preview);
@@ -660,6 +679,10 @@ test("cautious source readings and a later named socket keep their actor and phy
   const saved=rememberScene(memory,view,left.quote,{puzzle:left},[],plan);
   const intent="Move the peg to the middle socket and observe the preview.";
   const event=preparedMove(plan,"inn",intent,new Set(),saved.mechanisms)!;
+  const reset="Lift the peg to reset it, then place it in the middle socket to preview its light.";
+  assert.deepEqual(preparedMove(plan,"inn",reset,new Set(),saved.mechanisms),event);
+  assert.equal(preparedMove(plan,"inn",reset,new Set()),undefined);
+  assert.equal(preparedMove(plan,"inn",reset.replace("light.","light and pull the handle."),new Set(),saved.mechanisms),undefined);
   assert.deepEqual(preparedMove(plan,"inn","Place the peg in the middle socket to preview the glass strip.",new Set(),saved.mechanisms),event);
   const unknown="Place the peg in the middle socket to preview the tower display.";
   assert.equal(preparedMove(plan,"inn",unknown,new Set(),saved.mechanisms),undefined);
@@ -1041,6 +1064,8 @@ test("reversible tests, near miss, paid bypass and final press use the normal sa
     const test=`Lightly test the ${side} key for the intake`;
     const tap=move(test)!;
     assert.deepEqual(move(`Test the ${side} key with a light press.`),tap);
+    assert.deepEqual(move(`Use a safe light test on the ${side} key to identify its service.`),tap);
+    assert.equal(move(`Use a safe light test on the ${side} key and press it.`),undefined);
     assert.deepEqual(move(`Lightly test the ${side} spring key without pressing it down.`),tap);
     assert.equal(move(`Test the ${side} key with a light press if safe.`),undefined);
     assert.equal(move(`Test the ${side} key with a light press and press it fully.`),undefined);
