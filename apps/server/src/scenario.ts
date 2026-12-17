@@ -84,8 +84,12 @@ export function dependencyPassages(draft:Scenario,blockers:string[]) {
   for (const key of ["opposition","leverage","escalation"])
     add(`story.climax.requiredBattle.${key}`,story.climax.requiredBattle,key);
   story.endings.forEach((_,i)=>add(`story.endings[${i}]`,story.endings,String(i)));
-  revision.blueprint.preparation.branches?.forEach((branch,i)=>branch.followUps?.forEach((link,j)=>
-    add(`branches[${i}].followUps[${j}].change`,link,"change")));
+  story.milestones.forEach(({clue},i)=>add(`story.milestones[${i}].clue.fallback`,clue,"fallback"));
+  revision.blueprint.preparation.branches?.forEach((branch,i)=>{
+    for (const key of ["success","failure","delay","negotiation","detour"])
+      add(`branches[${i}].${key}`,branch,key);
+    branch.followUps?.forEach((link,j)=>add(`branches[${i}].followUps[${j}].change`,link,"change"));
+  });
   story.climax.routes?.forEach(({objective},i)=>add(`story.climax.routes[${i}].objective.aftermath`,objective,"aftermath"));
   add("story.climax.payoff",story.climax,"payoff");
   add("story.climax.decision",story.climax,"decision");
@@ -715,7 +719,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
   };
   const payoffRepair=()=>feedback.startsWith("Error: Repair ending prose:");
   const canRepair = () => payoffRepair() ? payoffRepairs<2 : (commandRepair()>=0 ? commandRepairs<2 : evidenceRepair()
-    ? puzzleRepairs < (wordingOnly() ? 3 : 2) : repairAttempts - puzzleRepairs - commandRepairs - payoffRepairs < 2);
+    ? puzzleRepairs < (wordingOnly() ? 3 : 2) : repairAttempts - puzzleRepairs - commandRepairs - payoffRepairs < (compact && passages ? 3 : 2));
   while (draftToRepair ? canRepair() : draftAttempts < 2) {
     deadline?.throwIfAborted();
     reportProgress?.(draftAttempts === 0 ? "drafting" : "retrying");

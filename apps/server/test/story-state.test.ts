@@ -41,6 +41,11 @@ test("only fully tested roster substitutions inside the original cast get narrow
 
 test("a rehearsal can repair named passages without rewriting the cast, controls or outcomes",()=>{
   const draft=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}});
+  const fallback=dependencyPassages(draft,["story.milestones[0].clue.fallback: Optional guide.",
+    "branches[0].success: Avoid assuming the guide accompanies the party."])!;
+  const repaired=fallback.apply(["The same directions are carved on the post.","The guide points out the trail."]);
+  assert.equal(repaired.blueprint.mainStory.milestones[0].clue?.fallback,"The same directions are carved on the post.");
+  assert.equal(repaired.blueprint.preparation.branches![0].success,"The guide points out the trail.");
   draft.blueprint.preparation.branches![0].followUps=[{areaId:"inn",subject:"workers",outcome:"success",
     condition:"bell-released",change:"The workers leave."}];
   const before=structuredClone(draft);

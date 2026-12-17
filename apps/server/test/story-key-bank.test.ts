@@ -83,6 +83,7 @@ test("a musical exchange commits the first note, persists the second-stage lock 
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
   const draft=mockScenario(brief).blueprint;
   const puzzle=compileKeyBank({...seed,device:"echoes"});
+  assert.equal(writtenClue(puzzle,"Read the score and diary for the lost tune's pitch order.","Ada")?.second,"diary");
   draft.preparation.puzzles=[puzzle];
   const plan=CampaignPlanSchema.parse({...draft,...brief,ruleset:RULESET});
   assert.equal(puzzlePlanError(puzzle),null);
@@ -263,6 +264,12 @@ test("cautious source readings and a later named socket keep their actor and phy
   const saved=rememberScene(memory,view,left.quote,{puzzle:left},[],plan);
   const intent="Move the peg to the middle socket and observe the preview.";
   const event=preparedMove(plan,"inn",intent,new Set(),saved.mechanisms)!;
+  assert.deepEqual(preparedMove(plan,"inn","Place the peg in the middle socket to preview the glass strip.",new Set(),saved.mechanisms),event);
+  const unknown="Place the peg in the middle socket to preview the tower display.";
+  assert.equal(preparedMove(plan,"inn",unknown,new Set(),saved.mechanisms),undefined);
+  const invented="Ada places the peg in the middle socket. A light appears.";
+  assert.match(checkStoryUpdate({outcomes:[{action:0,status:"resolved",quote:invented}]},invented,
+    plan,saved,view,[],party,[unknown],["a"])!,/recorded move/);
   const quote=preparedPassage(puzzle,event,"Ada")!;
   assert.match(quote,/lifts the peg.*places the peg in the middle socket/);
   const update={puzzle:event,outcomes:[{action:0,status:"resolved" as const,quote}]};
@@ -486,10 +493,14 @@ test("reversible tests, near miss, paid bypass and final press use the normal sa
   }
   const sweep="Lightly test each key and observe which pin moves.";
   const tests=move(sweep)!;
+  const trace="Lightly test each key and trace its spring to identify the intake pin.";
+  assert.deepEqual(move(trace),tests);
+  assert.equal(move(trace.replace("intake","unlisted")),undefined);
   const quote=preparedPassage(puzzle,tests,"Ada")!;
   assert.ok(quote);
   const update={puzzle:tests,outcomes:[{action:0,status:"resolved" as const,quote}]};
   assert.equal(checkStoryUpdate(update,quote,plan,memory,view,[],party,[sweep],["a"]),null);
+  assert.equal(checkStoryUpdate(update,quote,plan,memory,view,[],party,[trace],["a"]),null);
   const after=rememberScene(memory,view,quote,update,[],plan);
   assert.equal(after.mechanisms?.[0]?.setting,undefined);
   assert.ok(after.puzzles[0].attempts.includes(tests.quote));

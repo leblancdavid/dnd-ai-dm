@@ -403,6 +403,8 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
       freeReset(puzzle) && selected(action,`Move peg to ${shift[2]} socket`,puzzle);
     const goal=command(puzzle.mechanics?.orientation ?? "").match(/\bfind (\p{L}+) socket\b/u)?.[1];
     const placementRequest=puzzle.mechanics?.socketBoard ? command(request)
+      .replace(/ socket to preview ([\p{L} ]+ (?:strip|display|indicator|gauge))$/u,(suffix,display)=>
+        ` ${command(`${puzzle.setup} ${puzzle.mechanics?.orientation}`)} `.includes(` ${display} `) ? " socket" : suffix)
       .replace(/ socket to preview (\p{L}+) light$/u,(suffix,name)=>name===goal ? " socket" : suffix)
       .replace(/ socket to preview (?:its |that )?(?:light|setting|colou?r|selection)$/," socket") : command(request);
     const placement = placementRequest.match(/^(?:place|put|move|set|insert) peg (?:in|into|to) ([\p{L}\p{N}]+) socket(?: to preview (?:its |that )?channel(?: on ([\p{L} ]+))?)?$/u);
@@ -608,7 +610,10 @@ export function writtenClue(puzzle:Puzzle,intent:string,actor:string) {
     intent=cautious[1];
   }
   const socket=puzzle.mechanics?.socketBoard && command(puzzle.mechanics.orientation ?? "").match(/\bfind (\p{L}+) socket\b/u)?.[1];
-  const request = command(intent).replace(/ for (?:clues to )?(\p{L}+) socket(?: assignment| clues)?$/u,
+  const tune=puzzle.writtenSources && /\b(?:tune|pitch)\b/i.test(puzzle.mechanics?.orientation ?? "") &&
+    puzzle.mechanics?.moves?.some(m=>/^ring (?:low|middle|high) bell$/.test(command(m.action)));
+  const request = command(intent).replace(/ for (?:(?:lost )?tune s )?(?:pitch|note|call) order$/u,
+    suffix=>tune ? "" : suffix).replace(/ for (?:clues to )?(\p{L}+) socket(?: assignment| clues)?$/u,
     (suffix,target)=>socket && socket===target ? "" : suffix);
   const read=request.match(/^(?:read|inspect|study|examine|check) (?:both )?([\p{L} ]+?)( aloud)?(?: (?:beside|in|near|at) ([\p{L} ]+)| for clues(?: (?:identifying|to) (\p{L}+) key)?| to (?:identify|locate|find) (\p{L}+) key)?$/u);
   if (read) {
@@ -809,6 +814,9 @@ function neutralLamp(puzzle:Puzzle,index:number) {
 // A sweep is only a sequence of authored, reversible tests. Never substitute
 // a selection, full press or inferred pin response for a missing test.
 function keySweep(puzzle:Puzzle,intent:string) {
+  const trace=intent.match(/^((?:I )?(?:lightly )?test each (?:spring )?key(?: lightly)?) and trace its spring(?: to identify the (\p{L}+) pin)?[.!]?$/iu);
+  const bank=puzzle.mechanics?.keyBank;
+  if (trace && bank?.directPins && (!trace[2] || command(trace[2])===bank.target)) intent=trace[1];
   if (!bankSide(puzzle) || !/^(?:I )?(?:lightly )?test (?:each (?:spring )?key|all (?:three )?(?:spring )?keys)(?: lightly)?(?: and (?:observe|watch|see) which pins? moves?)?[.!]?$/i.test(intent.trim())) return;
   const table=puzzle.mechanics!.moves ?? [];
   const moves=sides.map(side=>table.findIndex(m=>!m.at && m.effect==="test" && !m.locksUntilBypass &&
@@ -893,7 +901,7 @@ export function isControlRequest(plan:CampaignPlan|null, area:string|null|undefi
       if (label==="pull lever" && /^leave selector at \w+ and send signal$/.test(request)) return true;
       if (label === "pull handle" && /^pull (?:shutter )?handle(?: |$)/.test(request)) return true;
       if (/\bsocket\b/.test(label) && /^move peg from \w+ socket /.test(request)) return true;
-      if (/\bsocket\b/.test(label) && /^(?:try|test|place|put|move|set|insert) (?:peg (?:in|into|to) )?\w+ (?:socket|hole)$/.test(request)) return true;
+      if (/\bsocket\b/.test(label) && /^(?:try|test|place|put|move|set|insert) (?:peg (?:in|into|to) )?\w+ (?:socket|hole)(?: |$)/.test(request)) return true;
       return selected(m.action,text,p);
     })));
 }
@@ -1147,7 +1155,8 @@ export function preparedPassage(puzzle:Puzzle,event:Event,actor:string) {
     return;
   }
   if (event.kind==="test" && event.moves?.length===3 && bankSide(puzzle)) {
-    const line=`${actor} tests the left key, tests the middle key and tests the right key. ${event.quote}`;
+    const finding=puzzle.mechanics?.keyBank?.directPins ? " The springs give no sign of which circuit each pin serves." : "";
+    const line=`${actor} tests the left key, tests the middle key and tests the right key. ${event.quote}${finding}`;
     if (line.length<=400 && puzzleActionEvidence(puzzle,event,actor,line)) return line;
   }
   if (event.kind==="bypassed" && event.moves?.length===1 && event.cost===event.quote) {
