@@ -157,6 +157,47 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
   assert.equal(storyReport(logs).simulationPassed,true);
   assert.equal(storyReport(logs).metrics.cleanEndings,100);
   assert.equal(storyReport([logs[0],logs[0]]).metrics.cleanEndings,1);
+  const detour=logs[0].split("\n").map(s=>JSON.parse(s));
+  const path={from:"square",to:"mill"};
+  detour[0].start.map={opening:"square",areas:[{id:"mill",name:"Old Mill"},{id:"square",name:"Square"}],
+    routes:[path],encounters:["market","mill","mill","store"]};
+  detour.splice(6,3,{turn:1,seatId:"a",player:{kind:"travel",action:"Take the lane",destination:"Old Mill"}},
+    {travel:path,passage:{...path,encounter:3}});
+  const replay=()=>storyReport([detour.map((r,ordinal)=>JSON.stringify({...r,ordinal,
+    runId:detour[0].runId,planHash:detour[0].planHash})).join("\n")]).metrics.cleanEndings;
+  assert.equal(replay(),1);
+  const negotiated=structuredClone(detour);
+  negotiated[0].start.map.encounters[3]="square";
+  delete negotiated[7].passage;
+  const action="Ask the guards for passage";
+  const reply='Ada asks for passage. A guard nods. “You may pass.”';
+  negotiated.splice(6,0,{turn:1,seatId:"a",player:{kind:"act",action}},
+    {beat:"request",live:true,startedMs:110,finishedMs:210,validatedMs:100,durationMs:100,requests:0,requestTimes:[],
+      submissions:[{id:"pass",seat:"a",text:action,planned:true}],text:reply,
+      checks:[{seat:"a",skill:"persuasion",success:true}],outcomes:[{action:0,status:"success",quote:reply}],
+      passage:{...path,encounter:3,grant:{actionId:"pass",playerId:"a",quote:reply,witnesses:["a"]}}},
+    {speech:{content:reply,addressed:{}}});
+  for (const row of negotiated.slice(9)) if (row.player) row.turn++;
+  const run=negotiated.find(r=>r.termination);
+  run.turns++;
+  run.playerDecisions++;
+  run.performance.submissions++;
+  run.performance.outcomesByStatus.success=1;
+  const verifyGrant=()=>storyReport([negotiated.map((r,ordinal)=>JSON.stringify({...r,ordinal,
+    runId:negotiated[0].runId,planHash:negotiated[0].planHash})).join("\n")]).metrics.cleanEndings;
+  assert.equal(verifyGrant(),1);
+  negotiated[7].passage.grant.actionId="unrelated";
+  assert.equal(verifyGrant(),0);
+  negotiated[7].passage.grant.actionId="pass";
+  negotiated[7].checks[0].skill="investigation";
+  assert.equal(verifyGrant(),0);
+  detour[7].passage.encounter=1;
+  assert.equal(replay(),0);
+  detour[7].passage.encounter=3;
+  detour[6].player.destination="Elsewhere";
+  assert.equal(replay(),0);
+  delete detour[7].travel;
+  assert.equal(replay(),0);
   assert.equal(storyReport([logs[0].replace('"criticalContinuityErrors":[]','"criticalContinuityErrors":["broken promise"]')]).metrics.cleanEndings,0);
   assert.equal(storyReport(logs.map(log=>log.replace('"reconnected":','"ignored":'))).checks.coverage,false);
   for(const [from,to] of [['"messages":2','"messages":300'],['"digest":"','"digest":"edited'],['"saving":','"missing":']])

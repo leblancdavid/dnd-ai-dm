@@ -1493,6 +1493,7 @@ const narrativeMemory = z.object({
   actions: z.array(z.object({
     actionId: key, playerId: key, intent: z.string().min(1).max(2000), location: memoryLine, witnesses: z.array(key).optional(),
     status: ActionStatusSchema, evidence: memoryLine.optional(), check: memoryLine.optional(),
+    release:z.object({areaId:key,actor:memoryLine,target:memoryLine}).optional(),
     pendingCommand: detail.optional(), fulfilledBy:key.optional(),
     controlSnapshot:z.string().regex(/^[a-f0-9]{64}$/).optional(),
     repeatedDeferral:z.literal(true).optional(),
@@ -1512,6 +1513,10 @@ const narrativeMemory = z.object({
   developments: z.array(z.object({ index: entryIndex, minute: z.number().int().nonnegative(), shown: z.boolean() })).max(8).optional(),
   pronunciations: z.array(z.object({ name: key, sounds: key })).max(48).optional(),
   defeatedEncounters: z.array(entryIndex).max(16).optional(),
+  passages:z.array(z.object({
+    encounter:entryIndex,from:key,to:key,
+    grant:z.object({actionId:key,playerId:key,quote:memoryLine,witnesses:z.array(key).min(1)}).optional(),
+  })).max(16).optional(),
   mechanisms: z.array(z.object({ index: entryIndex, progress: memoryLine, completedSteps: z.number().int().min(0).max(4).optional(),
     setting: memoryLine.optional(), witnesses: z.array(key).optional(), locked:z.boolean().optional(),
     cost: memoryLine.optional(), outcome: z.enum(["solved", "bypassed"]).optional() })).max(8).optional(),

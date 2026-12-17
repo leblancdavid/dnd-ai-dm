@@ -345,7 +345,7 @@ import { addQuestUpdate, applyProgressCommand } from "./campaign-progress";
 import { combatEvents, combatFallback, combatFalls, combatScene, consistentCombatProse, narrateCombat } from "./combat-narration";
 import { playerCombat, playerExplorationSpell, playerMessage } from "./combat-view";
 import { prepareCombatTravel } from "./combat-travel";
-import { earlierBattles, nextBattle, unavailableStations } from "./story-route";
+import { battleHandoff, earlierBattles, nextBattle, recordPassage, unavailableStations } from "./story-route";
 import { syncSummonJournal } from "./summon-journal";
 import { settleStoppedTime } from "@dnd/rules-engine";
 import { advanceCounterspellChain, applyAttackReaction, canReact, canReleaseReadiedSpell, counterspellResponseSlots, finishMonsterCounterspell, monsterStats,
@@ -364,6 +364,7 @@ import { arrivalBrief, obstacleDecision, roundBrief } from "./turn-brief";
 import { activePlayMs, setPlayClock } from "./one-off";
 import { availableCover, benefitError, challengeId, heroStatus, saveBenefits, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
 import { inspectionProof } from "./story-round";
+import { pendingRelease, releaseDecision } from "./story-state";
 import { beforeBattle,savePreparation } from "./story-readiness";
 import { bindCustody } from "./story-operations";
 import { checkStoryUpdate, consistencyError, puzzlePromptError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
@@ -2471,7 +2472,7 @@ async function runTurnChain(
         },
         preparedRosters: play.plan?.encounters.flatMap(({ kind, monsterKeys, prep }) =>
           kind === "combat" ? [monsterKeys, ...(prep?.partyVariants ?? []).map((variant) => variant.monsterKeys)] : []),
-        climaxBlocked: play.plan && !battleWon && earlierBattles(play.plan).some(i=>!play.narrative?.defeatedEncounters?.includes(i))
+        climaxBlocked: play.plan && !battleWon && battleHandoff(play.plan,play.narrative,settledPuzzles(play.narrative,progress))
           ? "Resolve the earlier route encounter before staging the final battle." :
           play.plan && !battleWon && pendingBattlePuzzle(play.plan,settledPuzzles(play.narrative,progress))
           ? "Finish the prerequisite puzzle or its accepted bypass before staging the final battle." :
@@ -2690,7 +2691,7 @@ async function runTurnChain(
       const prior = nextMemory.custody ?? [];
       trackActions(nextMemory, view.location, skillRound, storyUpdate?.outcomes,
         party.find(({ id }) => id === stagedSkillCheck?.characterId)?.playerId ?? undefined, !!openingCombat, env.mock, view.witnesses,
-        actingNames);
+        actingNames,restricted || currentScene || secretActions.length ? undefined : view.areaId);
       bindCustody(nextMemory,party,play.plan,view.areaId,nextMemory.custody?.filter(c => !prior.includes(c)));
     }
     if (nextMemory && openingCombat && usedCover) {
@@ -2698,6 +2699,8 @@ async function runTurnChain(
       if (spent) spent.spent = true;
     }
     if (nextMemory && play.plan && !outcomeMissing && !openingCombat && !stagedSkillCheck) {
+      if (skillRound && !restricted && !currentScene && !secretActions.length && !battleWon && view.areaId)
+        recordPassage(play.plan,nextMemory,view.areaId,skillRound,view.witnesses,settledPuzzles(play.narrative,progress));
       if (skillRound && view.areaId) saveBenefits(play.plan,nextMemory,view.areaId,skillRound,view.witnesses,storyUpdate?.outcomes ?? []);
       if (skillRound && !restricted && !battleWon && !pendingBattlePuzzle(play.plan,settledPuzzles(nextMemory,progress)))
         savePreparation(play.plan,nextMemory,view.areaId,view.witnesses,skillRound,actingNames ?? [],storyUpdate?.outcomes);
@@ -2725,6 +2728,11 @@ async function runTurnChain(
           earnedQuote:condition?.proof?.quote,text:finalResult.text,
           hadPendingFinale:!!play.narrative?.finale?.proof && !!play.narrative.actions?.some(openAction)})) {
         const rescue=nextMemory.finale && play.plan.length==="one-off" && rescueDecision(party,view.witnesses);
+        const target=!rescue && pendingRelease(play.plan,nextMemory);
+        if (target) {
+          const follow=releaseDecision(target);
+          if (openDecision({...play,session:{...play.session}},follow,players)) stagedDecision=follow;
+        }
         if (rescue && openDecision({...play,session:{...play.session}},rescue,players)) stagedDecision=rescue;
         const closing = !rescue && preparedEnding({...play,narrative:nextMemory},updatedProgress ?? progress,storyStages,battleWon,view.witnesses);
         if (closing && recordStoryCheckpoint(closing.index,"resolved","completed",closing.route,closing.evidence,nextMemory).ok) {

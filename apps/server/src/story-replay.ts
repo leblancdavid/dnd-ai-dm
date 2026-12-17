@@ -5,6 +5,7 @@ import { achieved, branchEffects, linkEffects } from "./story-director";
 import { checkStoryUpdate, rememberScene, uncoveredActions, type StoryUpdate, type viewpoint } from "./story-memory";
 import { bindCustody } from "./story-operations";
 import { inspectionProof } from "./story-round";
+import { recordPassage } from "./story-route";
 import { checkDisposition, objectiveError, settledPuzzles, trackActions } from "./story-state";
 
 // Snapshot at the adjudication boundary: checks have already been rolled,
@@ -40,7 +41,10 @@ export function commitTurn(t:ReplayTurn,accepted:boolean) {
     if (!t.privateTurn) memory.finale ??= achieved(plan,view,round,update.outcomes,undefined,t.victory,actors,t.progress.revision);
   }
   const prior=memory.custody ?? [];
-  trackActions(memory,view.location,round,accepted ? update.outcomes : undefined,undefined,false,false,view.witnesses,actors);
+  trackActions(memory,view.location,round,accepted ? update.outcomes : undefined,undefined,false,false,view.witnesses,actors,
+    t.privateTurn ? undefined : view.areaId);
+  if (accepted && !t.privateTurn && !t.victory && view.areaId)
+    recordPassage(plan,memory,view.areaId,round,view.witnesses,settledPuzzles(t.memory,t.progress));
   bindCustody(memory,party,plan,view.areaId,memory.custody?.filter(c=>!prior.includes(c)));
   if (accepted) linkEffects(plan,memory,round,update);
   return memory;

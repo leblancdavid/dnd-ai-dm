@@ -24,7 +24,7 @@ import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions, v
 import { advanceDevelopments, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, objectiveError, openAction, pendingBattlePuzzle, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, trackActions, victoryDecision, withdrawIntent } from "./story-state";
 import { buildTools, resolveSkillCheck, type ToolContext } from "./tools";
 import { simulateBattle } from "./combat-simulation";
-import { closingTurn } from "./story-state";
+import { closingTurn, pendingRelease, releaseDecision } from "./story-state";
 import { battleHandoff, blockedStations, earlierBattles, guardedExit, passageGate, unavailableStations } from "./story-route";
 import { encounterLayout, isMonsterKey } from "@dnd/rules-engine";
 import { adjacentExits, arrivalBrief, obstacleDecision, roundBrief } from "./turn-brief";
@@ -157,6 +157,8 @@ function emit(event:object) {
 }
 if (autonomous) emit({start:{scenario:scenario.title,seats:players.map(p=>p.id),heroes:party.map(h=>h.name),hours:plan.oneOffHours,level:playedLevel,
   encounters:[...earlierBattles(plan),plan.mainStory.climax!.encounterIndex],
+  map:{opening:plan.openingAreaId,areas:plan.areas.map(({id,name})=>({id,name})),routes:plan.routes.map(({from,to})=>({from,to})),
+    encounters:plan.encounters.map(e=>e.areaId)},
   revision:spawnSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).stdout?.trim(),profile,composition,combatSeed}});
 const context: ToolContext = {
   party, players, actor: players[0], actingCharacter: null, combat: null,
@@ -442,7 +444,9 @@ async function* playtest(): AsyncGenerator<Beat> {
         travelledPaths: traversed ? before.travelledPaths : [...before.travelledPaths,path],
         visitedAreaIds: [...new Set([...before.visitedAreaIds, id])] };
       decisionsHere = 0;
+      const priorCount=memory.passages?.length ?? 0;
       advanceDevelopments(play, before);
+      emit({travel:{from:area.id,to:id},passage:memory.passages?.[priorCount]});
       const arrivalStart = history.length;
       const firstVisit = !before.visitedAreaIds.includes(id);
       const travelers = party.filter(h => h.hp > 0).map(h => h.name);
@@ -956,6 +960,14 @@ for await (const beat of playtest()) {
   }
   if (accepted && !privateTo && !battleWon && !pendingBattlePuzzle(plan,settledPuzzles(memory,play.progress!)))
     savePreparation(plan,memory,view.areaId,view.witnesses,round,actorNames,update.outcomes);
+  const restrained=accepted && autonomous && !privateTo && !update.danger && memory.finale?.proof &&
+    actions.some(a=>a.actionId===memory.finale!.proof!.actionId) && pendingRelease(plan,memory);
+  if (restrained && !rescueDecision(party,view.witnesses)) {
+    pendingPrompt=releaseDecision(restrained);
+    handoff=question=pendingPrompt.question;
+    publicQuestion=[question,...pendingPrompt.suggestions].join(" ");
+    addressed.clear();
+  }
   if (accepted && autonomous && !privateTo && !update.danger && memory.finale && !endingError({ ...play, narrative: memory }, play.progress!,
     campaignStoryStages(plan,play.progress), "completed", memory.finale.route, memory.finale.proof?.quote ?? text, battleWon,
     {staged:round,outcomes:update.outcomes})) {
@@ -1037,6 +1049,7 @@ for await (const beat of playtest()) {
   if (autonomous && commitment) emit({freeze:{index:commitment.index,heard:heardSoFar(),hinted:hinted.has(commitment.index),
     seats:scene.playerIds.map(seat=>({seat,heard:heardBy(seat)}))}});
   emit({ beat: beat.title, live, requests, firstProviderTextMs: requests ? first : null,committed:commitment?.index,
+    passage:memory.passages?.find(p=>p.grant && actions.some(a=>a.actionId===p.grant!.actionId)),
     startedMs,finishedMs,requestTimes,privateTo,hintIndex:update.puzzle?.hint ? update.puzzle.index : undefined,
     submissions:actions.map((a,j)=>({id:a.actionId,seat:a.playerId,text:beat.acts[j][1],planned:!!a.plannedCheck})),
     tokens: usageReports ? { inputTokens, outputTokens, usageReports } : null,

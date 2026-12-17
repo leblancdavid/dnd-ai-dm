@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { CampaignPlanSchema, CampaignPlaySchema, RULESET, type Character, type CampaignPlay } from "@dnd/shared";
 import { applyProgressCommand } from "../src/campaign-progress";
-import { blockedStations, guardedExit, nextBattle, passageGate } from "../src/story-route";
+import { blockedStations, guardedExit, nextBattle, passageGate, recordPassage, recordDetour } from "../src/story-route";
 import { mockScenario } from "../src/mock-scenario";
 import { rehearsalPuzzles } from "../src/scenario";
 import { alternateEvidence, compileKeyBank, keyBankDraft } from "../src/story-key-bank";
@@ -171,6 +171,62 @@ test("a partial tune cannot open a passage; a recorded battle exposes only the n
     fight.prep!.aftermath=text;
     assert.equal(blockedStations(plan,emptyMemory(),new Set([first,second])).has(third),false);
   }
+  fight.prep!.trigger="The party approaches the guards.";
+  puzzles[second].mechanics!.proof!.result="A bell sounds in the distance.";
+  assert.equal(nextBattle(plan,emptyMemory(),new Set()),battle);
+  fight.prep!.trigger=`After puzzle ${first} is solved or bypassed, the party approaches the guards.`;
+  assert.equal(nextBattle(plan,emptyMemory(),new Set([second])),undefined);
+  assert.equal(nextBattle(plan,emptyMemory(),new Set([first])),battle);
+  puzzles[third].mechanics!.proof!.result="The feed runs and the final station can operate.";
+  assert.ok(blockedStations(plan,emptyMemory(),new Set([first,second])).has(fourth));
+  assert.ok(!blockedStations(plan,emptyMemory(),new Set([first,second,third])).has(fourth));
+});
+
+test("a public grant or a travelled detour clears only the earlier handoff, never the final battle",()=>{
+  const brief={length:"one-off",oneOffHours:4,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
+  const [index,final]=plan.oneOffRoute!.filter(b=>b.kind==="combat").map(b=>b.index);
+  const [origin,from,to]=["square","towpath","lock"];
+  plan.areas=[{...plan.areas[0],id:from,name:"Warehouse Towpath"},{...plan.areas[1],id:to,name:"High Lock Chamber"}];
+  plan.routes=[{from,to,description:"A narrow track."},{from:origin,to,description:"A direct path."}];
+  plan.encounters[index].areaId=from;
+  plan.encounters[final].areaId=to;
+  plan.encounters[index].alternatives="Persuade the workers to open the barricade, or force a passage. The workers are guarding access.";
+  plan.encounters[index].prep!.trigger="Combat begins if the heroes force the barricade after the workers refuse passage.";
+  plan.encounters[index].prep!.aftermath="The path to the lock remains reachable.";
+  for (const p of plan.preparation!.puzzles) p.areaId=to;
+  const witnesses=["a","b"];
+  const text="Ask the workers to let the party through to help the barge crew.";
+  const quote='Ben asks the workers to let the party through to help the barge crew. One worker lifts the spear from the gap. “All right. Edric told us to keep strangers away from the warehouse controls, but you can pass to the lock.”';
+  const settled=new Set([0,1,2,3]);
+  const attempt=(line:string,success=true,heard=witnesses,intent=text)=>{
+    const memory=emptyMemory();
+    const round={actions:[{playerId:"b",actionId:"7-0",text:intent}],party:true,
+      results:[{playerId:"b",success,summary:"Recorded",skill:"persuasion" as const}]};
+    trackActions(memory,"Warehouse Towpath",round,[{action:0,status:success?"success":"failure",quote:line}],undefined,false,false,heard);
+    recordPassage(plan,memory,from,round,witnesses,settled);
+    return CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(memory)))!;
+  };
+  for (const rejected of [attempt(quote,false),attempt(quote,true,["b"]),attempt(quote,true,witnesses,"Ask about the cargo"),
+    attempt(quote.replace("you can","if you pay, you can")),attempt(quote.replace("the lock.","the garden.")),
+    attempt(quote.replace("One worker","A merchant")),attempt(quote.replace("can pass","cannot pass"))]) {
+    assert.equal(nextBattle(plan,rejected,settled),index);
+    assert.ok(guardedExit(plan,from,to,rejected));
+  }
+  const granted=attempt(quote);
+  assert.equal(granted.passages?.[0].grant?.actionId,"7-0");
+  assert.equal(granted.defeatedEncounters,undefined);
+  assert.equal(nextBattle(plan,granted,settled),undefined);
+  assert.equal(guardedExit(plan,from,to,granted),false);
+  const around=emptyMemory();
+  recordDetour(plan,around,from,to,settled);
+  recordDetour(plan,around,"nowhere",to,settled);
+  assert.equal(around.passages?.length ?? 0,0);
+  recordDetour(plan,around,origin,to,settled);
+  assert.equal(nextBattle(plan,around,settled),undefined);
+  assert.equal(around.passages?.[0]?.encounter,index);
+  assert.ok(guardedExit(plan,from,to,around));
+  assert.equal(around.defeatedEncounters,undefined);
 });
 
 test("the private rehearsal shows the actual reset and pull results for every socket",()=>{

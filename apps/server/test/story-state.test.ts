@@ -570,6 +570,31 @@ test("physical citations cannot drop context; saved objective proof needs its or
   const close = (witnesses=view.witnesses,won=true) => preparedEnding(saved,saved.progress!,["climax"],won,witnesses);
   assert.equal(close()?.epilogue,coda);
   assert.equal(close()?.route,1);
+  {
+    const rescue=structuredClone(saved);
+    const site=rescue.plan!.areas.find(a=>a.id==="bell")!;
+    site.description="A young mare stands tethered by the trough.";
+    const route=rescue.plan!.mainStory.climax!.routes![1];
+    route.approach="Open the gate and free the mare.";
+    route.objective!.aftermath="The family welcomes the mare safely home.";
+    const finish=()=>endingError(rescue,rescue.progress!,["climax"],"completed",1,quote,true);
+    const act=(id:string,actor:string,line:string,area=site.id,heard=view.witnesses)=>{
+      trackActions(rescue.narrative!,site.name,{party:true,results:[],actions:[{actionId:id,playerId:"a",text:"Free the mare"}]},
+        [{action:0,status:"resolved",quote:line}],undefined,false,false,heard,[actor],area);
+      rescue.narrative=CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(rescue.narrative)));
+    };
+    assert.match(finish()!,/release/);
+    act("wrong","Ada","Ben frees the mare.");
+    act("elsewhere","Ada","Ada frees the mare.","inn");
+    act("private","Ada","Ada frees the mare.",site.id,["a"]);
+    act("conditional","Ada","Ada frees the mare if the guard leaves.");
+    act("access","Ada","Ada reaches the tether.");
+    assert.match(finish()!,/release/);
+    act("free","Ada","Ada unties the mare from the post.");
+    assert.equal(finish(),null);
+    assert.equal(rescue.narrative!.finale!.proof!.actionId,"lever");
+    assert.equal(preparedEnding(rescue,rescue.progress!,["climax"],true,view.witnesses),undefined);
+  }
   const pending={actionId:"prior",playerId:"b",intent:"Inspect the pier",location:"Dock",status:"interrupted" as const,witnesses:["b"]};
   saved.narrative!.actions!.push(pending);
   assert.equal(close(),undefined);

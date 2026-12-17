@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { followThrough } from "./story-intent";
 import { journalHash } from "./story-restart";
+import { passageGrant } from "./story-route";
 
 const count = z.number().int().nonnegative();
 const score = z.number().int().min(1).max(5);
@@ -28,8 +29,10 @@ const review = z.object({narration:score,coherence:score,npcConsistency:score,pa
 const listener = z.object({seat:z.string(),index:count,assessment:z.object({clarity:score,solvability:score.nullable()})});
 const line=z.string().trim().min(1);
 const heard=z.array(line).min(1);
+const edge=z.object({from:line,to:line});
 const trace=z.array(z.object({runId:z.uuid(),planHash:z.string().regex(/^[a-f0-9]{64}$/),ordinal:count,
   start:z.object({scenario:line,seats:heard,heroes:heard,revision:line,combatSeed:count,profile:line,composition:line,
+    map:z.object({opening:line,areas:z.array(z.object({id:line,name:line})),routes:z.array(edge),encounters:heard}).optional(),
     encounters:z.array(count).min(1).optional(),hours:count.min(1).max(4),level:count.min(1).max(20)}).optional(),
   speech:z.object({content:line,privateTo:heard.optional(),publicQuestion:line.optional(),addressed:z.record(line,line)}).optional(),
   sessionEndMs:count.optional(),openIds:z.array(line).optional(),privateTo:heard.optional(),hintIndex:count.optional(),
@@ -41,7 +44,8 @@ const trace=z.array(z.object({runId:z.uuid(),planHash:z.string().regex(/^[a-f0-9
   freeze:z.object({index:count,heard,hinted:z.boolean(),seats:z.array(z.object({seat:line,heard}))}).optional(),
   committed:count.optional(),index:count.optional(),fight:line.optional(),
   finale:z.object({route:count,proof:z.object({actionId:line,playerId:line,quote:line})}).optional(),
-  turn:count.optional(),seatId:line.optional(),player:z.object({action:line,kind:line}).optional(),
+  travel:edge.optional(),passage:edge.extend({encounter:count,grant:z.object({actionId:line,playerId:line,quote:line,witnesses:heard}).optional()}).optional(),
+  turn:count.optional(),seatId:line.optional(),player:z.object({action:line,kind:line,destination:z.string().nullish()}).optional(),
   beat:line.optional(),text:line.optional(),submissions:z.array(z.object({id:line,seat:line,text:line,planned:z.boolean()})).optional(),
   outcomes:z.array(z.object({action:count,quote:line,status:line})).optional(),
   battle:line.optional(),encounterIndex:count.optional(),rounds:count.optional(),combatSeed:count.optional(),
@@ -74,6 +78,8 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
   let speechCount=0;
   let expectedBattle:string[]=[];
   let encounter=0;
+  const map=start.map;
+  let location=map?.opening;
   if (start.encounters && new Set(start.encounters).size!==start.encounters.length) return;
   const hints=new Set<number>();
   let pending:typeof data[number]|undefined;
@@ -165,7 +171,32 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
       submitted.clear();
       acting.clear();
     }
+    if (r.travel || r.passage) {
+      const path=r.travel ?? r.passage!;
+      const destination=map?.areas.find(a=>a.id===path.to);
+      if (!map || !destination || ended || battle && r.passage || path.from!==location ||
+          !map.routes.some(e=>e.from===location && e.to===path.to || e.to===location && e.from===path.to)) return;
+      if (r.travel) {
+        const choice=data[i-1]?.player;
+        if (choice?.kind!=="travel" || choice.destination!==destination.name || r.beat || r.battle) return;
+        location=path.to;
+      }
+      if (r.passage) {
+        const {grant,encounter:index,from,to}=r.passage;
+        if (!start.encounters || start.encounters[encounter]!==index || encounter>=start.encounters.length-1 ||
+            !map.encounters[index] || from!==path.from || to!==path.to || r.privateTo) return;
+        if (grant) {
+          const j=r.submissions?.findIndex(s=>s.id===grant.actionId && s.seat===grant.playerId) ?? -1;
+          if (r.travel || !r.beat || from!==map.encounters[index] || j<0 || !same(grant.witnesses,start.seats) ||
+              !r.checks?.some(c=>c.seat===grant.playerId && c.skill==="persuasion" && c.success) ||
+              !r.outcomes?.some(o=>o.action===j && o.quote===grant.quote && o.status==="success") ||
+              !passageGrant(r.submissions![j].text,grant.quote,destination.name)) return;
+        } else if (!r.travel || [from,to].includes(map.encounters[index]) || to!==map.encounters[start.encounters.at(-1)!]) return;
+        encounter++;
+      }
+    }
     if (r.battle) {
+      if (map && map.encounters[r.encounterIndex!]!==location) return;
       const turns=r.turns;
       if (expectedBattle.length || !Array.isArray(turns) || !turns.length || !r.transitions?.length || !r.exchanges ||
           turns.some((t,j)=>t.round<(turns[j-1]?.round ?? 1) || t.round>r.rounds!) ||

@@ -6,7 +6,7 @@ import { atWillInvocationSpells, bookRituals, characterSpells, hasEyesOfTheRuneK
 import { z } from "zod";
 import { recallScene, viewpoint } from "./story-memory";
 import type { StoryUpdate } from "./story-memory";
-import { availableRoutes, openAction, pendingBattlePuzzle, settledPuzzles, superseded, unverifiedEnding } from "./story-state";
+import { availableRoutes, openAction, pendingBattlePuzzle, pendingRelease, settledPuzzles, superseded, unverifiedEnding } from "./story-state";
 import { climaxArea, direct, directorBrief, localContacts, puzzleLead, puzzleReturn } from "./story-director";
 import { command, directRequest, inspectionKey, interpret, objectiveCommand } from "./story-intent";
 import { challengeArea } from "./story-benefits";
@@ -216,7 +216,7 @@ function witnessedStations(plan:CampaignPlan,memory:NarrativeMemory|undefined,se
 export function publicPayoff(plan:CampaignPlan,areaId:string,memory:NarrativeMemory,party:Character[]) {
   const finale=memory.finale, proof=finale?.proof;
   if (plan.length!=="one-off" || !finale || !proof || proof.areaId!==areaId ||
-      memory.actions?.some(openAction)) return;
+      memory.actions?.some(openAction) || pendingRelease(plan,memory)) return;
   const seats=party.flatMap(h=>h.playerId ? [h.playerId] : []);
   const shared=(ids?:string[])=>seats.length>0 && seats.every(id=>ids?.includes(id));
   const route=plan.mainStory.climax?.routes?.[finale.route];
@@ -244,6 +244,7 @@ export function publicPayoff(plan:CampaignPlan,areaId:string,memory:NarrativeMem
   });
   return JSON.stringify({
     location,defeated,
+    releases:work.flatMap(a=>a.release ? [{location:a.location,evidence:a.evidence,limit:"Release alone does not establish transport or arrival."}] : []),
     completedStations:witnessedStations(plan,memory,seats),
     route:finale.route,result:objective.result,consequence:route.consequence,decision:proof.quote,
     costs:memory.mechanisms?.flatMap(m=>m.cost && shared(m.witnesses) ? [m.cost] : []),
@@ -278,7 +279,8 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   memory?: NarrativeMemory, party: Character[] = [], battleWon?: boolean, actions: SkillCheckRound["actions"] = [], compact = false,
   activePlayMs?:number) {
   const submissions = actions.map(a => a.text).join(" ");
-  const liveAftermath=needsLiveAftermath(plan,memory);
+  const restrained=pendingRelease(plan,memory);
+  const liveAftermath=!!restrained || needsLiveAftermath(plan,memory);
   const submitted = new Set(actions.map(a => a.actionId));
   const { storyStages, quests, exploration } = progress;
   const index = storyStages?.findIndex((stage) => stage !== "resolved") ?? -1;
@@ -454,6 +456,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
         (action.location === view.location || action.status === "interrupted")).slice(0, 12)
         .map(({controlSnapshot,...action})=>action),
       achieved: memory?.finale && {route:memory.finale.route,condition:memory.finale.condition},
+      remainingTask:restrained && `The ${restrained} still needs release. If requested and successful, show the actor freeing the named subject in a direct sentence. Do not infer travel or arrival.`,
       choiceDue: choiceDue ? "Before handing back play, show BOTH paths through visible evidence. Explain how each works, who it protects and what it risks. Suggestions MUST use the exact objective.commands strings without elaboration. If a submission resembles an objective but has no requiredResult, ask for confirmation with the exact command; do not narrate success." : undefined,
       requiredResult: active?.objective && `Show the acting hero performing the command with its verb and object, then this exact sentence in the same paragraph: ${active.objective.result} Otherwise use blocked or denied.`,
       humanConsequence: liveAftermath ? undefined :
@@ -499,7 +502,10 @@ export function sceneBlueprint(plan: CampaignPlan, progress: Progress, scene?: P
       milestones: plan.mainStory.milestones.map((item, i) =>
         i === act || focus.has(item.areaId) ? item : { areaId: item.areaId, objective: item.objective }),
     },
-    encounters: plan.encounters.map((item, i) => memory?.defeatedEncounters?.includes(i) ? {areaId:item.areaId,defeated:true} : waiting && i === plan.mainStory.climax?.encounterIndex
+    encounters: plan.encounters.map((item, i) => memory?.defeatedEncounters?.includes(i) ? {areaId:item.areaId,defeated:true} :
+      memory?.passages?.some(p=>p.encounter===i) ? {areaId:item.areaId,defeated:false,
+        access:memory.passages.find(p=>p.encounter===i)?.grant ? "Party granted passage" : "Party went around this encounter"} :
+      waiting && i === plan.mainStory.climax?.encounterIndex
       ? {areaId:item.areaId,waitingFor:waiting.title} : item.areaId === local?.id
       ? encounters[i] : { areaId: item.areaId, kind: item.kind, objective: item.objective, trigger: item.prep?.trigger,
         monsterKeys: i === plan.mainStory.climax?.encounterIndex ? (encounters[i] as typeof item)?.monsterKeys : undefined }),
