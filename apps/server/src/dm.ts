@@ -211,9 +211,16 @@ export async function runDmTurn(args: SkillActions & {
     if (!solo && !puzzleScene && !args.battleWon && names.every(Boolean) &&
         !args.memory?.scenes.some(s=>s.location===local.name && s.danger) &&
         !args.memory?.actions?.some(a=>a.conflict && openAction(a))) {
-      const pending=args.skillActions.find(a=>a.plannedCheck && !args.recordedChecks?.some(r=>r.playerId===a.playerId) &&
-        !interpret(a.text).clarify && /^(inspect|look|examine|study|read|trace|help|assist|check|search)$/.test(interpret(a.text).verb) &&
-        !args.memory?.actions?.some(r=>r.actionId===a.actionId && (r.check || !openAction(r))));
+      const pending=args.skillActions.find(a=>{
+        if (!a.plannedCheck || args.recordedChecks?.some(r=>r.playerId===a.playerId) ||
+            args.memory?.actions?.some(r=>r.actionId===a.actionId && (r.check || !openAction(r)))) return false;
+        const {verb,clarify}=interpret(a.text);
+        if (!clarify) return /^(inspect|look|examine|study|read|trace|help|assist|check|search)$/.test(verb);
+        // A single offered inspection can name two landmarks. Stage only
+        // its recorded check; this does not authorize any further operation.
+        const pair=a.text.match(/^((?:I )?(?:inspect|examine|study|check|search) [\p{L} -]+) and (?:the )?[\p{L}-]+[.!]?$/iu);
+        return !!pair && !interpret(pair[1]).clarify && clauses(a.text).length===1;
+      });
       const check=offeredTools.request_skill_check as {execute(input:unknown):Promise<{ok:boolean}>}|undefined;
       if (pending?.plannedCheck && check && (await check.execute({characterId:pending.characterId,
           skill:pending.plannedCheck.skill,dc:pending.plannedCheck.dc,reason:pending.plannedCheck.reason})).ok)

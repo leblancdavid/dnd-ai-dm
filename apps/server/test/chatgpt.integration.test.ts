@@ -87,15 +87,18 @@ test("a prepared inspection and eligible post-battle command open validated deci
       return null;
     }
   });
-  const searches=party.map(h=>({playerId:h.playerId!,characterId:h.id,text:"Look for a way up to the roof.",
-    plannedCheck:{skill:"perception" as const,dc:13,reason:"Find a safe climb."}}));
-  for (const recordedChecks of [[],[{playerId:players[0].id,skill:"perception" as const,success:false,summary:"No route visible."}]]) {
-    await runDmTurn({context,history:[],plan,tools:checks,localCheck:true,skillActions:searches,recordedChecks,
-      memory:{...memory,mechanisms:[{index:0,outcome:"solved",progress:"The lamp is lit."}]},
-      progress:{currentAreaId:"inn",quests:[],revision:1,areas:[],paths:[],elapsedMinutes:0,exploration:[]},
-      onRequest:()=>assert.fail("Offered checks should stage locally"),onEvent:()=>assert.fail("Do not narrate before both rolls")});
+  for (const text of ["Look for a way up to the roof.","Examine the scratches at the doorway and latch."]) {
+    stagedActors.length=0;
+    const searches=party.map(h=>({playerId:h.playerId!,characterId:h.id,text,
+      plannedCheck:{skill:"perception" as const,dc:13,reason:"Look for signs of a safe route."}}));
+    for (const recordedChecks of [[],[{playerId:players[0].id,skill:"perception" as const,success:false,summary:"No route visible."}]]) {
+      await runDmTurn({context,history:[],plan,tools:checks,localCheck:true,skillActions:searches,recordedChecks,
+        memory:{...memory,mechanisms:[{index:0,outcome:"solved",progress:"The lamp is lit."}]},
+        progress:{currentAreaId:"inn",quests:[],revision:1,areas:[],paths:[],elapsedMinutes:0,exploration:[]},
+        onRequest:()=>assert.fail("Offered checks should stage locally"),onEvent:()=>assert.fail("Do not narrate before both rolls")});
+    }
+    assert.deepEqual(stagedActors,party.map(h=>h.id));
   }
-  assert.deepEqual(stagedActors,party.map(h=>h.id));
   const tools = buildTools(context, (input, _, update) => {
     prompts++;
     assert.deepEqual(input.suggestionChecks, [null, null]);
