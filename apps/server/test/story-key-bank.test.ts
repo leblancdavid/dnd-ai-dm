@@ -7,7 +7,7 @@ import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions } 
 import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, unnamedControl, writtenClue } from "../src/story-puzzles";
 import { emptyMemory } from "../src/story-state";
 import { heardPuzzleFacts } from "../src/story-director";
-import { commitsChoice, lockedDecision } from "../src/story-puzzles";
+import { commitsChoice, lockedDecision, noteClarification } from "../src/story-puzzles";
 
 const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third:"drain",
   purpose:"fill the reservoir",result:"The water climbs to the brass rim.",
@@ -80,6 +80,22 @@ test("a musical exchange commits the first note, persists the second-stage lock 
     memory=JSON.parse(JSON.stringify(rememberScene(memory,view,quote,update,[],plan)));
   }
   const [first,last]=puzzle.mechanics.steps!;
+  const tune="Play the high, low, then middle notes on the signal instruments.";
+  const correction=noteClarification(puzzle,tune,"Iris")!;
+  assert.equal(move(tune),undefined);
+  assert.equal(checkStoryUpdate({outcomes:[{action:0,status:"blocked",quote:correction.quote}]},
+    correction.quote,plan,memory,view,[],[hero],[tune],["a"]),null);
+  const instrument=first.replace("Ring the ","");
+  assert.deepEqual(move(`Play a committed ${instrument} note.`),move(first));
+  assert.deepEqual(move(`Complete the committed ${instrument} note.`),move(first));
+  play(`Play a committed ${instrument} note.`,true);
+  assert.equal(memory.mechanisms?.[0].completedSteps,1);
+  assert.equal(move(`Complete the committed ${instrument} note.`),undefined);
+  memory=emptyMemory();
+  assert.equal(move(`Play a soft test on the ${instrument}.`)?.kind,"test");
+  assert.equal(move(`Play a committed ${instrument} note if safe.`),undefined);
+  assert.equal(move("Play a committed bell note."),undefined);
+  assert.equal(move("Play the high or low bell note."),undefined);
   assert.equal(move("Test the low bell and listen to its response.")?.kind,"test");
   assert.equal(move("Test the low-pitched bell and listen to its response.")?.kind,"test");
   const pitched=(s:string)=>s.replace(/ (bell|gong)$/,"-pitched $1");

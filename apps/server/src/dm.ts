@@ -47,7 +47,7 @@ import { canFinishByNote, decisionStorySchema, expandEvidence, outcomesSchema, r
 import { availableRoutes, openAction, pendingBattlePuzzle, pendingDecision, settledPuzzles, superseded, withdrawIntent } from "./story-state";
 import {beforeBattle,preparation,preparationClarification} from "./story-readiness";
 import { actorMention, objectivePassage, command, followThrough, introductionQuestion, introExchange, subjectMatch, thwarted, matchesAction, objectiveCommand, interpret, witnessedResult, spokenQuestion, resemblesObjective, words } from "./story-intent";
-import { bypassDecision, inspectControls, inspectPreview, lockedDecision, lockedKeys, missingSetting, preparedPassage, relatedRecollection, selectorTerms, socketFinding, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
+import { bypassDecision, inspectControls, inspectPreview, lockedDecision, lockedKeys, missingSetting, noteClarification, preparedPassage, relatedRecollection, selectorTerms, socketFinding, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
 import { climaxArea, heardPuzzleFacts, localContacts, pairedObservations, preparedObservation, puzzleLead, questionLead } from "./story-director";
 
@@ -509,7 +509,9 @@ export async function runDmTurn(args: SkillActions & {
       const blocked = controlIndex>=0 && audience.includes(solo.playerId) &&
         (!physical || audience.every(id=>physical.witnesses?.includes(id))) &&
         (lockedDecision(controls[0],solo.text,characterNarrationName(hero,context.party),physical?.setting,physical?.locked) ??
-          bypassDecision(controls[0],solo.text,characterNarrationName(hero,context.party),physical?.completedSteps));
+          bypassDecision(controls[0],solo.text,characterNarrationName(hero,context.party),physical?.completedSteps) ??
+          (!physical?.locked && !physical?.completedSteps && !args.memory?.scenes.some(s=>s.location===local?.name && s.danger)
+            ? noteClarification(controls[0],solo.text,characterNarrationName(hero,context.party)) : undefined));
       if (blocked) {
         const {quote,question,suggestions} = blocked;
         onEvent({type:"text",value:quote});

@@ -56,11 +56,21 @@ export function controlVocabulary(puzzle:Puzzle) {
     const pitch=label.match(/^(ring|strike|test) (low|middle|high) (bell|gong)$/);
     if (pitch && /\bpitch\b/.test(description)) {
       if (pitch[1]==="test" && move.effect==="test" && !move.locksUntilBypass) {
+        aliases.add(`test ${pitch[2]} ${pitch[3]} note`);
+        aliases.add(`play soft test on ${pitch[2]} ${pitch[3]}`);
         aliases.add(`${label} pitch`);
         aliases.add(`${label} as isolated pitch`);
         aliases.add(`${label} softly`);
         aliases.add(`softly ${label}`);
       } else if (pitch[1]!=="test") {
+        const instrument=`${pitch[2]} ${pitch[3]}`;
+        for (const noun of [instrument,`${instrument} note`]) {
+          for (const verb of ["play","sound",pitch[1],"complete"]) {
+            for (const mode of ["committed","full"]) aliases.add(`${verb} ${mode} ${noun}`);
+          }
+          aliases.add(`commit ${noun}`);
+          aliases.add(`commit to ${noun}`);
+        }
         aliases.add(`sound ${pitch[2]} ${pitch[3]}`);
         for (const role of move.at===0 ? ["opening","first"] : ["last","final"]) {
           for (const verb of [pitch[1],"sound"]) for (const prep of ["as","for"])
@@ -95,6 +105,23 @@ export function controlVocabulary(puzzle:Puzzle) {
   }
   vocabularies.set(puzzle,map);
   return map;
+}
+
+/** A proposed tune is not permission to choose which calls to perform.
+ * Explain the available controls without evaluating the proposed order. */
+export function noteClarification(puzzle:Puzzle,intent:string,actor:string) {
+  if (!/^play (?:the )?(?:low|middle|high)(?:,? (?:then |and )?(?:low|middle|high)){2} notes?(?: on (?:the )?(?:signal )?instruments)?[.!]?$/i.test(intent.trim()) ||
+      puzzle.mechanics?.steps?.length!==2 || !/\bfirst and last calls\b/i.test(puzzle.mechanics.orientation ?? "")) return;
+  const moves=puzzle.mechanics.moves ?? [];
+  for (const pitch of ["low","middle","high"]) {
+    if (!moves.some(m=>m.at===0 && m.effect==="test" && !m.locksUntilBypass &&
+        command(m.action)===`test ${pitch} bell`)) return;
+    if (![["ring","bell"],["strike","gong"]].every(([verb,noun],at)=>moves.some(m=>
+      m.at===at && (m.effect==="advance" || m.locksUntilBypass) && command(m.action)===`${verb} ${pitch} ${noun}`))) return;
+  }
+  return {quote:`${actor} cannot play all three notes on the signal instruments. Only the first and last calls are needed. Nothing sounds.`,
+    question:"Which pitch do you choose for the bell? Say “test” to listen safely or “ring” to commit.",
+    suggestions:["Compare the clues","Ask for a hint"]};
 }
 
 /** A selector's labels belong to its instructions. Do not turn a destination
