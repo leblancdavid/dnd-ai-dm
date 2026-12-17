@@ -21,7 +21,8 @@ import { availableCover, benefitError, challengeId, preparedBenefits, saveBenefi
 import { localContacts, pairedObservations, retireOpposition, witnessedReplies } from "../src/story-director";
 import { objectivePassage } from "../src/story-intent";
 import {beforeBattle,preparation,readyRoute,savePreparation} from "../src/story-readiness";
-import {pendingDecision,recoveryDecision} from "../src/story-state";
+import {clarificationDecision,pendingDecision,recoveryDecision,unfinishedReminder} from "../src/story-state";
+import {inspectionCitation} from "../src/story-intent";
 import { moveCargo, travelParty } from "../src/story-route";
 import { contradictsRoster, rosterText, rosterView } from "../src/story-roster";
 import { applyProgressCommand } from "../src/campaign-progress";
@@ -107,6 +108,92 @@ test("a search for two record entries differs from inspecting two objects or tak
     assert.match(followThrough(`Check ${source} for the cart and its owner.`)!,/one written source/);
   assert.match(followThrough("Check the cart and its harness.")!,/both targets/);
   assert.doesNotMatch(followThrough("Check the register for the cart and take the seal.") ?? "",/one written source/);
+});
+
+test("a rejected pair returns to the waiting owner without dropping the other seat or replaying work",()=>{
+  const memory=emptyMemory();
+  const witnesses=["a","b"];
+  const actions=[{actionId:"one",playerId:"a",text:"Inspect the road"},{actionId:"two",playerId:"b",text:"Ask the guide about the stream"}];
+  trackActions(memory,"Bridge",{actions,party:true,results:[]},undefined,undefined,false,false,witnesses);
+  const decide=()=>clarificationDecision(memory,"Bridge",witnesses,actions,["Ada","Ben"]);
+  const waiting=memory.actions![1];
+  waiting.status="deferred";
+  const prompt=decide()!;
+  assert.equal(prompt.playerId,"b");
+  assert.match(prompt.question,/Ben.*stream/);
+  assert.equal(withdrawIntent(memory,"a",prompt.suggestions[0]),undefined);
+  assert.equal(clarificationDecision(memory,"Bridge",["b"],actions,["Ada","Ben"]),undefined);
+  assert.equal(clarificationDecision(memory,"Mill",witnesses,actions,["Ada","Ben"]),undefined);
+  waiting.check="Recorded roll";
+  assert.equal(decide(),undefined);
+  delete waiting.check;
+  waiting.pendingCommand="Apply the price";
+  assert.equal(decide(),undefined);
+  assert.equal(withdrawIntent(memory,"b",prompt.suggestions[0]),undefined);
+  delete waiting.pendingCommand;
+  assert.equal(withdrawIntent(memory,"b",prompt.suggestions[0]),"two");
+  assert.equal(memory.actions![0].status,"pending");
+});
+
+test("personal reminders retain a completed prefix and expose only the owner's remaining step",()=>{
+  const {play,memory}=fixture();
+  const witnesses=["a","b"];
+  memory.actions=[{actionId:"work",playerId:"a",intent:"Lift the lid and inspect the lining",status:"partial",
+    witnesses,location:"Bridge",steps:[{text:"Lift the lid",done:true},{text:"Inspect the lining",done:false}]}];
+  const saved=CampaignPlaySchema.parse(play).narrative!;
+  const reminder=unfinishedReminder(saved,"a","Town",witnesses)!;
+  assert.match(reminder,/at Bridge.*Inspect the lining.*reference/);
+  assert.doesNotMatch(reminder,/Lift the lid/);
+  assert.equal(unfinishedReminder(saved,"b","Town",witnesses),undefined);
+  assert.equal(withdrawIntent(saved,"a",reminder.split("To cancel: ")[1]),"work");
+  assert.equal(saved.actions![0].steps![0].done,true);
+  assert.equal(unfinishedReminder(saved,"a","Bridge",witnesses),undefined);
+});
+
+test("a witnessed inspection can establish a detail without establishing its cause",()=>{
+  const intent="Continue examining the tracks and mud with Tess.";
+  const finding="Ada examines the tracks and mud with Tess and finds the tracks unusually deep; the mud does not prove whether the cart was loaded.";
+  const quote=`${finding} Tess says, “I need to get home. If I miss the ferry, I may not make it.”`;
+  assert.equal(inspectionCitation(intent,quote,"Ada"),finding);
+  assert.equal(checkSetback(intent,finding),false);
+  assert.equal(inspectionCitation(intent,quote,"Ben"),undefined);
+  assert.equal(inspectionCitation(intent,quote.replace("Tess says","Rob says"),"Ada"),undefined);
+  assert.equal(inspectionCitation(intent,quote.replace("get home","explain why you are wrong"),"Ada"),undefined);
+  for (const bad of [finding.replace("the mud does","the sand does"),finding.replace("examines","cannot examine"),
+    finding.replace("the tracks unusually deep","nothing"),finding.replace("with Tess","with Rob"),`${finding} The attempt fails.`])
+    assert.equal(checkSetback(intent,bad),true,bad);
+});
+
+test("only a matching checked inspection finishes an agreed joint task after reload",()=>{
+  const memory=emptyMemory();
+  const audience=["a","b"];
+  const request="Ask Tess to open a chest with me and examine the coins and lining for signs of trouble.";
+  const evidence="Ada asks Tess to open a chest and examine the coins and lining for signs of trouble. Tess agrees, and together you open a chest. The inspection remains unfinished.";
+  trackActions(memory,"Vault",{party:true,actions:[{playerId:"a",actionId:"ask",text:request}],results:[]},
+    [{action:0,status:"partial",quote:evidence}],undefined,false,false,audience,["Ada"]);
+  assert.deepEqual(memory.actions![0].steps?.map(s=>s.done),[true,false]);
+  const follow="Continue examining the coins and lining with Tess.";
+  const final="Ada examines the coins and lining in the open chest with Tess and finds the coins discolored; the lining does not establish whether the chest was flooded.";
+  const attempt=(text=follow,quote=final,seat="a",witnesses=audience,location="Vault",success=true,duplicate=false)=>{
+    const saved=CampaignPlaySchema.shape.narrative.parse(memory)!;
+    if (duplicate) saved.actions!.push({...structuredClone(saved.actions![0]),actionId:"other"});
+    trackActions(saved,location,{party:true,actions:[{playerId:seat,actionId:"inspect",text}],
+      results:[{playerId:seat,skill:"investigation",success,summary:"Roll for the inspection"}]},
+      [{action:0,status:success ? "success" : "failure",quote}],undefined,false,false,witnesses,["Ada"]);
+    return saved.actions!.find(a=>a.actionId==="ask")!;
+  };
+  const done=attempt();
+  assert.equal(done.status,"resolved");
+  assert.equal(done.fulfilledBy,"inspect");
+  assert.equal(done.evidence,evidence);
+  assert.equal(done.check,undefined);
+  for (const prior of [attempt(follow.replace("Tess","Nia")),attempt(follow.replace("coins","keys")),
+    attempt(follow,final.replace("chest","drawer")),attempt(follow,final,"b"),attempt(follow,final,"a",["a"]),
+    attempt(follow,final,"a",audience,"Cellar"),attempt(follow,final,"a",audience,"Vault",false),
+    attempt(follow,final,"a",audience,"Vault",true,true)]) {
+    assert.equal(prior.status,"partial");
+    assert.deepEqual(prior.steps?.map(s=>s.done),[true,false]);
+  }
 });
 
 test("repeated deferrals give the owner a way out, never a substitute decision from another seat",()=>{

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { CampaignPlaySchema, type SkillCheckRound } from "@dnd/shared";
 import { inspectionResult } from "../src/story-intent";
-import { recallScene, rememberScene, viewpoint, type StoryUpdate } from "../src/story-memory";
+import { recallScene, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "../src/story-memory";
 import { assessTurn, commitTurn, verifyReplay, type ReplayCase, type ReplayTurn } from "../src/story-replay";
 import { storyReport } from "../src/story-report";
 import { informationRound, inspectionProof } from "../src/story-round";
@@ -62,6 +62,40 @@ test("mixed information turns use only pre-turn knowledge and preserve each disc
   assert.deepEqual(survey.ledger?.filter(e=>e.kind==="discovery").map(e=>e.quote),[sign.finding]);
   assert.equal(attempt(["Take the lamp",read]),undefined);
   assert.equal(attempt([inspect,"Read the landing sign and move it"]),undefined);
+});
+
+test("a local appeal and a qualified inspection bind independently to their authored opening evidence",()=>{
+  const t=snapshot("opening").before;
+  const {plan,party,view,round}=t;
+  const area=plan.areas.find(a=>a.id===view.areaId)!;
+  const [lamp,,reply]=area.observations!;
+  lamp.subjects=["grooves","lamp"];
+  Object.assign(reply,{publicIntroduction:true,requires:undefined,commands:["Ask Mara what needs attention"],
+    finding:'Mara nods. “The river is rising. We need to warn the people at the landing.”'});
+  const memory=emptyMemory();
+  rememberOpening(plan,memory,"You arrive in Greenbank.",view.witnesses,"The village of Greenbank sits beside a river.");
+  t.memory=CampaignPlaySchema.shape.narrative.parse(memory)!;
+  round.actions[0].text="Examine the grooves on the lamp beside Mara.";
+  round.actions[1].text="Ask Mara what urgent trouble Greenbank needs help with.";
+  const compile=()=>informationRound(plan,area.id,t.memory,round,party.map(h=>h.name),view.witnesses);
+  const batch=compile()!;
+  assert.match(batch.text,/grooves on the lamp beside Mara/);
+  Object.assign(t,{text:batch.text,question:batch.prompt.question,update:batch.prompt.story});
+  assert.equal(assessTurn(t).accepted,true);
+  const saved=commitTurn(structuredClone(t),true);
+  for (const source of [lamp,reply]) assert.ok(saved.ledger?.some(e=>e.quote===source.finding));
+  assert.equal(saved.actions?.filter(openAction).length,0);
+  const inspect=round.actions[0].text;
+  for (const bad of [inspect.replace("lamp","wheel"),inspect.replace("Mara","stranger"),inspect.replace("."," and take it.")]) {
+    round.actions[0].text=bad;
+    assert.equal(compile(),undefined);
+  }
+  round.actions[0].text=inspect;
+  t.memory.openingCommunity!.witnesses=view.witnesses.slice(0,1);
+  assert.equal(compile(),undefined);
+  t.memory.openingCommunity!.witnesses=view.witnesses;
+  round.actions[1].text=round.actions[1].text.replace("Greenbank","Southbank");
+  assert.equal(compile(),undefined);
 });
 
 test("an exact investigation receipt proves a finding without a wording heuristic, never for another seat or roll",()=>{

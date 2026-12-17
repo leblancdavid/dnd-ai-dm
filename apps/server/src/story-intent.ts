@@ -350,6 +350,19 @@ export const thwarted = (line: string) =>
   /\b(?:not|never|cannot|fails?|failed|unable|tries|attempts|blocked|still closed|remains? (?:trapped|shut|closed|locked)|doesn['’]t|won['’]t|can['’]t|didn['’]t|refus\w*|declin\w*|jam(?:s|med)?|stuck|resists?|won't budge|no effect|unless|might|would|could|if|plans? to|intends? to)\b/i
     .test(line.replace(/\b(?:the|its|his|her|their|[\p{L}]+['’]s)\s+(?:jammed|stuck)\s+(?=\p{L})/giu,""));
 
+/** Keep an inspection's complete first sentence when the only other
+ * sentence is a companion describing their own concern. */
+export function inspectionCitation(intent:string,quote:string,actor:string) {
+  const witness=intent.trim().match(/ with (\p{L}+)[.!]?$/iu)?.[1];
+  if (!witness || !actor || !quote.startsWith(`${actor} `) || nonEvent(quote)) return;
+  const match=quote.match(/^([^.!?“”"]+[.!]) (\p{L}+) (?:says|adds|replies)[,:] [“"]I (?:need|want|have) to [^“”"]+[”"]$/iu);
+  if (!match || command(match[2])!==command(witness) || checkSetback(intent,match[1]) ||
+      !subjectMatch(intent,match[1]) || !/\b(?:finds|observes|notices)\b/.test(match[1]) ||
+      !/^(?:continue )?(?:examin(?:e|ing)|inspect(?:ing)?|study(?:ing)?) /i.test(intent) ||
+      /\b(?:wrong|mistaken|failed?|never|refus\w*|denies|lied|impossible|actually|instead|you|your)\b/i.test(quote.slice(match[1].length))) return;
+  return match[1];
+}
+
 /** The answer to an information request can include an unrelated refusal.
  * Require the observation AND an explanation before discounting dialogue. */
 export function checkSetback(intent:string, quote:string) {
@@ -361,6 +374,17 @@ export function checkSetback(intent:string, quote:string) {
         subjectMatch(intent,line))) return true;
   if (!thwarted(quote)) return false;
   if (helpExchange(intent,quote)) return false;
+  // A two-target inspection may establish a feature of one and a limit on
+  // what the other proves. That is not failure to examine either object.
+  const pair=intent.trim().match(/^(?:continue )?(?:examin(?:e|ing)|inspect(?:ing)?|study(?:ing)?) (?:the )?(\p{L}+) and (?:the )?(\p{L}+)(?: with (\p{L}+))?[.!]?$/iu);
+  if (pair && !nonEvent(quote)) {
+    const [,first,second,witness]=pair;
+    const [observed,limit,...rest]=quote.split(/;\s+/);
+    const finding=new RegExp(`^\\p{L}+ (?:examines|inspects|studies) (?:the )?${first} and (?:the )?${second}(?: (?:in|on|at) [\\p{L} -]+)?${witness ? ` with ${witness}` : ""} and (?:finds|notices|observes) (?:the )?${first} [\\p{L} -]+$`,"iu");
+    const exclusion=new RegExp(`^(?:the )?${second} (?:does|do) not (?:establish|prove|show) whether [\\p{L} -]+[.!]$`,"iu");
+    if (!rest.length && limit && finding.test(observed) && !thwarted(observed) &&
+        exclusion.test(limit) && !thwarted(limit.replace(/ not /i," "))) return false;
+  }
   // Finding a route and describing a possible precaution is not a failed
   // scouting check. Keep the conditional advice separate from the finding.
   if (interpret(intent).verb==="scout" && !interpret(intent).clarify && !/[“”"]/.test(quote) && !nonEvent(quote)) {

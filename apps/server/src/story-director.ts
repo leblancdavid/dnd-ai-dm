@@ -25,6 +25,25 @@ export function questionLead(plan:CampaignPlan,memory:NarrativeMemory|undefined,
   if (line.length>=24 && line.length<=95) return line;
 }
 
+// A surface and its markings must identify the very same observation.
+// A nearby person's name locates it; it does not authorize a conversation.
+export function observationSubject(plan:CampaignPlan,memory:NarrativeMemory|undefined,view:View,intent:string) {
+  const subject=inspectionKey(intent)?.subject;
+  if (!subject || plan.length!=="one-off") return subject;
+  const qualified=subject.match(/^([\p{L} -]+?) on ([\p{L} -]+?)(?: beside ([\p{L} -]+))?$/u);
+  if (!qualified || /[?;"“”]|\b(?:and|or|then|while|before|after|without|if|unless)\b/i.test(intent)) return subject;
+  const [,item,surface,person]=qualified;
+  const options=plan.areas.find(a=>a.id===view.areaId)?.observations?.filter(o=>
+    o.subjects.some(s=>[item,surface,subject].includes(command(s))));
+  if (options?.length!==1 || options[0].requires || ![item,surface].every(label=>
+      options[0].subjects.some(s=>command(s)===label))) return subject;
+  if (person) {
+    const contacts=localContacts(plan,memory,view,person);
+    if (contacts.length!==1 || !contacts[0].names.includes(person)) return subject;
+  }
+  return item;
+}
+
 /** Prepared first observations and witnessed recalls. Changes and danger need adjudication. */
 export function preparedObservation(plan: CampaignPlan, areaId: string | null, memory: NarrativeMemory | undefined,
   intent: string, actor: string, actionId?: string, audience: string[] = []) {
@@ -115,12 +134,17 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
   if (!subject) return;
   const recall = ["recall","remember","revisit"].includes(verb);
   const recognition=verb==="ask" && command(intent).match(/^ask ([\p{L} ’'-]+?) (?:whether|if) (?:she|he|they) recogni[sz]es? ([\p{L} ’'-]+)$/u);
+  const subjectHere=observationSubject(plan,memory,{areaId,location:area.name,witnesses:audience},intent);
+  const help=verb==="ask" && command(intent).match(/^ask ([\p{L} -]+?) what (?:urgent |immediate )?(?:trouble|problem|issue) ([\p{L}-]+) needs help with$/u);
   const choices = area.observations?.filter(o => {
     const kind = o.kind ?? "inspect";
     if (recall) return ["inspect","read","ask"].includes(kind) && known.some(e => e.quote === o.finding) &&
       o.subjects.some(alias => command(alias) === subject);
     if (kind === "inspect" || kind === "read") return (/^(inspect|examine|study|look|check)$/.test(verb) || kind === verb) &&
-      (o.subjects.some(alias => command(alias) === subject) || matches(intent,o.commands ?? []));
+      (o.subjects.some(alias => command(alias) === (subjectHere ?? subject)) || matches(intent,o.commands ?? []));
+    if (kind==="ask" && help && o.publicIntroduction && !o.requires && memory?.openingCommunity &&
+        shared(memory.openingCommunity) && command(memory.openingCommunity.name)===help[2] &&
+        command(o.subjects[0])===help[1] && o.commands?.some(c=>command(c)===`ask ${help[1]} what needs attention`)) return true;
     if (kind==="ask" && recognition && o.requires && command(o.subjects[0])===recognition[1] &&
         !/\b(?:and|or|then|instead|without)\b/.test(recognition[2])) {
       const [topic,landmark,...extra]=recognition[2].split(/ (?:on|at|in|from) /);
@@ -186,8 +210,9 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
       memory?.world?.some(f => f !== prerequisite && subjects.some(alias => command(`${f.subject} ${f.quote}`).includes(command(alias))))) return;
   const action = recall ? "recalls the" : { inspect: "examines the", collect: "takes the", test: "tests the",
     read:verb==="read" ? "reads the" : "examines the", ask: "asks" }[kind];
+  const label=subjectHere && subjectHere!==subject ? intent.trim().replace(/^(?:I )?(?:read|inspect|examine|study|look at|check) (?:the )?/i,"").replace(/[.!]$/,"") : subject;
   const lead = speaker ? `${actor} asks ${intent.trim().replace(/^(?:I )?ask /i,"").replace(/[.!]$/,"")}.` :
-    `${actor} ${action} ${subject}.`;
+    `${actor} ${action} ${label}.`;
   const text = `${lead} ${finding}`;
   if (text.length > 400) return;
   return { text, prompt: { playerId: null, question, suggestions, suggestionChecks: suggestions.map(() => null),

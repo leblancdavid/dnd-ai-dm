@@ -5,7 +5,7 @@ import type { StoryUpdate } from "./story-memory";
 import { publicAftermath } from "./one-off";
 import { recordDetour } from "./story-route";
 import { preparations,readyRoute } from "./story-readiness";
-import { preparedSequence, command, completed, completedIntent, directRequest, interpret, matchesAction, objectiveCommand, subjectMatch, checkSetback, witnessedResult, confirmsVerb, causalResult, followThrough, helpAndAsk } from "./story-intent";
+import { preparedSequence, command, completed, completedIntent, directRequest, interpret, matchesAction, objectiveCommand, subjectMatch, checkSetback, witnessedResult, confirmsVerb, causalResult, followThrough, helpAndAsk, nonEvent, thwarted } from "./story-intent";
 import { clauses, contestedActions, deliveryTarget, permissionRequest, reciprocal, recordTransfer, servingQuote, sharedServing, stepEvidence, transfer, transferEvidence } from "./story-operations";
 import { applyFollowUps, branchEffects, climaxArea } from "./story-director";
 import { requestsControl } from "./story-puzzles";
@@ -582,12 +582,53 @@ export function controlSnapshot(memory:NarrativeMemory) {
   return createHash("sha256").update(JSON.stringify(states)).digest("hex");
 }
 const actionRef=(entry:Action)=>createHash("sha256").update(entry.actionId).digest("hex").slice(0,10);
-const canWithdraw=(entry:Action)=>openAction(entry) && entry.status!=="awaiting-roll" && entry.status!=="pending-effect";
+const canWithdraw=(entry:Action)=>openAction(entry) && !entry.pendingCommand &&
+  entry.status!=="awaiting-roll" && entry.status!=="pending-effect";
 function withdrawal(entry:Action,records:Action[],privateReference=false) {
   const intent=entry.intent.replace(/[.!]$/,"");
   const unique=records.filter(a=>a.playerId===entry.playerId && canWithdraw(a) && command(a.intent)===command(intent)).length===1;
   const target=!privateReference && unique && intent.length<=130 && !/[?;"“”]/.test(intent) ? intent : `reference ${actionRef(entry)}`;
   return `Withdraw my action: ${target}`;
+}
+/** Personal journal, never public narration. A completed prefix is evidence,
+ * not an instruction to do the same work again. */
+export function unfinishedReminder(memory:NarrativeMemory|undefined,seat:string,location:string|undefined,roster:string[]) {
+  const records=memory?.actions ?? [];
+  const tasks=records.filter(a=>a.playerId===seat && canWithdraw(a) && a.witnesses?.includes(seat) &&
+    !a.check && ["deferred","partial","interrupted","attempted"].includes(a.status));
+  const entry=tasks.find(a=>a.location===location) ?? tasks[0];
+  if (!entry) return;
+  const remaining=entry.steps?.filter(s=>!s.done).map(s=>s.text).join(", then ") || entry.intent;
+  const privateTask=!roster.length || roster.some(id=>!entry.witnesses!.includes(id));
+  const cancel=withdrawal(entry,records,privateTask || remaining!==entry.intent || entry.intent.length>90);
+  const label=remaining.length>105 ? `${remaining.slice(0,102)}…` : remaining;
+  const where=entry.location===location ? "here" : `at ${entry.location.slice(0,45)}`;
+  return `Unfinished ${where}: ${label.replace(/[.!?]$/,"")}. To cancel: ${cancel}`;
+}
+/** Last resort after rejected prose, before any result has been committed.
+ * Route a clarification to one owner, without turning an unrelated menu
+ * choice into a replacement for their submission. */
+export function clarificationDecision(memory:NarrativeMemory|undefined,location:string,witnesses:string[],
+  actions:SkillCheckRound["actions"],names:string[]) {
+  const records=memory?.actions;
+  if (!records || !actions.length || !witnesses.length || actions.some(a=>a.plannedCheck)) return;
+  const candidates=actions.flatMap((a,i)=>{
+    const entry=records.find(r=>r.actionId===a.actionId);
+    if (!entry || !names[i] || entry.location!==location || entry.playerId!==a.playerId ||
+        entry.intent!==a.text || !["pending","deferred"].includes(entry.status) || entry.check ||
+        entry.conflict || entry.pendingCommand || entry.steps?.some(s=>s.done) ||
+        !witnesses.includes(a.playerId) || entry.witnesses?.length!==witnesses.length ||
+        !witnesses.every(id=>entry.witnesses!.includes(id))) return [];
+    return [{entry,name:names[i]}];
+  });
+  if (candidates.length!==actions.length) return;
+  const {entry,name}=candidates.find(c=>c.entry.status==="deferred") ?? candidates[0];
+  const task=entry.steps?.[0]?.text ?? entry.intent;
+  const label=task.length>150 ? `${task.slice(0,147)}…` : task.replace(/[.!?]$/,"");
+  const question=entry.status==="deferred"
+    ? `${name}, “${label}” is still open. What would you change about your approach, or do you withdraw the request?`
+    : `${name}, for “${label}”, what single step should happen first? You can also withdraw the unfinished request.`;
+  return {playerId:entry.playerId,question,suggestions:[withdrawal(entry,records)],suggestionChecks:[null]};
 }
 export function pendingDecision(memory:NarrativeMemory|undefined,witnesses:string[],eligible:string[]) {
   const entry=memory?.actions?.find(a=>canWithdraw(a) &&
@@ -694,6 +735,32 @@ function continuedWork(step:string,text:string,quote:string,actor:string) {
   });
 }
 
+// The first step is a request to work together. Agreement proves delivery,
+// never the inspection itself. Require the same companion and work surface
+// again in the later, independently checked observation.
+function jointInspectionRequest(intent:string,evidence:string,actor:string) {
+  const request=command(intent).match(/^ask (\p{L}+) to open ((?:\p{L}+ ){0,2}(\p{L}+)) with me and ((?:examine|inspect|study) (\p{L}+ and \p{L}+)(?: for signs of trouble)?)$/u);
+  if (!request || nonEvent(evidence) || /[?;"“”]|[.!]\s*\S/.test(intent) ||
+      /\b(?:another|other|different|instead|refuses?|declines?|pretends?|unless|if)\b/i.test(evidence)) return;
+  const [,person,object,surface,task,targets]=request;
+  const [asked,answer]=evidence.split(/(?<=[.!?])\s+/);
+  if (!answer || command(asked)!==`${command(actor)} asks ${person} to open ${object} and ${task}` ||
+      !new RegExp(`^${person} agrees and together (?:you|they) open (?:\\p{L}+ ){0,2}${surface}$`,"u").test(command(answer.replace(/agrees, and/i,"agrees and").split(/[;,]/)[0])) ||
+      thwarted(asked)) return;
+  return {person,surface,targets};
+}
+
+function continuedInspection(prior:Action,text:string,quote:string,actor:string) {
+  if (!prior.evidence || prior.steps?.length!==2 || !prior.steps[0].done || prior.steps[1].done ||
+      nonEvent(quote) || checkSetback(text,quote)) return false;
+  const work=jointInspectionRequest(prior.intent,prior.evidence,actor);
+  if (!work) return false;
+  const {person,surface,targets}=work;
+  const continuation=command(text).match(/^continue (?:examining|inspecting|studying) (.+)$/u);
+  return continuation?.[1]===`${targets} with ${person}` &&
+    new RegExp(`^${command(actor)} (?:examines|inspects|studies) ${targets} (?:in|on) open ${surface} with ${person} and (?:finds|observes|notices) `,"u").test(command(quote));
+}
+
 export function trackActions(memory: NarrativeMemory, location: string, round: SkillCheckRound,
   outcomes: StoryUpdate["outcomes"], awaiting?: string, combat = false, simulated = false, witnesses?: string[],
   actors?: string[],areaId?:string|null,plan?:CampaignPlan|null) {
@@ -738,7 +805,8 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
       const done = prefix && (resolved || !!previous?.steps?.[j]?.done ||
         !!(status === "partial" && result && actor && (transfer(part)
           ? j === 0 && transferEvidence(memory,actor,text,result.quote)
-          : stepEvidence(text,result.quote).some(sentence => confirmsVerb(part,sentence,actor)))));
+          : j===0 && !!jointInspectionRequest(text,result.quote,actor) ||
+            stepEvidence(text,result.quote).some(sentence => confirmsVerb(part,sentence,actor)))));
       prefix = done;
       return {text:part,done};
     }) : undefined;
@@ -775,18 +843,27 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
     // A later, independently validated submission can finish the next step.
     // Keep its own receipt (including any cost), and never replay the prefix.
     if (resolved && actor && result && !simulated && witnesses?.includes(playerId) && parts.length===1 &&
-        !contested.has(i) && completed(round,i,status) && completedIntent(text,result.quote,actor)) {
+        !contested.has(i) && completed(round,i,status)) {
+      const ordinary=completedIntent(text,result.quote,actor);
       const candidates=records.filter(r=>r.status==="partial" && r.playerId===playerId && r.location===location &&
-        !r.conflict && !r.check && r.witnesses?.length===witnesses.length && witnesses.every(id=>r.witnesses!.includes(id)) &&
+        !r.conflict && !r.check && !r.pendingCommand && r.witnesses?.length===witnesses.length && witnesses.every(id=>r.witnesses!.includes(id)) &&
         !round.actions.some(a=>a.actionId===r.actionId) && r.steps?.[0]?.done).filter(r=>{
           const step=r.steps?.find(s=>!s.done)?.text;
-          return step && (command(step)===command(text) || continuedWork(step,text,result.quote,actor));
+          return step && (ordinary && (command(step)===command(text) || continuedWork(step,text,result.quote,actor)) ||
+            roll?.success && ["investigation","perception"].includes(roll.skill ?? "") &&
+            !!r.evidence && !superseded(memory,r.evidence) &&
+            (!plan || plan.areas.filter(a=>a.name===location).length===1) &&
+            continuedInspection(r,text,result.quote,actor));
         });
       if (candidates.length===1) {
         const prior=candidates[0];
         const next=prior.steps!.find(s=>!s.done)!;
+        const joint=/^continue (?:examining|inspecting|studying) /i.test(text) && continuedInspection(prior,text,result.quote,actor);
         next.done=true;
-        if (prior.steps!.every(s=>s.done)) prior.status="resolved";
+        if (prior.steps!.every(s=>s.done)) {
+          prior.status="resolved";
+          if (joint) prior.fulfilledBy=actionId;
+        }
       }
     }
     const target=resolved && actor && result && areaId && completed(round,i,result.status) &&
@@ -854,10 +931,7 @@ export function storyReminder(play: CampaignPlay, seat: string, host: boolean, r
     play.plan?.areas.find(({ id }) => id === play.plan?.preparation?.puzzles[entry.index]?.areaId)?.name === location);
   const superseded = new Set(play.narrative?.world?.flatMap(({ history }) => history));
   const current = play.narrative?.world?.find(shared);
-  const actions=play.narrative?.actions ?? [];
-  const privateWork=!host && actions.find(a=>a.playerId===seat && canWithdraw(a) && a.witnesses?.includes(seat) &&
-    (!roster.length || roster.some(id=>!a.witnesses!.includes(id))));
-  const reminder=privateWork ? `Unfinished: ${privateWork.intent.slice(0,150)}. To cancel: ${withdrawal(privateWork,actions,true)}` : undefined;
+  const reminder=host ? undefined : unfinishedReminder(play.narrative,seat,location,roster);
   return [...new Set([location, scene?.goal ?? quest?.title, scene?.danger, current?.quote, scene?.facts.at(-1),reminder,
     puzzle?.clues.at(-1), scene?.recent.at(-1) ?? quest?.updates?.at(-1)?.text]
     .filter((line): line is string => !!line && (line === current?.quote || ![...superseded].some((old) => line.includes(old))))

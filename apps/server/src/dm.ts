@@ -44,9 +44,9 @@ import { characterNarrationName, storyNarration } from "./story-narration";
 import { sceneCuePrefix, sceneCueStream } from "./scene-cue";
 import { adjacentExits, publicPayoff, revisitedChecks, sceneBlueprint, scenePacket, turnBrief, turnTools, witnessedCast } from "./turn-brief";
 import { authoredCheck, compoundInspection, preparedBenefits, heroStatus, inspectionMethod, inspectionSubject, investigationChallenge, recordedOutcomes, accessChallenge, stabilizationTarget } from "./story-benefits";
-import { helpAndAsk } from "./story-intent";
+import { helpAndAsk, inspectionCitation } from "./story-intent";
 import { canFinishByNote, checkStoryUpdate, decisionStorySchema, expandEvidence, outcomesSchema, recallScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
-import { availableRoutes, openAction, pendingBattlePuzzle, pendingDecision, settledPuzzles, superseded, withdrawIntent } from "./story-state";
+import { availableRoutes, clarificationDecision, openAction, pendingBattlePuzzle, pendingDecision, settledPuzzles, superseded, withdrawIntent } from "./story-state";
 import {beforeBattle,preparation,preparationClarification} from "./story-readiness";
 import { actorMention, objectivePassage, command, followThrough, introductionQuestion, introExchange, subjectMatch, thwarted, matchesAction, objectiveCommand, interpret, witnessedResult, spokenQuestion, resemblesObjective, words } from "./story-intent";
 import { bypassDecision, inspectControls, inspectPreview, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, relatedRecollection, selectorTerms, socketClarification, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
@@ -1402,7 +1402,22 @@ export async function runDmTurn(args: SkillActions & {
               const story = input.story;
               const reason = String(value.error);
               let repaired = false;
-              if (reason.startsWith("Ask the players which option they choose") && solo && puzzleScene &&
+              const inspection=reason.match(/^For action (\d+), preserve the successful (investigation|perception) check/);
+              if (inspection && !args.preparedTest && !story.puzzle) {
+                const index=Number(inspection[1]);
+                const a=args.skillActions?.[index];
+                const hero=a && context.party.find(h=>h.id===a.characterId && h.playerId===a.playerId);
+                const outcome=story.outcomes?.find(o=>o.action===index);
+                const cited=expandEvidence(story,text)?.outcomes?.find(o=>o.action===index);
+                if (hero && a && outcome?.status==="success" && !outcome.together && cited &&
+                    args.recordedChecks?.some(r=>r.playerId===a.playerId && r.skill===inspection[2] && r.success)) {
+                  const quote=inspectionCitation(a.text,cited.quote,characterNarrationName(hero,context.party));
+                  if (quote) {
+                    outcome.quote=quote;
+                    repaired=true;
+                  }
+                }
+              } else if (reason.startsWith("Ask the players which option they choose") && solo && puzzleScene &&
                   !args.scene && !input.suggestionAudiences && !input.suggestionChecks?.some(Boolean) &&
                   story.outcomes?.every(o=>o.status==="resolved") && (!story.puzzle || story.puzzle.kind==="clue")) {
                 // Keep the cited observation. Replace a leading menu, never
@@ -1494,7 +1509,7 @@ export async function runDmTurn(args: SkillActions & {
               }
             }
             correction = JSON.stringify({draft:text, rejected:submittedPrompt, reason:value.error,
-              ...(String(value.error).startsWith("Describe what the inspection") && {
+              ...(/^(?:Describe what the inspection|For action \d+, cite a sentence naming the hero and inspected object)/.test(String(value.error)) && {
                 instruction:"Give each inspector a separate paragraph. Begin with their name and 'finds' followed by the exact inspected subject and the specific finding, including what is absent. For a survey name the surroundings and a visible landmark. Cite that entire paragraph. Do not invent evidence."}),
               results:args.recordedChecks?.length ? args.skillActions?.map((a,i)=>{
                 const roll=args.recordedChecks!.find(c=>c.playerId===a.playerId);
@@ -1600,7 +1615,13 @@ export async function runDmTurn(args: SkillActions & {
             const searches=!solo && args.skillActions.every(a=>/^(inspect|examine|search|study|read|check)$/.test(interpret(a.text).verb));
             const focus=searches && args.skillActions.map(a=>command(a.text).split(" for ")[0].replace(/^\w+ /,""))
               .find(s=>/^[\p{L} ’'-]{2,60}$/u.test(s) && !/^(surroundings|area|room)$/.test(s));
-            const result = await ask.execute({playerId:solo?.playerId ?? null,
+            const owner=args.plan?.length==="one-off" && local && !args.scene && !contested &&
+              !puzzle && !item && !inspection && !focus && clarificationDecision(args.memory,local.name,
+                context.party.flatMap(h=>h.playerId ? [h.playerId] : []),args.skillActions,args.skillActions.map(a=>{
+                  const h=context.party.find(h=>h.id===a.characterId && h.playerId===a.playerId && heroStatus(h)==="standing");
+                  return h ? characterNarrationName(h,context.party) : "";
+                }));
+            const result = await ask.execute(owner ? {...owner,story:{outcomes}} : {playerId:solo?.playerId ?? null,
               question:focus ? `Which detail of the ${focus} should you compare with what you already know?` :
                 item ? again ? `Do you search here for the ${item} or ask where to find it?` :
                 `Where are you looking for the ${item}?` :

@@ -24,7 +24,7 @@ import { checkStoryUpdate, puzzlePromptError, rememberOpening, rememberScene, un
 import { advanceDevelopments, blockAfterDeath, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, objectiveError, openAction, pendingBattlePuzzle, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, trackActions, victoryDecision, victoryInstruction, withdrawIntent, witnessTravel } from "./story-state";
 import { buildTools, resolveSkillCheck, type ToolContext } from "./tools";
 import { simulateBattle } from "./combat-simulation";
-import { closingTurn, pendingRelease, releaseDecision } from "./story-state";
+import { closingTurn, pendingRelease, releaseDecision, unfinishedReminder } from "./story-state";
 import { battleHandoff, blockedStations, earlierBattles, guardedExit, moveCargo, passageGate, summonedAfter, travelParty, unavailableStations } from "./story-route";
 import { encounterLayout, isMonsterKey } from "@dnd/rules-engine";
 import { adjacentExits, arrivalBrief, obstacleDecision, roundBrief } from "./turn-brief";
@@ -254,7 +254,8 @@ const beats: Beat[] = [
     question: "How do you help the displaced workers?", forbidden: /mill (?:is |stands )?unharmed|Ada [^.!?]{0,90}(?:mooring line|(?:untied|promised) boat|with the boat)/i },
 ];
 let memory = emptyMemory();
-if (generated) rememberOpening(plan,memory,`${scenario.openingScene}\n${scenario.openingHook}`,viewpoint(plan,plan.openingAreaId,party).witnesses);
+if (generated) rememberOpening(plan,memory,`${scenario.openingScene}\n${scenario.openingHook}`,
+  viewpoint(plan,plan.openingAreaId,party).witnesses,scenario.worldIntroduction);
 play.narrative = memory;
 let previous = "";
 let previousScene = "";
@@ -414,7 +415,9 @@ async function* playtest(): AsyncGenerator<Beat> {
     decisionsHere++;
     const unexplored = exits.filter(exit => !play.progress!.visitedAreaIds.some(id =>
       plan.areas.some(a => a.id === id && a.name === exit.name)));
+    const journal=(index:number)=>unfinishedReminder(memory,players[index].id,area.name,players.map(p=>p.id));
     const prompt = JSON.stringify({ hero: party[seat].name, personality: profiles[profile], turnsLeft: limit-i,
+      yourUnfinishedAction:journal(seat),
       travel:carry && `The party travels together. If you choose travel, use the exact action "${carry}<exit name>" to bring everyone. Otherwise act here.`,
       selection:choices.length ? "If choosing an offered action, use its exact wording as you would when clicking it. Put reasons in evidence. You can also propose your own action." : undefined,
       exploration: goal === "open" && decisionsHere > 5 && unexplored.length && !threat &&
@@ -685,7 +688,7 @@ async function* playtest(): AsyncGenerator<Beat> {
       const secondPrompt=JSON.stringify({...JSON.parse(prompt),hero:party[partner].name,
         history:history.filter(m=>!m.privateTo || m.privateTo.includes(players[partner].id)).slice(-10).map(m=>m.content),
         privateConversation:undefined,
-        yourEarlierGoals:[...objectives[partner]].slice(-4)});
+        yourUnfinishedAction:journal(partner),yourEarlierGoals:[...objectives[partner]].slice(-4)});
       const localSystem=system+" Another hero is also acting. Choose one public local investigation or conversation (kind act).";
       const other=await playerChoice(localSystem,secondPrompt);
       if (other.kind==="act" && !privateRequest(other.action)) {

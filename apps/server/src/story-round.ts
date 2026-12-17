@@ -1,6 +1,6 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import { accessChallenge, authoredCheck, challengeId, heroStatus, investigationChallenge, recordedOutcomes } from "./story-benefits";
-import { pairedObservations, preparedObservation } from "./story-director";
+import { observationSubject, pairedObservations, preparedObservation } from "./story-director";
 import { command, inspectionKey, interpret, matchesAction, objectiveCommand, surveyRequest } from "./story-intent";
 import type { StoryUpdate } from "./story-memory";
 import { checkDisposition, controlSnapshot, openAction, superseded } from "./story-state";
@@ -109,9 +109,9 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
   if (!primary?.prompt || decisions.filter(d=>!d.fact && d.prompt).length>1) return;
   for (const d of decisions) {
     if (!d.fact || d===primary) continue;
-    const key=inspectionKey(actions[d.outcome.action].text);
-    if (!key || !area.observations?.some(o=>!o.requires && o.finding===d.fact &&
-        (o.kind==="read" || (o.kind ?? "inspect")==="inspect") && o.subjects.some(s=>command(s)===key.subject))) return;
+    const subject=observationSubject(plan,snapshot,{areaId,location:area.name,witnesses:audience},actions[d.outcome.action].text);
+    if (!subject || !area.observations?.some(o=>!o.requires && o.finding===d.fact &&
+        (o.kind==="read" || (o.kind ?? "inspect")==="inspect") && o.subjects.some(s=>command(s)===subject))) return;
   }
   const outcomes=decisions.map(d=>d.outcome);
   if (checkDisposition(round,outcomes,names)) return;

@@ -3650,7 +3650,8 @@ function openSession(campaignId: string, play: CampaignPlay, pendingOpening: str
   const content = openingWithParty(pendingOpening, party);
   const scene=pendingOpening.split("**Opening scene**")[1]?.trim();
   if (play.plan && scene && play.session.number===1)
-    rememberOpening(play.plan,play.narrative ??= emptyMemory(),scene,viewpoint(play.plan,play.plan.openingAreaId,party).witnesses);
+    rememberOpening(play.plan,play.narrative ??= emptyMemory(),scene,viewpoint(play.plan,play.plan.openingAreaId,party).witnesses,
+      pendingOpening.split("**Opening scene**")[0]);
   const opening = dmMessage(campaignId, content, storyNarration(content));
   const playback = waitForNarration(opening, play);
   if (playback) {

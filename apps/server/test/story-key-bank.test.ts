@@ -177,6 +177,15 @@ test("a partial tune cannot open a passage; a recorded battle exposes only the n
     assert.match(ask(warning)!.question,/bridge.*confront.*prepare.*step back/);
     assert.equal(ask("The sentries step aside. You may pass the guarded bridge."),undefined);
     assert.equal(ask("Stay clear of the gate."),undefined);
+    sentries.prep!.aftermath="The stations are accessible.";
+    state.actions[0].evidence="The sentries say, “We won't give up the controls.”";
+    const boundary="You can talk from the bridge, but you don’t come up to the controls.";
+    assert.match(ask(boundary)!.question,/controls.*confront/);
+    assert.equal(ask("You can inspect the controls. We won't give up the controls."),undefined);
+    state.actions[0].witnesses=["a"];
+    assert.equal(ask(boundary),undefined);
+    state.actions[0].witnesses=view.witnesses;
+    state.actions[0].evidence=warning;
     state.defeatedEncounters=[battle];
     assert.equal(ask(warning),undefined);
   }

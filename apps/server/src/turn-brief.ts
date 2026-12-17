@@ -81,13 +81,19 @@ function localStandoff(plan:CampaignPlan,memory:NarrativeMemory|undefined,view:R
       plan.areas.filter(a=>a.name===view.location).length!==1 ||
       !/\b(?:pass|cross|enter|approach|reach|through|past)\b/i.test(encounter.prep?.trigger ?? "") ||
       /\b(?:if|unless|lets? you|you (?:may|can) pass|steps? aside|stands? down|unguarded|no longer)\b/i.test(quote)) return;
-  const sites=command(encounter.setup).split(" ").filter(word=>
+  const sites=command(`${encounter.setup} ${encounter.prep?.trigger}`).split(" ").filter(word=>
     /^(?:stair|stairs|gate|door|bridge|passage|entrance|controls|crossing|archway|path|threshold)$/.test(word));
+  // Defenders can permit a conversation at a boundary without yielding
+  // the controls beyond it. Require the encounter to guard station access.
+  if (/\b(?:stations|controls) (?:are|become) accessible\b/i.test(encounter.prep?.aftermath ?? ""))
+    sites.push("controls");
   return sites.find(site=>{
-    const barrier=new RegExp(`\\b(?:keep clear of|stay (?:away from|clear of|below)|guarded|blocks?|bars?|guards?) (?:the )?${site}\\b`,"i");
-    return barrier.test(quote) && memory?.actions?.some(a=>a.location===view.location && a.evidence &&
+    const barrier=new RegExp(`\\b(?:keep clear of|stay (?:away from|clear of|below)|guarded|blocks?|bars?|guards?|you (?:do not|don['’]t) (?:come|go) (?:up )?to|(?:won['’]t|will not) (?:let you (?:inspect|reach|use|approach)|give up)) (?:the |those )?${site}\\b`,"i");
+    const denied=(line:string)=>barrier.test(line) &&
+      !/\b(?:no longer|unguarded|you (?:may|can) (?:reach|use|inspect|approach)|steps? aside|stands? down|grants? access|pretends?|imagines?)\b/i.test(line);
+    return denied(quote) && memory?.actions?.some(a=>a.location===view.location && a.evidence &&
       ["resolved","success","denied","blocked"].includes(a.status) && view.witnesses.every(id=>a.witnesses?.includes(id)) &&
-      !superseded(memory,a.evidence) && barrier.test(a.evidence));
+      !superseded(memory,a.evidence) && denied(a.evidence));
   });
 }
 

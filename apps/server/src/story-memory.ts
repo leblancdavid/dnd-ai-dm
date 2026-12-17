@@ -7,8 +7,8 @@ import { inspectionPassage, inspectionPreview, isControlRequest, lockedKeys, loc
 import {preparationClarification} from "./story-readiness";
 import { blockedStations } from "./story-route";
 import { actorMention, preparedSequence, subjectMatch, command, thwarted, checkSetback, causalResult, matchesAction, objectiveCommand, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence, introductionQuestion, introExchange, executesUnconfirmed, nonEvent } from "./story-intent";
-import { climaxArea, direct, localContacts, oppositionAt, record, requestedServing } from "./story-director";
-import { helpAndAsk, helpExchange, inspectionKey } from "./story-intent";
+import { climaxArea, direct, localContacts, observationSubject, oppositionAt, record, requestedServing } from "./story-director";
+import { helpAndAsk, helpExchange } from "./story-intent";
 import type { InspectionProof } from "./story-round";
 import { permissionFor, permissionRequest, promisedCollection, witnessedOffer } from "./story-operations";
 import { ambiguousCustody, clauses, conflict, custodyLabel, interception, narratedTransfer, nonPossessive, permitsTransfer, receivedFrom, reciprocal, sharedServing, transfer, transferEvidence, witnessedInterception } from "./story-operations";
@@ -215,8 +215,13 @@ export function viewpoint(plan: CampaignPlan | null, areaId: string | null, part
 type View = { location: string; witnesses: string[]; areaId?: string | null };
 // A visible role in the opening need not be the named specialist assigned
 // elsewhere. Keep the actual sighting, not an inferred identity or expertise.
-export function rememberOpening(plan:CampaignPlan,memory:NarrativeMemory,scene:string,witnesses:string[]) {
+export function rememberOpening(plan:CampaignPlan,memory:NarrativeMemory,scene:string,witnesses:string[],world="") {
   if (plan.length!=="one-off" || !witnesses.length) return;
+  // Bind a request for local help only to a community the opening explicitly
+  // locates here. Never search the private plot for a matching place name.
+  const places=new Set(Array.from(world.matchAll(/\b(?:town|city|village|settlement|community) of (\p{Lu}[\p{L}-]+)(?=[,.'’ ]|$)/gu),
+    m=>m[1]).filter(name=>name.length<=80 && scene.includes(name) && words(scene).includes(name.toLowerCase())));
+  if (places.size===1) memory.openingCommunity={name:[...places][0],witnesses};
   const roles=new Set(plan.npcs.filter(n=>n.areaId!==plan.openingAreaId)
     .flatMap(n=>words(n.role)));
   const seen=scene.split(/(?<=[.!?])\s+|\n+/).flatMap(quote=>{
@@ -1055,7 +1060,7 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
       const action=actions[outcome.action];
       if (outcome.status!=="resolved" || !action || !view.witnesses.includes(action.playerId) ||
           interpret(action.text).clarify || !passage.join(" ").includes(outcome.quote)) continue;
-      const subject=inspectionKey(action.text)?.subject;
+      const subject=observationSubject(plan,memory,view,action.text);
       const findings=plan.areas.find(a=>a.id===view.areaId)?.observations?.filter(o=>
         (o.kind==="read" || (o.kind ?? "inspect")==="inspect") && !o.requires && !superseded(memory,o.finding) &&
         o.subjects.some(s=>command(s)===subject) && outcome.quote.endsWith(`. ${o.finding}`));
