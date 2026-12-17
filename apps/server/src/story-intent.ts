@@ -274,6 +274,9 @@ export function helpExchange(intent:string,quote:string,actor?:string) {
 }
 
 export function followThrough(text: string) {
+  const conversation=text.match(/^(?:I )?((?:approach|listen to) [\p{L} ’'-]+?) and ask ((?:what|whether|why|where|who|how|when) [\p{L} ’'-]+)[.!?]?$/iu);
+  if (conversation && !interpret(text).excluded && !interpret(text).condition && !/\band\b/i.test(`${conversation[1]} ${conversation[2]}`))
+    return `Show both steps in one paragraph. HERO ${conversation[1].replace(/^approach/i,"approaches").replace(/^listen/i,"listens")}. HERO asks ${conversation[2]}. Name the speaker and give a direct quoted reply. Use the acting hero's name. If blocked, state which step failed.`;
   const taskThenAsk=text.match(/^(?:I )?((?:catch|steady|hold|secure|lift|repair|brace) [\p{L} -]+?) (?:and|then) (ask [\p{L} -]+)[.!?]?$/iu);
   if (taskThenAsk && !interpret(taskThenAsk[1]).clarify && spokenQuestion(taskThenAsk[2]))
     return `One paragraph. First show HERO performing “${taskThenAsk[1]}” and its result, using the recorded roll's exact status if rolled. Then write “HERO asks ${taskThenAsk[2].slice(4)}.” Give the speaker's direct quoted reply immediately. Use the actual name in place of HERO. Cite the whole paragraph.`;
@@ -568,6 +571,18 @@ export function completedIntent(intent: string, quote: string, actor: string) {
     const request=command(intent);
     const name=command(actor);
     if (!thwarted(lead) && !nonEvent(lead) && !/[“”"]/.test(lead)) {
+      const [opening,question,...extra]=command(lead).split(" asks ");
+      const subject=opening.endsWith(" and") ? opening.slice(0,-4) :
+        opening.endsWith(` ${name}`) ? opening.slice(0,-name.length-1) : "";
+      if (!extra.length && subject.startsWith(`${name} `) && !/\b(?:and|then|instead|before)\b/.test(subject) &&
+          /^(?:approaches|listens to) /.test(subject.slice(name.length+1)) &&
+          /\b(?:says|answers|replies)$/.test(question ?? "")) {
+        const first=subject.slice(name.length+1).replace(/^approaches /,"approach ").replace(/^listens /,"listen ");
+        if (request===first) return true;
+        const topic=request.replace(/^ask whether (?:they|he|she) (?:have|has) (?:seen|heard about) /,"ask about ");
+        if (/^ask (?:what|whether|why|where|who|how|when|about) /.test(topic) &&
+            question.startsWith(`${topic.slice(4)} `)) return true;
+      }
       if (/^join [\p{L} ]+$/u.test(request) && command(lead).startsWith(`${name} joins ${request.slice(5)} `)) return true;
       if (/^ask [\p{L} ]+$/u.test(request) && ` ${command(lead)} `.includes(` ${name} asks ${request.slice(4)} `) &&
           /\b(?:says|answers|replies)\W*$/i.test(lead)) return true;

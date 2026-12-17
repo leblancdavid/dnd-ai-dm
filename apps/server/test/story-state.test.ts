@@ -9,7 +9,7 @@ import { activePlayMs, oneOffDirection, restoredClock, setPlayClock } from "../s
 import { dependencyPassages, finaleRehearsal, rosterPassages } from "../src/scenario";
 import { CampaignEncounterReviewError } from "../src/campaign-encounter-review";
 import { inspectControls, inspectPreview, witnessClue } from "../src/story-puzzles";
-import { causalResult, checkSetback, followThrough, helpExchange, inspectionResult, matchesAction, repeatedState } from "../src/story-intent";
+import { causalResult, checkSetback, completedIntent, followThrough, helpExchange, inspectionResult, matchesAction, repeatedState } from "../src/story-intent";
 import { objectiveError, preparedEnding, superseded, victoryDecision } from "../src/story-state";
 import type { Character, CombatState } from "@dnd/shared";
 import { advanceDevelopments, availableRoutes, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, pendingBattlePuzzle, unverifiedEnding,
@@ -1460,6 +1460,17 @@ test("separate trade receipts survive a simultaneous turn and do not imply colle
   assert.equal(next.custody?.length ?? 0,0);
 });
 
+test("a negative witness reply does not undo the approach or the question",()=>{
+  const reply='Ben approaches the workers and asks about the missing families. Over the creak of the wheel, a worker answers, “Haven’t seen them. We guard the stair, not the cottages.”';
+  const ask="Ask whether they have seen the missing families.";
+  assert.ok(completedIntent("Approach the workers",reply,"Ben"));
+  assert.ok(completedIntent(ask,reply,"Ben"));
+  assert.ok(!completedIntent(ask,reply.replace("and asks","and Ada asks"),"Ben"));
+  assert.ok(!completedIntent(ask,reply.replace("missing families","bridge"),"Ben"));
+  assert.ok(!completedIntent(ask,reply.replace("approaches","cannot approach"),"Ben"));
+  assert.match(followThrough("Listen to the fisher's concerns and ask how the ferry works.")!,/HERO listens to/);
+});
+
 test("scouting a route can reveal an optional precaution without failing the check",()=>{
   const intent="Scout the maintenance passage beside the wheel.";
   const quote="Ada finds a sheltered approach in the maintenance passage. A plank rocks; stepping around it would keep it from clattering.";
@@ -1480,6 +1491,11 @@ test("a private speech citation cannot move a local witness or publish their rep
     assert.doesNotMatch(JSON.stringify(recallScene(next,shared)),/driver left/);
   }
   const leaves='Mara says goodbye and leaves for the coast.';
+  for (const sighting of ['Ada finds Mara at the weighing table, beside the scales.',
+    'Mara brushes grain from her sleeve and says, “Bring the next sack.”']) {
+    const seen=rememberScene(memory,view,sighting,{npcs:[{npc:0,facet:"location",quote:sighting}]},[],plan);
+    assert.equal(seen.relationships?.length ?? 0,0);
+  }
   const gone=rememberScene(memory,view,leaves,{npcs:[{npc:0,facet:"location",quote:leaves}]},[],plan);
   assert.match(checkStoryUpdate({},'Mara says, “Good morning.”',plan,gone,view,[])!,/arrival/);
   for (const line of [

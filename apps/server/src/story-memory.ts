@@ -1003,7 +1003,15 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
         !next.relationships?.some(r=>r.npc===entry.npc && (r.facet==="location" || r.facet==="availability"))) {
       const narration=entry.quote.replace(/“[^”]*”|"[^"]*"/g," ");
       const line=command(narration);
-      if (dialogueHere(entry.quote,[command(name),words(name)[0]]) &&
+      // A witnessed interaction with an already-present NPC is not travel.
+      // Ignore direction words in dialogue and incidental "from" phrases.
+      const first=words(name)[0];
+      const named=actorMention(narration,name) || actorMention(narration,first) &&
+        plan.npcs.filter(n=>words(n.name)[0]===first).length===1;
+      const present=named && (entry.quote!==narration ||
+        /\b(?:finds?|sees?|spots?|meets?)\b/i.test(narration) && /\b(?:at|beside|by|near|here)\b/i.test(narration));
+      if ((present || dialogueHere(entry.quote,[command(name),words(name)[0]])) &&
+          !/\b(?:not|never|no longer|missing|nowhere|away|elsewhere|outside|left|absent|departed|unconscious|dying|killed|fled|disappeared|vanished|lost|last seen)\b/i.test(narration) &&
           !/\b(?:leaves?|depart\w*|exits?|goes|walks?|moves?|heads?|returns?|flees?|runs?|vanishes|disappears?|dies|dead|gone|absent|unavailable|falls?|collapses?|carried|taken|led)\b/i.test(narration)) continue;
       if (entry.quote!==narration && [command(name),words(name)[0]].some(n=>line.startsWith(n+" ") &&
           /^(?:says|answers|replies|whispers|lowers (?:his|her|their) voice(?: over [\p{L} ]+)?)$/u.test(line.slice(n.length+1)))) continue;

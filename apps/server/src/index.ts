@@ -2472,7 +2472,7 @@ async function runTurnChain(
         },
         preparedRosters: play.plan?.encounters.flatMap(({ kind, monsterKeys, prep }) =>
           kind === "combat" ? [monsterKeys, ...(prep?.partyVariants ?? []).map((variant) => variant.monsterKeys)] : []),
-        climaxBlocked: play.plan && !battleWon && battleHandoff(play.plan,play.narrative,settledPuzzles(play.narrative,progress))
+        climaxBlocked: play.plan && !battleWon && battleHandoff(play.plan,play.narrative,settledPuzzles(play.narrative,progress),view.areaId ?? undefined)
           ? "Resolve the earlier route encounter before staging the final battle." :
           play.plan && !battleWon && pendingBattlePuzzle(play.plan,settledPuzzles(play.narrative,progress))
           ? "Finish the prerequisite puzzle or its accepted bypass before staging the final battle." :

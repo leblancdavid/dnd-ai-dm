@@ -154,14 +154,33 @@ export function guardedApproach(plan:CampaignPlan,area:string,memory:NarrativeMe
   if (path) return plan.encounters[pending];
 }
 
+// A summoned group does not exist on site until its trigger fires. Bind
+// ordinals to the authored route, not the remaining puzzle list.
+export function summonedAfter(plan:CampaignPlan,index:number) {
+  const encounter=plan.encounters[index];
+  const trigger=encounter?.prep?.trigger ?? "";
+  const match=trigger.match(/^(?:solving or bypassing|completing or bypassing) the (first|second|third|fourth) (?:station|puzzle|device) (?:draws|summons|attracts|calls forth) (?:the |a |an )?[\p{L} -]+[.;]/iu);
+  if (!match || /\b(?:unless|alternatively|otherwise|also|instead)\b/i.test(trigger)) return;
+  const order=plan.oneOffRoute ?? [];
+  const position=order.findIndex(b=>b.kind==="combat" && b.index===index);
+  const prior=order.slice(0,position).filter(b=>b.kind==="puzzle");
+  const station=prior[["first","second","third","fourth"].indexOf(match[1].toLowerCase())]?.index;
+  if (position>0 && station!==undefined && plan.preparation?.puzzles[station]?.areaId===encounter.areaId) return station;
+}
+
 // Route order recommends a lead. Only a physical access rule or the
 // encounter's explicit trigger makes a station mandatory.
-export function battleHandoff(plan:CampaignPlan,memory:NarrativeMemory|undefined,settled:Set<number>) {
+export function battleHandoff(plan:CampaignPlan,memory:NarrativeMemory|undefined,settled:Set<number>,areaId?:string) {
   let station:number|undefined;
   for (const beat of plan.oneOffRoute ?? []) {
     if (beat.kind==="combat" && !memory?.defeatedEncounters?.includes(beat.index) && !passedEncounter(plan,memory,beat.index)) {
       if (beat.index===plan.mainStory.climax?.encounterIndex) return;
       const encounter=plan.encounters[beat.index];
+      const summons=summonedAfter(plan,beat.index);
+      if (summons!==undefined && !settled.has(summons)) {
+        if (areaId && areaId!==encounter.areaId && areaId===plan.encounters[plan.mainStory.climax!.encounterIndex]?.areaId) continue;
+        return {index:beat.index,waiting:plan.preparation!.puzzles[summons]};
+      }
       const trigger=encounter.prep?.trigger.match(/^(?:after|once) puzzle (\d+) (?:is |has been )?(?:solved|completed|resolved)\b/i);
       const prior=station!==undefined && plan.preparation?.puzzles[station];
       const waiting=trigger ? !settled.has(Number(trigger[1])) ? plan.preparation?.puzzles[Number(trigger[1])] : undefined :

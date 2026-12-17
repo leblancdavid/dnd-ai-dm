@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { CampaignPlanSchema, CampaignPlaySchema, RULESET, type Character, type CampaignPlay } from "@dnd/shared";
 import { applyProgressCommand } from "../src/campaign-progress";
-import { blockedStations, guardedExit, nextBattle, passageGate, recordPassage, recordDetour } from "../src/story-route";
+import { battleHandoff, blockedStations, guardedExit, nextBattle, passageGate, recordPassage, recordDetour } from "../src/story-route";
 import { mockScenario } from "../src/mock-scenario";
 import { rehearsalPuzzles } from "../src/scenario";
 import { alternateEvidence, compileKeyBank, keyBankDraft } from "../src/story-key-bank";
@@ -177,6 +177,17 @@ test("a partial tune cannot open a passage; a recorded battle exposes only the n
   fight.prep!.trigger=`After puzzle ${first} is solved or bypassed, the party approaches the guards.`;
   assert.equal(nextBattle(plan,emptyMemory(),new Set([second])),undefined);
   assert.equal(nextBattle(plan,emptyMemory(),new Set([first])),battle);
+  fight.areaId=from;
+  fight.prep!.trigger="Solving or bypassing the second station draws the patrol; it attacks when the party leaves.";
+  plan.encounters[plan.mainStory.climax!.encounterIndex].areaId=to;
+  const dormant=emptyMemory();
+  assert.equal(battleHandoff(plan,dormant,new Set([first]),from)?.waiting,puzzles[second]);
+  assert.equal(nextBattle(plan,dormant,new Set([first])),undefined);
+  assert.equal(battleHandoff(plan,dormant,new Set([first]),to),undefined);
+  assert.equal(battleHandoff(plan,dormant,new Set([second]),to)?.index,battle);
+  assert.equal(nextBattle(plan,dormant,new Set([second])),battle);
+  assert.deepEqual(dormant,emptyMemory());
+  fight.areaId=to;
   puzzles[third].mechanics!.proof!.result="The feed runs and the final station can operate.";
   assert.ok(blockedStations(plan,emptyMemory(),new Set([first,second])).has(fourth));
   assert.ok(!blockedStations(plan,emptyMemory(),new Set([first,second,third])).has(fourth));
@@ -1004,6 +1015,10 @@ test("reversible tests, near miss, paid bypass and final press use the normal sa
   for (const side of ["left","middle","right"]) {
     const test=`Lightly test the ${side} key for the intake`;
     const tap=move(test)!;
+    assert.deepEqual(move(`Test the ${side} key with a light press.`),tap);
+    assert.deepEqual(move(`Lightly test the ${side} spring key without pressing it down.`),tap);
+    assert.equal(move(`Test the ${side} key with a light press if safe.`),undefined);
+    assert.equal(move(`Test the ${side} key with a light press and press it fully.`),undefined);
     assert.deepEqual(tap,move(`Test the ${side} key`));
     const quote=preparedPassage(puzzle,tap,"Ada")!;
     assert.match(quote,new RegExp(`^Ada tests the ${side} key\\.`));

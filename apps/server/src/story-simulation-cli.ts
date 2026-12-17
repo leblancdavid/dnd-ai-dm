@@ -25,7 +25,7 @@ import { advanceDevelopments, checkDisposition, currentFact, decisionKey, emptyM
 import { buildTools, resolveSkillCheck, type ToolContext } from "./tools";
 import { simulateBattle } from "./combat-simulation";
 import { closingTurn, pendingRelease, releaseDecision } from "./story-state";
-import { battleHandoff, blockedStations, earlierBattles, guardedExit, moveCargo, passageGate, travelParty, unavailableStations } from "./story-route";
+import { battleHandoff, blockedStations, earlierBattles, guardedExit, moveCargo, passageGate, summonedAfter, travelParty, unavailableStations } from "./story-route";
 import { encounterLayout, isMonsterKey } from "@dnd/rules-engine";
 import { adjacentExits, arrivalBrief, obstacleDecision, roundBrief } from "./turn-brief";
 import { followThrough, objectiveCommand, repeatedState } from "./story-intent";
@@ -162,7 +162,10 @@ function emit(event:object) {
 if (autonomous) emit({start:{scenario:scenario.title,seats:players.map(p=>p.id),heroes:party.map(h=>h.name),hours:plan.oneOffHours,level:playedLevel,
   encounters:[...earlierBattles(plan),plan.mainStory.climax!.encounterIndex],
   map:{opening:plan.openingAreaId,areas:plan.areas.map(({id,name})=>({id,name})),routes:plan.routes.map(({from,to})=>({from,to})),
-    encounters:plan.encounters.map(e=>e.areaId)},
+    encounters:plan.encounters.map(e=>e.areaId),summons:earlierBattles(plan).flatMap(encounter=>{
+      const station=summonedAfter(plan,encounter);
+      return station===undefined ? [] : [{encounter,station}];
+    })},
   revision:spawnSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).stdout?.trim(),profile,composition,combatSeed}});
 const context: ToolContext = {
   party, players, actor: players[0], actingCharacter: null, combat: null,
@@ -335,7 +338,7 @@ async function* playtest(): AsyncGenerator<Beat> {
     const decisionStart = performance.now();
     try {
     const completed=settledPuzzles(memory,play.progress!);
-    const handover=battleHandoff(plan,memory,completed);
+    const handover=battleHandoff(plan,memory,completed,play.progress!.currentAreaId ?? undefined);
     const pending=handover?.waiting ? undefined : handover?.index;
     const early=pending!==undefined && plan.encounters[pending].areaId===play.progress!.currentAreaId ? pending : undefined;
     const beforeFinale=!!handover;
@@ -1076,6 +1079,7 @@ for await (const beat of playtest()) {
   if (autonomous && commitment) emit({freeze:{index:commitment.index,heard:heardSoFar(),hinted:hinted.has(commitment.index),
     seats:scene.playerIds.map(seat=>({seat,heard:heardBy(seat)}))}});
   emit({ beat: beat.title, live, requests, firstProviderTextMs: requests ? first : null,committed:commitment?.index,
+    settledStation:accepted && (update.puzzle?.kind==="solved" || update.puzzle?.kind==="bypassed") ? update.puzzle.index : undefined,
     passage:memory.passages?.find(p=>p.grant && actions.some(a=>a.actionId===p.grant!.actionId)),
     startedMs,finishedMs,requestTimes,privateTo,hintIndex:update.puzzle?.hint ? update.puzzle.index : undefined,
     submissions:actions.map((a,j)=>({id:a.actionId,seat:a.playerId,text:beat.acts[j][1],planned:!!a.plannedCheck})),

@@ -411,6 +411,11 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
   const placement=inspectionPreview(puzzle,intent);
   if (placement) return !setting && !!socketPreview(puzzle,action) && selected(action,placement,puzzle);
   const request = namedControl(operation(intent,puzzle),puzzle);
+  if (puzzle.mechanics?.keyBank) {
+    const safe=request.match(/^(?:lightly )?test (?:the )?(left|middle|right) (?:spring )?key (?:with a light press|without pressing it (?:fully|down))[.!]?$/i);
+    if (safe) return command(action)===`test ${safe[1].toLowerCase()} key` &&
+      !!puzzle.mechanics.moves?.some(m=>m.action===action && m.effect==="test" && !m.locksUntilBypass);
+  }
   const replace=request.match(/^(?:lift|remove) (?:the )?peg(?:,? then| and(?: then)?) (?:place|put|insert|set) (?:it|the peg) (?:in|into) (?:the )?(left|middle|right) socket(?: to preview (?:its |the )?(?:light|colou?r|setting))?(?: without pulling (?:the )?handle)?[.!]?$/i);
   if (replace) {
     const board=puzzle.mechanics?.socketBoard;

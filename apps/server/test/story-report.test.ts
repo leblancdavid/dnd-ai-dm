@@ -184,6 +184,18 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
   const replay=()=>storyReport([detour.map((r,ordinal)=>JSON.stringify({...r,ordinal,
     runId:detour[0].runId,planHash:detour[0].planHash})).join("\n")]).metrics.cleanEndings;
   assert.equal(replay(),1);
+  const dormant=structuredClone(detour);
+  delete dormant[7].passage;
+  dormant[0].start.map.encounters[3]="square";
+  dormant[0].start.map.summons=[{encounter:3,station:1}];
+  const checkSummons=()=>storyReport([dormant.map((r,ordinal)=>JSON.stringify({...r,ordinal,
+    runId:dormant[0].runId,planHash:dormant[0].planHash})).join("\n")]).metrics.cleanEndings;
+  assert.equal(checkSummons(),1);
+  dormant.find(r=>r.beat).settledStation=1;
+  assert.equal(checkSummons(),0);
+  delete dormant.find(r=>r.beat).settledStation;
+  dormant[0].start.map.summons=[];
+  assert.equal(checkSummons(),0);
   const negotiated=structuredClone(detour);
   negotiated[0].start.map.encounters[3]="square";
   delete negotiated[7].passage;
