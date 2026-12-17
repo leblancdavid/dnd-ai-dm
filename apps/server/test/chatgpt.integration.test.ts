@@ -10,7 +10,8 @@ import { CAMPAIGN_CREATION_STREAM, CampaignPlanSchema, RULESET, ScenarioSchema, 
 import { mockScenario } from "../src/mock-scenario";
 import { sceneBlueprint, turnBrief } from "../src/turn-brief";
 import { checkStoryUpdate, recallScene, rememberScene, uncoveredActions } from "../src/story-memory";
-import { checkDisposition, emptyMemory, endingError, withdrawIntent } from "../src/story-state";
+import { checkDisposition, decisionKey, emptyMemory, endingError, withdrawIntent } from "../src/story-state";
+import { compileKeyBank } from "../src/story-key-bank";
 import { challengeId } from "../src/story-benefits";
 import { achieved } from "../src/story-director";
 import { preparedMove } from "../src/story-puzzles";
@@ -191,6 +192,35 @@ test("a prepared inspection and eligible post-battle command open validated deci
     assert.equal(achieved(plan,view,{...round,actions:[{...actions[0],text:"Set the shutter to share the light between the village and waste."}]},outcomes,undefined,true,[hero.name]),undefined);
   }
   const puzzle = plan.preparation!.puzzles[0];
+  const tune=compileKeyBank({areaId:view.areaId,title:"The exchange",device:"echoes",
+    target:"water",other:"wind",third:"fire",purpose:"open the sluice",result:"The sluice opens.",
+    bypass:"Cut the chain",cost:"The chain falls into the stream."});
+  plan.preparation!.puzzles=[tune];
+  const [first,last]=tune.mechanics.steps!;
+  const pitch=first.split(" ")[2];
+  let previous="";
+  const musicTools=buildTools(context,(input,_,update)=>{
+    assert.notEqual(decisionKey(input.question),previous);
+    previous=decisionKey(input.question);
+    assert.deepEqual(uncoveredActions(actions,party,draft,update),[]);
+    assert.equal(checkStoryUpdate(update!,draft,plan,memory,view,[],party,[actions[0].text],[actions[0].playerId]),null);
+    memory=JSON.parse(JSON.stringify(rememberScene(memory,view,draft,update!,[],plan)));
+    return null;
+  },true,{storyMemory:true,outgoingProse:()=>draft});
+  for (const [text,steps] of [[`Test the ${pitch} note on the bell.`,0],[`Ring the ${pitch} note on the bell.`,1],
+    ["Test the middle gong softly.",1],[`${last} firmly for the final call.`,2]] as const) {
+    actions[0].text=text;
+    draft="";
+    const result=await runDmTurn({context,history:[],plan,tools:musicTools,memory,localCheck:true,skillActions:actions,
+      preparedTest:preparedMove(plan,view.areaId,text,new Set(),memory.mechanisms),
+      progress:{currentAreaId:view.areaId,quests:[],revision:3,areas:[],paths:[],elapsedMinutes:10,exploration:[]},
+      onRequest:()=>assert.fail(`Unexpected provider request: ${text}`),
+      onEvent:e=>{if(e.type==="text") draft+=e.value;}});
+    assert.equal(result.promptRejected,false,text);
+    assert.equal(memory.mechanisms?.[0]?.completedSteps ?? 0,steps);
+  }
+  assert.equal(memory.mechanisms?.[0].outcome,"solved");
+  memory=emptyMemory();
   plan.preparation!.puzzles = [puzzle];
   puzzle.title = "The Practice Shutter";
   puzzle.areaId = "bell";

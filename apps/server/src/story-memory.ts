@@ -738,6 +738,12 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
       lockedKeys(p,move.action) || move.effect === "bypass") &&
       move.at >= (memory?.mechanisms?.find(m => m.index === index)?.completedSteps ?? 0) &&
        (` ${command(move.effect==="bypass" ? spoken.replace(/“[^”]*”|"[^"]*"/g," ") : spoken)} `.includes(` ${command(move.response)} `) ||
+        // Joining sentences with "then" must not let an irreversible
+        // transition disappear from the saved state.
+        move.effect==="advance" && move.response.split(/(?<=[.!?])\s+/).filter(sentence=>{
+          const clause=command(sentence);
+          return clause.split(" ").length>=3 && ` ${command(spoken)} `.includes(` ${clause} `);
+        }).length>=2 ||
         // A shortened description of an authored opening is still an opening.
         [...command(move.response).matchAll(/\b(\w+) (?:clicks open|swings open|opens)\b/g)].some(([,subject]) =>
           spoken.split(/(?<=[.!?])\s+/).some(s => new RegExp(`^${subject} (?:clicks open|swings open|opens)\\b`).test(command(s))))) &&
@@ -788,7 +794,7 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
         const hero = party.find(h => h.playerId && h.playerId === actorIds[o.action]);
         if (!intents[o.action] || (actorIds.length && (!hero || hero.hp <= 0 || hero.supplies?.contactMadness || !view.witnesses.includes(actorIds[o.action]!)))) return false;
         if (!["resolved","success"].includes(o.status) && !(o.status === "pending-effect" && puzzle.kind === "bypassed")) return false;
-        const tool=command(intents[o.action]).match(/\bwith (?:my )?(stick|pencil|rod|stylus|dowel)$/)?.[1];
+        const tool=command(intents[o.action]).match(/\bwith (?:(?:my|its) )?(stick|pencil|rod|stylus|dowel|mallet|clapper)$/)?.[1];
         if (tool && hero && (memory?.custody?.some(c=>c.item.split(" ").at(-1)===tool &&
           (c.holderId ? c.holderId!==hero.id : c.holder!==command(characterNarrationName(hero,party)))) ||
           memory?.world?.some(f=>command(f.subject).split(" ").includes(tool) && ["consumed","destroyed","missing"].includes(f.condition ?? "")))) return false;

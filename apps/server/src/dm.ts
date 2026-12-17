@@ -47,7 +47,7 @@ import { canFinishByNote, decisionStorySchema, expandEvidence, outcomesSchema, r
 import { availableRoutes, openAction, pendingBattlePuzzle, pendingDecision, settledPuzzles, superseded, withdrawIntent } from "./story-state";
 import {beforeBattle,preparation,preparationClarification} from "./story-readiness";
 import { actorMention, objectivePassage, command, followThrough, introductionQuestion, introExchange, subjectMatch, thwarted, matchesAction, objectiveCommand, interpret, witnessedResult, spokenQuestion, resemblesObjective, words } from "./story-intent";
-import { bypassDecision, inspectControls, inspectPreview, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, preparedPassage, relatedRecollection, selectorTerms, socketFinding, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
+import { bypassDecision, inspectControls, inspectPreview, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, relatedRecollection, selectorTerms, socketFinding, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
 import { climaxArea, heardPuzzleFacts, localContacts, pairedObservations, preparedObservation, puzzleLead, questionLead } from "./story-director";
 import { unavailableStations } from "./story-route";
@@ -753,7 +753,8 @@ export async function runDmTurn(args: SkillActions & {
           mechanic.moves?.some(m => m.at === 1 && command(m.action)==="pull handle") &&
           mechanic.moves.some(m => m.at === 1 && command(m.action)==="lift peg");
         const selector = !solved && /^select \w+$/i.test(boundMove.action) && /\bsignal lever\b/i.test(puzzle.setup+" "+mechanic.orientation);
-        const next = !solved && !test.reset ? leadFor(test.index,passage) : undefined;
+        const music=noteDecision(puzzle,test,args.memory?.mechanisms?.find(m=>m.index===test.index)?.completedSteps);
+        const next = !music && !solved && !test.reset ? leadFor(test.index,passage) : undefined;
         const notice = (test.kind === "test" || test.kind === "progress") && !test.reset &&
           !args.memory?.puzzles.some(p => p.index === test.index && p.clues.length &&
             (args.scene?.playerIds ?? [solo.playerId]).every(id => p.witnesses.includes(id))) &&
@@ -762,7 +763,7 @@ export async function runDmTurn(args: SkillActions & {
           `Do you head to ${onward.name} now or stay to inspect the result?` :
           test.kind==="bypassed" ? `How do you proceed after using the backup at ${puzzle.title}?` :
           solved ? `What do you do now that ${puzzle.title} has responded?` :
-          next ? `${next.lead} ${selector ? "Do you check the route first or pull the signal lever now?" : socket ?
+          music ? music : next ? `${next.lead} ${selector ? "Do you check the route first or pull the signal lever now?" : socket ?
             "Do you check that clue before committing, or pull the handle now?" : "Do you follow that lead or try another setting?"}` :
           notice ? `${notice} Do you check a clue first or continue with this setting?` :
           socket ? "The handle is still up. Do you pull it or lift the peg to try another socket?" :
@@ -771,6 +772,7 @@ export async function runDmTurn(args: SkillActions & {
           "How does that result compare with the clues?",
           suggestions:backup ? backup.suggestions : onward ? [`Travel to ${onward.name}`,"Inspect the result"] :
             solved ? ["Inspect the result","Discuss the next step"] :
+            music ? ["Compare the clues","Ask for a hint"] :
             next ? [next.suggestion,selector ? "Pull the signal lever" : socket ? "Pull the handle" : "Try another setting"] :
             socket ? ["Pull the handle","Lift the peg"] : selector ? ["Pull the signal lever","Inspect the selector"] :
             ["Compare the result with the clues","Inspect the controls"],suggestionChecks:[null,null],

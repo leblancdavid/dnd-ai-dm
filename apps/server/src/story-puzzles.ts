@@ -146,6 +146,26 @@ export function noteClarification(puzzle:Puzzle,intent:string,actor:string) {
     suggestions:["Compare the clues","Ask for a hint"]};
 }
 
+/** Ask about the next playable instrument, never the solution pitch. */
+export function noteDecision(puzzle:Puzzle,event:Event,completed=0) {
+  const m=puzzle.mechanics;
+  if (!m?.moves || !/\bfirst and last calls\b/i.test(m.orientation ?? "") || event.moves?.length!==1) return;
+  const move=m.moves[event.moves[0]];
+  if (!move || move.locksUntilBypass) return;
+  const test=event.kind==="test" && move.effect==="test" &&
+    command(move.action).match(/^test (low|middle|high) (bell|gong)$/);
+  const opening=event.kind==="progress" && move.effect==="advance" && !completed &&
+    /^ring (low|middle|high) bell$/.test(command(move.action));
+  if (!test && !opening) return;
+  const at=opening ? 1 : completed;
+  const [verb,noun]=at ? ["strike","gong"] : ["ring","bell"];
+  if (!["low","middle","high"].every(p=>m.moves!.some(x=>x.at===at &&
+      (x.effect==="advance" || x.locksUntilBypass) && command(x.action)===`${verb} ${p} ${noun}`))) return;
+  const lead=test ? `That was a test of the ${test[1]} ${test[2]}. ${at ? "The opening call still stands." : "No note is committed."}` :
+    "The opening call is set.";
+  return `${lead} Which ${noun} do you ${verb} for the ${at ? "last" : "first"} call: low, middle or high? You can also test a pitch or review the clues.`;
+}
+
 /** A selector's labels belong to its instructions. Do not turn a destination
  * or a payload from another selector into a local command. */
 export function selectorTerms(puzzle:Puzzle) {
@@ -226,8 +246,13 @@ function listeningTest(intent:string,puzzle:Puzzle) {
 function operation(intent: string, puzzle: Puzzle) {
   intent=directRequest(intent);
   intent=listeningTest(intent,puzzle) ?? intent;
-  if (/\bfirst and last calls\b/i.test(puzzle.mechanics?.orientation ?? ""))
-    intent=intent.replace(/^(?:try to|attempt to|continue trying to|(?:continue|complete) the attempt to) (?=(?:strike|ring|test) )/i,"");
+  if (/\bfirst and last calls\b/i.test(puzzle.mechanics?.orientation ?? "")) {
+    intent=intent.replace(/^(?:try to|attempt to|continue trying to|(?:continue|complete) the attempt to) (?=(?:strike|ring|test) )/i,"")
+      .replace(/^continue (strik|ring|test)ing /i,(_,stem)=>`${stem.toLowerCase()==="strik" ? "strike" : stem} `)
+      .replace(/^((?:ring|strike|test) )(?:the )?(low|middle|high) (?:note|pitch) on (?:the )?(bell|gong)\b/i,"$1$2 $3")
+      .replace(/^((?:ring|strike) (?:the )?(?:low|middle|high)(?:[ -]pitch(?:ed)?)? (?:bell|gong)) firmly(?= (?:as|for|to commit|with its) )/i,"$1")
+      .replace(/^((?:ring|strike) (?:the )?(?:low|middle|high)(?:[ -]pitch(?:ed)?)? (?:bell|gong)) with its mallet[.!]?$/i,"$1");
+  }
   const controls = `${puzzle.setup} ${puzzle.mechanics?.orientation ?? ""}`;
   const listen=intent.match(/^([^?;"“”.!]+?) (?:and |while )(?:listen|listening) (?:to|for) (?:its|the) (?:response|sound|note|pitch)[.!]?$/i);
   if (listen && !interpret(listen[1]).clarify && puzzle.mechanics?.moves?.some(m=>

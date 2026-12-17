@@ -174,12 +174,17 @@ test("a musical exchange commits the first note, persists the second-stage lock 
     memory=JSON.parse(JSON.stringify(rememberScene(memory,view,quote,update,[],plan)));
   }
   const [first,last]=puzzle.mechanics.steps!;
+  const unrecorded="Iris strikes the bell. The first note hangs in the air, then the bells fall silent. The gongs are ready for the last call.";
+  assert.match(checkStoryUpdate({},unrecorded,plan,memory,view,[],[hero],[first],["a"])!,/recorded move/);
   for (const pitch of ["low","middle","high"]) {
     const ring=move(`Ring the ${pitch} bell`)!;
     assert.ok(preparedPassage(puzzle,ring,"Iris"));
     for (const request of [`Strike the ${pitch}-pitch bell to commit the opening call.`,
-      `Commit the ${pitch}-pitch bell as the opening call.`,`Try to strike the ${pitch} bell with its clapper.`])
+      `Commit the ${pitch}-pitch bell as the opening call.`,`Try to strike the ${pitch} bell with its clapper.`,
+      `Strike the ${pitch} bell firmly with its mallet.`,`Ring the ${pitch} note on the bell.`])
       assert.deepEqual(move(request),ring,request);
+    assert.equal(move(`Ring the ${pitch} note on the bell only if safe.`),undefined);
+    assert.equal(move(`Strike the ${pitch} bell with its mallet and test the gong.`),undefined);
     assert.deepEqual(move(`Say "test" with the ${pitch} pitch and bell.`),move(`Test the ${pitch} bell`));
     assert.deepEqual(move(`Test the ${pitch}-pitch gong without committing a note.`),move(`Test the ${pitch} gong`));
     assert.equal(move(`Strike the ${pitch} bell if safe.`),undefined);
@@ -222,6 +227,7 @@ test("a musical exchange commits the first note, persists the second-stage lock 
   assert.equal(memory.mechanisms?.[0].completedSteps,1);
   play("Test the high gong",false);
   assert.equal(memory.mechanisms?.[0].setting,first);
+  assert.deepEqual(move(`${last.replace("Strike","Continue striking")} firmly for the final call.`),move(last));
   assert.equal(move(`Complete the committed ${instrument} note.`),undefined);
   memory=emptyMemory();
   assert.equal(move(`Play a soft test on the ${instrument}.`)?.kind,"test");
