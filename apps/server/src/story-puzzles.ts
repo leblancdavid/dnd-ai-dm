@@ -49,7 +49,10 @@ export function controlVocabulary(puzzle:Puzzle) {
         if (trail[1]==="test") {
           for (const prefix of ["test","test footing on","test footing of","check footing on","check footing of","probe"]) {
             aliases.add(`${prefix} ${target}`);
-            if (/\bfrom here\b/.test(description)) aliases.add(`${prefix} ${target} from here`);
+            if (/\bfrom here\b/.test(description)) {
+              aliases.add(`${prefix} ${target} from here`);
+              aliases.add(`${prefix} ${target} from station`);
+            }
           }
         } else {
           const goal=description.match(/\breach (\p{L}+) left middle and right paths\b/u)?.[1];
@@ -293,7 +296,7 @@ function operation(intent: string, puzzle: Puzzle) {
       .replace(/^((?:place|put|move|insert|set) (?:the )?peg (?:in|into|to) (?:the )?(?:left|middle|right) socket) (?:and|to) preview (?:the |its )?light(?: on the glass[ -]strip)?[.!]?$/i,"$1")
       .replace(/^try to (?=pull (?:the )?handle\b)/i,"");
     if (/\bglass strip\b/i.test(puzzle.mechanics.orientation ?? ""))
-      intent=intent.replace(/^((?:place|put|move|insert|set) (?:the )?peg (?:in|into|to) (?:the )?(?:left|middle|right) socket)(?:,? then| and(?: then)?) (?:inspect|observe|watch|check|examine|read|look at) (?:the |its )?(?:glass[ -]strip(?:['’]s)? (?:preview|light|line|colou?r)|preview(?: on the glass[ -]strip)?)[.!]?$/i,"$1");
+      intent=intent.replace(/^((?:place|put|move|insert|set) (?:the )?peg (?:in|into|to) (?:the )?(?:left|middle|right) socket)(?:,? then| and(?: then)?) (?:inspect|observe|watch|check|examine|read|look at) (?:the |its )?(?:glass[ -]strip(?:(?:['’]s)? (?:preview|light|line|colou?r))?|preview(?: on the glass[ -]strip)?)[.!]?$/i,"$1");
   }
   intent=listeningTest(intent,puzzle) ?? intent;
   if (/\bfirst and last calls\b/i.test(puzzle.mechanics?.orientation ?? "")) {
@@ -453,6 +456,9 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
     // hypothesis, never permission to silently move to the winning side.
     const named=key.match(/^(press|test) (left|middle|right) (\p{L}+) key$/u);
     const functions=circuits(puzzle);
+    const probe=key.match(/^(?:lightly )?test (left|middle|right) key for (\p{L}+)$/u);
+    if (probe && functions?.includes(probe[2])) return label===`test ${probe[1]} key` &&
+      !!puzzle.mechanics?.moves?.some(m=>m.action===action && m.effect==="test" && !m.locksUntilBypass);
     if (named && functions?.includes(named[3])) return label===`${named[1]} ${named[2]} key`;
     const test=key.match(/^(?:lightly )?test (left|middle|right) ([\p{L} ]+) key$/u);
     if (test && command(puzzle.title)===`${test[2]} keys` && label===`test ${test[1]} key`)
@@ -1371,7 +1377,7 @@ export function preparedPassage(puzzle:Puzzle,event:Event,actor:string):string|u
   if (event.kind==="test" && event.moves?.length===1) {
     const tap=puzzle.mechanics?.moves?.[event.moves[0]];
     if (tap?.effect==="test" && tap.attempt && tap.response===event.quote &&
-        (/^test (?:(low|middle|high) (bell|gong)|(left|middle|right) path)$/.test(command(tap.action)) && !tap.locksUntilBypass ||
+        (/^test (?:(low|middle|high) (bell|gong)|(left|middle|right) (path|key))$/.test(command(tap.action)) && !tap.locksUntilBypass ||
          tap.locksUntilBypass && /^(?:ring (low|middle|high) bell|strike (low|middle|high) gong|follow (left|middle|right) path)$/.test(command(tap.action)))) {
       const line=`${actor} ${tap.attempt} ${event.quote}`;
       if (line.length<=400 && puzzleActionEvidence(puzzle,event,actor,line)) return line;

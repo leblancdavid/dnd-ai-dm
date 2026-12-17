@@ -233,6 +233,46 @@ function historicalRound(t:Historical):SkillCheckRound {
   })),results:t.checks.map(c=>({playerId:c.seat,skill:c.skill,success:c.success,summary:c.success?"Passed":"Failed"}))};
 }
 
+test("a witnessed group refusal settles the delivered request but grants no permission",()=>{
+  const request=turns.find(t=>t.id==="80c4c28:6e6fde2a:57")!;
+  const reply=turns.find(t=>t.id==="80c4c28:6e6fde2a:60")!;
+  const view={areaId:"tent",location:"Tent",witnesses:["player-1","player-3"]};
+  const round=historicalRound(request);
+  const memory=rememberScene(emptyMemory(),view,request.outcomes![0].quote,{outcomes:request.outcomes!},[],null,round.actions);
+  trackActions(memory,view.location,round,request.outcomes!,undefined,false,false,view.witnesses,["Cora"]);
+  const quote=reply.outcomes![0].quote;
+  const group="Cora sees Ciro’s hired muscle advance toward the release fixture. One calls out, “Neither control. We’ll stop you if we have to.”";
+  function answer(line=quote,extra=group,seat="player-3",scene=view,prior=memory) {
+    const wait=historicalRound(reply);
+    wait.actions[0].playerId=seat;
+    const outcomes=[{...reply.outcomes![0],quote:line}];
+    const next=rememberScene(structuredClone(prior),scene,`${line}\n\n${extra}`,{outcomes},[],null,wait.actions);
+    trackActions(next,scene.location,wait,outcomes,undefined,false,false,scene.witnesses,["Cora"]);
+    return CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(next)))!;
+  }
+  const saved=answer();
+  assert.equal(saved.actions!.filter(openAction).length,0);
+  assert.equal(saved.actions!.find(a=>a.actionId==="11-0")!.fulfilledBy,"12-0");
+  assert.equal(saved.scenes[0].deferred,undefined);
+  assert.deepEqual(saved.mechanisms,memory.mechanisms);
+  assert.deepEqual(saved.custody,memory.custody);
+  const ambiguous=structuredClone(memory);
+  ambiguous.actions!.push({...ambiguous.actions![0],actionId:"other"});
+  for (const other of [answer(quote,""),answer(quote.replace("Ciro","Nia")),answer(quote,group,"player-1"),
+    answer(quote.replace("He raises","Nia raises")),answer(quote,group,"player-3",{...view,areaId:"elsewhere"}),
+    answer(quote,group,"player-3",{...view,witnesses:["player-3"]}),answer(quote,group,"player-3",view,ambiguous)])
+    assert.ok(other.actions!.some(a=>a.actionId==="11-0" && openAction(a)));
+});
+
+test("a closer joint inspection needs a concrete comparison and a supported conclusion",()=>{
+  const t=turns.find(t=>t.id==="80c4c28:c9991f55:19")!;
+  const intent=t.submissions[0].text;
+  assert.ok(inspectionResult(intent,t.draft!));
+  assert.ok(!inspectionResult(intent,t.draft!.split(". ")[0]));
+  assert.ok(!inspectionResult(intent,t.draft!.replace("moon overhead","sky overhead")));
+  assert.ok(!inspectionResult(intent,t.draft!.replace("confirming","perhaps confirming")));
+});
+
 test("664 accepted historical turns preserve disposition and findings; reversing a recorded roll must fail",()=>{
   assert.equal(new Set(turns.map(t=>t.id)).size,685);
   const accepted=turns.filter(t=>t.outcomes);

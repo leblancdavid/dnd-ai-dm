@@ -237,6 +237,11 @@ test("automatic closure requires a public, settled solo turn with exact proof or
 });
 
 test("assistance preserves the actor, requested speaker and physical outcome independently of a negative reply",()=>{
+  const arrangement="Help the baker arrange loaves while asking how the village takes turns across the boundary.";
+  const answer='Ben helps the baker arrange loaves. The table clears. Ben asks how the village takes turns across the boundary. Hester says, “We mark a queue in chalk.”';
+  assert.match(followThrough(arrangement)!,/HERO asks how the village/);
+  assert.ok(helpExchange(arrangement,answer,"Ben"));
+  assert.ok(!helpExchange(arrangement,answer.replace("Ben asks","Ada asks"),"Ben"));
   const request="Help the resident with the folded sail and ask what the village needs.";
   const response='Iris helps the resident with the folded sail. The folds settle. Iris asks what the village needs. Nia says, "We need blankets."';
   assert.ok(helpExchange(request,response,"Iris"));
@@ -1455,6 +1460,14 @@ test("separate trade receipts survive a simultaneous turn and do not imply colle
   assert.equal(next.custody?.length ?? 0,0);
 });
 
+test("scouting a route can reveal an optional precaution without failing the check",()=>{
+  const intent="Scout the maintenance passage beside the wheel.";
+  const quote="Ada finds a sheltered approach in the maintenance passage. A plank rocks; stepping around it would keep it from clattering.";
+  assert.equal(checkSetback(intent,quote),false);
+  assert.ok(checkSetback(intent,quote.replace("finds","cannot find")));
+  assert.ok(checkSetback(intent,quote.replace("stepping around it","the path")));
+});
+
 test("a private speech citation cannot move a local witness or publish their reply",()=>{
   const {plan,memory}=fixture();
   const view={location:"Inn",areaId:"inn",witnesses:["a"]};
@@ -1469,6 +1482,17 @@ test("a private speech citation cannot move a local witness or publish their rep
   const leaves='Mara says goodbye and leaves for the coast.';
   const gone=rememberScene(memory,view,leaves,{npcs:[{npc:0,facet:"location",quote:leaves}]},[],plan);
   assert.match(checkStoryUpdate({},'Mara says, “Good morning.”',plan,gone,view,[])!,/arrival/);
+  for (const line of [
+    'Ben asks the woman for help. Mara grips the handle. “The workers left at dawn.”',
+    'Ada asks what needs attention. Mara, the clerk, rubs her watch hinge. “The workers left at dawn.”',
+    'Ada asks the clerk for help. The clerk, Mara, straightens a stack of papers and says, “The workers left at dawn.”'
+  ]) {
+    const note={npcs:[{npc:0,facet:"location" as const,quote:line}]};
+    const next=rememberScene(memory,view,line,note,[],plan);
+    assert.equal(next.relationships?.length ?? 0,0);
+    assert.match(checkStoryUpdate(note,line,plan,memory,{...view,areaId:"road",location:"Road"},[])!,/arrival/);
+    assert.match(checkStoryUpdate(note,line,plan,gone,view,[])!,/arrival/);
+  }
 });
 
 test("a blocked delivery cannot erase a local contact; recorded departures supersede initial placement", () => {

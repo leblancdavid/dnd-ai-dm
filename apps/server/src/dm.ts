@@ -1049,10 +1049,14 @@ export async function runDmTurn(args: SkillActions & {
       JSON.stringify(args.skillActions.map(({ characterId, text, playerId, actionId, plannedCheck }, index) => ({
         index, hero: context.party.find(h => h.id === characterId)?.name, text,
         direction: exactObjective ? `For success output ONLY this paragraph verbatim: ${preparedResult} Cite all of it as resolved. Preserve any real physical block. The offered route already defines the action and its price.` :
+          interpret(text).verb==="approach" && !interpret(text).clarify ?
+          "Describe movement toward the requested target and what is within reach, or the established obstacle. Approaching alone does not take, release or transfer anything." :
           helpAndAsk(text) || clauses(text).some(spokenQuestion) ? followThrough(text) : !plannedCheck && !args.recordedChecks?.some(r => r.playerId === playerId) &&
           !args.memory?.actions?.some(a => a.actionId === actionId && !openAction(a)) ? followThrough(text) : undefined,
         complete: !!actionId && args.memory?.actions?.some(a => a.actionId === actionId && !openAction(a)),
         roll: args.recordedChecks?.find(r => r.playerId === playerId)?.success,
+        setback:args.recordedChecks?.some(r=>r.playerId===playerId && r.success===false) && !effects.some(e=>e.playerId===playerId)
+          ? "Name what this hero cannot accomplish and why. Show the consequence. A companion's success cannot replace this failed attempt." : undefined,
         pendingCheck:plannedCheck && !args.recordedChecks?.some(r=>r.playerId===playerId) ? plannedCheck : undefined,
         requiredVerbatimResult:effects.find(e=>e.playerId===playerId)?.consequence,
         establishedAnswer:!args.recordedChecks?.some(r=>r.playerId===playerId) ? replies.find(r=>r.index===index)?.answer : undefined,
@@ -1601,7 +1605,7 @@ export async function runDmTurn(args: SkillActions & {
               suggestions:item ? [`Search here for the ${item}`,"Inspect the surroundings"] :
                 inspection ? [`Look for marks on the ${inspection}`,"Inspect the surroundings"] :
                 puzzle ? ["Ask for a hint","Inspect the controls"] :
-                conversation ? ["Ask about the immediate problem","End the conversation"] :
+                conversation ? ["Look for someone here who can answer","Inspect the surroundings"] :
                 ["Inspect the surroundings","Reconsider the plan"],suggestionChecks:[null,null],story:{outcomes}});
             if (!result.ok) args.onToolRejection?.("ask_player",result.error ?? "Clarification rejected");
             promptRejected = !result.ok;

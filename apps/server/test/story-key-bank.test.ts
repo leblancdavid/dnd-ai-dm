@@ -315,6 +315,7 @@ test("an environmental crossing hides the route until chosen and binds evidence 
   assert.equal(unnamedControl(puzzle,"Test the footing of the paths safely from the fork.")?.positions.length,3);
   for (const position of positions) {
     const tap=preparedMove(plan,"inn",`Test the footing of the ${position} path from here.`,new Set())!;
+    assert.deepEqual(preparedMove(plan,"inn",`Test the footing of the ${position} path from the station.`,new Set()),tap);
     assert.deepEqual(preparedMove(plan,"inn",`Test the ${position} path's footing from the fork.`,new Set()),tap);
     assert.equal(preparedMove(plan,"inn",`Test the ${position} path's footing from the bridge.`,new Set()),undefined);
     assert.equal(commitsChoice(puzzle,tap),false);
@@ -584,7 +585,7 @@ test("cautious source readings and a later named socket keep their actor and phy
   for (const side of positions) {
     const request=`Place the peg in the ${side} socket`;
     const preview=preparedMove(plan,"inn",request,new Set())!;
-    for (const readout of ["and inspect the glass strip's light","and inspect the glass-strip preview",
+    for (const readout of ["and read the glass strip","and inspect the glass strip's light","and inspect the glass-strip preview",
       "then check its preview","and preview the light","to preview its light on the glass strip","and look at the preview on the glass strip"]) {
       const move=preparedMove(plan,"inn",`${request} ${readout}.`,new Set());
       assert.deepEqual(move,preview);
@@ -1000,6 +1001,18 @@ test("reversible tests, near miss, paid bypass and final press use the normal sa
     assert.deepEqual(move(request),move("Test the left key"),request);
   }
   assert.equal(move("Lightly select the left spring key then press it."),undefined);
+  for (const side of ["left","middle","right"]) {
+    const test=`Lightly test the ${side} key for the intake`;
+    const tap=move(test)!;
+    assert.deepEqual(tap,move(`Test the ${side} key`));
+    const quote=preparedPassage(puzzle,tap,"Ada")!;
+    assert.match(quote,new RegExp(`^Ada tests the ${side} key\\.`));
+    assert.equal(checkStoryUpdate({puzzle:tap,outcomes:[{action:0,status:"resolved",quote}]},quote,
+      plan,memory,view,[],party,[test],["a"]),null);
+    assert.equal(move(`${test} if safe`),undefined);
+    assert.equal(move(`${test} and press it`),undefined);
+    assert.equal(move(test.replace("intake","unknown")),undefined);
+  }
   const missing = structuredClone(puzzle);
   missing.mechanics.moves = missing.mechanics.moves!.filter(m=>!m.action.startsWith("Press") || m.effect==="advance");
   assert.match(puzzlePlanError(missing)!,/executable full press/);

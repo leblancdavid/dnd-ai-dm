@@ -240,7 +240,7 @@ export function helpAndAsk(text:string) {
   const assistance=command(text).match(/^help ([\p{L}]+(?: [\p{L}]+){0,2}) (with [\p{L} -]+) and ask ((?:what|why|where|how|whether) [\p{L} -]+)$/u);
   if (assistance && !/\b(?:and|then|pretend|instead|or)\b/.test(assistance.slice(1).join(" ")))
     return {helper:assistance[1],task:assistance[2],speaker:"",topic:assistance[3]};
-  const pair=command(text).match(/^help (?:([\p{L}]+(?: [\p{L}]+){0,2}?) )?((?:steady|hold|lift|sort|organize|carry|secure|repair) [\p{L} ]+?) (?:and ask|while asking) (?:([\p{L}]+(?: [\p{L}]+){0,2}?) )?((?:what|why|where|how|about|whether) [\p{L} ]+)$/u);
+  const pair=command(text).match(/^help (?:([\p{L}]+(?: [\p{L}]+){0,2}?) )?((?:steady|hold|lift|sort|organize|arrange|carry|secure|repair) [\p{L} ]+?) (?:and ask|while asking) (?:([\p{L}]+(?: [\p{L}]+){0,2}?) )?((?:what|why|where|how|about|whether) [\p{L} ]+)$/u);
   if (!pair || /\b(?:and|then|pretend|instead)\b/.test(pair[2]+ " "+pair[4])) return;
   return {helper:pair[1] ?? "",task:pair[2],speaker:pair[3] ?? "",topic:pair[4]};
 }
@@ -358,6 +358,15 @@ export function checkSetback(intent:string, quote:string) {
         subjectMatch(intent,line))) return true;
   if (!thwarted(quote)) return false;
   if (helpExchange(intent,quote)) return false;
+  // Finding a route and describing a possible precaution is not a failed
+  // scouting check. Keep the conditional advice separate from the finding.
+  if (interpret(intent).verb==="scout" && !interpret(intent).clarify && !/[“”"]/.test(quote) && !nonEvent(quote)) {
+    const [finding,advice,...rest]=quote.split(/;\s+/);
+    if (advice && !rest.length && !thwarted(finding) && subjectMatch(intent,finding) &&
+        /\b(?:finds|discovers|identifies|spots) (?:a |the )?(?:\p{L}+ ){0,2}(?:approach|route|passage|path|entrance)\b/iu.test(finding) &&
+        /^\p{L}+ing [\p{L} -]+ would (?:keep|prevent|avoid) [\p{L} -]+[.!]$/iu.test(advice) &&
+        !thwarted(advice.replace(/ would /i," "))) return false;
+  }
   // A witness can report a gap in their knowledge after a successful
   // physical task. Keep the rest of the dialogue and every narrated setback.
   if (/^(?:help|assist|steady|brace|lift|secure|repair|catch|hold|set)$/.test(interpret(intent).verb) &&
@@ -470,7 +479,7 @@ export function causalResult(intent: string, quote: string, objective: Objective
 
 export function inspectionResult(intent: string, quote: string): boolean {
   if (!/^(?:inspect|investigate|check|examine|search|study|read|look)$/.test(interpret(intent).verb)) return true;
-  const target = command(intent).replace(/^look for (?:marks|traces|stains|scratches|clues|signs of wear) on /,"inspect ")
+  const target = command(intent).replace(/ (?:more )?(?:closely|carefully)$/,"").replace(/^look for (?:marks|traces|stains|scratches|clues|signs of wear) on /,"inspect ")
     .replace(/^\w+ (?:at |under |inside |over |around )?/,"").split(/ (?:for|with|and|to|before|beside|next to) /)[0];
   const subject = words(target).at(-1);
   const evidence = command(quote);
@@ -508,6 +517,18 @@ export function inspectionResult(intent: string, quote: string): boolean {
         !/\b(?:broken|locked|barred|empty|sealed|frayed|open|closed|hidden)\b/.test(evidence)) return false;
   }
   const observation = evidence.replace(interpret(intent).object, "");
+  // A comparison can rule out a cause without a perception verb. Require
+  // both the inspected target and a detail carried into the conclusion.
+  if (subject && !modifier && !interpret(intent).clarify && !/[“”"]/.test(quote)) {
+    const [attempt,finding]=quote.split(/(?<=[.!?])\s+/);
+    if (finding && ` ${command(attempt)} `.includes(` ${target} `) &&
+        /\b(?:compare|compares|comparing)\b/i.test(attempt) &&
+        /\b(?:confirming|showing|proving) that .+ (?:is not|isn['’]t|was not|wasn['’]t) (?:caused by|due to|from)\b/i.test(finding) &&
+        !nonEvent(quote) && !thwarted(attempt) && !/\b(?:if|perhaps|may|could|might|would|whether|without)\b/i.test(finding)) {
+      const detail=command(finding).split(" ")[0];
+      if (detail.length>2 && ` ${command(attempt)} `.includes(` ${detail} `)) return true;
+    }
+  }
   // A record can answer a search by omission. Tie the entry or explicit
   // absence to the inspected record, not a bystander's speculation.
   if (subject && !modifier && /\b(?:entries|record|entry|records|list|copy|ledger|register|tally)\b/.test(command(intent)) &&

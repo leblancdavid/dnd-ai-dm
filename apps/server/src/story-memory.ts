@@ -2,7 +2,7 @@ import { z } from "zod";
 import { NpcFacetSchema, RecordQuestUpdateSchema, StoryStageSchema, storyNarrationParts, type CampaignPlan, type Character, type NarrativeMemory,
   type PartyScenes, type SkillCheckRound } from "@dnd/shared";
 import { characterNarrationName, storyNarration } from "./story-narration";
-import { currentFact, keyOf, meaningfulOutcome, openAction, superseded } from "./story-state";
+import { controlSnapshot, currentFact, keyOf, meaningfulOutcome, openAction, superseded } from "./story-state";
 import { inspectionPassage, inspectionPreview, isControlRequest, lockedKeys, locksBoard, puzzleActionEvidence, puzzleTransition, socketPreview, stationRequest } from "./story-puzzles";
 import {preparationClarification} from "./story-readiness";
 import { blockedStations } from "./story-route";
@@ -576,7 +576,7 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
       const first = words(npc.name)[0];
       const names = [command(npc.name)];
       if (plan.npcs.filter(n=>words(n.name)[0]===first).length===1) names.push(first);
-      const actsHere = spoken.split(/(?<=[.!?])\s+/).some(s=>names.some(name=>
+      const actsHere = dialogueHere(spoken,names) || spoken.split(/(?<=[.!?])\s+/).some(s=>names.some(name=>
         new RegExp(`(?:^| )${name} (?:says|answers|replies|nods|smiles|whispers|murmurs|asks|speaks|calls out|hands|takes|steps forward|points)\\b`).test(command(s.replace(/“[^”]*”|"[^"]*"/g," "))) &&
         !/\b(?:letter|note|recording|message|through|from|across|over the)\b/i.test(s)));
       if (actsHere && (unavailable?.availability==="dead" || /\b(?:dead|deceased)\b/i.test(unavailable?.quote ?? "")))
@@ -874,10 +874,74 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
   return null;
 }
 
+// A speaker can be introduced by role, then gesture before speaking. Only
+// inspect narration adjoining direct speech, never names inside the reply.
+function dialogueHere(text:string,names:string[]) {
+  return text.split(/“[^”]*”|"[^"]*"/g).slice(0,-1).some(prefix=>{
+    const line=prefix.trim().replace(/[.!?]$/,"").split(/(?<=[.!?])\s+/).at(-1) ?? "";
+    if (/\b(?:letter|note|recording|message|through|from|across|over the|reads?|recalls?|remembers?|quotes?)\b/i.test(line)) return false;
+    return names.some(name=>{
+      const part=(` ${command(line)} `).split(` ${name} `);
+      if (part.length!==2 || /\b(?:asks?|tells?|to|about|mentions?|calls?)\b/.test(part[0])) return false;
+      const action=part[1].trim();
+      return /^(?:[\p{L} -]{1,90} and )?(?:says|answers|replies|whispers|murmurs|asks|speaks|calls out)$/u.test(action) ||
+        /^(?:[\p{L}-]+ ){0,5}(?:grips|rubs|adjusts|lowers|raises|straightens|folds|nods|smiles|gestures|points)(?: [\p{L} -]{1,90})?$/u.test(action);
+    });
+  });
+}
+
 function arrival(line:string,name:string) {
   const text = command(line);
   return !thwarted(line) && !nonEvent(line) && [command(name),words(name)[0]].some(subject=>
     text.startsWith(subject+" ") && /^(?:arrives|enters|returns here|joins (?:you|group)|steps inside)\b/.test(text.slice(subject.length+1)));
+}
+
+// The request was already spoken. Link a witnessed answer (including a
+// refusal) to that request, without performing anything discussed in it.
+function answeredRequest(memory:NarrativeMemory|undefined,view:View,prior:Scene|undefined,
+  actions:SkillCheckRound["actions"],update:StoryUpdate,passage:string[]) {
+  const wait=actions[0], outcome=update.outcomes?.[0];
+  if (!memory || !prior?.areaId || prior.areaId!==view.areaId || !sameGroup(prior.witnesses,view.witnesses) ||
+      actions.length!==1 || !wait.actionId || wait.plannedCheck || !view.witnesses.includes(wait.playerId) ||
+      !/^wait for (?:answer|response|reply)$/.test(command(wait.text)) || interpret(wait.text).clarify ||
+      outcome?.action!==0 || outcome.status!=="resolved" ||
+      update.puzzle || update.complete?.length || update.settled?.length) return;
+  const spoken=passage.join(" ");
+  if (spoken!==outcome.quote && !spoken.startsWith(outcome.quote+" ")) return;
+  const response=outcome.quote.match(/^([\p{L} ’'-]+?) waits for (\p{L}+)['’]s (?:answer|response|reply)\. ([^“”"]+?)(?:answers|replies|says),? [“"]([^“”"]{8,})[”"]$/iu);
+  if (!response || thwarted(response[3]) || nonEvent(response[3])) return;
+  const [,actor,person,lead]=response;
+  const [respondent,...gesture]=command(lead).split(" ");
+  if (!["he","she","they",command(person)].includes(respondent) ||
+      gesture.length && gesture.at(-1)!=="and" ||
+      /[.!?;]|(?:^|\s)(?:but|while|unless|if|as|then|instead)\b/i.test(lead)) return;
+  const controls=controlSnapshot(memory);
+  const candidates=memory.actions?.filter(a=>a.status==="deferred" && !a.conflict && !a.check && !a.steps &&
+    a.playerId===wait.playerId && a.actionId!==wait.actionId && a.location===view.location &&
+    a.witnesses && sameGroup(a.witnesses,view.witnesses) && a.controlSnapshot===controls &&
+    a.evidence && prior.deferred?.includes(a.evidence) && !superseded(memory,a.evidence) &&
+    /^(?:ask|tell) /.test(command(a.intent)) && /(?:response|answer|reply) (?:remains uncertain|is pending)\.?$/i.test(a.evidence));
+  if (candidates?.length!==1) return;
+  const request=candidates[0];
+  const intent=command(request.intent);
+  const speaker=command(person);
+  const expected=intent.replace(/^ask /,"asks ").replace(/^tell /,"tells ").replace(" and ask "," and asks ");
+  const delivered=command(request.evidence!.split(/[.!?]/)[0]).replace("let group ","let us ");
+  if (delivered!==`${command(actor)} ${expected}` || interpret(request.intent).condition ||
+      interpret(request.intent).excluded || /[;"“”]|[.!?]\s*\S/.test(request.intent) ||
+      /\b(?:then|pretend|imagine|while|afterwards)\b/.test(intent)) return;
+  const recipients=intent.match(/^(?:ask|tell) (\p{L}+)(?: and (?:his|her|their) ([\p{L} ]+?))? (?:what|why|how|when|where|whether|about|to) /u);
+  if (!recipients || recipients[1]!==speaker ||
+      intent.startsWith("tell ") && !intent.includes(" and ask ") ||
+      intent.includes(" and ask ") && !intent.includes(` and ask ${recipients[2] ? "them" : speaker} `) ||
+      intent.split(" and ").length>1+Number(!!recipients[2])+Number(intent.includes(" and ask "))) return;
+  if (recipients[2]) {
+    const next=spoken.slice(outcome.quote.length).trim();
+    if (!next || !command(next).startsWith(`${command(actor)} sees ${speaker} s ${recipients[2]} `) ||
+        !/^[^.!?“”"]+[.!] (?:one|they) (?:calls? out|answers?|replies|say),? [“"][^“”"]{8,}[”"]/i.test(next) ||
+        nonEvent(next) || thwarted(next.split(/[“"]/)[0])) return;
+  }
+  return {request,answer:wait.actionId};
 }
 
 /** Persist only the outgoing viewpoint, never a handoff, a proposed choice or secret input. */
@@ -886,9 +950,10 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
   const { scenes = [], callbacks = [], puzzles = [] } = memory ?? {};
   const prior = memory && recallScene(memory, view).scene;
   const passage = storyNarration(text);
+  const answered=answeredRequest(memory,view,prior,actions,update,passage);
   const completed = memory?.actions?.filter(({ actionId }) => update.complete?.some((item) => item.actionId === actionId)) ?? [];
   const deferred = prior?.deferred?.filter((line, i) => !update.settled?.some(({ index }) => i === index) &&
-    !completed.some(({ evidence }) => evidence === line)) ?? [];
+    line!==answered?.request.evidence && !completed.some(({ evidence }) => evidence === line)) ?? [];
   for (const intent of interrupted) if (!deferred.includes(intent)) deferred.push(intent);
   for (const entry of update.outcomes ?? []) {
     if (entry.status === "deferred" && !deferred.includes(entry.quote)) deferred.push(entry.quote);
@@ -911,6 +976,8 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
         !sameGroup(item.witnesses, view.witnesses))] : callbacks,
     puzzles,
   };
+  if (answered) next.actions=memory!.actions!.map(a=>a===answered.request
+    ? {...a,status:"resolved",fulfilledBy:answered.answer} : a);
   if (plan && update.outcomes && update.outcomes.length>1) {
     for (const outcome of update.outcomes) {
       const action=actions[outcome.action];
@@ -936,6 +1003,8 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
         !next.relationships?.some(r=>r.npc===entry.npc && (r.facet==="location" || r.facet==="availability"))) {
       const narration=entry.quote.replace(/“[^”]*”|"[^"]*"/g," ");
       const line=command(narration);
+      if (dialogueHere(entry.quote,[command(name),words(name)[0]]) &&
+          !/\b(?:leaves?|depart\w*|exits?|goes|walks?|moves?|heads?|returns?|flees?|runs?|vanishes|disappears?|dies|dead|gone|absent|unavailable|falls?|collapses?|carried|taken|led)\b/i.test(narration)) continue;
       if (entry.quote!==narration && [command(name),words(name)[0]].some(n=>line.startsWith(n+" ") &&
           /^(?:says|answers|replies|whispers|lowers (?:his|her|their) voice(?: over [\p{L} ]+)?)$/u.test(line.slice(n.length+1)))) continue;
     }
