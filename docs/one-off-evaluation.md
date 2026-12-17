@@ -25,6 +25,14 @@ fixtures. Each still needs generation, rehearsal and blind review. Use a new
 directory if you change the briefs. Repeat the loop to retry missing files
 after a provider interruption. Keep unsuccessful preparation logs for analysis.
 
+For a preparation pilot run the first 5–10 numbered briefs with the same
+level and duration rotation. `observed.rate` uses completed first attempts,
+whereas `firstPassRate` always uses the full scheduled set. `observed.medianMs`
+and `overFiveMinutes` cover successful preparations with timings; `timedOut`
+lists brief indices that reached the ten-minute generation limit. A pilot
+cannot certify release, so the report still exits nonzero for missing plans.
+Run gameplay only on saved plans, with a clean, fixed source revision.
+
 ```powershell
 $briefs = @(Get-Content ../../docs/one-off-briefs.txt | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique)
 $env:STORY_AUDIT_METRICS = '1'

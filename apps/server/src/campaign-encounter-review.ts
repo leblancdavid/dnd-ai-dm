@@ -29,7 +29,7 @@ export type CampaignRosterReplacement = {
 };
 
 export class CampaignEncounterReviewError extends Error {
-  constructor(issues: string[], readonly replacements: CampaignRosterReplacement[]) {
+  constructor(readonly issues: string[], readonly replacements: CampaignRosterReplacement[]) {
     super(issues.join("\n"));
   }
 }
@@ -182,7 +182,9 @@ export async function reviewCampaignEncounters(plan: CampaignPlan, deadline?:Abo
             `Even the smallest reviewed version of ${[...new Set(keys)].join(", ")} missed the combat safety check. ` +
             "Choose weaker opposition consistent with the scene, update its setup and other references to match, and keep the required battle." +
             (alternatives.length ? ` Tested replacement rosters that pass for this field: ${alternatives.map((roster) => JSON.stringify(roster)).join(" or ")}.` : ""));
-          if (alternatives[0]) replacements.push({ encounterIndex: index, variantIndex, monsterKeys: alternatives[0] });
+          // Prefer a tested smaller force drawn from the established cast.
+          const familiar=plan.length==="one-off" && alternatives.find(roster=>roster.every(key=>keys.includes(key)));
+          if (alternatives[0]) replacements.push({ encounterIndex: index, variantIndex, monsterKeys: familiar || alternatives[0] });
         }
         return keys;
       }

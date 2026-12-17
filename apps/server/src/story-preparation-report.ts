@@ -22,15 +22,26 @@ for (const line of readFileSync(join(dir,"attempts.txt"),"utf8").trim().split(/\
 const hashes=new Set<string>(),rosters=new Set<string>(),patterns=new Set<string>();
 const durations=[1,2,3,4].map(hours=>({hours,scheduled:0,firstPass:0,prepared:0}));
 const failed:number[]=[],unreachable:number[]=[],missingRoster:number[]=[];
+const successfulMs:number[]=[],timedOut:number[]=[];
+let attemptedFirstPass=0;
 for(let i=0;i<briefs.size;i++) {
   const group=durations[i%4];
   group.scheduled++;
   const runs=attempts.get(i);
+  if (runs?.has(1)) attemptedFirstPass++;
   const name=String(i).padStart(3,"0");
   const success=runs && [...runs.entries()].find(([pass,status])=>{
-    if (status!==0) return false;
     const log=readFileSync(join(dir,`${name}.json.${pass}.log`),"utf8");
-    return log.split(/\r?\n/).some(line=>line.startsWith('{"prepared":true,') && JSON.parse(line).prepared===true);
+    if (status!==0) {
+      if (log.includes("Preparation reached the ten-minute limit")) timedOut.push(i);
+      return false;
+    }
+    const record=log.split(/\r?\n/).find(line=>line.startsWith('{"prepared":true,'));
+    if (!record) return false;
+    const {prepared,durationMs}=JSON.parse(record);
+    if (prepared!==true) return false;
+    if (Number.isFinite(durationMs) && durationMs>0) successfulMs.push(durationMs);
+    return true;
   });
   if (!success) { failed.push(i); continue; }
   const plan=CampaignPlanSchema.parse(JSON.parse(readFileSync(join(dir,`${name}.json`),"utf8")).plan);
@@ -55,8 +66,14 @@ for(let i=0;i<briefs.size;i++) {
     p.mechanics?.moves?.map(m=>[m.at,m.effect,!!m.locksUntilBypass,!!m.demonstration]),p.writtenSources]));
 }
 const firstPass=durations.reduce((n,g)=>n+g.firstPass,0);
+successfulMs.sort((a,b)=>a-b);
+const middle=Math.floor(successfulMs.length/2);
+const medianMs=!successfulMs.length ? null : successfulMs.length%2 ? successfulMs[middle] :
+  (successfulMs[middle-1]+successfulMs[middle])/2;
 const passed=hashes.size>=100 && firstPass>=briefs.size*.95 && !failed.length && !unreachable.length && !missingRoster.length;
 console.log(JSON.stringify({scheduled:briefs.size,attempted:attempts.size,firstPassRate:firstPass/briefs.size,
+  observed:{attemptedFirstPass,firstPass,rate:attemptedFirstPass ? firstPass/attemptedFirstPass : null,
+    measured:successfulMs.length,medianMs,overFiveMinutes:successfulMs.filter(ms=>ms>300_000).length,timedOut},
   retries:[...attempts.values()].reduce((n,r)=>n+r.size-Number(r.has(1)),0),distinctPlans:hashes.size,
   distinctBaseRosters:rosters.size,distinctPuzzleStructuresAndSources:patterns.size,durations,
   failedOrMissing:failed,unreachable,missingRoster,passed},null,2));

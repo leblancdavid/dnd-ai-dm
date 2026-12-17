@@ -6,7 +6,8 @@ import { checkStoryUpdate, decisionStorySchema, expandEvidence, recallScene, rem
 import { achieved, applyFollowUps, branchEffects, combatChallenge, directorBrief, preparedObservation, puzzleLead, puzzleReturn } from "../src/story-director";
 import { arrivalBrief, obstacleDecision, sceneBlueprint } from "../src/turn-brief";
 import { activePlayMs, oneOffDirection, restoredClock, setPlayClock } from "../src/one-off";
-import { dependencyPassages, finaleRehearsal } from "../src/scenario";
+import { dependencyPassages, finaleRehearsal, rosterPassages } from "../src/scenario";
+import { CampaignEncounterReviewError } from "../src/campaign-encounter-review";
 import { inspectControls, inspectPreview, witnessClue } from "../src/story-puzzles";
 import { causalResult, checkSetback, followThrough, helpExchange, inspectionResult, matchesAction, repeatedState } from "../src/story-intent";
 import { objectiveError, preparedEnding, superseded, victoryDecision } from "../src/story-state";
@@ -21,6 +22,22 @@ import { pairedObservations, retireOpposition } from "../src/story-director";
 import { objectivePassage } from "../src/story-intent";
 import {beforeBattle,preparation,readyRoute,savePreparation} from "../src/story-readiness";
 import {pendingDecision,recoveryDecision} from "../src/story-state";
+
+test("only fully tested roster substitutions inside the original cast get narrow prose repairs",()=>{
+  const draft=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:3}});
+  const encounterIndex=draft.blueprint.mainStory.climax.encounterIndex;
+  const fight=draft.blueprint.encounters[encounterIndex];
+  fight.monsterKeys=["skeleton","zombie"];
+  const error=new CampaignEncounterReviewError(["unsafe"],[{encounterIndex,monsterKeys:["skeleton","skeleton"]}]);
+  const fields=rosterPassages(draft,error)!;
+  assert.ok(fields.includes("story.climax.requiredBattle.opposition"));
+  fight.monsterKeys=error.replacements[0].monsterKeys;
+  const revision=dependencyPassages(draft,fields)!;
+  const corrected=revision.apply(revision.passages.map(p=>p.text));
+  assert.deepEqual(corrected.blueprint.encounters[encounterIndex].monsterKeys,["skeleton","skeleton"]);
+  assert.equal(rosterPassages(draft,new CampaignEncounterReviewError(["unsafe","untested variant"],error.replacements)),undefined);
+  assert.equal(rosterPassages(draft,new CampaignEncounterReviewError(["unsafe"],[{encounterIndex,monsterKeys:["wolf"]}])),undefined);
+});
 
 test("a rehearsal can repair named passages without rewriting the cast, controls or outcomes",()=>{
   const draft=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}});
@@ -332,6 +349,16 @@ test("opening the final choice requires an executable and unambiguous prepared c
   const {plan} = fixture();
   assert.equal(finaleRehearsal(plan),undefined);
   const routes = plan.mainStory.climax!.routes!;
+  const original=routes[0].objective!.commands[0];
+  for (const text of ["Pull the near rope","Secure the near cable","Set the near dial"]) {
+    routes[0].objective!.commands[0]=text;
+    assert.equal(finaleRehearsal(plan),undefined,text);
+  }
+  for (const text of ["Pull near the rope","Set the dial near the lever","Pull the near rope if safe","Pull the near rope or the far rope"]) {
+    routes[0].objective!.commands[0]=text;
+    assert.match(finaleRehearsal(plan)!,/executable/,text);
+  }
+  routes[0].objective!.commands[0]=original;
   routes[0].objective!.commands.push("Pull the emergency lever");
   assert.match(finaleRehearsal(plan)!,/ambiguous/);
   routes[0].objective!.commands[0] = "Free the bell if Ben agrees";
