@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import {
   ABILITY_LABELS,
   CAMPAIGN_DIFFICULTIES,
@@ -11,7 +11,6 @@ import {
   DisruptiveActionsSchema,
   SKILL_LABELS,
   STORY_LANGUAGE_LABELS,
-  STORY_PAGE_SIZE,
   shortRestWindow,
   StoryDetailSchema,
   StoryLanguageSchema,
@@ -35,6 +34,7 @@ import type {
 import { auraOfProtectionBonus, brutalCriticalDice, characterWeapon, combatArmorClass, combatConditions, combatTurn, currentCombatant, encounterSceneParty, formatModifier, hasImprovedDivineSmite, isDying, isSilenced, lifeAtZero, parseDice, pendingAbilityIncreases, pendingCombatReaction, pendingCombatTravel, pendingExpertise, prepareCapFor, rollCantripSource, samePartyScene, SPELLS, walkingSpeedFor } from "@dnd/rules-engine";
 import { api } from "../api";
 import { lifeLabel, signed } from "../format";
+import { connectLiveTable, initialLiveTable, reconcileLiveTable } from "../live-table";
 import { rollOutcome, toolDice, type DiceResult } from "../roll-results";
 import { removeSession, saveSession, type StoredSession } from "../session";
 import { createStoryHighlights } from "../story-highlights";
@@ -100,7 +100,6 @@ interface Props {
   onLeave: () => void;
 }
 
-type Connection = "connecting" | "live" | "reconnecting";
 type PlayerRoll = { id: string; characterName: string; dice: DiceResult[] };
 const tableTabs = ["Story", "History", "Character", "Journal", "Host", "Settings"] as const;
 const narratorVoiceKey = "lorekeeper.narratorVoice";
@@ -134,14 +133,6 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function upsertMessage(messages: ChatMessage[], next: ChatMessage): ChatMessage[] {
-  const index = messages.findIndex((message) => message.id === next.id);
-  if (index < 0) return [...messages, next].slice(-STORY_PAGE_SIZE);
-  const copy = [...messages];
-  copy[index] = next;
-  return copy;
-}
-
 function upsertTool(tools: ToolEvent[], name: string, result: unknown): ToolEvent[] {
   const copy = [...tools];
   for (let index = copy.length - 1; index >= 0; index -= 1) {
@@ -155,13 +146,10 @@ function upsertTool(tools: ToolEvent[], name: string, result: unknown): ToolEven
 }
 
 export default function TableView({ session, onLeave }: Props) {
-  const [state, setState] = useState<TableState | null>(null);
+  const [{ state, connection, lootVersion, loadError }, dispatchTable] = useReducer(reconcileLiveTable, initialLiveTable);
   const [technique, setTechnique] = useState<{ id: string; choice: OpenHandTechnique }>();
   const [palmHit, setPalmHit] = useState<string>();
-  const [connection, setConnection] = useState<Connection>("connecting");
   const [error, setError] = useState<string | null>(null);
-  const [lootVersion, setLootVersion] = useState(0);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [draft, setDraft] = useState<DraftTurn | null>(null);
   const [sending, setSending] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -336,7 +324,6 @@ export default function TableView({ session, onLeave }: Props) {
   }, [session.role, session.token]);
 
   useEffect(() => {
-    let active = true;
     let narratesForTable = false;
     let draftPlayback: {
       messageId: string;
@@ -431,10 +418,6 @@ export default function TableView({ session, onLeave }: Props) {
             setRoll(null);
           }
           storyRunRef.current = storyRun;
-          setState(event.state);
-          setConnection("live");
-          setLoadError(null);
-          // Sync stored session including the new seatCode field.
           syncStoredSession(event.state);
           break;
         }
@@ -480,39 +463,10 @@ export default function TableView({ session, onLeave }: Props) {
             setDraft((previous) => ({
               text: "", tools: [], ...previous, messageId: event.messageId, hasSceneImage: true,
             }));
-            break;
           }
-          setState((previous) => previous && ({
-            ...previous,
-            messages: previous.messages.map((message) =>
-              message.id === event.messageId ? { ...message, hasSceneImage: true } : message),
-          }));
           break;
         }
-        case "scene-images-expired": {
-          const expired = new Set(event.messageIds);
-          setState((previous) => previous && ({
-            ...previous,
-            messages: previous.messages.map((message) =>
-              expired.has(message.id) ? { ...message, hasSceneImage: undefined } : message),
-          }));
-          break;
-        }
-        case "party-loot":
-          setLootVersion((version) => version + 1);
-          break;
         case "message": {
-          if (event.message.toolEvents.some(({ name }) => name === "encounter_loot")) {
-            setLootVersion((version) => version + 1);
-          }
-          setState((previous) =>
-            previous && (!event.updated || previous.messages.some(({ id }) => id === event.message.id))
-              ? {
-                  ...previous,
-                  messages: upsertMessage(previous.messages, event.message),
-                }
-              : previous,
-          );
           if (event.message.role === "assistant") {
             if (!firstText && event.message.narration?.length && !event.message.privateTo) {
               markStory("story:first-text");
@@ -580,9 +534,6 @@ export default function TableView({ session, onLeave }: Props) {
             markStory("story:turn");
             resolvingSince = undefined;
           }
-          setState((previous) =>
-            previous ? { ...previous, turn: event.turn } : previous,
-          );
           if (sharedAudioRef.current && (event.turn.narrationMessageId || event.turn.mode !== "resolving")) {
             setSpeaking((previous) => previous?.messageId === event.turn.narrationMessageId ? previous : null);
           }
@@ -592,39 +543,8 @@ export default function TableView({ session, onLeave }: Props) {
           }
           break;
         }
-        case "presence": {
-          setState((previous) =>
-            previous
-              ? { ...previous, onlinePlayerIds: event.onlinePlayerIds }
-              : previous,
-          );
-          break;
-        }
-        case "lobby-readiness": {
-          setState((previous) => previous && { ...previous, lobby: event.lobby });
-          break;
-        }
-        case "players": {
-          setState((previous) => previous && {
-            ...previous,
-            players: event.players,
-            me: event.players.find(({ id }) => id === previous.me.id) ?? previous.me,
-          });
-          break;
-        }
         case "campaign-play": {
           syncSharedAudio(event.play.session.dmOnlyNarration || event.play.session.streamMode, sessionRef.current.role);
-          setState((previous) =>
-            previous ? { ...previous, play: event.play } : previous,
-          );
-          break;
-        }
-        case "state": {
-          setState((previous) =>
-            previous
-              ? { ...previous, characters: event.characters, combat: event.combat }
-              : previous,
-          );
           break;
         }
         case "text": {
@@ -670,22 +590,9 @@ export default function TableView({ session, onLeave }: Props) {
       }
     };
 
-    void api
-      .table(session.token)
-      .then((next) => {
-        if (!active) return;
-        setState((previous) => previous ?? next);
-        setLoadError(null);
-      })
-      .catch((caught) => {
-        if (!active) return;
-        setLoadError(errorMessage(caught));
-      });
-
-    void api
-      .seat(session.token)
-      .then(({ seatCode: fresh }) => {
-        if (!active) return;
+    const disconnect = connectLiveTable(session.token, dispatchTable, {
+      onEvent: handle,
+      onSeat(fresh) {
         setSeatCode(fresh || null);
         if (fresh && fresh !== sessionRef.current.seatCode) {
           const updated: StoredSession = {
@@ -696,36 +603,18 @@ export default function TableView({ session, onLeave }: Props) {
           sessionRef.current = updated;
           saveSession(updated);
         }
-      })
-      .catch(() => {
-        // Recovery codes are optional; ignore if the endpoint is unavailable.
-      });
-
-    const source = new EventSource(
-      `/api/table/events?token=${encodeURIComponent(session.token)}${narrationSupported() ? "&narrator=1" : ""}`,
-    );
-
-    source.onerror = () => {
-      if (!active) return;
-      if (draftPlayback) {
-        discardDraft();
-        stopNarration();
-        setDraft(null);
-      }
-      setConnection("reconnecting");
-    };
-    source.onmessage = (message) => {
-      if (!active || !message.data) return;
-      try {
-        handle(JSON.parse(message.data) as TableEvent);
-      } catch {
-        // Ignore malformed frames; the server retries on its own.
-      }
-    };
+      },
+      onDisconnect() {
+        if (draftPlayback) {
+          discardDraft();
+          stopNarration();
+          setDraft(null);
+        }
+      },
+    });
 
     return () => {
-      active = false;
-      source.close();
+      disconnect();
       discardDraft();
       stopNarration();
     };
@@ -1373,10 +1262,7 @@ export default function TableView({ session, onLeave }: Props) {
     setError(null);
     try {
       await api.setStreamMode(session.token, enabled);
-      setState((previous) => previous && {
-        ...previous,
-        play: { ...previous.play, session: { ...previous.play.session, streamMode: enabled } },
-      });
+      dispatchTable({ type: "stream-mode", enabled });
       if (enabled) setTab("Story");
     } catch (caught) {
       setStreamError(errorMessage(caught));
