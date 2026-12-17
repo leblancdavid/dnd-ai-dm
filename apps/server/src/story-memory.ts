@@ -204,8 +204,9 @@ export function expandEvidence(note: z.infer<typeof decisionStorySchema>, draft:
 }
 
 export function viewpoint(plan: CampaignPlan | null, areaId: string | null, party: Character[], scene?: PartyScenes[number]) {
+  const matches=scene && plan?.areas.filter(area=>keyOf(area.name)===keyOf(scene.location));
   return {
-    areaId: scene ? plan?.areas.find((area) => keyOf(area.name) === keyOf(scene.location))?.id ?? null : areaId,
+    areaId: scene ? (matches?.length===1 ? matches[0].id : null) : areaId,
     location: (scene?.location ?? plan?.areas.find(({ id }) => id === areaId)?.name ?? "Current scene").slice(0, 400),
     witnesses: scene?.playerIds ?? party.flatMap(({ playerId }) => playerId ? [playerId] : []),
   };
@@ -215,7 +216,8 @@ type Scene = NarrativeMemory["scenes"][number];
 type Puzzle = NarrativeMemory["puzzles"][number];
 
 const sameGroup = (a: string[], b: string[]) => a.length === b.length && a.every((id) => b.includes(id));
-const samePlace = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const samePlace = (a: View, b: View) => a.areaId!==undefined && b.areaId!==undefined && (a.areaId || b.areaId)
+  ? a.areaId===b.areaId : a.location.trim().toLowerCase()===b.location.trim().toLowerCase();
 const recent = (lines: string[], line: string | undefined, limit: number) =>
   line ? [...lines.filter((prior) => prior !== line), line].slice(-limit) : lines;
 
@@ -892,10 +894,11 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
   };
   const next: NarrativeMemory = {
     ...memory,
-    scenes: [scene, ...scenes.filter((item) => !samePlace(item.location, view.location) ||
+    scenes: [scene, ...scenes.filter((item) => !samePlace(item, view) ||
       !sameGroup(item.witnesses, view.witnesses))],
     callbacks: update.callback ? [{ ...view, ...update.callback },
-      ...callbacks.filter((item) => item.quote !== update.callback?.quote || !sameGroup(item.witnesses, view.witnesses))] : callbacks,
+      ...callbacks.filter((item) => item.quote !== update.callback?.quote || !samePlace(item,view) ||
+        !sameGroup(item.witnesses, view.witnesses))] : callbacks,
     puzzles,
   };
   if (plan && update.outcomes && update.outcomes.length>1) {
@@ -1025,9 +1028,9 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
 export function recallScene(memory: NarrativeMemory, view: View) {
   const shared = ({ witnesses }: { witnesses: string[] }) =>
     view.witnesses.length > 0 && view.witnesses.every((id) => witnesses.includes(id));
-  const scene = memory.scenes.find((entry) => shared(entry) && samePlace(entry.location, view.location));
+  const scene = memory.scenes.find((entry) => shared(entry) && samePlace(entry, view));
   const callbacks = memory.callbacks.filter(shared)
-    .sort((a, b) => Number(samePlace(b.location, view.location)) - Number(samePlace(a.location, view.location)))
+    .sort((a, b) => Number(samePlace(b, view)) - Number(samePlace(a, view)))
     .slice(0, 5).map(({ location, quote, npc }) => ({ location, quote, npc }));
   const known = memory.puzzles.filter(shared);
   const puzzles = [...new Set(known.map(({ index }) => index))].map((index) => {

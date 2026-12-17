@@ -12,6 +12,14 @@ const summary = z.object({
   performance:z.object({routineActions:count,unresolvedRoutine:count,openActions:count,elapsedSessionMs:count.optional()}),
 });
 const beat = z.object({beat:z.string(),live:z.literal(true),durationMs:count,validatedMs:count.nullable(),requests:count});
+const result = z.object({action:count,status:z.enum(["success","failure","resolved","blocked","attempted",
+  "deferred","partial","denied","pending-effect","abandoned"])});
+function latency(samples:z.infer<typeof beat>[]) {
+  const ms=samples.map(s=>s.durationMs).sort((a,b)=>a-b);
+  const n=ms.length;
+  return {turns:n,medianMs:n ? (ms[Math.floor((n-1)/2)]+ms[Math.floor(n/2)])/2 : null,
+    p95Ms:ms[Math.ceil(n*.95)-1] ?? null};
+}
 const review = z.object({narration:score,coherence:score,npcConsistency:score,pacing:score,
   participation:score.optional(),engagement:score.optional(),uncertainty:score.optional(),unsupportedFacts:z.array(z.string()).optional(),
   fairness:score,clarity:score,continuity:score,agency:score,spokenSolvability:score,
@@ -231,27 +239,68 @@ export function storyReport(logs:string[]) {
   let missingEvidence=0;
   let timingErrors=0,actionErrors=0,budgetErrors=0,speechErrors=0;
   let simultaneous=0,privateTurns=0,reconnections=0;
-  let badSources=0, matrixRuns=0, missingSnapshots=0, submissions=0, fulfilled=0, refused=0, missingActions=0;
+  let badSources=0, matrixRuns=0, missingSnapshots=0, missingActions=0;
+  let submissions=0, fulfilled=0, refused=0, rejected=0, omitted=0;
+  let solo=0, invalidSolo=0, invalidSimultaneous=0, cleanEndings=0;
   for (const log of logs) {
     const initial = runs.length;
-    let turns = 0, reviewed = false, finished = false;
+    let turns = 0, reviewed = false, finished = false, malformedRun=false;
     const observed=new Map<string,number>();
     const groups = new Map<number,Set<string>>();
     const trials = new Set<number>();
     const rows:unknown[]=[];
     let verified:ReturnType<typeof verifiedTrace>;
-    for (const line of log.replace(/^\uFEFF/,"").split(/\r?\n/)) {
+    const lines=log.replace(/^\uFEFF/,"").trimEnd().split(/\r?\n/);
+    for (const [lineIndex,line] of lines.entries()) {
       if (!line.startsWith("{")) continue;
-      const row = JSON.parse(line);
+      let row;
+      try { row=JSON.parse(line); }
+      catch (error) {
+        if (lineIndex!==lines.length-1) throw error;
+        incomplete++;
+        break;
+      }
       if (!row.matrixRun && !row.profiles) rows.push(row);
       if (row.beat) {
-        if (row.submissions?.length>1) simultaneous++;
+        const sample=beat.parse(row);
+        const size=Array.isArray(row.submissions) ? row.submissions.length : 0;
+        const invalid=sample.validatedMs===null || !!row.violations?.length;
+        if (invalid) sample.validatedMs=null;
+        if (size>1) {
+          simultaneous++;
+          if (invalid) invalidSimultaneous++;
+        } else if (size===1) {
+          solo++;
+          if (invalid) invalidSolo++;
+        }
         if (row.privateTo?.length) privateTurns++;
-        samples.push(beat.parse(row));
-        const outcomes=z.array(z.object({action:count,status:z.string().min(1)})).min(1).safeParse(row.outcomes);
-        if (!outcomes.success || outcomes.data.some(({action},i,all)=>action>=all.length ||
-            all.findIndex(o=>o.action===action)!==i)) missingActions++;
-        else for (const {status} of outcomes.data) observed.set(status,(observed.get(status) ?? 0)+1);
+        samples.push(sample);
+        // Measure attempts even if the run never produces a usable summary.
+        // Never give credit for a rejected draft or a duplicate citation.
+        submissions+=size;
+        const outcomes=Array.isArray(row.outcomes) ? row.outcomes : [];
+        const byAction=new Map<number,string>();
+        let malformed=!size || outcomes.length!==size;
+        for (const raw of outcomes) {
+          const parsed=result.safeParse(raw);
+          if (!parsed.success || parsed.data.action>=size) {
+            malformed=true;
+            if (Number.isInteger(raw?.action) && raw.action>=0 && raw.action<size) byAction.set(raw.action,"omitted");
+            continue;
+          }
+          const {action,status}=parsed.data;
+          if (byAction.has(action)) { malformed=true; byAction.set(action,"omitted"); }
+          else byAction.set(action,status);
+        }
+        if (malformed) { missingActions++; malformedRun=true; }
+        for (let i=0;i<size;i++) {
+          const status=invalid ? "rejected" : byAction.get(i) ?? "omitted";
+          observed.set(status,(observed.get(status) ?? 0)+1);
+          if (status==="resolved" || status==="success") fulfilled++;
+          if (status==="denied" || status==="blocked") refused++;
+          if (status==="rejected") rejected++;
+          if (status==="omitted") omitted++;
+        }
         turns++;
       } else if (row.review) {
         if (reviewed) incomplete++;
@@ -306,7 +355,8 @@ export function storyReport(logs:string[]) {
           run.performance.unresolvedRoutine=unresolved;
         }
         if (row.targetMinutes!==undefined && !verified && events?.some(r=>r.freeze)) speechErrors++;
-        if (!verified || seenRuns.has(verified.id)) missingEvidence++;
+        const unique=verified && !seenRuns.has(verified.id);
+        if (!unique) missingEvidence++;
         if (verified) seenRuns.add(verified.id);
         rows.length=0;
         if (run.planHash) plans.add(run.planHash);
@@ -321,12 +371,14 @@ export function storyReport(logs:string[]) {
             !Number.isInteger(p.submissions) || p.submissions<run.turns || p.submissions<1 || !Number.isInteger(p.refused) ||
             p.routineActions>p.submissions || p.unresolvedRoutine>p.routineActions ||
             p.refused<0 || !Number.isFinite(p.fulfillmentRate) || p.fulfillmentRate<0 ||
-            p.fulfillmentRate+p.refused/p.submissions>1.000001) missingActions++;
-        else {
-          submissions+=p.submissions;
-          fulfilled+=completed;
-          refused+=p.refused;
-        }
+            p.fulfillmentRate+p.refused/p.submissions>1.000001) { missingActions++; malformedRun=true; }
+        const audit=reviewed ? reviews.at(-1) : undefined;
+        if (unique && !malformedRun && turns===run.turns && !row.gradingError &&
+            run.reachedEnding && !run.performance.openActions && !row.failures && audit &&
+            !observed.has("rejected") && !observed.has("omitted") && !Object.values(run.counts).some(Boolean) &&
+            audit.criticalContinuityErrors?.length===0 &&
+            audit.unsupportedFacts?.length===0 && audit.unpaidPromises?.length===0 && audit.spoilers?.length===0 &&
+            ["completed","defeat","failed","partial","abandoned"].includes(run.termination)) cleanEndings++;
         configurations.add(JSON.stringify([run.planHash ?? run.scenario,run.profile,run.composition,run.combatSeed,run.partySize]));
         runs.push(run);
         if (turns !== run.turns || row.gradingError || row.failures>0 ||
@@ -336,6 +388,7 @@ export function storyReport(logs:string[]) {
             [...groups].some(([index,g]) => g.size !== run.partySize || !trials.has(index))) missingListeners++;
         finished = true;
         observed.clear();
+        malformedRun=false;
         turns = 0;
         reviewed = false;
         groups.clear();
@@ -357,8 +410,7 @@ export function storyReport(logs:string[]) {
     }
     if (turns || reviewed || groups.size || trials.size || rows.length || runs.length === initial) incomplete++;
   }
-  const durations = samples.map(s=>s.durationMs).sort((a,b)=>a-b);
-  const n = durations.length;
+  const n = samples.length;
   const ratio = (a:number,b:number) => b ? a/b : null;
   const average = (key:Exclude<keyof z.infer<typeof review>,"criticalContinuityErrors"|"unpaidPromises"|"spoilers"|"unsupportedFacts">) => {
     const scores = reviews.flatMap(r=>r[key] ?? []);
@@ -370,16 +422,17 @@ export function storyReport(logs:string[]) {
   const metrics = {
     distinctPlans:plans.size,revisions:revisions.size,badSources,matrixRuns,missingSnapshots,missingActions,missingEvidence,
     simultaneous,privateTurns,reconnections,timingErrors,actionErrors,budgetErrors,
+    submissions,fulfilled,refused,rejected,omitted,cleanEndings,cleanEndingRate:ratio(cleanEndings,runs.length),
+    solo,invalidSolo,invalidSimultaneous,
     fulfillment:ratio(fulfilled,submissions),refusal:ratio(refused,submissions),
     victories:ratio(runs.filter(r=>r.reachedEnding && r.termination==="completed").length,runs.length),
-    adventures:runs.length, distinctConfigurations:configurations.size, turns:n, incomplete, missingReviews, missingListeners, violations,
+    adventures:runs.length, distinctConfigurations:configurations.size, incomplete, missingReviews, missingListeners, violations,
     validation:ratio(samples.filter(s=>s.validatedMs!==null).length,n),
     localOrSingle:ratio(samples.filter(s=>s.requests<2).length,n),
     unresolvedRoutine:ratio(total("unresolvedRoutine"),total("routineActions")),openActions:total("openActions"),
     concluded:ratio(runs.filter(r=>r.reachedEnding && ["completed","defeat","failed","partial","abandoned"].includes(r.termination)).length,runs.length),
     simulatedWithinBudget:ratio(runs.filter(r=>r.reachedEnding && r.withinBudget).length,runs.length),
-    medianMs:n ? (durations[Math.floor((n-1)/2)]+durations[Math.floor(n/2)])/2 : null,
-    p95Ms:durations[Math.ceil(n*.95)-1] ?? null,
+    ...latency(samples),local:latency(samples.filter(s=>!s.requests)),provider:latency(samples.filter(s=>s.requests>0)),
     narration:average("narration"),coherence:average("coherence"),npcConsistency:average("npcConsistency"),
     pacing:average("pacing"),fairness:average("fairness"),clarity:average("clarity"),
     continuity:average("continuity"),agency:average("agency"),spokenSolvability:average("spokenSolvability"),
@@ -401,7 +454,7 @@ export function storyReport(logs:string[]) {
       (["scenario","profile","composition","combatSeed","partySize","level"] as const).every(key=>new Set(runs.map(r=>r[key])).size>1),
     validation:(metrics.validation ?? 0)>=.995 && !violations,
     routine:!actionErrors && (metrics.unresolvedRoutine ?? 1)<.01 && !missingActions && (metrics.fulfillment ?? 0)>=.8 && (metrics.refusal ?? 1)<.1,
-    conclusions:!budgetErrors && (metrics.concluded ?? 0)>=.95 && (metrics.victories ?? 0)>=.5 && (metrics.simulatedWithinBudget ?? 0)>=.9 && !metrics.unfinishedEndings,
+    conclusions:!budgetErrors && (metrics.cleanEndingRate ?? 0)>=.95 && (metrics.victories ?? 0)>=.5 && (metrics.simulatedWithinBudget ?? 0)>=.9 && !metrics.unfinishedEndings,
     quality:!metrics.criticalContinuityErrors && !metrics.forgottenPromises && !metrics.unsupportedFacts &&
        [metrics.engagement,metrics.participation,metrics.uncertainty].every(n=>n===null || n>=4) &&
        (metrics.narration ?? 0)>=4.5 && (metrics.coherence ?? 0)>=4.5 &&

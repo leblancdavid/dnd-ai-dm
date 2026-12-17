@@ -1,5 +1,56 @@
 # One-off release evaluation
 
+## Fixed regression gate
+
+From `apps/server`, run `npm run benchmark:story` before comparing live runs.
+This runs offline. The frozen inputs in `test/fixtures` cover three different checks:
+
+- `story-turns.jsonl` and `story-fresh.jsonl`: 405 turns from the same eight plans
+  on `80c4c28`, `4910db0`, `75b4c3f`, `fdd586b`, and 280 turns from 20 new
+  plans on `80c4c28`. IDs are revision, plan hash prefix and event ordinal.
+  Replay recorded submissions, check outcomes and citations through disposition
+  and inspection validation; invert rolls to check rejection. For the 21 invalid
+  turns, verify that discarding the draft preserves ownership and roll receipts
+  without awarding credit. These logs lack full pre-turn state and numeric dice.
+  Passing these checks does not mean the failed turns have been solved.
+- `story-state.json`: 13 scripted snapshots including the plan, party, progress,
+  memory, witnesses, checks and proposed update. Reapply each decision and compare
+  the full narrative before and after save parsing. Mutations check prohibited
+  outcomes. Review snapshot differences before deliberately updating expectations.
+- The restart simulation exercises the sequence across processes and four endings.
+
+For new synthetic diagnostic runs, capture the adjudication boundary to a new
+directory outside the checkout. Snapshots contain all seats' information and
+the prepared plan. Keep them separate from player-visible transcripts. Capture
+adds overhead; leave it off for latency comparisons.
+
+```powershell
+$dir = New-Item -ItemType Directory (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
+$env:STORY_REPLAY_DIR = $dir.FullName
+try { npm run simulate:story -- --restart } finally { Remove-Item Env:STORY_REPLAY_DIR }
+node --import tsx src/story-replay-cli.ts (Get-ChildItem $dir.FullName -Filter *.json).FullName
+```
+
+The same capture option applies to autonomous runs. Replay checks the proposal
+against recorded state without calling the provider. Inspect the expected result
+before promoting a capture into the permanent suite. Use new autonomous plans
+separately to assess discovery, pacing and enjoyment.
+
+## Live evaluation
+
+`report:story` counts every submission on logged turns, even in a failed run or
+an incomplete final session. Only validated `resolved` and `success` receipts
+earn credit. `rejected` counts submissions on invalid turns; `omitted` counts
+missing or ambiguous receipts on otherwise validated turns. A truncated last
+record marks the log incomplete. Check `invalidSolo` and `invalidSimultaneous`
+against their respective turn counts, and compare `local` and `provider` latency
+separately. Both include failed attempts.
+
+`concluded` is the raw reported ending rate. The 95% gate uses `cleanEndingRate`:
+a unique verified trace, consistent action records, no violations, no outstanding
+actions, and no critical continuity errors, unsupported facts, unpaid promises
+or spoilers in the review. Source, listener and quality checks still apply.
+
 Run the following from `apps/server` in PowerShell with a configured provider.
 Use synthetic plans only. Each file contains the generator's `{scenario,plan}` output.
 For a diagnostic matrix, choose two different adventures prepared for both party sizes at level 3.

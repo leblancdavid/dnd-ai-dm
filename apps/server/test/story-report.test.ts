@@ -40,6 +40,37 @@ test("release report weights by turn and refuses duplicated runs or missing seat
   assert.equal(storyReport([sample+'\n{"matrixRun":{}}\n{"matrixRun":{"status":1}}']).metrics.incomplete,1);
 });
 
+test("invalid, incomplete and truncated runs stay in the action denominator without credit for rejected drafts",()=>{
+  const turn={beat:"joint",live:true,durationMs:8000,requests:2,validatedMs:8000,
+    submissions:[{seat:"a"},{seat:"b"}],outcomes:[{action:0,status:"resolved"},{action:1,status:"blocked"}]};
+  const failed=JSON.parse(adventure([8000],0).split("\n").at(-1)!);
+  Object.assign(failed,{termination:"invalid-turn",reachedEnding:false});
+  Object.assign(failed.performance,{submissions:2,fulfillmentRate:1,refused:0,outcomesByStatus:{resolved:2}});
+  const logs=[
+    [{...turn,validatedMs:null},failed],
+    [turn,{...turn,outcomes:[{action:1,status:"success"}]},
+      {...turn,outcomes:[turn.outcomes[0],turn.outcomes[0]]},
+      {...turn,submissions:[{seat:"a"}],requests:0,validatedMs:10,durationMs:10,outcomes:[turn.outcomes[0]]}],
+  ].map(rows=>rows.map(r=>JSON.stringify(r)).join("\n"));
+  const {metrics,simulationPassed}=storyReport(logs);
+  assert.equal(metrics.submissions,9);
+  assert.equal(metrics.fulfilled,3);
+  assert.equal(metrics.fulfillment,3/9);
+  assert.equal(metrics.refusal,1/9);
+  assert.equal(metrics.rejected,2);
+  assert.equal(metrics.omitted,3);
+  assert.equal(metrics.invalidSimultaneous,1);
+  assert.equal(metrics.simultaneous,4);
+  assert.equal(metrics.local.medianMs,10);
+  assert.equal(metrics.provider.medianMs,8000);
+  const tail=storyReport([logs[1]+'\n{"beat":"truncated']);
+  assert.equal(tail.metrics.submissions,7);
+  assert.equal(tail.checks.coverage,false);
+  assert.throws(()=>storyReport(['{"bad":\n'+logs[1]]),SyntaxError);
+  assert.ok(metrics.missingActions && metrics.incomplete);
+  assert.equal(simulationPassed,false);
+});
+
 test("a complete matrix passes but inflated fulfillment and malformed evidence cannot certify it",()=>{
   const logs=Array.from({length:100},(_,i)=>{
     const rows=adventure([2400],0).split("\n").map(s=>JSON.parse(s));
@@ -124,6 +155,9 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
     return rows.map(row=>JSON.stringify(row)).join("\n");
   });
   assert.equal(storyReport(logs).simulationPassed,true);
+  assert.equal(storyReport(logs).metrics.cleanEndings,100);
+  assert.equal(storyReport([logs[0],logs[0]]).metrics.cleanEndings,1);
+  assert.equal(storyReport([logs[0].replace('"criticalContinuityErrors":[]','"criticalContinuityErrors":["broken promise"]')]).metrics.cleanEndings,0);
   assert.equal(storyReport(logs.map(log=>log.replace('"reconnected":','"ignored":'))).checks.coverage,false);
   for(const [from,to] of [['"messages":2','"messages":300'],['"digest":"','"digest":"edited'],['"saving":','"missing":']])
     assert.equal(storyReport(logs.map(log=>log.replace(from,to))).simulationPassed,false,to);

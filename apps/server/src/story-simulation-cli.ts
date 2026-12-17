@@ -12,11 +12,13 @@ import { CampaignPlanSchema, CampaignPlaySchema, campaignConclusion, campaignSto
 import { benchmarkParty } from "./combat-benchmark-party";
 import { combatFallback } from "./combat-narration";
 import { runDmTurn } from "./dm";
+import { assessTurn, commitTurn, type ReplayTurn } from "./story-replay";
+import { join } from "node:path";
 import { env } from "./env";
 import { mockScenario } from "./mock-scenario";
 import { generateScenario } from "./scenario";
 import { commitsChoice, preparedMove, preparedPassage, resumeOperation, writtenClue } from "./story-puzzles";
-import { achieved, branchEffects, climaxArea, combatChallenge, linkEffects, record, retireOpposition } from "./story-director";
+import { branchEffects, climaxArea, combatChallenge, record, retireOpposition } from "./story-director";
 import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
 import { advanceDevelopments, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, objectiveError, openAction, pendingBattlePuzzle, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, trackActions, victoryDecision, withdrawIntent } from "./story-state";
 import { buildTools, resolveSkillCheck, type ToolContext } from "./tools";
@@ -26,9 +28,8 @@ import { battleHandoff, blockedStations, earlierBattles, guardedExit, passageGat
 import { encounterLayout, isMonsterKey } from "@dnd/rules-engine";
 import { adjacentExits, arrivalBrief, obstacleDecision, roundBrief } from "./turn-brief";
 import { followThrough, objectiveCommand, repeatedState } from "./story-intent";
-import { authoredCheck, availableCover, benefitError, challengeId, heroStatus, preparedBenefits, saveBenefits, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
+import { authoredCheck, availableCover, benefitError, challengeId, heroStatus, preparedBenefits, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
 import {beforeBattle,savePreparation} from "./story-readiness";
-import { bindCustody } from "./story-operations";
 import { journalHash, restartStory } from "./story-restart";
 
 // Only synthetic fixtures are sent to the optional live narrator and independent reviewer.
@@ -894,11 +895,10 @@ for await (const beat of playtest()) {
       if (!autonomous) round.results.push(failedRoll);
     }
   }
-  const missing = uncoveredActions(actions, party, text, update,memory);
+  const turn:ReplayTurn={plan,progress:play.progress,party,memory,view,round,stages,victory:!!beat.victory,
+    privateTurn:!!privateTo,text,update,question};
+  const {missing,mismatch,error,accepted}=assessTurn(turn);
   const settled = settledPuzzles(memory, play.progress);
-  const mismatch = disposition(update);
-  const error = mismatch ?? checkStoryUpdate(update, text, plan, memory, view, [...settled], party,
-    actions.map(a => a.text), actions.map(a => a.playerId));
   const violations: string[] = [];
   const flag = (key: string, detail = key) => { counts[key]++; violations.push(detail); };
   if (extraChecks) flag("unnecessaryChecks");
@@ -921,7 +921,6 @@ for await (const beat of playtest()) {
     flag("repeatedDecisions", "asked for the submitted action again");
   if (beat.update?.puzzle && update.puzzle?.kind !== beat.update.puzzle.kind) flag("invalidUpdates", "wrong or unrecorded puzzle transition");
   previous = decisionKey(question);
-  const accepted = !error && !missing.length && !!question;
   if (view.areaId) for (const roll of round.results) {
     const action=actions.find(a=>a.playerId===roll.playerId);
     const expected=action && authoredCheck(plan,view.areaId,action.text);
@@ -929,31 +928,18 @@ for await (const beat of playtest()) {
         !text.includes(roll.success ? expected.success : expected.setback)))
       flag("lostBenefits",`Unfulfilled prepared check for ${roll.playerId}`);
   }
-  for (const [index,action] of actions.entries()) {
-    const outcome = accepted ? update.outcomes?.find(o => o.action === index)?.status ?? "omitted" : "rejected";
-    outcomesByStatus[outcome] = (outcomesByStatus[outcome] ?? 0)+1;
-    if (outcome==="deferred" && deferredIds.has(action.actionId)) flag("repeatedDeferrals",`Deferred ${action.actionId} again`);
-    if (action.plannedCheck || round.results.some(r => r.playerId === action.playerId) || !followThrough(beat.acts[index][1])) continue;
-    routineActions++;
-    const status = update.outcomes?.find(o => o.action === index)?.status;
-    if (!accepted || !status || ["deferred","attempted","pending","partial","pending-effect"].includes(status))
-      unresolvedRoutine++;
+  if (accepted) for (const [index,action] of actions.entries())
+    if (deferredIds.has(action.actionId) && update.outcomes?.some(o=>o.action===index && o.status==="deferred"))
+      flag("repeatedDeferrals",`Deferred ${action.actionId} again`);
+  const capture=process.env.STORY_REPLAY_DIR;
+  const snapshot=capture ? structuredClone(turn) : undefined;
+  if (accepted && autonomous && update.milestone) {
+    const {index,stage} = update.milestone;
+    play.progress.storyCheckpoints = [...(play.progress.storyCheckpoints ?? []).filter(c => c.index !== index),{index,stage}];
   }
-  if (accepted) {
-    if (autonomous && update.milestone) {
-      const {index,stage} = update.milestone;
-      play.progress.storyCheckpoints = [...(play.progress.storyCheckpoints ?? []).filter(c => c.index !== index),{index,stage}];
-    }
-    memory = rememberScene(memory, view, text, update, [], plan,actions);
-    if (view.areaId) saveBenefits(plan,memory,view.areaId,round,view.witnesses,update.outcomes ?? []);
-    branchEffects(plan, memory, view, round, update.outcomes);
-    if (!privateTo) memory.finale ??= achieved(plan, view, round, update.outcomes, undefined, !!beat.victory,actorNames,play.progress.revision);
-  }
-  const priorCustody = memory.custody ?? [];
-  trackActions(memory, view.location, round, accepted ? update.outcomes : undefined, undefined, false, false, view.witnesses,
-    actions.map(a => party.find(h => h.playerId === a.playerId)?.name ?? ""));
-  bindCustody(memory,party,plan,view.areaId,memory.custody?.filter(c => !priorCustody.includes(c)));
-  if (accepted) linkEffects(plan,memory,round,update);
+  memory=commitTurn(turn,accepted);
+  if (capture) writeFileSync(join(capture,`${runId}-${i}.json`),
+    JSON.stringify({title:beat.title,before:snapshot,accepted,after:memory}),{flag:"wx"});
   if (accepted && autonomous && !privateTo && !update.danger && !pendingPrompt?.playerId &&
       !pendingPrompt?.responders && !pendingPrompt?.suggestionChecks?.some(Boolean)) {
     const follow=recoveryDecision(memory,view.witnesses,party.flatMap(h=>h.playerId && heroStatus(h)==="standing" ? [h.playerId] : []),
@@ -1018,6 +1004,14 @@ for await (const beat of playtest()) {
     flag("disclosures", "private discovery in table reminder");
   if (beat.title === "split" && /blue ribbon/i.test(storyReminder(play, players[0].id, false).join(" ")))
     flag("disclosures", "private discovery in absent hero reminder");
+  // Save/reload and privacy checks can invalidate an otherwise acceptable draft.
+  for (const [index,action] of actions.entries()) {
+    const outcome = accepted && !violations.length ? update.outcomes?.find(o=>o.action===index)?.status ?? "omitted" : "rejected";
+    outcomesByStatus[outcome] = (outcomesByStatus[outcome] ?? 0)+1;
+    if (action.plannedCheck || round.results.some(r=>r.playerId===action.playerId) || !followThrough(beat.acts[index][1])) continue;
+    routineActions++;
+    if (["rejected","omitted","deferred","attempted","partial","pending-effect"].includes(outcome)) unresolvedRoutine++;
+  }
   failures += violations.length;
   totalRequests += requests;
   // Production discards the staged question when a public coda closes the turn.

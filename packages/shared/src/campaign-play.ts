@@ -1516,13 +1516,13 @@ const narrativeMemory = z.object({
     setting: memoryLine.optional(), witnesses: z.array(key).optional(), locked:z.boolean().optional(),
     cost: memoryLine.optional(), outcome: z.enum(["solved", "bypassed"]).optional() })).max(8).optional(),
   scenes: z.array(z.object({
-    location: z.string().min(1).max(400), witnesses: z.array(key),
+    areaId: key.nullish(), location: z.string().min(1).max(400), witnesses: z.array(key),
     goal: memoryLine.optional(), danger: memoryLine.optional(), opposition:entryIndex.optional(),
     facts: z.array(memoryLine).max(6), recent: z.array(memoryLine).max(3),
     deferred: z.array(memoryLine).max(8).optional(),
   })),
   callbacks: z.array(z.object({
-    witnesses: z.array(key), location: z.string().min(1).max(400),
+    areaId: key.nullish(), witnesses: z.array(key), location: z.string().min(1).max(400),
     quote: memoryLine, npc: entryIndex.optional(),
   })),
   puzzles: z.array(z.object({

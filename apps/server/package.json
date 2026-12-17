@@ -9,6 +9,8 @@
     "simulate:combat": "tsx src/combat-simulation-cli.ts",
     "simulate:story": "tsx src/story-simulation-cli.ts",
     "report:story": "tsx src/story-report-cli.ts",
+    "benchmark:story": "node --import tsx --test test/story-replay.test.ts test/story-report.test.ts && node --import tsx src/story-simulation-cli.ts --restart",
+    "replay:story": "tsx src/story-replay-cli.ts",
     "test": "node --import tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
