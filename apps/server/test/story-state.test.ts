@@ -23,6 +23,7 @@ import { objectivePassage } from "../src/story-intent";
 import {beforeBattle,preparation,readyRoute,savePreparation} from "../src/story-readiness";
 import {pendingDecision,recoveryDecision} from "../src/story-state";
 import { moveCargo, travelParty } from "../src/story-route";
+import { contradictsRoster, rosterText, rosterView } from "../src/story-roster";
 import { applyProgressCommand } from "../src/campaign-progress";
 
 test("only fully tested roster substitutions inside the original cast get narrow prose repairs",()=>{
@@ -159,6 +160,32 @@ function fixture() {
     progress: { revision: 0, currentAreaId: "inn", visitedAreaIds: ["inn"], elapsedMinutes: 0, exploration: [], travelledPaths: [], quests: [] } };
   return { play, plan, progress: play.progress!, memory: play.narrative! };
 }
+
+test("the narrator sees the combat variant for the actual party, including distinct foes with identical stats",()=>{
+  const {plan}=fixture();
+  plan.partyRange={min:2,max:3};
+  const climax=plan.mainStory.climax!;
+  const fight=plan.encounters[climax.encounterIndex];
+  fight.monsterKeys=["thug"];
+  fight.prep!.partyVariants=[{players:3,monsterKeys:["bandit","bandit"]}];
+  fight.setup="The overseer waits. Against two heroes, he stands alone. Against three, a guard joins him. Ice cracks.";
+  climax.requiredBattle!.opposition="For two heroes he fights alone; for three, he and a guard defend the bridge.";
+  const before=structuredClone(plan);
+  const trio=rosterView(plan,climax.encounterIndex,3);
+  assert.equal(trio.opponentCount,2);
+  assert.equal(trio.setup,"The overseer waits. Against three, a guard joins him. Ice cracks.");
+  assert.doesNotMatch(trio.opposition!,/alone/);
+  const duo=rosterView(plan,climax.encounterIndex,2);
+  assert.equal(duo.opponentCount,1);
+  assert.doesNotMatch(duo.setup+duo.opposition,/guard/);
+  assert.deepEqual(plan,before);
+  assert.equal(rosterText("At a three-hero table, a cutter guards the anchor; at a two-hero table, he stands alone. Wool groans.",3),
+    "At a three-hero table, a cutter guards the anchor. Wool groans.");
+  assert.equal(rosterText("With three guards on the bridge, the road is closed.",2),"With three guards on the bridge, the road is closed.");
+  assert.ok(contradictsRoster("Beyond the hut, Pavel stands alone by the basin.",2));
+  assert.ok(!contradictsRoster('Pavel says, “I fight alone.” A guard steps forward.',2));
+  assert.ok(contradictsRoster("Two guards block the road.",1));
+});
 
 test("shared physical targets keep the successful roll and the second attempt separate",()=>{
   const {plan,memory}=fixture();

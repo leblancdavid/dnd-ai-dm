@@ -9,7 +9,6 @@ import {
   QuestUpdateSchema,
   RecordQuestUpdateSchema,
   RecordStoryCheckpointSchema,
-  encounterMonsters,
   encounterOpeningLine,
   fixSentenceSpacing,
   plannedPartySize,
@@ -54,6 +53,7 @@ import { bypassDecision, inspectControls, inspectPreview, lockedDecision, locked
 import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
 import { climaxArea, heardPuzzleFacts, localContacts, preparedObservation, puzzleLead, questionLead, witnessedReplies } from "./story-director";
 import { informationRound, proofFor } from "./story-round";
+import { rosterView } from "./story-roster";
 import { unavailableStations } from "./story-route";
 
 export interface DmTurnResult {
@@ -1743,23 +1743,30 @@ function campaignBlueprint(plan: CampaignPlan, partySize: number, progress?: Cam
   const range = plan.partyRange;
   const size = range && plannedPartySize(range, partySize);
   const pacing = plan.oneOffHours && oneOffPacing(plan.oneOffHours, plan.oneOffRoute);
+  const climax=plan.mainStory.climax;
+  const cast=size && climax?.requiredBattle && rosterView(plan,climax.encounterIndex,size);
   const blueprint = size
     ? {
         ...plan,
-        encounters: plan.encounters.map((encounter) => ({
-          ...encounter,
-          monsterKeys: encounterMonsters(encounter, size),
-          prep: encounter.prep && {
-            act: encounter.prep.act,
-            trigger: encounter.prep.trigger,
-            challenge: encounter.prep.challenge,
-            aftermath: encounter.prep.aftermath,
-          },
-        })),
+        mainStory:cast && climax?.requiredBattle ? {...plan.mainStory,climax:{...climax,
+          requiredBattle:{...climax.requiredBattle,opposition:cast.opposition!}}} : plan.mainStory,
+        encounters: plan.encounters.map((encounter,i) => {
+          const selected=rosterView(plan,i,size);
+          return {
+            ...encounter,
+            setup:selected.setup,monsterKeys:selected.monsterKeys,opponentCount:selected.opponentCount,
+            prep: encounter.prep && {
+              act: encounter.prep.act,
+              trigger: encounter.prep.trigger,
+              challenge: encounter.prep.challenge,
+              aftermath: encounter.prep.aftermath,
+            },
+          };
+        }),
       }
     : plan;
 
-  const packet = progress && sceneBlueprint(plan, progress, scene, recent, blueprint.encounters, memory);
+  const packet = progress && sceneBlueprint({...plan,mainStory:blueprint.mainStory}, progress, scene, recent, blueprint.encounters, memory);
   if (packet && (mode === "puzzle" || mode === "travel" || mode === "local-result")) {
     const local = plan.areas.find(a => scene ? a.name === scene.location : a.id === progress?.currentAreaId);
     if (local) return [

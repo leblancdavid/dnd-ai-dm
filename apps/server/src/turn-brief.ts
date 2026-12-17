@@ -12,6 +12,7 @@ import { command, directRequest, inspectionKey, interpret, objectiveCommand } fr
 import { challengeArea } from "./story-benefits";
 import { writtenClue } from "./story-puzzles";
 import { blockedStations, guardedApproach } from "./story-route";
+import { rosterView } from "./story-roster";
 import { clauses, interactions, transfer } from "./story-operations";
 import { oneOffDirection } from "./one-off";
 
@@ -335,6 +336,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   const priorArea = memory?.scenes.find(s => visible(s.witnesses))?.location;
   const pressure = battleWon === false && atClimax && !prerequisite
     ? plan.mainStory.climax?.requiredBattle : undefined;
+  const roster=pressure && party.length ? rosterView(plan,plan.mainStory.climax!.encounterIndex,party.length) : undefined;
   const guard=area && guardedApproach(plan,area.id,memory,new Set(resolved));
   const settledHere = resolved.some(i => plan.preparation?.puzzles[i]?.areaId === view.areaId);
   const stations=direction && witnessedStations(plan,memory,view.witnesses);
@@ -393,7 +395,8 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
       transition: priorArea && priorArea !== view.location ? `Bridge from ${priorArea} to ${view.location} with one physical landmark. Account for belongings and unfinished work.` : undefined,
       guardedApproach:guard && {objective:guard.objective,trigger:guard.prep?.trigger,
         direction:"This is a guarded crossing before the climax. Negotiation can reveal motives or improve preparations. Do not promise passage for an invented errand, pledge or check. If refused, offer confrontation, preparation or retreat. Wait for the party to act."},
-      pressure: pressure && { opposition: pressure.opposition, escalation: escalated ? "Already happened. Keep its effects." : pressure.escalation,
+      pressure: pressure && { opposition: roster?.opposition ?? pressure.opposition, opponentCount:roster?.opponentCount,
+        escalation: escalated ? "Already happened. Keep its effects." : pressure.escalation,
         priorRefusal:refusal && {proposal:refusal.intent,answer:refusal.evidence},
         decision:plan.mainStory.climax?.decision, leverage:pressure.leverage,
         direction: refusal || exchanges && exchanges.length >= 2
