@@ -15,6 +15,10 @@ function bankSide(puzzle:Puzzle) {
   // signature; unrelated mechanisms can also have left/right controls.
   return puzzle.mechanics?.proof?.condition.match(/^Depress the pin under the (left|middle|right) key\.$/)?.[1];
 }
+function circuits(puzzle:Puzzle) {
+  return puzzle.mechanics?.keyBank?.circuits ??
+    puzzle.mechanics?.orientation?.match(/\bserve ([\p{L}, ]+?), one each/iu)?.[1].split(/,\s*/);
+}
 function directPin(text:string) {
   if (interpret(text).clarify || /[.!]\s*\S/.test(text)) return;
   const match = command(text).match(/^(?:press|push|depress|hold) (?:down )?(?:exposed )?(?:(left|middle|right) (?:exposed )?pin|pin (?:under|beneath) (left|middle|right) key)(?: directly| down)?( with (?:my )?(?:finger|thumb|stick|pencil|rod|stylus|dowel))?$/);
@@ -96,9 +100,15 @@ export function unboundPreview(puzzle:Puzzle,setting:string,intent:string) {
  * The new submission still has to resolve independently to one exact move. */
 export function unnamedControl(puzzle:Puzzle,intent:string,step=0) {
   if (interpret(intent).clarify || /[.!]\s*\S/.test(intent)) return;
-  const label=command(operation(intent,puzzle));
+  let label=command(operation(intent,puzzle));
+  const functional=label.match(/^(press|test) (\p{L}+) (?:spring )?key(?: (?:identified|indicated) by (?:two |both )?(?:instructions|clues|records))?$/u);
+  if (functional && bankSide(puzzle) && circuits(puzzle)?.includes(functional[2]))
+    label=`${functional[1]} key`;
+  const attributed=label.match(/^(press|test) key (?:\p{L}+ ){1,2}identifies as (\p{L}+)(?: key)?$/u);
+  if (attributed && bankSide(puzzle) && circuits(puzzle)?.includes(attributed[2]) &&
+      !words(label).some(w=>sides.includes(w))) label=`${attributed[1]} key`;
   const [verb,object,...extra]=label.split(" ");
-  if (!object || extra.length || !/^(press|test|turn|slide|pull|push|lift|select)$/.test(verb)) return;
+  if (!object || extra.length || !/^(press|test|turn|slide|pull|push|lift|select|ring|strike)$/.test(verb)) return;
   const moves=puzzle.mechanics?.moves ?? [];
   if (moves.some(m=>m.at===step && command(m.action)===label)) return;
   const positions=moves.flatMap((m,index)=>{
@@ -229,8 +239,7 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
     // The position is the player's selection. A stated function is a
     // hypothesis, never permission to silently move to the winning side.
     const named=key.match(/^(press|test) (left|middle|right) (\p{L}+) key$/u);
-    const functions=puzzle.mechanics?.keyBank?.circuits ??
-      puzzle.mechanics?.orientation?.match(/\bserve ([\p{L}, ]+?), one each/iu)?.[1].split(/,\s*/);
+    const functions=circuits(puzzle);
     if (named && functions?.includes(named[3])) return label===`${named[1]} ${named[2]} key`;
     if (key === label) return true;
     if (puzzle.mechanics?.keyBank || /\b(?:light test|light selection|select lightly)\b/i.test(`${puzzle.mechanics?.rule} ${puzzle.mechanics?.orientation}`)) {
@@ -500,11 +509,12 @@ export function relatedRecollection(puzzle:Puzzle,intent:string,names:string[]) 
 export function writtenClue(puzzle:Puzzle,intent:string,actor:string) {
   if (/[?;"“”]|[.!]\s*\S/.test(intent) || interpret(intent).condition || interpret(intent).excluded) return;
   const request = command(intent);
-  const read=request.match(/^(?:read|inspect|study|examine|check) (?:both )?([\p{L} ]+?)( aloud)?(?: (?:beside|in|near|at) ([\p{L} ]+)| for clues(?: (?:identifying|to) (\p{L}+) key)?)?$/u);
+  const read=request.match(/^(?:read|inspect|study|examine|check) (?:both )?([\p{L} ]+?)( aloud)?(?: (?:beside|in|near|at) ([\p{L} ]+)| for clues(?: (?:identifying|to) (\p{L}+) key)?| to (?:identify|locate|find) (\p{L}+) key)?$/u);
   if (read) {
     const setup=` ${command(puzzle.setup)} `;
-    if (read[3] && !setup.includes(` ${read[3]} `) || read[4] &&
-        !command(puzzle.mechanics?.orientation ?? "").includes(`press ${read[4]} key`)) return;
+    const purpose=read[4] ?? read[5];
+    if (read[3] && !setup.includes(` ${read[3]} `) || purpose &&
+        !command(puzzle.mechanics?.orientation ?? "").includes(`press ${purpose} key`)) return;
     const labels=read[1].split(/ (?:and then|and|then) (?:read )?/);
     const facts=freeEvidence(puzzle);
     const names=(puzzle.writtenSources ?? ["plaque","logbook","ledger","tablet","chart","map","scroll","inscription","notice","sign"]).map(command);
@@ -630,19 +640,23 @@ export function bypassDecision(puzzle:Puzzle,intent:string,actor:string,step=0) 
 /** A locked bank can give a useful answer even when the player did not
  * accept the exact price. Never treat a request for information as payment. */
 export function lockedDecision(puzzle:Puzzle,intent:string,actor:string,setting?:string,locked=false) {
-  if (!bankSide(puzzle) || !locked && !lockedKeys(puzzle,setting) || /[?;"“”]|[.!]\s*\S/.test(intent)) return;
-  const backup = puzzle.mechanics?.moves?.find(m=>m.effect==="bypass" && !m.pendingCommand);
+  if (!locked && !lockedKeys(puzzle,setting) || /[?;"“”]|[.!]\s*\S/.test(intent)) return;
+  const at=puzzle.mechanics?.moves?.find(m=>m.action===setting)?.at ?? 0;
+  const backup = puzzle.mechanics?.moves?.find(m=>m.at===at && m.effect==="bypass" && !m.pendingCommand);
   if (!backup || !puzzle.mechanics) return;
   const price = puzzle.mechanics.bypassCost;
   const request = command(intent);
   const payment = request===command(backup.action) || request.startsWith(`${command(backup.action)} `);
-  const control = /^(?:fully |lightly )?(?:press|push|depress|test|select) (?:left|middle|right) (?:spring )?(?:pin|key)(?: fully| lightly)?$/.test(request);
+  const bank=bankSide(puzzle);
+  const control = bank ? /^(?:fully |lightly )?(?:press|push|depress|test|select) (?:left|middle|right) (?:spring )?(?:pin|key)(?: fully| lightly)?$/.test(request) :
+    puzzle.mechanics.moves?.some(m=>m.effect!=="bypass" && command(m.action)===request);
   if (!payment && !control || acceptsBypass(intent,backup.action,price)) return;
-  const quote = payment ? `${actor} cannot ${backup.action.replace(/[.!]$/,"").toLowerCase()} without paying its price. The keys and pins are still locked.` :
+  const quote = !bank ? `${actor} cannot ${request}. The controls are still locked.` :
+    payment ? `${actor} cannot ${backup.action.replace(/[.!]$/,"").toLowerCase()} without paying its price. The keys and pins are still locked.` :
     `${actor} cannot move the ${request.includes("pin") ? "pin" : "key"}. The steel bar locks all three keys and their pins.`;
   const accept = `${backup.action.replace(/[.!]$/,"")} and accept ${price}`;
   const question = `The backup reads: “${backup.action.replace(/[.!]$/,"")}.” The price: ${price} Do you accept that cost or step away?`;
-  if (question.length<=500) return {quote,question,suggestions:[accept.length<=160 ? accept : "Examine the backup","Step away from the keys"]};
+  if (quote.length<=400 && question.length<=500) return {quote,question,suggestions:[accept.length<=160 ? accept : "Examine the backup","Step away"]};
 }
 
 /** An advertised setting without a prepared transition cannot safely be
@@ -745,7 +759,7 @@ export function preparedMove(plan: CampaignPlan | null, areaId: string | null, i
  * prerequisite is no longer met. It must pass through the move validator. */
 export function isControlRequest(plan:CampaignPlan|null, area:string|null|undefined, text:string) {
   return plan?.preparation?.puzzles.some(p => p.areaId === area &&
-    (missingSetting(p,text) || p.mechanics?.moves?.some(m => {
+    (unnamedControl(p,text) || missingSetting(p,text) || p.mechanics?.moves?.some(m => {
       const request = command(namedControl(operation(text,p),p));
       const label = command(m.action);
       if (m.effect === "bypass") return bypassRequest(request,label) || request===label || request.startsWith(`${label} `);
@@ -763,7 +777,7 @@ export function isControlRequest(plan:CampaignPlan|null, area:string|null|undefi
 export function resumeOperation(plan:CampaignPlan|null, memory:NarrativeMemory|undefined,
   view:{areaId?:string|null;location:string;witnesses:string[]}, action:SkillCheckRound["actions"][number]) {
   if (!plan || !memory || action.plannedCheck || !view.witnesses.includes(action.playerId)) return;
-  const text = action.text.replace(/^complete (?:the |my )?attempt to /i,"")
+  const text = action.text.replace(/^(?:complete|continue) (?:the |my )?attempt to /i,"")
     .replace(/^(?:continue|keep|complete) (placing|pulling|turning|setting|forcing|moving|trying|pressing|testing) /i,
     (_,verb:string) => ({placing:"place",pulling:"pull",turning:"turn",setting:"set",forcing:"force",moving:"move",trying:"try",pressing:"press",testing:"test"} as Record<string,string>)[verb.toLowerCase()]+" ");
   if (interpret(text).condition || /[?;"“”]|[.!]\s*\S/.test(text)) return;
@@ -793,6 +807,12 @@ export function resumeOperation(plan:CampaignPlan|null, memory:NarrativeMemory|u
           r.objective && objectiveCommand(a.intent,r.objective)).length===1) return true;
     // An explicit retry of the same unanswered request is still the same
     // operation. A fresh audience or an ambiguous legacy record is not.
+    if (text!==action.text && a.witnesses && !current) {
+      const same=plan.preparation?.puzzles.filter(p=>p.areaId===view.areaId &&
+        unnamedControl(p,text) && unnamedControl(p,a.intent) &&
+        command(a.intent).replace(/ (?:identified|indicated) by (?:two |both )?(?:instructions|clues|records)$/,"")===command(text));
+      if (same?.length===1) return true;
+    }
     return (text !== action.text || a.status === "deferred" && !!a.witnesses) &&
       command(text) === command(a.intent) && !interpret(a.intent).clarify;
   });
@@ -964,7 +984,7 @@ export function socketFinding(puzzle:Puzzle,event:Event) {
 /** Compose only from validated move coordinates. Keep the exact feedback
  * together so one citation proves both the actor and the ordered effects. */
 export function preparedPassage(puzzle:Puzzle,event:Event,actor:string) {
-  if (event.kind==="bypassed" && event.moves?.length===1 && event.cost===event.quote && (bankSide(puzzle) || puzzle.mechanics?.socketBoard)) {
+  if (event.kind==="bypassed" && event.moves?.length===1 && event.cost===event.quote) {
     const move = puzzle.mechanics?.moves?.[event.moves[0]];
     const operation = move?.effect==="bypass" && !move.pendingCommand &&
       move.action.match(/^(Open|Use|Pull|Press|Turn) ((?:the )?[\p{L} -]+)$/iu);
@@ -1005,7 +1025,7 @@ export function preparedPassage(puzzle:Puzzle,event:Event,actor:string) {
     const move = puzzle.mechanics?.moves?.[index];
     if (!move || !["advance","reset"].includes(move.effect)) return;
     const label = command(move.action);
-    const verb = label.match(/^(place|select|press|turn|slide|move|insert|pull|reset|push|lift|open|close|raise|lower) (.+)$/);
+    const verb = label.match(/^(place|select|press|turn|slide|move|insert|pull|reset|push|lift|open|close|raise|lower|ring|strike) (.+)$/);
     if (verb) {
       const object = verb[2].replace(/^peg in (\w+) socket$/,"peg in the $1 socket");
       phrases.push(`${verb[1]}${/^(press|push)$/.test(verb[1]) ? "es" : "s"} ${verb[1] === "select" ? "" : "the "}${object}`);
@@ -1066,6 +1086,8 @@ export function puzzleActionEvidence(puzzle:Puzzle,event:Event,actor:string,quot
     const tokens = words(sentence);
     if (!subject.every((w,i) => w === tokens[i])) return false;
     const action = tokens.slice(subject.length).join(" ").replace(/^(?:carefully|slowly|firmly|finally|gently) /,"");
+    if (operation && /^(?:ring|strike|test) (?:low|middle|high) (?:bell|gong)$/.test(command(operation.action)))
+      return selected(operation.action,action.replace(/^(ring|strike|test)s /,"$1 "),puzzle);
     if (operation && /^(?:press|test) (?:left|middle|right) key$/.test(command(operation.action)))
       return selected(operation.action,action.replace(/^presses /,"press ").replace(/^tests /,"test "),puzzle);
     if (target) return selected(operation!.action,action.replace(/^pull(?:s|ed) /,"pull "),puzzle);
@@ -1092,11 +1114,23 @@ export function lockedKeys(puzzle:Puzzle, setting?:string) {
       /^press (left|middle|right) key$/.test(command(setting)));
 }
 
+// The first irreversible step can precede the solution by several turns.
+export function commitsChoice(puzzle:Puzzle,event:Event) {
+  if (event.kind==="solved" || event.kind==="bypassed") return true;
+  const moves=puzzle.mechanics?.moves ?? [];
+  return !!event.moves?.some(i=>{
+    const m=moves[i];
+    return m && (lockedKeys(puzzle,m.action) || event.kind==="progress" && m.effect==="advance" &&
+      moves.some(other=>other.at===m.at && other.locksUntilBypass) &&
+      !moves.some(other=>other.at===m.at+1 && other.effect==="reset"));
+  });
+}
+
 export function puzzleTransition(puzzle: Puzzle, start: number, event: Event, intents: string[], setting?:string) {
   const { moves, steps, rule, bypassCost, alternative } = puzzle.mechanics!;
   if (!moves || !steps) return null;
   if (lockedKeys(puzzle,setting) && event.kind !== "clue" && event.kind !== "bypassed")
-    return "The keys and pins are locked. Offer the backup and its price; wait for explicit acceptance.";
+    return "The controls are locked. Offer the backup and its price; wait for explicit acceptance.";
   if (!start && event.kind === "test" && event.moves?.length === 1 && intents.length === 1) {
     const follow = previewFollowUp(puzzle,setting,intents[0]);
     if (follow) {

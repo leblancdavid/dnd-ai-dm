@@ -1,6 +1,6 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import { lifeAtZero } from "@dnd/rules-engine";
-import { carefulRecordSearch, command, helpAndAsk, interpret, matchesAction } from "./story-intent";
+import { carefulAccess, command, helpAndAsk, interpret, matchesAction } from "./story-intent";
 import type { StoryUpdate } from "./story-memory";
 
 type Challenge = NonNullable<CampaignPlan["mainStory"]["milestones"][number]["skillChallenges"]>[number];
@@ -15,14 +15,32 @@ export function challengeArea(plan:CampaignPlan, fallback:string, challenge:Chal
   return matches.length > 1 ? undefined : matches[0]?.id ?? fallback;
 }
 
-// Some older plans describe the check in prose and omit commands. Only
-// identify the careful method when both outcomes leave the record readable.
-export function recordDrawerChallenge(plan:CampaignPlan,area:string,text:string) {
-  if (!carefulRecordSearch(text)) return;
-  const matches = plan.mainStory.milestones.flatMap(m => m.skillChallenges?.filter(c =>
-    !c.commands?.length && challengeArea(plan,m.areaId,c) === area && /\bdrawer\b/i.test(c.trigger) &&
-    /\b(?:gently|carefully)\b/i.test(c.trigger) && /\brecord\b/i.test(c.success) &&
-    /\brecord remains readable\b/i.test(c.setback)) ?? []);
+export function accessChallenge(plan:CampaignPlan,area:string,text:string) {
+  const request=carefulAccess(text);
+  if (!request) return;
+  type Access={challenge:Challenge;container:string;source:string;puzzle?:number;failureState:"broken"|"stuck";lookup:string};
+  const matches = plan.mainStory.milestones.flatMap(m => m.skillChallenges?.flatMap<Access>(challenge=>{
+    if (challengeArea(plan,m.areaId,challenge)!==area) return [];
+    if (challenge.access) {
+      const {container,source,puzzle,failureState}=challenge.access;
+      if (command(container)!==request.container || request.source && command(source)!==request.source ||
+          !challenge.commands?.some(c=>command(c)===command(text))) return [];
+      return [{challenge,container,source,puzzle,failureState,lookup:`Read the ${source}`}];
+    }
+    // Legacy saves lack the object relation. Require both outcome guarantees
+    // and a uniquely named local target before considering a free clue.
+    if (challenge.commands?.length || !/\b(?:gently|carefully)\b/i.test(challenge.trigger)) return [];
+    const container=request.container.replace(/^(swollen|stuck) /,"");
+    const source=command(challenge.setback).match(/\b(\p{L}+) remains readable\b/u)?.[1];
+    if (!source || !` ${command(challenge.success)} `.includes(` ${source} `) ||
+        !` ${command(challenge.trigger)} `.includes(` ${container} `)) return [];
+    const head=container.split(" ").at(-1)!;
+    const qualifier=request.source?.split(" ").slice(0,-1).join(" ");
+    if (request.source && request.source!==source && (!request.source.endsWith(` ${source}`) || !qualifier ||
+        !plan.preparation?.puzzles.some(p=>p.areaId===area && ` ${command(`${p.title} ${p.setup} ${p.clues}`)} `.includes(` ${qualifier} `)))) return [];
+    return [{challenge,container:head,source,puzzle:undefined,failureState:command(challenge.setback).includes(`${head} breaks`) ? "broken" : "stuck",
+      lookup:`Read the ${source}`}];
+  }) ?? []);
   if (matches.length === 1) return matches[0];
 }
 
@@ -69,7 +87,7 @@ export function authoredCheck(plan:CampaignPlan,area:string,text:string) {
 /** Bind at roll time. A successful roll of the same skill is not authority
  * to grant an unrelated discovery, even on the same object. */
 export function challengeId(plan:CampaignPlan, area:string, text:string, check:Challenge["check"]) {
-  const drawer = recordDrawerChallenge(plan,area,text);
+  const access = accessChallenge(plan,area,text);
   const inspection = investigationChallenge(plan,area,text);
   const help=helpAndAsk(text);
   const choices = plan.mainStory.milestones.flatMap((m,i) => m.skillChallenges?.flatMap((c,j) => {
@@ -77,7 +95,7 @@ export function challengeId(plan:CampaignPlan, area:string, text:string, check:C
     const exact = text.trim() === c.trigger.trim();
     const assisted=help && (!help.helper || ` ${command(c.trigger)} `.includes(` ${help.helper} `)) &&
       c.commands?.some(label=>command(label)===help.task);
-    if (!exact && !assisted && c !== drawer && c !== inspection && (interpret(text).clarify || !matchesAction(text,c.commands ?? [c.check.reason]))) return [];
+    if (!exact && !assisted && c !== access?.challenge && c !== inspection && (interpret(text).clarify || !matchesAction(text,c.commands ?? [c.check.reason]))) return [];
     return [`check:${i}:${j}`];
   }) ?? []);
   return choices.length === 1 ? choices[0] : null;

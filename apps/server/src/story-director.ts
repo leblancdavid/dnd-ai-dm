@@ -58,6 +58,32 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
   const verb = interpret(intent).verb;
   const shared = (e: { witnesses: string[] }) => audience.length && audience.every(id => e.witnesses.includes(id));
   const known = memory?.ledger?.filter(e => e.areaId === areaId && e.kind === "discovery" && shared(e) && !superseded(memory, e.quote)) ?? [];
+  // A broad survey can point out a visible landmark. Never search a container,
+  // read a document or reveal a concealed feature on the player's behalf.
+  if (/^(?:inspect|examine|study|check) surroundings$/.test(command(intent)) && audience.length &&
+      !plan.preparation?.puzzles.some(p=>p.areaId===areaId) && !memory?.finale &&
+      !memory?.ledger?.some(e=>e.areaId===areaId && ["branch","combat"].includes(e.kind))) {
+    const visible=` ${command(area.description)} `;
+    const options=area.observations?.flatMap(o=>{
+      if (o.requires || o.kind && !["inspect","read"].includes(o.kind)) return [];
+      const label=o.subjects.map(command).filter(s=>s && visible.includes(` ${s} `) &&
+        !memory?.world?.some(f=>words(s).some(w=>words(f.subject).includes(w))) &&
+        !memory?.custody?.some(c=>words(s).some(w=>words(c.item).includes(w)))).sort((a,b)=>b.length-a.length)[0];
+      return label ? [{label,kind:o.kind ?? "inspect"}] : [];
+    }) ?? [];
+    const option=options.find(o=>!memory?.actions?.some(a=>a.location===area.name && a.witnesses && shared({witnesses:a.witnesses}) &&
+      a.evidence && command(a.evidence).includes(o.label))) ?? options[0];
+    if (option && !superseded(memory,area.description) && !unverifiedEnding(area.description) &&
+        !/\b(?:hidden|concealed|secret|missing|absent|no|not|once|formerly|removed|destroyed)\b/i.test(area.description)) {
+      const {label,kind}=option;
+      const text=`${actor} examines the surroundings and spots the ${label}. ${area.description}`;
+      const suggestion=`${kind==="read" ? "Read" : "Inspect"} the ${label}`;
+      if (text.length<=400 && suggestion.length<=160 && !memory?.actions?.some(a=>a.evidence===text))
+        return {text,prompt:{playerId:null,question:`Do you take a closer look at the ${label} or move on?`,
+          suggestions:[suggestion,"Discuss the next step"],suggestionChecks:[null,null],
+          story:{outcomes:[{action:0,status:"resolved" as const,quote:text}]}}};
+    }
+  }
   const recall = ["recall","remember","revisit"].includes(verb);
   const choices = area.observations?.filter(o => {
     const kind = o.kind ?? "inspect";
@@ -257,10 +283,14 @@ export function direct(memory: NarrativeMemory, view: View, update: StoryUpdate,
   const moved = !!view.areaId && trail[0] !== view.areaId;
   const visible = (e:{witnesses:string[]}) => view.witnesses.every(id => e.witnesses.includes(id));
   const event = update.puzzle;
+  const known=(quote:string)=>before?.ledger?.some(e=>visible(e) && command(e.quote)===command(quote));
   const gained = arrived || event && (["progress","solved","bypassed"].includes(event.kind) ||
     event.kind === "clue" && !before?.puzzles.some(p => p.index === event.index && visible(p) && p.clues.includes(event.quote))) ||
-    update.callback && !before?.callbacks.some(c => visible(c) && c.npc === update.callback!.npc && c.quote === update.callback!.quote) ||
-    update.fact && !before?.scenes.some(s => visible(s) && s.facts.includes(update.fact!)) ||
+    update.callback && !before?.callbacks.some(c => visible(c) && c.npc === update.callback!.npc && command(c.quote)===command(update.callback!.quote)) ||
+    update.fact && !known(update.fact) && !before?.scenes.some(s => visible(s) && s.facts.includes(update.fact!)) ||
+    update.npcs?.some(n=>!before?.relationships?.some(r=>visible(r) && r.npc===n.npc && r.hero===n.hero &&
+      r.facet===n.facet && command(r.quote)===command(n.quote))) ||
+    update.deduction && !known(update.deduction) ||
     update.world?.some(f => !before?.world?.some(w => visible(w) && w.subject === f.subject && w.quote === f.quote)) ||
     update.complete?.length || update.outcomes?.some(o => o.status === "success");
   const quietTurns = gained ? 0 : Math.min(20,(prior?.quietTurns ?? 0) + Number(moved || !!update.outcomes?.length));
@@ -393,6 +423,13 @@ export function puzzleLead(plan:CampaignPlan, index:number, memory:NarrativeMemo
     });
   };
   const notice = puzzle.hints?.notice ?? "";
+  for (const target of puzzle.writtenSources ?? []) {
+    const suggestion=`Read the ${target}`;
+    const clue=writtenClue(puzzle,suggestion,"Reader");
+    if (clue && suggestion.length<=160 && !known(clue.finding) && !superseded(memory,clue.finding) &&
+        !memory?.world?.some(f=>words(target).some(w=>words(f.subject).includes(w))))
+      return {lead:`You can read the ${target} here.`,suggestion};
+  }
   for (const fact of freeEvidence(puzzle)) {
     const target = fact.match(/^The (plaque|inscription|journal|register|sign|notice|letter|logbook) says /i)?.[1].toLowerCase();
     if (!target || known(fact) || superseded(memory,fact) || memory?.world?.some(f => words(f.subject).includes(target))) continue;

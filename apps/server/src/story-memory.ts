@@ -98,7 +98,8 @@ export function expandEvidence(note: z.infer<typeof decisionStorySchema>, draft:
     if (exact && matches.length === 1) return matches[0];
     // A unique complete sentence differing only in terminal punctuation
     // can be mapped without substituting a claim or dropping a qualifier.
-    const comparable = (s:string) => normalize(s).trim().replace(/\.$/,"");
+    const comparable = (s:string) => normalize(s).trim().replace(/\.$/,"")
+      .replace(/(?<=\p{L})[,;:](?=\s)/gu,"").replace(/\s+/g," ");
     const sentences = paragraphs.flatMap(p => p.split(/(?<=[.!?])\s+/)).filter(s => comparable(s) === comparable(exact));
     return exact && sentences.length === 1 ? sentences[0] : value;
   };

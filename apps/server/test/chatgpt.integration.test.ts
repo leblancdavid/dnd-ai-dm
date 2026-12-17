@@ -191,6 +191,7 @@ test("a prepared inspection and eligible post-battle command open validated deci
     setback:"The drawer breaks noisily; the record remains readable, but Rowan hears the party and denies them a sheltered approach."};
   plan.mainStory.milestones[0].skillChallenges = [challenge];
   puzzle.areaId = "inn";
+  puzzle.title = "The dispatch hut";
   puzzle.clues = "The dispatch record in the desk says medicine comes immediately before coal. Thora recalls coal was not last. Both facts are available without a roll.";
   puzzle.mechanics!.proof!.evidence = puzzle.clues;
   actions[0].text = "Carefully free the swollen drawer and inspect the hut record.";

@@ -27,6 +27,7 @@ after a provider interruption. Keep unsuccessful preparation logs for analysis.
 
 ```powershell
 $briefs = @(Get-Content ../../docs/one-off-briefs.txt | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique)
+$env:STORY_AUDIT_METRICS = '1'
 if ($briefs.Count -lt 100) { throw 'Need at least 100 distinct briefs' }
 New-Item -ItemType Directory -Force D:\fixtures\release | Out-Null
 for ($i=0; $i -lt $briefs.Count; $i++) {
@@ -34,6 +35,7 @@ for ($i=0; $i -lt $briefs.Count; $i++) {
   $env:STORY_PLAN_OUTPUT = 'D:\fixtures\release\{0:D3}.json' -f $i
   if (Test-Path $env:STORY_PLAN_OUTPUT) { continue }
   node --env-file=../../.env --import tsx src/story-simulation-cli.ts --prepare-only *>> "$env:STORY_PLAN_OUTPUT.log"
+  if ($LASTEXITCODE -eq 75) { throw 'Reconnect the provider before resuming preparation' }
   if ($LASTEXITCODE) { Write-Warning "Preparation failed for brief $i" }
 }
 $plans = @(Get-ChildItem D:\fixtures\release\*.json | Sort-Object Name)
@@ -48,6 +50,17 @@ revision, and 100 distinct parsed plan hashes. The diagnostic thresholds are
 at least 80% fulfilled submissions, below 10% refused, at least 50% victories
 and 95% legitimate conclusions. The puzzle gate requires precommit evidence
 for each listener and at least one unaided trial per two runs overall.
+
+Keep the original JSONL ordering. Each child starts with its revision, plan
+hash, seats, heroes and configuration. A run ID and consecutive ordinals bind
+the submissions, adjudications, battle, restored checkpoint and reviews.
+The `freeze` event precedes the first irreversible operation, including a wrong
+lock or an intermediate committed step. Listener transcripts must match that
+snapshot. The playable audit requires a safe test before commitment and grades
+the explanation supplied before feedback. Older logs are diagnostic only.
+For preparation, count every fresh brief once, including provider interruptions;
+report retries separately from first-attempt success. `prepared` records include
+repair counts and elapsed milliseconds. A missing terminal record is not success.
 
 The matrix continues after an unsuccessful adventure. Run the report even
 when the matrix exits nonzero. You can supply several logs together from the

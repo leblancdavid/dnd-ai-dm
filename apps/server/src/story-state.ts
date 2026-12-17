@@ -201,6 +201,15 @@ export function objectiveError(play: CampaignPlay, areaId: string | null | undef
   return null;
 }
 
+export function closingTurn(turn:{
+  publicTable:boolean; actions:number; danger?:unknown; text:string; earnedQuote?:string;
+  hadPendingFinale:boolean; next:NarrativeMemory;
+}) {
+  return turn.publicTable && turn.actions===1 && !turn.danger &&
+    (!!turn.earnedQuote && turn.text===turn.earnedQuote ||
+      turn.hadPendingFinale && !turn.next.actions?.some(openAction));
+}
+
 /** Only a public one-shot with a saved proof and a speakable prepared coda
  * can close immediately. Leave instructions and conditional costs to the DM. */
 export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, stages:(StoryStage|null)[],

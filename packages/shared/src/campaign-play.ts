@@ -69,6 +69,10 @@ export const CAMPAIGN_SCOPE = {
 const monsterRoster = z.array(key).max(6);
 const PlannedSkillCheckSchema = SkillCheckSchema.omit({ advantage: true, disadvantage: true });
 const skillChallenges = z.array(z.object({
+  access:z.object({
+    container:key,source:key,puzzle:z.number().int().min(0).max(7),
+    failureState:z.enum(["broken","stuck"]),
+  }).optional().describe("Careful access to a container with a freely readable written puzzle source. Both results leave the clue readable; the roll determines damage or an extra benefit. Name both objects exactly."),
   commands: z.array(detail).min(1).max(5).optional().describe("Explicit player actions that attempt this particular check, without conditions."),
   coverAt: key.optional().describe("Area ID where success grants a sheltered approach for one encounter. Omit unless explicitly earned."),
   areaId: key.optional().describe("Where the check occurs, which may differ from the milestone area."),
@@ -144,7 +148,7 @@ const puzzle = z.object({
       locksUntilBypass:z.literal(true).optional().describe("Only for an irreversible wrong commitment. Omit on safe tests."),
       pendingCommand: detail.optional().describe("For a bypass that defers its effect, exact later objective command that fulfills this commitment."),
       demonstration: detail.optional().describe("For a reversible socket preview only: spoken result of pulling the handle at this setting, including free reset."),
-    })).min(2).max(12).optional(),
+    })).min(2).max(16).optional(),
     steps: z.array(z.string().trim().min(1).max(140)).min(1).max(4).optional(),
     rule: detail, misconception: detail, distinguishingTest: detail, partialFeedback: detail,
     alternative: detail, bypassCost: detail,

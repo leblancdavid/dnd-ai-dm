@@ -1506,6 +1506,15 @@ describe("campaign plans and session decisions", () => {
     assert.equal((await api("PATCH", "/api/table/story-language", {
       token: host.token, body: { storyLanguage: "children" },
     })).status, 200);
+    const {getCampaignPlay,saveCampaignPlay}=await import("../src/db");
+    const {emptyMemory,storyReminder,withdrawIntent}=await import("../src/story-state");
+    const original=getCampaignPlay(host.state.campaign.id);
+    const memory=original.narrative ??= emptyMemory();
+    const privateTask="Inspect the hidden manifest";
+    (memory.actions ??= []).push({actionId:"wharf-inspection",playerId:seat(cal),location:"the wharf",
+      witnesses:[seat(cal)],intent:privateTask,status:"interrupted"});
+    memory.mechanisms=[{index:0,locked:true,completedSteps:1,progress:"The damper sticks.",witnesses:[seat(cal)]}];
+    saveCampaignPlay(host.state.campaign.id,original);
     const backup = await api("GET", "/api/table/export", { token: host.token });
     const restored = (await api("POST", "/api/campaigns/import", { body: backup.body })).body as SessionResponse;
     assert.equal(restored.state.play.session.storyDetail, "rich");
@@ -1516,6 +1525,19 @@ describe("campaign plans and session decisions", () => {
     assert.deepEqual(restored.state.play.session.decision?.playerIds, [
       restored.state.players.find(({ name }) => name === "Cal")?.id,
     ]);
+    const imported=getCampaignPlay(restored.state.campaign.id);
+    const owner=restored.state.players.find(p=>p.name==="Cal")!.id;
+    const other=restored.state.players.find(p=>p.name==="Ada")!.id;
+    assert.notEqual(owner,seat(cal));
+    assert.deepEqual(imported.narrative?.mechanisms,[{...memory.mechanisms[0],witnesses:[owner]}]);
+    const reminder=storyReminder(imported,owner,false,[owner,other]).join(" ");
+    assert.ok(reminder.includes(privateTask));
+    const cancel=reminder.match(/Withdraw my action: reference [a-f0-9]{10}/)![0];
+    assert.ok(!storyReminder(imported,other,false,[owner,other]).join(" ").includes(privateTask));
+    assert.ok(!storyReminder(imported,restored.state.me.id,true,[owner,other]).join(" ").includes(privateTask));
+    assert.equal(withdrawIntent(imported.narrative!,other,cancel),undefined);
+    assert.equal(withdrawIntent(imported.narrative!,owner,cancel),"wharf-inspection");
+    assert.ok(imported.narrative!.mechanisms![0].locked);
     assert.equal((await setSplitTurns(host.token, 1)).status, 200);
     assert.equal((await answer(cal, (await prompt(cal)).id)).status, 202);
     assert.equal((await settled(host.token)).play.session.partyScenes?.[0].location, "the market");

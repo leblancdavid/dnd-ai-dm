@@ -14,6 +14,116 @@ const review = z.object({narration:score,coherence:score,npcConsistency:score,pa
   payoff:score.optional(),intent:score.optional(),criticalContinuityErrors:z.array(z.string()).optional(),
   unpaidPromises:z.array(z.string()).optional()});
 const listener = z.object({seat:z.string(),index:count,assessment:z.object({clarity:score,solvability:score.nullable()})});
+const line=z.string().trim().min(1);
+const heard=z.array(line).min(1);
+const trace=z.array(z.object({runId:z.uuid(),planHash:z.string().regex(/^[a-f0-9]{64}$/),ordinal:count,
+  start:z.object({scenario:line,seats:heard,heroes:heard,revision:line,combatSeed:count,profile:line,composition:line}).optional(),
+  freeze:z.object({index:count,heard,hinted:z.boolean(),seats:z.array(z.object({seat:line,heard}))}).optional(),
+  committed:count.optional(),index:count.optional(),fight:line.optional(),
+  finale:z.object({route:count,proof:z.object({actionId:line,playerId:line,quote:line})}).optional(),
+  turn:count.optional(),seatId:line.optional(),player:z.object({action:line,kind:line}).optional(),
+  beat:line.optional(),text:line.optional(),submissions:z.array(z.object({id:line,seat:line,text:line})).optional(),
+  outcomes:z.array(z.object({action:count,quote:line,status:line})).optional(),
+  battle:line.optional(),rounds:count.optional(),combatSeed:count.optional(),
+  contributions:z.array(z.object({hero:line,turns:count,hp:count})).optional(),
+  ending:line.optional(),reachedEnding:z.boolean().optional(),quest:line.optional(),
+  checkpoint:z.object({stage:line,evidence:line,route:count.optional()}).optional(),
+  review:z.object({}).optional(),seat:line.optional(),heard:heard.optional(),
+  playable:z.object({index:count,hinted:z.boolean(),heard,log:z.array(z.object({command:line,response:line,kind:line.optional(),committed:z.boolean().optional(),
+    locked:z.boolean().optional(),evidence:line.optional()})).min(2)}).optional(),
+  termination:line.optional(),
+}));
+
+// Older logs remain useful for diagnostics. Certification requires the events
+// themselves, in order, even when every counter in the summary agrees.
+function verifiedTrace(rows:unknown[],run:z.infer<typeof summary>) {
+  const data=trace.safeParse(rows).data;
+  const start=data?.[0]?.start;
+  if (!data || !start || start.scenario!==run.scenario || start.profile!==run.profile ||
+      start.composition!==run.composition || start.combatSeed!==run.combatSeed ||
+      new Set(start.heroes).size!==run.partySize || start.heroes.length!==run.partySize ||
+      new Set(start.seats).size!==run.partySize || start.seats.length!==run.partySize) return;
+  let decisions=0, battle="", ended=false, reviewed=false;
+  const snapshots=new Map<number,NonNullable<typeof data[number]["freeze"]>>();
+  const trials=new Set<number>();
+  const same=(a?:string[],b?:string[])=>!!a && !!b && a.length===b.length && a.every((v,i)=>b[i]===v);
+  const results=new Map<string,{seat:string;quote:string}>();
+  const submitted=new Map<string,string>();
+  const acting=new Set<string>();
+  for (const [i,r] of data.entries()) {
+    if (r.ordinal!==i || r.runId!==data[0].runId || r.planHash!==run.planHash || i && r.start ||
+        r.termination && i!==data.length-1 || ended && (r.beat || r.player || r.battle)) return;
+    if (r.player) {
+      if (r.turn!==decisions++ || !r.seatId || !start.seats.includes(r.seatId)) return;
+      if (acting.size && (r.player.kind!=="act" || acting.has(r.seatId))) return;
+      if (r.player.kind==="act") acting.add(r.seatId);
+      else submitted.clear();
+      submitted.set(r.seatId,r.player.action);
+    }
+    if (r.freeze) {
+      const f=r.freeze;
+      if (snapshots.has(f.index) || data[i+1]?.committed!==f.index || !data[i+1].beat ||
+          f.seats.length!==run.partySize || !start.seats.every(s=>f.seats.some(entry=>entry.seat===s))) return;
+      snapshots.set(f.index,f);
+    }
+    if (r.beat) {
+      if (!r.text || !r.submissions?.length || r.submissions.length!==r.outcomes?.length ||
+          new Set(r.submissions.map(s=>s.seat)).size!==r.submissions.length ||
+          new Set(r.submissions.map(s=>s.id)).size!==r.submissions.length ||
+          [...acting].some(id=>!r.submissions!.some(s=>s.seat===id)) ||
+          r.submissions.some(s=>submitted.get(s.seat)!==s.text) ||
+          r.outcomes.some(o=>!r.text!.replace(/[*_`]/g,"").replace(/\s+/g," ").includes(o.quote.replace(/\s+/g," ")))) return;
+      if (r.committed!==undefined && data[i-1]?.freeze?.index!==r.committed) return;
+      if (battle==="victory") for (const o of r.outcomes) {
+        const s=r.submissions[o.action];
+        if (!s) return;
+        if (["resolved","success"].includes(o.status)) results.set(s.id,{seat:s.seat,quote:o.quote});
+      }
+      submitted.clear();
+      acting.clear();
+    }
+    if (r.battle) {
+      if (battle || !r.rounds || !r.seatId || !r.fight || data[i-1]?.player?.kind!=="fight" ||
+          data[i-1].seatId!==r.seatId || submitted.get(r.seatId)!==r.fight ||
+          r.combatSeed!==run.combatSeed || r.contributions?.length!==run.partySize ||
+          !start.heroes.every(hero=>r.contributions!.some(c=>c.hero===hero)) ||
+          !r.contributions.some(c=>c.turns) || !["victory","defeat"].includes(r.battle)) return;
+      battle=r.battle;
+      submitted.clear();
+    }
+    if (r.ending && !r.termination) {
+      if (ended || acting.size || !r.text || !r.reachedEnding || r.checkpoint?.stage!=="resolved" || r.quest!==r.ending ||
+          (r.ending==="completed" ? battle!=="victory" || r.checkpoint.route===undefined || run.termination!=="completed" :
+            r.ending!=="failed" || battle!=="defeat" || run.termination!=="defeat")) return;
+      const proof=r.finale?.proof;
+      const result=proof && results.get(proof.actionId);
+      if (r.ending==="completed" && (!result || !proof || r.finale?.route!==r.checkpoint.route ||
+          result.seat!==proof.playerId || result.quote!==proof.quote ||
+          !proof.quote.includes(r.checkpoint.evidence) && !r.text.includes(r.checkpoint.evidence))) return;
+      ended=true;
+    }
+    if (r.review) {
+      if (!ended || reviewed) return;
+      reviewed=true;
+    }
+    if (r.seat && (!reviewed || r.index===undefined ||
+        !same(snapshots.get(r.index)?.seats.find(s=>s.seat===r.seat)?.heard,r.heard))) return;
+    if (r.playable) {
+      const attempts=r.playable.log;
+      const last=attempts.at(-1)!;
+      const f=snapshots.get(r.playable.index);
+      const first=attempts.findIndex(a=>a.committed);
+      const explanation=attempts[first]?.evidence;
+      if (!reviewed || !f || !same(f.heard,r.playable.heard) || f.hinted!==r.playable.hinted ||
+          last.kind!=="solved" || !last.committed || !explanation || /^guess[.!]?$/i.test(explanation) ||
+          !attempts.slice(0,first).some(a=>a.kind==="test" && a.locked===false && a.committed===false) ||
+          attempts.slice(0,-1).some(a=>a.kind==="solved" || a.kind==="bypassed" || a.locked)) return;
+      trials.add(f.index);
+    }
+  }
+  if (trials.size===snapshots.size && decisions===run.playerDecisions && run.reachedEnding && ended && reviewed)
+    return {id:data[0].runId,revision:start.revision};
+}
 
 /** Aggregate raw samples, never averages of per-adventure percentages or medians.
  * Matrix children write their own summary before the parent writes matrixRun. */
@@ -26,6 +136,8 @@ export function storyReport(logs:string[]) {
   let aidedTrials = 0, unaidedTrials = 0, unaidedSolves = 0, unsubstantiatedSolves = 0;
   const configurations = new Set<string>();
   const plans=new Set<string>(), revisions=new Set<string>();
+  const seenRuns=new Set<string>();
+  let missingEvidence=0;
   let badSources=0, matrixRuns=0, missingSnapshots=0, submissions=0, fulfilled=0, refused=0, missingActions=0;
   for (const log of logs) {
     const initial = runs.length;
@@ -33,9 +145,12 @@ export function storyReport(logs:string[]) {
     const observed=new Map<string,number>();
     const groups = new Map<number,Set<string>>();
     const trials = new Set<number>();
+    const rows:unknown[]=[];
+    let verified:ReturnType<typeof verifiedTrace>;
     for (const line of log.replace(/^\uFEFF/,"").split(/\r?\n/)) {
       if (!line.startsWith("{")) continue;
       const row = JSON.parse(line);
+      if (!row.matrixRun && !row.profiles) rows.push(row);
       if (row.beat) {
         samples.push(beat.parse(row));
         const outcomes=z.array(z.object({action:count,status:z.string().min(1)})).min(1).safeParse(row.outcomes);
@@ -68,6 +183,10 @@ export function storyReport(logs:string[]) {
         if (!row.playable.tested || !row.playable.solved) failedTrials++;
       } else if (row.termination) {
         const run = summary.parse(row);
+        verified=verifiedTrace(rows,run);
+        if (!verified || seenRuns.has(verified.id)) missingEvidence++;
+        if (verified) seenRuns.add(verified.id);
+        rows.length=0;
         if (run.planHash) plans.add(run.planHash);
         const p=row.performance;
         const statuses=z.record(z.string(),count).safeParse(p.outcomesByStatus);
@@ -102,6 +221,7 @@ export function storyReport(logs:string[]) {
       } else if (row.matrixRun) {
         if (!finished) incomplete++;
         const source=row.matrixRun;
+        if (source.runId!==verified?.id || source.revision!==verified?.revision) missingEvidence++;
         matrixRuns++;
         const run=runs.at(-1);
         if (!finished || source.status!==0 || source.dirty!==false || !/^[a-f0-9]{40}$/.test(source.revision ?? "") ||
@@ -111,7 +231,7 @@ export function storyReport(logs:string[]) {
         finished = false;
       }
     }
-    if (turns || reviewed || groups.size || trials.size || runs.length === initial) incomplete++;
+    if (turns || reviewed || groups.size || trials.size || rows.length || runs.length === initial) incomplete++;
   }
   const durations = samples.map(s=>s.durationMs).sort((a,b)=>a-b);
   const n = durations.length;
@@ -124,7 +244,7 @@ export function storyReport(logs:string[]) {
   const violations = runs.reduce((sum,r)=>sum+Object.values(r.counts).reduce((a,b)=>a+b,0),0);
   const lowSeats = seats.filter(s=>s.assessment.clarity<4 || (s.assessment.solvability ?? 0)<4).length;
   const metrics = {
-    distinctPlans:plans.size,revisions:revisions.size,badSources,matrixRuns,missingSnapshots,missingActions,
+    distinctPlans:plans.size,revisions:revisions.size,badSources,matrixRuns,missingSnapshots,missingActions,missingEvidence,
     fulfillment:ratio(fulfilled,submissions),refusal:ratio(refused,submissions),
     victories:ratio(runs.filter(r=>r.reachedEnding && r.termination==="completed").length,runs.length),
     adventures:runs.length, distinctConfigurations:configurations.size, turns:n, incomplete, missingReviews, missingListeners, violations,
@@ -146,7 +266,7 @@ export function storyReport(logs:string[]) {
     unfinishedEndings:runs.filter(r=>r.reachedEnding && r.performance.openActions>0).length,
   };
   const checks = {
-    coverage:plans.size>=100 && matrixRuns===runs.length && !badSources && revisions.size===1 &&
+    coverage:plans.size>=100 && matrixRuns===runs.length && !badSources && !missingEvidence && revisions.size===1 &&
       runs.every(r=>/^[a-f0-9]{64}$/.test(r.planHash ?? "") && r.turns>0) && !incomplete && !missingReviews && !missingListeners && !metrics.incompleteAudits &&
       (["scenario","profile","composition","combatSeed","partySize"] as const).every(key=>new Set(runs.map(r=>r[key])).size>1),
     validation:(metrics.validation ?? 0)>=.995 && !violations,

@@ -1,6 +1,6 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import { characterNarrationName } from "./story-narration";
-import { carefulRecordSearch, command, interpret, words, thwarted, spokenQuestion } from "./story-intent";
+import { carefulAccess, command, interpret, words, thwarted, spokenQuestion } from "./story-intent";
 
 // IDs are derived from immutable plan coordinates, never model-generated names.
 // Rebuild the private lookup on load, including for campaigns predating this index.
@@ -43,7 +43,7 @@ export function interactions(plan: CampaignPlan) {
 
 export function clauses(text:string) {
   const parsed = interpret(text);
-  if (spokenQuestion(text) || carefulRecordSearch(text) || parsed.condition || parsed.excluded || /[?;"“”]|[.!]\s*\S/.test(text)) return [text];
+  if (spokenQuestion(text) || carefulAccess(text) || parsed.condition || parsed.excluded || /[?;"“”]|[.!]\s*\S/.test(text)) return [text];
   // "Inspect the strip and open shutter" can describe two objects. Never
   // infer a second command from an adjective without an explicit determiner.
   if (/^(inspect|examine|study|check)$/.test(parsed.verb) &&

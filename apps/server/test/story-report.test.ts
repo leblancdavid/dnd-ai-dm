@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {randomUUID} from "node:crypto";
 import { storyReport } from "../src/story-report";
 
 function adventure(durations:number[],unresolved:number) {
@@ -47,15 +48,47 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
       partySize:1+i%2,profile:i%2 ? "curious" : "impatient",composition:i%2 ? "mixed" : "casters"});
     Object.assign(run.performance,{submissions:1,refused:0,fulfillmentRate:1,outcomesByStatus:{resolved:1}});
     if (run.partySize===2) rows.splice(3,0,{...rows[2],seat:"b"});
-    rows.push({matrixRun:{status:0,dirty:false,revision:"a".repeat(40),planHash:run.planHash,
+    const runId=randomUUID();
+    const seats=["a","b"].slice(0,run.partySize);
+    const heard=["Two distinct sounds identify the correct control."];
+    for (const row of rows) if (row.seat) row.heard=heard;
+    Object.assign(rows.at(-2).playable,{heard,log:[
+      {command:"Test left",response:"A click.",kind:"test",locked:false,committed:false},
+      {command:"Press right",response:"The gate opens.",kind:"solved",committed:true,evidence:"Left clicked once; we need two sounds."}]});
+    rows[0].text=rows[0].outcomes[0].quote="Ada opens the gate.";
+    rows[0].submissions=[{id:"1",seat:"a",text:"Open the gate"}];
+    rows.splice(1,0,{ending:"completed",quest:"completed",text:"The families return.",reachedEnding:true,
+      finale:{route:0,proof:{actionId:"1",playerId:"a",quote:rows[0].text}},
+      checkpoint:{stage:"resolved",route:0,evidence:rows[0].text}});
+    Object.assign(run,{turns:2,playerDecisions:3});
+    Object.assign(run.performance,{submissions:2,outcomesByStatus:{resolved:2}});
+    rows.unshift({start:{scenario:run.scenario,seats,heroes:seats,revision:"a".repeat(40),profile:run.profile,composition:run.composition,combatSeed:i}},
+      {turn:0,seatId:"a",player:{action:"Press right",kind:"act"}},
+      {freeze:{index:0,heard,hinted:false,seats:seats.map(seat=>({seat,heard}))}},
+      {beat:"puzzle",live:true,durationMs:100,validatedMs:100,requests:0,committed:0,
+        submissions:[{id:"0",seat:"a",text:"Press right"}],text:"Ada presses right.",
+        outcomes:[{action:0,status:"resolved",quote:"Ada presses right."}]},
+      {turn:1,seatId:"a",player:{action:"Confront the guard",kind:"fight"}},
+      {battle:"victory",seatId:"a",fight:"Confront the guard",rounds:2,combatSeed:i,contributions:seats.map(hero=>({hero,turns:1,hp:10}))},
+      {turn:2,seatId:"a",player:{action:"Open the gate",kind:"act"}});
+    rows.forEach((row,ordinal)=>Object.assign(row,{runId,planHash:run.planHash,ordinal}));
+    rows.push({matrixRun:{runId,status:0,dirty:false,revision:"a".repeat(40),planHash:run.planHash,
       seed:i,partySize:run.partySize,profile:run.profile,composition:run.composition}});
     return rows.map(row=>JSON.stringify(row)).join("\n");
   });
   assert.equal(storyReport(logs).simulationPassed,true);
-  for (const [from,to] of [['"resolved":1','"deferred":1'],['"status":"resolved"','"status":"blocked"'],
-      ['"action":0','"action":2'],['"tested":true','"tested":"false"'],
+  for (const [from,to] of [['"resolved":2','"deferred":2'],['"status":"resolved"','"status":"blocked"'],
+      ['"actionId":"1"','"actionId":"0"'],['"heard":["Two','"heard":["Different'],['"committed":true','"committed":false'],
+      ['"action":0','"action":2'],['"tested":true','"tested":"false"'],['"battle":"victory"','"battle":"defeat"'],
+      ['"ordinal":2','"ordinal":3'],['"stage":"resolved"','"stage":"climax"'],['"kind":"test"','"kind":"progress"'],
+      ['"seatId":"a"','"seatId":"unknown"'],['"log":','"missingLog":'],
       ['"battleWon":true','"battleWon":false'],['"status":0','"status":1']]) {
     assert.equal(storyReport([logs[0].replace(from,to),...logs.slice(1)]).simulationPassed,false,to);
+  }
+  for (const field of ["battle","ending","freeze","playable","review","seat"]) {
+    const rows=logs[0].split("\n").map(s=>JSON.parse(s)).filter(r=>!r[field] || r.termination);
+    const tampered=rows.map((r,ordinal)=>JSON.stringify({...r,ordinal})).join("\n");
+    assert.equal(storyReport([tampered,...logs.slice(1)]).simulationPassed,false,field);
   }
 });
 

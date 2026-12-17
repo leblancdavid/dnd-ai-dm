@@ -164,11 +164,19 @@ export function spokenQuestion(text:string) {
     !/\b(?:then|afterwards|and (?:i|we))\b/i.test(text);
 }
 
-/** A careful drawer search is a single method with a single risk, not two rolls. */
-export function carefulRecordSearch(text:string) {
-  return !/[?;"“”]|[.!]\s*\S/.test(text) && !interpret(text).condition && !interpret(text).excluded &&
-    /\b(?:gently|carefully)\b/i.test(text) &&
-    /^(?:try to )?(?:(?:carefully|gently) )?(?:(?:free(?: and open)?|open) (?:swollen |stuck )?(?:desk )?drawer|work (?:swollen |stuck )?(?:desk )?drawer free)(?: gently| carefully)?(?: and (?:(?:read|inspect|examine) (?:hut |dispatch )?record|(?:check|inspect|search) (?:its )?contents(?: for (?:route key|record))?))?$/.test(command(text));
+/** Opening an obstruction and consulting its contents can share one risk.
+ * Binding to an actual object and source still requires the local challenge. */
+export function carefulAccess(text:string) {
+  if (/[?;"“”]|[.!]\s*\S/.test(text) || interpret(text).condition || interpret(text).excluded ||
+      !/\b(?:gently|carefully)\b/i.test(text)) return;
+  const request=command(text).replace(/^try to /,"").replace(/^(?:carefully|gently) /,"")
+    .replace(/ (?:gently|carefully)(?= and |$)/,"").replace(/^free and open /,"open ");
+  const [first,second,...extra]=request.split(" and ");
+  if (extra.length || /\b(?:then|to|using|with|by|and|while|instead)\b/.test(request.replace(" and "," "))) return;
+  const container=first.match(/^(?:open|free) ([\p{L} -]+)$/u)?.[1] ?? first.match(/^work ([\p{L} -]+) free$/u)?.[1];
+  const source=second?.match(/^(?:read|inspect|examine) ([\p{L} -]+)$/u)?.[1];
+  if (!container || second && !source && !/^(?:check|inspect|search) (?:its )?contents$/.test(second)) return;
+  return {container,source};
 }
 
 export function introductionQuestion(text:string) {
@@ -229,7 +237,14 @@ export function helpExchange(intent:string,quote:string,actor?:string) {
 }
 
 export function followThrough(text: string) {
-  if (helpAndAsk(text)) return "Begin with the hero helping with the exact task. Give its result, then name that hero asking the submitted question verbatim and quote the speaker's answer, all in one paragraph.";
+  const join=text.match(/^(?:I )?join ([\p{L} ’'-]+?) and ask ([\p{L} ’'-]+)[.!?]?$/iu);
+  if (join && !interpret(text).condition && !interpret(text).excluded)
+    return `Show both steps in order: HERO joins ${join[1]}. HERO asks ${join[2]}. Include the person's spoken reply in the same paragraph.`;
+  const exchange=helpAndAsk(text);
+  if (exchange) {
+    const [task,topic]=text.trim().replace(/[.!?]$/,"").split(/\s+(?:and ask|while asking)\s+/i);
+    if (topic) return `One paragraph, replacing HERO with the acting name: HERO ${task.replace(/^(?:I )?help /i,"helps ")}. [physical result] HERO asks ${topic}. [speaker] says, “[answer]” On a failed roll use cannot help and give the setback before the question.`;
+  }
   if (/^(?:I )?offer to help [^,;.!?]+,? and tell (?:her|him|them) [^,;.!?]+[.!]?$/i.test(text))
     return "Show the offer and the hero's accompanying message, then the recipient's reply. Leave the proposed work for a separate decision.";
   const intro = introductionQuestion(text);
@@ -433,6 +448,19 @@ export function inspectionResult(intent: string, quote: string): boolean {
 }
 
 export function completedIntent(intent: string, quote: string, actor: string) {
+  // A witness can describe a failure in the past without negating the
+  // speaker's arrival or the fact that the player received an answer.
+  const reply=quote.match(/[“"]([^“”"]{8,})[”"]\s*$/u);
+  if (reply && !interpret(intent).condition && !interpret(intent).excluded) {
+    const lead=quote.slice(0,reply.index);
+    const request=command(intent);
+    const name=command(actor);
+    if (!thwarted(lead) && !nonEvent(lead) && !/[“”"]/.test(lead)) {
+      if (/^join [\p{L} ]+$/u.test(request) && command(lead).startsWith(`${name} joins ${request.slice(5)} `)) return true;
+      if (/^ask [\p{L} ]+$/u.test(request) && ` ${command(lead)} `.includes(` ${name} asks ${request.slice(4)} `) &&
+          /\b(?:says|answers|replies)\W*$/i.test(lead)) return true;
+    }
+  }
   if (thwarted(quote) || !actorMention(quote,actor) || !subjectMatch(intent,quote)) return false;
   if (/^(rescue|free|open|unlock|repair|pull|return|deliver|save|release|close|destroy|cut|brace|secure|attach|tie|place|press)$/.test(interpret(actionKey(intent)).verb))
     return confirmsVerb(intent,quote,actor);

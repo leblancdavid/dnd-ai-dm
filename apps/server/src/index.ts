@@ -355,7 +355,7 @@ import { availableCover, benefitError, challengeId, heroStatus, saveBenefits } f
 import { beforeBattle,savePreparation } from "./story-readiness";
 import { bindCustody } from "./story-operations";
 import { checkStoryUpdate, consistencyError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
-import { endingError, objectiveError, checkDisposition, decisionKey, emptyMemory, openAction, pendingBattlePuzzle, preparedEnding, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, victoryDecision, withdrawCheck } from "./story-state";
+import { closingTurn, endingError, objectiveError, checkDisposition, decisionKey, emptyMemory, openAction, pendingBattlePuzzle, preparedEnding, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, victoryDecision, withdrawCheck } from "./story-state";
 import { preparedMove, preparedPassage, resumeOperation, writtenClue } from "./story-puzzles";
 import { achieved, branchEffects, combatChallenge, linkEffects, preparedObservation, record, retireOpposition } from "./story-director";
 import { objectivePassage } from "./story-intent";
@@ -2626,12 +2626,11 @@ async function runTurnChain(
       linkEffects(play.plan,nextMemory,skillRound,storyUpdate);
       // The objective may have been witnessed on an earlier turn. Check the
       // same post-action snapshot that will be saved, including withdrawals.
-      const completedNow=condition?.proof && finalResult.text===condition.proof.quote;
-      const settledLast=play.narrative?.finale?.proof && play.narrative.actions?.some(openAction) &&
-        !nextMemory.actions?.some(openAction);
-      if ((completedNow || settledLast) && !restricted && !currentScene && !stagedScenes && !secretActions.length &&
-          !conclusion && storyStages && recordStoryCheckpoint && skillRound?.actions.length === 1 &&
-          !storyUpdate?.danger) {
+      if (!conclusion && storyStages && recordStoryCheckpoint && closingTurn({
+          publicTable:!restricted && !currentScene && !stagedScenes && !secretActions.length,
+          actions:skillRound?.actions.length ?? 0,danger:storyUpdate?.danger,next:nextMemory,
+          earnedQuote:condition?.proof?.quote,text:finalResult.text,
+          hadPendingFinale:!!play.narrative?.finale?.proof && !!play.narrative.actions?.some(openAction)})) {
         const closing = preparedEnding({...play,narrative:nextMemory},updatedProgress ?? progress,storyStages,battleWon,view.witnesses);
         if (closing && recordStoryCheckpoint(closing.index,"resolved","completed",closing.route,closing.evidence,nextMemory).ok) {
           finalResult.text += `\n\n${closing.epilogue}`;

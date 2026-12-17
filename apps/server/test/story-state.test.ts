@@ -22,6 +22,8 @@ import { objectivePassage } from "../src/story-intent";
 import {beforeBattle,preparation,readyRoute,savePreparation} from "../src/story-readiness";
 import {pendingDecision} from "../src/story-state";
 import {recordedOutcomes} from "../src/story-benefits";
+import {accessChallenge} from "../src/story-benefits";
+import {closingTurn} from "../src/story-state";
 import {relatedRecollection,bypassDecision,unboundPreview} from "../src/story-puzzles";
 
 function fixture() {
@@ -31,6 +33,29 @@ function fixture() {
     progress: { revision: 0, currentAreaId: "inn", visitedAreaIds: ["inn"], elapsedMinutes: 0, exploration: [], travelledPaths: [], quests: [] } };
   return { play, plan, progress: play.progress!, memory: play.narrative! };
 }
+
+test("authored access is specific to the container, source, local check and method",()=>{
+  const {plan}=fixture();
+  const c=plan.mainStory.milestones[0].skillChallenges![0];
+  const text="Carefully open the brass cylinder and read the score.";
+  Object.assign(c,{areaId:"inn",commands:[text],access:{container:"brass cylinder",source:"score",puzzle:0,failureState:"broken"}});
+  assert.equal(accessChallenge(plan,"inn",text)?.challenge,c);
+  for (const request of [text.replace("score","letter"),text.replace("brass","silver"),text.replace("read","take"),text+" If safe."])
+    assert.equal(accessChallenge(plan,"inn",request),undefined);
+  assert.equal(accessChallenge(plan,"bell",text),undefined);
+});
+
+test("automatic closure requires a public, settled solo turn with exact proof or the last withdrawal",()=>{
+  const next=emptyMemory();
+  const turn={next,publicTable:true,actions:1,text:"Iris opens the gate.",earnedQuote:"Iris opens the gate.",hadPendingFinale:false};
+  assert.ok(closingTurn(turn));
+  for (const change of [{publicTable:false},{actions:2},{danger:"Smoke"},{text:"Iris looks around."}])
+    assert.equal(closingTurn({...turn,...change}),false);
+  const later={...turn,earnedQuote:undefined,hadPendingFinale:true};
+  assert.ok(closingTurn(later));
+  next.actions=[{playerId:"a",actionId:"1",intent:"Inspect the bridge",location:"Canal",status:"deferred"}];
+  assert.equal(closingTurn(later),false);
+});
 
 test("assistance preserves the actor, requested speaker and physical outcome independently of a negative reply",()=>{
   for (const speaker of [""," Nia Vale"]) {
@@ -1348,6 +1373,21 @@ test("short evidence references bind to the current spoken passage without bypas
   note.outcomes![1].quote = 0;
   assert.ok(uncoveredActions(actions, party, text, expandEvidence(note, text)).includes("Ben"));
   assert.deepEqual(expandEvidence({ goal: null }, text), { goal: null });
+});
+
+test("a general survey points to an accessible landmark without consulting it",()=>{
+  const {plan,memory}=fixture();
+  const area=plan.areas.find(a=>a.id==="inn")!;
+  area.description="A landing sign hangs by the door.";
+  const request="Inspect the surroundings";
+  const survey=()=>preparedObservation(plan,area.id,memory,request,"Uma","new",["a"]);
+  const result=survey()!;
+  assert.equal(result.prompt.suggestions[0],"Read the landing sign");
+  assert.ok(!result.text.includes(area.observations!.find(o=>o.kind==="read")!.finding));
+  assert.equal(checkStoryUpdate(result.prompt.story,result.text,plan,memory,
+    {areaId:area.id,location:area.name,witnesses:["a"]},[],[{name:"Uma",hp:10,playerId:"a"} as Character],[request],["a"]),null);
+  currentFact(memory,"landing sign","The landing sign is missing.",["a"]);
+  assert.equal(survey(),undefined);
 });
 
 test("a prepared observation is local, single use and invalidated by a change to the landmark", () => {

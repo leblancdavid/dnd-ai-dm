@@ -5,7 +5,7 @@ import type { Scenario } from "@dnd/shared";
 // The writer owns the fiction and price. One layout supplies every clue, move and proof.
 const circuit = z.string().trim().regex(/^[a-z]{3,16}$/).describe("One concrete lowercase noun, not a position.");
 export const keyBankDraft = z.object({
-  device:z.enum(["keys","sockets"]).optional(),
+  device:z.enum(["keys","sockets","echoes"]).optional(),
   reasoning:z.enum(["adjacency","elimination","testimony","sequence","matching","experiment","allocation","traces"]).optional(),
   areaId:z.string(), title:z.string(), target:circuit, other:circuit, third:circuit,
   purpose:z.string().trim().min(6).max(70).describe("Verb phrase after 'To', e.g. prime the harbor pump"),
@@ -21,11 +21,52 @@ export const keyBankDraft = z.object({
 const positions = ["left","middle","right"];
 const permutations = [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
 
+// The order of the calls, not the arrangement of the instruments, matters.
+// Test taps are free. Each full note commits exactly one part of the exchange.
+function echoPuzzle(seed:z.infer<typeof keyBankDraft>,order:number[],reverse:boolean):ReturnType<typeof compileKeyBank> {
+  const {areaId,title,purpose,result,bypass,cost}=seed;
+  const pitches=["low","middle","high"];
+  const [first,second,last]=order.map(i=>pitches[i]);
+  const opening=reverse ? second : first;
+  const closing=reverse ? last : second;
+  const testimony=permutations.filter(row=>(pitches[row[0]]===opening)!==(pitches[row[2]]===closing));
+  const consistent=testimony.filter(row=>row.indexOf(order[0])<row.indexOf(order[2]));
+  if (testimony.length!==2 || consistent.length!==1 || consistent[0].some((v,i)=>v!==order[i]))
+    throw new Error("The two accounts must uniquely resolve the order.");
+  const clues=`The score says the ${first} note came before the ${last} note, but not necessarily right before it. The diary says exactly one singer remembered correctly: one claimed the ${opening} note came first, the other claimed the ${closing} note came last. Both clues are available without a roll.`;
+  const steps=[`Ring the ${first} bell`,`Strike the ${last} gong`];
+  const moves=["bell","gong"].flatMap((instrument,at)=>{
+    const verb=at ? "Strike" : "Ring";
+    const note=at ? last : first;
+    return [
+      ...pitches.map(p=>p===note ?
+        {at,action:steps[at],effect:"advance" as const,response:at ? result :
+          "The first note hangs in the air. The bells fall silent. The gongs are ready for the last call."} :
+        {at,action:`${verb} the ${p} ${instrument}`,effect:"test" as const,locksUntilBypass:true as const,
+          attempt:`${verb.toLowerCase()}s the ${p} ${instrument}.`,
+          response:`The ${p} note dies with a rattle. The dampers lock both instruments. Only the backup remains.`}),
+      ...pitches.map(p=>({at,action:`Test the ${p} ${instrument}`,effect:"test" as const,
+        attempt:`tests the ${p} ${instrument}.`,response:`A soft ${p} note sounds. The dampers stay raised.`})),
+      {at,action:bypass,effect:"bypass" as const,response:cost},
+    ];
+  });
+  return {areaId,title,setup:`A score and a diary lie between the bells and gongs. Backup: ${bypass}. The price: ${cost}`,
+    writtenSources:["score","diary"],clues,solution:`The diary permits ${testimony.map(row=>row.map(i=>pitches[i]).join(", ")).join(" or ")}. Only ${first}, ${second}, ${last} fits the score. ${steps.join(", then ")}.`,
+    fallback:`${bypass}. ${cost}`,hints:{notice:"Compare the score with the diary.",compare:"Try believing each singer in turn. When one is right, the other must be wrong. Which order fits the score?"},
+    mechanics:{steps,moves,bypassCost:cost,
+      orientation:`To ${purpose.replace(/[.!]$/,"")}, replay the first and last calls of a lost tune. It used low, middle and high once each. Ring the first pitch on a bell, then strike the last on a gong. Both sets have all three pitches. Tests are safe. A wrong full note locks both sets until bypass.`,
+      rule:"The bell commits the opening call. The gong must answer with the final call. Neither can be undone.",
+      misconception:"Pitch is not chronological order.",partialFeedback:"The opening call persists until the answer or bypass.",
+      distinguishingTest:"Check the singers’ competing claims against the order in the score.",alternative:`Sound the ${first} bell followed by the ${last} gong.`,
+      proof:{evidence:clues,condition:`Sound the ${first} bell then the ${last} gong.`,requirements:[[last],["gong"]],result}}};
+}
+
 export function compileKeyBank(seed:z.infer<typeof keyBankDraft>):Scenario["blueprint"]["preparation"]["puzzles"][number] {
   const {areaId,title,target,other,third,purpose,result,bypass,cost} = seed;
   const hash = createHash("sha256").update(JSON.stringify([areaId,title,target,other,third])).digest();
   const circuits = [target,other,third];
   const [a,b,c] = permutations[hash[0]%6];
+  if (seed.device==="echoes") return echoPuzzle(seed,[a,b,c],!!(hash[1]%2));
   const excluded = hash[1]%2 ? 0 : 2;
   let adjacent = (order:number[])=>order.indexOf(a)+1===order.indexOf(b);
   let allowed = (order:number[])=>order[excluded]!==c;

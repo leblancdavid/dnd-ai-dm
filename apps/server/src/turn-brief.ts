@@ -79,12 +79,9 @@ export function obstacleDecision(plan:CampaignPlan, memory:NarrativeMemory|undef
         !memory.puzzles.some(p => p.index === plan.preparation!.puzzles.indexOf(pending) && visible(p))) return;
     const travel = `Return to ${place.name}`;
     if (travel.length > 160) return;
-    const signal = /\bsignal lever\b/i.test(pending.setup) && /\bhandcar\b/i.test(pending.setup);
     const reminder = obligation && /\b(?:repair|repairs|pledge|money|fund)\b/i.test(outcome.quote)
       ? "The repairs can be organized afterward. " : "";
-    const task = signal ? "The handcar still needs a signal" : `The controls at ${place.name} are still unsettled`;
-    const purpose = signal ? "compare the siding clues" : "compare the clues at the controls";
-    const question = `${reminder}${task}. Do you return to ${place.name} to ${purpose}, or keep preparing here?`;
+    const question = `${reminder}The controls at ${place.name} are still unsettled. Do you return to compare the clues or keep preparing here?`;
     if (question.length > 500) return;
     return {question,suggestions:[travel,"Keep preparing here"],suggestionChecks:[null,null]};
   }
@@ -163,6 +160,16 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   const choiceDue = atClimax && !memory?.finale &&
     routes.length > 1 && !routes.some(r => r.objective && objectiveCommand(submissions,r.objective));
   const visible = (witnesses: string[]) => view.witnesses.length > 0 && view.witnesses.every((id) => witnesses.includes(id));
+  const direction=oneOffDirection(plan,memory,view.witnesses,activePlayMs,battleWon,!!prerequisite,atClimax);
+  const repeated=direction && actions.flatMap(a=>{
+    const target=command(a.text).match(/^(?:inspect|examine|study|check|look at|read) ([\p{L} ]+)$/u)?.[1];
+    if (!target || interpret(a.text).clarify) return [];
+    const previous=memory?.actions?.find(p=>!submitted.has(p.actionId) && p.location===view.location &&
+      p.witnesses && visible(p.witnesses) && p.evidence && !superseded(memory,p.evidence) &&
+      ["resolved","success"].includes(p.status) && !interpret(p.intent).clarify &&
+      command(p.intent).match(/^(?:inspect|examine|study|check|look at|read) ([\p{L} ]+)$/u)?.[1]===target);
+    return previous ? [previous.evidence] : [];
+  });
   const puzzles = plan.preparation?.puzzles.flatMap((puzzle, index) =>
     puzzle.areaId === area?.id && !resolved.includes(index) ? [{ index, title: puzzle.title }] : []);
   if (recalled) {
@@ -236,7 +243,18 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
         direction: refusal || exchanges && exchanges.length >= 2
           ? "Answer now. Honor earned cooperation and state its limit. Never suggest an invented prerequisite could change a fixed refusal. If delayed, show the prepared escalation once. Offer a concrete way to confront the opposition or withdraw; never decide for them."
           : "Show the foe contesting this action and state their hard limit now. Offer a concrete way to face the opposition, prepare here or withdraw. Do not make a future repair or fundraising obligation a prerequisite to acting now." },
-      oneOff: oneOffDirection(plan,memory,view.witnesses,activePlayMs,battleWon,!!prerequisite,atClimax),
+      oneOff: direction,
+      revisiting:repeated?.length ? {prior:repeated,direction:"Check for a real change first. Otherwise confirm the prior finding briefly and offer one different witnessed lead. Do not repeat a check for the same information."} : undefined,
+      endingEvidence:direction && !scene && (battleWon || memory?.finale || !actions.length && atClimax) ? {
+        objective:quest?.title,
+        commitments:memory?.commitments?.filter(c=>visible(c.witnesses) && !superseded(memory,c.quote))
+          .map(({phase,quote})=>({phase,quote})),
+        reactions:memory?.relationships?.filter(r=>visible(r.witnesses) && !superseded(memory,r.quote) &&
+          ["grievance","favor","trade","fulfilled","broken","promise","availability"].includes(r.facet))
+          .map(({npc,facet,quote})=>({person:plan.npcs[npc]?.name,facet,quote})),
+        choices:memory?.ledger?.filter(e=>visible(e.witnesses) && ["choice","branch","personal"].includes(e.kind) &&
+          !superseded(memory,e.quote)).slice(0,4).map(e=>e.quote),
+        direction:"At closure, name what was achieved and what was lost or left undone. Connect the paid price and an earlier choice to someone's changed routine. Honor the actual status of obligations. End on a concrete image."} : undefined,
       momentum: plan.length !== "one-off" && memory?.pace?.some(p => visible(p.witnesses) && p.streak >= 2)
         ? "Use a witnessed discovery now. Let someone act on it. Offer a route or immediate choice rather than another interview." : undefined,
       arrival: (!recalled?.scene || returning) && area?.arrivals ? area.arrivals[arrival] : undefined,

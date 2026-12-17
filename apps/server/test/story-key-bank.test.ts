@@ -7,11 +7,51 @@ import { checkStoryUpdate, rememberScene, uncoveredActions } from "../src/story-
 import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, unnamedControl, writtenClue } from "../src/story-puzzles";
 import { emptyMemory } from "../src/story-state";
 import { heardPuzzleFacts } from "../src/story-director";
+import { commitsChoice, lockedDecision } from "../src/story-puzzles";
 
 const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third:"drain",
   purpose:"fill the reservoir",result:"The water climbs to the brass rim.",
   bypass:"Use the spare tank",cost:"The last tank of clean water empties."};
 const positions = ["left","middle","right"];
+
+test("a musical exchange commits the first note, persists the second-stage lock and requires payment",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const draft=mockScenario(brief).blueprint;
+  const puzzle=compileKeyBank({...seed,device:"echoes"});
+  draft.preparation.puzzles=[puzzle];
+  const plan=CampaignPlanSchema.parse({...draft,...brief,ruleset:RULESET});
+  assert.equal(puzzlePlanError(puzzle),null);
+  const view={areaId:"inn",location:"Hall",witnesses:["a","b"]};
+  const hero={name:"Iris",hp:10,playerId:"a"} as Character;
+  let memory=emptyMemory();
+  const move=(s:string)=>preparedMove(plan,"inn",s,new Set(),memory.mechanisms);
+  function play(text:string,commits:boolean) {
+    const event=move(text)!;
+    assert.equal(commitsChoice(puzzle,event),commits,text);
+    const op=puzzle.mechanics.moves![event.moves![0]];
+    const quote=preparedPassage(puzzle,event,"Iris") ?? `Iris ${op.attempt} ${event.quote}`;
+    const update={puzzle:event,outcomes:[{action:0,status:"resolved" as const,quote}]};
+    assert.equal(checkStoryUpdate(update,quote,plan,memory,view,[],[hero],[text],["a"]),null,text);
+    memory=JSON.parse(JSON.stringify(rememberScene(memory,view,quote,update,[],plan)));
+  }
+  const [first,last]=puzzle.mechanics.steps!;
+  assert.equal(move(last),undefined);
+  play("Test the low bell",false);
+  play(first,true);
+  assert.equal(memory.mechanisms?.[0].completedSteps,1);
+  const saved=structuredClone(memory);
+  play(last,true);
+  assert.equal(memory.mechanisms?.[0].outcome,"solved");
+  memory=saved;
+  const wrong=puzzle.mechanics.moves!.find(m=>m.at===1 && m.locksUntilBypass)!;
+  play(wrong.action,true);
+  assert.equal(memory.mechanisms?.[0].locked,true);
+  assert.equal(move(last),undefined);
+  assert.equal(move(seed.bypass),undefined);
+  const offer=lockedDecision(puzzle,last,"Iris",wrong.action)!;
+  play(offer.suggestions[0],true);
+  assert.equal(memory.mechanisms?.[0].cost,seed.cost);
+});
 
 test("an abbreviated purpose keeps the chosen position and a guarded alternative still needs payment",()=>{
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
@@ -23,6 +63,12 @@ test("an abbreviated purpose keeps the chosen position and a guarded alternative
   const plan=CampaignPlanSchema.parse({...draft,...brief,ruleset:RULESET});
   const move=(s:string)=>preparedMove(plan,"inn",s,new Set());
   const intent="Press a key to raise the curtain.";
+  const functional="Press the dusk key identified by the two instructions.";
+  assert.equal(move(functional),undefined);
+  assert.deepEqual(unnamedControl(puzzle,functional)?.positions.map(p=>p.position),positions);
+  const reading=writtenClue(puzzle,"Read the plaque and logbook to identify the dusk key.","Iris");
+  assert.equal(reading?.finding,puzzle.clues.replace(" Both clues are available without a roll.",""));
+  assert.equal(writtenClue(puzzle,"Read the plaque and logbook and press the dusk key.","Iris"),undefined);
   assert.equal(move(intent),undefined);
   assert.deepEqual(unnamedControl(puzzle,intent)?.positions.map(p=>p.position),positions);
   const memory=emptyMemory();
@@ -37,6 +83,13 @@ test("an abbreviated purpose keeps the chosen position and a guarded alternative
   assert.equal(retry("Press the left key.","b"),"new");
   assert.equal(retry("Press the left key.","a",["a"]),"new");
   assert.equal(retry("Press the left key."),"press");
+  memory.actions[0].intent=functional;
+  assert.equal(retry("Continue the attempt to press the dusk key."),"press");
+  assert.equal(retry("Press the middle key."),"press");
+  assert.equal(retry("Continue the attempt to press the dawn key."),"new");
+  memory.actions[0].intent="Press the key Iris identifies as the dusk";
+  assert.equal(move(memory.actions[0].intent),undefined);
+  assert.equal(retry("Press the right key."),"press");
   memory.actions.push({...memory.actions[0],actionId:"another"});
   assert.equal(retry("Press the left key."),"new");
   for (const side of positions) {
