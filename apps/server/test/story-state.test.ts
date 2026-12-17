@@ -934,6 +934,37 @@ test("a setback preserves a completed prefix and reciprocal transfers commit onc
   assert.deepEqual(restored.custody?.map(c => [c.previous,c.holder,c.owner]),[["ada","ben","ben"]]);
 });
 
+test("a later validated step finishes only one compatible partial action and preserves custody",()=>{
+  const {memory,play}=fixture();
+  const group=["a","b"];
+  const first={actionId:"first",playerId:"a",text:"Take the spool and repair the loom and close the case"};
+  trackActions(memory,"Workshop",{party:true,results:[],actions:[first]},
+    [{action:0,status:"partial",quote:"Ada takes the spool. The loom still needs repairs."}],undefined,false,false,group,["Ada"]);
+  const saved=CampaignPlaySchema.parse(JSON.parse(JSON.stringify(play))).narrative!;
+  const apply=(text:string,quote:string,playerId="a",audience=group,place="Workshop",state=saved)=>{
+    const round={party:true,results:[],actions:[{actionId:`id${state.actions!.length}`,playerId,text}]};
+    trackActions(state,place,round,[{action:0,status:"resolved",quote}],undefined,false,false,audience,[playerId==="a"?"Ada":"Ben"]);
+  };
+  const repair="Repair the loom.";
+  const proof="Ada repairs the loom.";
+  const prior=saved.actions![0];
+  apply("Close the case","Ada closes the case.");
+  apply(repair,"Ben repairs the loom.","b");
+  apply(repair,proof,"a",["a"]);
+  apply(repair,proof,"a",group,"Market");
+  apply(repair,"Ada examines the loom.");
+  assert.deepEqual(prior.steps?.map(s=>s.done),[true,false,false]);
+  const duplicate=structuredClone(saved);
+  duplicate.actions!.push({...structuredClone(prior),actionId:"duplicate"});
+  apply(repair,proof,"a",group,"Workshop",duplicate);
+  assert.equal(duplicate.actions!.filter(a=>a.status==="partial" && !a.steps?.[1].done).length,2);
+  apply(repair,proof);
+  assert.deepEqual(prior.steps?.map(s=>s.done),[true,true,false]);
+  apply("Close the case.","Ada closes the case.");
+  assert.equal(prior.status,"resolved");
+  assert.deepEqual(saved.custody?.map(c=>[c.item,c.holder]),[["spool","ada"]]);
+});
+
 test("objective proof requires the cause as well as the result, including paraphrases", () => {
   const { plan, memory, play, progress } = fixture();
   const view = { location: "Bell", areaId: "bell", witnesses: ["a"] };

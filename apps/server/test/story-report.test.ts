@@ -4,7 +4,8 @@ import { storyReport } from "../src/story-report";
 
 function adventure(durations:number[],unresolved:number) {
   return [
-    ...durations.map((durationMs,i)=>({beat:`turn ${i}`,live:true,durationMs,validatedMs:durationMs,requests:1})),
+    ...durations.map((durationMs,i)=>({beat:`turn ${i}`,live:true,durationMs,validatedMs:durationMs,requests:1,
+      outcomes:[{action:0,status:"resolved"}]})),
     {review:{narration:5,coherence:5,npcConsistency:4,pacing:4,fairness:5,clarity:4,continuity:5,agency:5,spokenSolvability:5,payoff:5,intent:5}},
     {seat:"a",index:0,beforeCommit:true,assessment:{clarity:5,solvability:4}},
     {playable:{index:0,tested:true,solved:true,hinted:false,informed:true}},
@@ -51,7 +52,8 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
     return rows.map(row=>JSON.stringify(row)).join("\n");
   });
   assert.equal(storyReport(logs).simulationPassed,true);
-  for (const [from,to] of [['"resolved":1','"deferred":1'],['"tested":true','"tested":"false"'],
+  for (const [from,to] of [['"resolved":1','"deferred":1'],['"status":"resolved"','"status":"blocked"'],
+      ['"action":0','"action":2'],['"tested":true','"tested":"false"'],
       ['"battleWon":true','"battleWon":false'],['"status":0','"status":1']]) {
     assert.equal(storyReport([logs[0].replace(from,to),...logs.slice(1)]).simulationPassed,false,to);
   }

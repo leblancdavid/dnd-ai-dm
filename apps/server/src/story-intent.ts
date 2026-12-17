@@ -133,11 +133,12 @@ export function objectiveCommand(text:string, objective:Objective) {
     return matchingCommand(`set ${control} for both`,objective.commands);
 }
 
+export const objectiveVerbs = "pull turn free open release brace secure wedge press lift close push set share light direct preserve protect divert raise lower ring unlock restore seal activate place remove return repair connect align".split(" ");
 /** The generator and runtime rehearse the same short, single-actor ending. */
 export function objectivePassage(text:string, objective:Objective, actor:string) {
   const label = objectiveCommand(text,objective);
-  const operation = label?.match(/^(pull|turn|free|open|release|brace|secure|wedge|press|lift|close|push|set|share|light|direct|preserve|protect|divert|raise|lower|ring|unlock|restore|seal|activate|place|remove|return|repair|connect|align) ([\p{L} ’'-]+)[.!]?$/iu);
-  if (!operation || /\b(?:or|then|and|unless|if|before|after)\b/i.test(operation[2])) return;
+  const operation = label?.match(/^(\p{L}+) ([\p{L} ’'-]+)[.!]?$/u);
+  if (!operation || !objectiveVerbs.includes(operation[1].toLowerCase()) || /\b(?:or|then|and|unless|if|before|after)\b/i.test(operation[2])) return;
   const v = operation[1].toLowerCase();
   const quote = preparedSequence(text,objective,actor)?.quote ??
     `${actor} ${v}${/s$|sh$/.test(v) ? "es" : "s"} ${operation[2]}. ${objective.result}`;

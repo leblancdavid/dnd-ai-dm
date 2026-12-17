@@ -4,7 +4,7 @@ import { campaignConclusion, campaignProgress, type CampaignPlay, type CampaignP
 import type { StoryUpdate } from "./story-memory";
 import { publicAftermath } from "./one-off";
 import { preparations,readyRoute } from "./story-readiness";
-import { preparedSequence, command, completed, matchesAction, objectiveCommand, subjectMatch, checkSetback, witnessedResult, confirmsVerb, causalResult } from "./story-intent";
+import { preparedSequence, command, completed, completedIntent, matchesAction, objectiveCommand, subjectMatch, checkSetback, witnessedResult, confirmsVerb, causalResult } from "./story-intent";
 import { clauses, contestedActions, permissionRequest, reciprocal, recordTransfer, stepEvidence, transfer, transferEvidence } from "./story-operations";
 import { applyFollowUps, branchEffects, climaxArea } from "./story-director";
 
@@ -421,6 +421,21 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
       outcomes?.some(o => o.action === j && ["resolved","success"].includes(o.status)));
     if (!receipt && actor && result && !previous?.steps?.[0]?.done && (resolved || steps?.[0].done))
       recordTransfer(memory,actor,text,result.quote,witnesses ?? []);
+    // A later, independently validated submission can finish the next step.
+    // Keep its own receipt (including any cost), and never replay the prefix.
+    if (resolved && actor && result && !simulated && witnesses?.includes(playerId) && parts.length===1 &&
+        !contested.has(i) && completed(round,i,status) && completedIntent(text,result.quote,actor)) {
+      const candidates=records.filter(r=>r.status==="partial" && r.playerId===playerId && r.location===location &&
+        !r.conflict && !r.check && r.witnesses?.length===witnesses.length && witnesses.every(id=>r.witnesses!.includes(id)) &&
+        !round.actions.some(a=>a.actionId===r.actionId) && r.steps?.[0]?.done &&
+        command(r.steps.find(s=>!s.done)?.text ?? "")===command(text));
+      if (candidates.length===1) {
+        const prior=candidates[0];
+        const next=prior.steps!.find(s=>!s.done)!;
+        next.done=true;
+        if (prior.steps!.every(s=>s.done)) prior.status="resolved";
+      }
+    }
     return [{ actionId, playerId, location, intent: text, status, witnesses: previous?.witnesses ?? witnesses,
       steps, conflict: resolved ? undefined : contested.get(i) ?? previous?.conflict,
       evidence: result?.quote ?? previous?.evidence, check: roll?.summary.slice(0, 400) ?? previous?.check }];

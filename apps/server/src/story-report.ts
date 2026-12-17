@@ -30,6 +30,7 @@ export function storyReport(logs:string[]) {
   for (const log of logs) {
     const initial = runs.length;
     let turns = 0, reviewed = false, finished = false;
+    const observed=new Map<string,number>();
     const groups = new Map<number,Set<string>>();
     const trials = new Set<number>();
     for (const line of log.replace(/^\uFEFF/,"").split(/\r?\n/)) {
@@ -37,6 +38,10 @@ export function storyReport(logs:string[]) {
       const row = JSON.parse(line);
       if (row.beat) {
         samples.push(beat.parse(row));
+        const outcomes=z.array(z.object({action:count,status:z.string().min(1)})).min(1).safeParse(row.outcomes);
+        if (!outcomes.success || outcomes.data.some(({action},i,all)=>action>=all.length ||
+            all.findIndex(o=>o.action===action)!==i)) missingActions++;
+        else for (const {status} of outcomes.data) observed.set(status,(observed.get(status) ?? 0)+1);
         turns++;
       } else if (row.review) {
         if (reviewed) incomplete++;
@@ -68,7 +73,9 @@ export function storyReport(logs:string[]) {
         const statuses=z.record(z.string(),count).safeParse(p.outcomesByStatus);
         const totals=statuses.success ? statuses.data : undefined;
         const completed=(totals?.resolved ?? 0)+(totals?.success ?? 0);
-        if (!totals || Object.values(totals).reduce((a,b)=>a+b,0)!==p.submissions ||
+        if (!totals || [...observed].some(([status,n])=>totals[status]!==n) ||
+            Object.entries(totals).some(([status,n])=>n!==(observed.get(status) ?? 0)) ||
+            Object.values(totals).reduce((a,b)=>a+b,0)!==p.submissions ||
             (totals.denied ?? 0)+(totals.blocked ?? 0)!==p.refused || completed/p.submissions!==p.fulfillmentRate ||
             !Number.isInteger(p.submissions) || p.submissions<run.turns || p.submissions<1 || !Number.isInteger(p.refused) ||
             p.routineActions>p.submissions || p.unresolvedRoutine>p.routineActions ||
@@ -87,6 +94,7 @@ export function storyReport(logs:string[]) {
         if (!groups.size || groups.size !== trials.size ||
             [...groups].some(([index,g]) => g.size !== run.partySize || !trials.has(index))) missingListeners++;
         finished = true;
+        observed.clear();
         turns = 0;
         reviewed = false;
         groups.clear();

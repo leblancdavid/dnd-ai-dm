@@ -19,23 +19,26 @@ npm run report:story -- "$env:TEMP\matrix.jsonl"
 For release coverage, use at least 100 independently generated plans, each
 supporting all requested sizes. Keep the sizes, parties, seeds and turn budget
 above. `--coverage` assigns one configuration per plan, cycling through the matrix.
-Prepare the plans before measuring play. Put distinct adventure briefs in
-`briefs.txt`, one per line. Vary settings, opening problems, stakes, NPC
-relationships and puzzle types. Use a new directory if you change the briefs.
-Repeat the loop to retry missing files after a provider interruption.
+Prepare the plans before measuring play. `one-off-briefs.txt` supplies 100
+distinct starting situations, independent of the runtime and regression
+fixtures. Each still needs generation, rehearsal and blind review. Use a new
+directory if you change the briefs. Repeat the loop to retry missing files
+after a provider interruption. Keep unsuccessful preparation logs for analysis.
 
 ```powershell
-$briefs = @(Get-Content D:\fixtures\briefs.txt | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique)
+$briefs = @(Get-Content ../../docs/one-off-briefs.txt | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique)
 if ($briefs.Count -lt 100) { throw 'Need at least 100 distinct briefs' }
 New-Item -ItemType Directory -Force D:\fixtures\release | Out-Null
 for ($i=0; $i -lt $briefs.Count; $i++) {
   $env:STORY_SEED = $briefs[$i]
   $env:STORY_PLAN_OUTPUT = 'D:\fixtures\release\{0:D3}.json' -f $i
   if (Test-Path $env:STORY_PLAN_OUTPUT) { continue }
-  node --env-file=../../.env --import tsx src/story-simulation-cli.ts --prepare-only
-  if ($LASTEXITCODE) { throw "Preparation failed for brief $i" }
+  node --env-file=../../.env --import tsx src/story-simulation-cli.ts --prepare-only *>> "$env:STORY_PLAN_OUTPUT.log"
+  if ($LASTEXITCODE) { Write-Warning "Preparation failed for brief $i" }
 }
-$env:STORY_PLAN_INPUTS = (Get-ChildItem D:\fixtures\release\*.json | Sort-Object Name).FullName -join ';'
+$plans = @(Get-ChildItem D:\fixtures\release\*.json | Sort-Object Name)
+if ($plans.Count -ne $briefs.Count) { throw 'Retry missing preparations before coverage' }
+$env:STORY_PLAN_INPUTS = $plans.FullName -join ';'
 node --env-file=../../.env --import tsx src/story-simulation-cli.ts --matrix --coverage --grade --seats --playable > "$env:TEMP\coverage.jsonl"
 npm run report:story -- "$env:TEMP\coverage.jsonl" "$env:TEMP\matrix.jsonl"
 ```
@@ -66,7 +69,7 @@ The playable listener explains its choices before seeing the response. A
 separate judge receives only the precommit transcript, attempts and explanation.
 Correct guesses count as physical solves but fail the deduction gate
 (`unsubstantiatedSolves`). Fulfillment and refusal rates are checked against
-the underlying outcome counts.
+the underlying outcome counts and the indexed outcomes in every turn.
 
 The report measures simulated elapsed time and validated turn duration.
 It cannot certify human table duration, actual rendering or first audio.
