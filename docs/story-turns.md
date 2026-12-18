@@ -42,6 +42,14 @@ Tests: `DM lookup` in `story-replay.test.ts`, `an invitation survives` in
 
 ### Selected options and free text
 
+A check reason can omit the destination named in a player's appeal.
+`passageCheckId` must pass the candidate exit to the same `appeal` check
+used at resolution, or a successful roll can leave the exit blocked.
+Likewise, `stationRequest` resolves a numbered device before pricing a
+bypass or applying a move. Allow a collective label from the room
+description and keep the full route order even after one device is solved.
+See the access and numbered instrument cases in `story-key-bank.test.ts`.
+
 `selectedTerms` binds the visible option index and check together. Live
 custom submissions never inherit a menu check, even with identical text.
 Simulated selections require a unique visible match. The optional index in

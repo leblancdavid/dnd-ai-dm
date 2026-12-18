@@ -507,12 +507,14 @@ export async function runDmTurn(args: SkillActions & {
         ? available.filter(p=>inspectControls(p,solo.text,characterNarrationName(hero,context.party))) : available;
       const controlIndex = controls.length === 1 ? args.plan!.preparation!.puzzles.indexOf(controls[0]) : -1;
       const physical = args.memory?.mechanisms?.find(m => m.index === controlIndex);
+      const controlRequest=controlIndex>=0 && stationRequest(args.plan!,controlIndex,solo.text);
       const audience = args.scene?.playerIds ?? context.party.flatMap(h => h.playerId ? [h.playerId] : []);
       const prices=controls.length>1 && audience.includes(solo.playerId) ? controls.flatMap(p=>{
         const index=args.plan!.preparation!.puzzles.indexOf(p);
         const saved=args.memory?.mechanisms?.find(m=>m.index===index);
         if (saved && !audience.every(id=>saved.witnesses?.includes(id))) return [];
-        const price=bypassDecision(p,solo.text,characterNarrationName(hero,context.party),saved?.completedSteps);
+        const request=stationRequest(args.plan!,index,solo.text);
+        const price=request && bypassDecision(p,request,characterNarrationName(hero,context.party),saved?.completedSteps);
         return price && !controls.some(other=>other!==p && other.mechanics?.moves?.some(move=>
           command(solo.text).startsWith(command(move.action)))) ? [price] : [];
       }) : [];
@@ -531,10 +533,10 @@ export async function runDmTurn(args: SkillActions & {
         !args.memory?.scenes.some(s=>s.location===local.name && s.danger) &&
         !args.memory?.actions?.some(a=>a.conflict && openAction(a)) &&
         inputDecision(args.plan,local.id,solo.text,characterNarrationName(hero,context.party),settled,unavailable,args.memory?.mechanisms);
-      const blocked = material || (prices.length===1 ? prices[0] : corrections.length===1 ? corrections[0] : controlIndex>=0 && audience.includes(solo.playerId) &&
+      const blocked = material || (prices.length===1 ? prices[0] : corrections.length===1 ? corrections[0] : controlRequest && audience.includes(solo.playerId) &&
         (!physical || audience.every(id=>physical.witnesses?.includes(id))) &&
-        (lockedDecision(controls[0],solo.text,characterNarrationName(hero,context.party),physical?.setting,physical?.locked) ??
-          bypassDecision(controls[0],solo.text,characterNarrationName(hero,context.party),physical?.completedSteps) ??
+        (lockedDecision(controls[0],controlRequest,characterNarrationName(hero,context.party),physical?.setting,physical?.locked) ??
+          bypassDecision(controls[0],controlRequest,characterNarrationName(hero,context.party),physical?.completedSteps) ??
           (!physical?.locked && !physical?.completedSteps && !args.memory?.scenes.some(s=>s.location===local?.name && s.danger)
             ? noteClarification(controls[0],solo.text,characterNarrationName(hero,context.party)) : undefined)));
       if (blocked) {

@@ -7,7 +7,7 @@ import { mockScenario } from "../src/mock-scenario";
 import { rehearsalPuzzles } from "../src/scenario";
 import { alternateEvidence, compileKeyBank, keyBankDraft } from "../src/story-key-bank";
 import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions } from "../src/story-memory";
-import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, unnamedControl, writtenClue } from "../src/story-puzzles";
+import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, stationRequest, unnamedControl, writtenClue } from "../src/story-puzzles";
 import { checkDisposition, emptyMemory, recoveryDecision, trackActions, withdrawIntent } from "../src/story-state";
 import { applyRoundEffects } from "../src/story-effects";
 import { climaxBlock, earlierEncounterHere, finaleHere, progressionQuestion, progressionTrace, remainingControls, storyProgression } from "../src/story-progression";
@@ -42,6 +42,15 @@ test("numbered instruments use the full local route for selection and evidence",
     [{name:"Iris",playerId:"a",hp:10}] as Character[],[request],["a"]);
   assert.equal(validate(text),null);
   assert.ok(validate(text.replace("first","second")));
+  plan.areas.find(a=>a.id==="inn")!.description="Two preservation stations stand against the wall.";
+  const request="Place the loose peg in the right socket at the second preservation station.";
+  assert.equal(stationRequest(plan,0,request),"Place the loose peg in the right socket");
+  assert.equal(stationRequest(plan,1,request),undefined);
+  assert.equal(stationRequest(plan,0,request.replace("preservation","unrelated")),undefined);
+  const price="Use the spare tank at the first station.";
+  assert.ok(bypassDecision(first,stationRequest(plan,1,price)!,"Iris"));
+  assert.equal(preparedMove(plan,"inn",price,new Set()),undefined);
+  assert.equal(stationRequest(plan,0,price),undefined);
   first.title="The Supply Keys";
   const named="Lightly test the left supply key.";
   const tap=preparedMove(plan,"inn",named,new Set())!;
@@ -413,6 +422,11 @@ test("a request for access binds one destination without completing the party's 
   const actions=[{actionId:"request",playerId:"a",text},{actionId:"support",playerId:"b",
     text:"Ask the worker to let the party pass to investigate the lock and rescue the stranded crews."}];
   const check={skill:"persuasion" as const,dc:15,reason:"Convince the warehouse worker to let the party pass to the lock."};
+  const generic={...check,reason:"Convince the workers to allow passage."};
+  const invite={...actions[0],text:"Ask the workers to let us through to the lock."};
+  assert.equal(actionCheckId(plan,from,invite,generic),`passage:${index}:request`);
+  for (const target of ["market","lock after payment","lock and seize the controls"])
+    assert.equal(actionCheckId(plan,from,{...invite,text:invite.text.replace("lock",target)},generic),null);
   const challengeId=actionCheckId(plan,from,actions[0],check);
   assert.equal(challengeId,`passage:${index}:request`);
   assert.deepEqual(clauses(text),[text]);

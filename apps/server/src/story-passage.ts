@@ -103,8 +103,10 @@ export function passageCheckId(plan: CampaignPlan, area: string, action: Action,
   const options = plan.encounters.flatMap((e,i) => {
     const terms = e.areaId === area && passageTerms(plan,i);
     if (!terms) return [];
-    if (goal) return terms.defenders === goal[1] && appeal(action.text,terms.defenders,true) ? [terms] : [];
     const destination=plan.areas.find(a=>a.id===terms.to);
+    // A generic check can accompany a more specific request. Validate
+    // the player's destination against the same edge used at resolution.
+    if (goal) return terms.defenders === goal[1] && appeal(action.text,terms.defenders,true,destination?.name) ? [terms] : [];
     if (!directed || !destination || directed[1] && !plan.areas.some(a=>a.id===area && command(a.name).split(" ").includes(directed[1]))) return [];
     return `${directed[2]}s`===terms.defenders && passageRequest(action.text)?.place===directed[3] &&
       directedAppeal(action.text,destination.name)===directed[2] ? [terms] : [];

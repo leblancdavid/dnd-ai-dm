@@ -1132,9 +1132,16 @@ export function stationRequest(plan:CampaignPlan,index:number,text:string) {
       p.mechanics?.moves?.some(m=>command(m.action)==="pull handle"));
     if (targets.length>1 || targets.length===1 && targets[0]!==puzzles[index]) return;
   }
-  const match=text.trim().match(/^((?:press|test|read|examine|inspect|study|check) [\p{L} ’'-]+?) (?:on|at|beside|near) (?:the )?(first|second|third|fourth) (?:instrument|station|mechanism)[.!]?$/iu);
+  const match=text.trim().match(/^([\p{L} ’'-]+?) (?:on|at|beside|near) (?:the )?(first|second|third|fourth) (?:(\p{L}+) )?(instrument|station|mechanism)[.!]?$/iu);
   if (!match) return text;
   if (!puzzles || !area) return;
+  // A room can name its devices collectively ("two preservation stations").
+  // Do not discard an unrecognized qualifier or infer order from what remains.
+  if (match[3]) {
+    const room=plan.areas.find(a=>a.id===area);
+    const label=command(`${match[3]} ${match[4]}`);
+    if (!room || !` ${command(room.description)} `.includes(` ${label}s `)) return;
+  }
   const order=plan.oneOffRoute?.flatMap(b=>b.kind==="puzzle" && puzzles[b.index]?.areaId===area ? [b.index] : []);
   if (!order || order.length!==puzzles.filter(p=>p.areaId===area).length || new Set(order).size!==order.length) return;
   if (order[["first","second","third","fourth"].indexOf(match[2].toLowerCase())]===index) return match[1];
