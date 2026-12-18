@@ -1,5 +1,5 @@
 import {
-  ExplorationSpellCastSchema, type CampaignPlan, type CampaignPlayView, type Character,
+  ExplorationSpellCastSchema, type CampaignDifficulty, type CampaignPlan, type CampaignPlayView, type Character,
   type NarrativeMemory, type PartyScenes, type SkillCheckRound,
 } from "@dnd/shared";
 import { atWillInvocationSpells, bookRituals, characterSpells, hasEyesOfTheRuneKeeper } from "@dnd/rules-engine";
@@ -18,6 +18,15 @@ import { clauses, interactions, transfer } from "./story-operations";
 import { oneOffDirection } from "./one-off";
 
 type Progress = CampaignPlayView["progress"];
+
+export function confrontationGuidance(difficulty:CampaignDifficulty="standard") {
+  const guidance={
+    story:"Make the danger explicit and point out a safe preparation the heroes can see, if one exists.",
+    standard:"Show a specific danger and what the party risks by rushing in. Give them a chance to use a clue, negotiate or prepare. Let them decide how to use what they learned.",
+    challenging:"Show the warning signs and the stakes. Leave the tactical inference to the party.",
+  };
+  return `${guidance[difficulty]} Honor earned advantages. Never add obstacles to prolong a fight, hide an irreversible cost or choose for the heroes.`;
+}
 
 /** Both public travel paths use the same read-aloud material. Never turn an
  * arrival into a discovery, a solved mechanism or a decision on a hero's behalf. */

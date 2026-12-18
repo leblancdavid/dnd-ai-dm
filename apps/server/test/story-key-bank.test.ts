@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { CampaignPlanSchema, CampaignPlaySchema, RULESET, type Character, type CampaignPlay } from "@dnd/shared";
 import { applyProgressCommand } from "../src/campaign-progress";
-import { battleHandoff, blockedStations, guardedExit, nextBattle, passageGate, recordPassage, recordDetour } from "../src/story-route";
+import { battleHandoff, blockedStations, guardedExit, missingStationInput, nextBattle, passageGate, recordPassage, recordDetour } from "../src/story-route";
 import { mockScenario } from "../src/mock-scenario";
 import { rehearsalPuzzles } from "../src/scenario";
 import { alternateEvidence, compileKeyBank, keyBankDraft } from "../src/story-key-bank";
@@ -11,7 +11,7 @@ import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzle
 import { emptyMemory, recoveryDecision, trackActions, withdrawIntent } from "../src/story-state";
 import { heardPuzzleFacts, preparedObservation, puzzleLead } from "../src/story-director";
 import { arrivalBrief, obstacleDecision, revealedExit } from "../src/turn-brief";
-import { commitsChoice, inspectControls, keyClarification, lockedDecision, noteClarification, puzzleQuestion, socketClarification } from "../src/story-puzzles";
+import { commitsChoice, inputDecision, inspectControls, keyClarification, lockedDecision, noteClarification, puzzleQuestion, socketClarification } from "../src/story-puzzles";
 
 const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third:"drain",
   purpose:"fill the reservoir",result:"The water climbs to the brass rim.",
@@ -220,6 +220,16 @@ test("a partial tune cannot open a passage; a recorded battle exposes only the n
   puzzles[third].mechanics!.proof!.result="The feed runs and the final station can operate.";
   assert.ok(blockedStations(plan,emptyMemory(),new Set([first,second])).has(fourth));
   assert.ok(!blockedStations(plan,emptyMemory(),new Set([first,second,third])).has(fourth));
+  const source=puzzles[third].mechanics!,target=puzzles[fourth].mechanics!;
+  source.proof!.result="A fresh casting forms on the table.";
+  for (const move of source.moves ?? []) if (move.effect==="bypass") move.response="The casting forms, but the mold breaks.";
+  target.orientation="To finish the casting, choose a socket.";
+  target.proof!.result="The casting becomes a polished seal.";
+  assert.ok(!blockedStations(plan,emptyMemory(),new Set([first,second])).has(fourth));
+  assert.equal(missingStationInput(plan,fourth,new Set([first,second])),"casting");
+  assert.equal(missingStationInput(plan,fourth,new Set([first,second,third])),undefined);
+  target.orientation="To finish the carving, choose a socket.";
+  assert.equal(missingStationInput(plan,fourth,new Set([first,second])),undefined);
 });
 
 test("a public grant or a travelled detour clears only the earlier handoff, never the final battle",()=>{
@@ -285,6 +295,13 @@ test("a public grant or a travelled detour clears only the earlier handoff, neve
     agreement.replace("Ben asks to pass.","The gate is still locked."),`Ben imagines this. ${agreement}`])
     assert.equal(attempt(line,true,witnesses,urgent).passages,undefined,line);
   assert.equal(attempt(agreement,false,witnesses,urgent).passages,undefined);
+  const help="Ask the worker to let the party through to help the injured travelers.";
+  const directed="Ben asks the worker for passage. The worker nods and motions toward a gap beside the crates. “All right. Go on through and help them down.”";
+  assert.equal(attempt(directed,true,witnesses,help).passages?.[0].grant?.actionId,"7-0");
+  for (const invalid of [directed.replace("The worker","The merchant"),directed.replace("Go on through","Go on"),
+      directed.replace("Go on","After payment, go on"),directed.replace("a gap","a locked gap"),`${directed} The gate closes.`])
+    assert.equal(attempt(invalid,true,witnesses,help).passages,undefined,invalid);
+  assert.equal(attempt(directed,false,witnesses,help).passages,undefined);
   const access="Ask the workers to open the road so we can check on the lock after the flood warning.";
   const clearance="Ben asks the workers to open the road. The workers move the wagon aside, its wheels rattling over stone, and let you pass.";
   assert.equal(attempt(clearance,true,witnesses,access).passages?.[0].grant?.playerId,"b");
@@ -522,6 +539,11 @@ test("a musical exchange commits the first note, persists the second-stage lock 
   assert.equal(checkStoryUpdate({outcomes:[{action:0,status:"blocked",quote:clarify.quote}]},
     clarify.quote,plan,memory,view,[],[hero],[gentle],["a"]),null);
   const correction=noteClarification(puzzle,tune,"Iris")!;
+  const three="Play the middle note, then the high note, then the low note on the bells and gongs.";
+  assert.deepEqual(noteClarification(puzzle,three,"Iris"),correction);
+  assert.equal(move(three),undefined);
+  assert.equal(noteClarification(puzzle,three.replace("gongs.","gongs and turn the key."),"Iris"),undefined);
+  assert.equal(noteClarification(puzzle,"Play the low note, then the high note.","Iris"),undefined);
   assert.deepEqual(noteClarification(puzzle,"Play the signal notes in the order middle, high, low.","Iris"),correction);
   assert.equal(noteClarification(puzzle,"Play the signal notes in the order middle, high, low if safe.","Iris"),undefined);
   assert.equal(move(tune),undefined);
@@ -827,6 +849,22 @@ test("socket selections survive reload and a wrong demonstration cannot borrow t
   const commit="Pull the handle to commit the current setting.";
   assert.equal(move(commit),undefined);
   play(`${right} to preview the light.`);
+  const linked=structuredClone(plan);
+  const producer=compileKeyBank({...seed,device:"keys"},true);
+  producer.mechanics.proof!.result="A fresh casting forms on the table.";
+  for (const m of producer.mechanics.moves!) if (m.effect==="bypass") m.response="The casting forms, but the mold breaks.";
+  const target=linked.preparation!.puzzles[0].mechanics!;
+  target.proof!.result="The casting becomes a polished seal.";
+  target.orientation="To finish the casting, choose a socket.";
+  linked.preparation!.puzzles=[linked.preparation!.puzzles[0],producer];
+  linked.oneOffRoute=[{kind:"puzzle",index:1},{kind:"puzzle",index:0}];
+  const pull="Pull the handle";
+  const blockedInput=()=>inputDecision(linked,"inn",pull,"Ada",new Set(),new Set(),memory.mechanisms);
+  const stop=blockedInput()!;
+  assert.match(stop.quote,/no casting/);
+  assert.equal(preparedMove(linked,"inn",pull,new Set(),memory.mechanisms),undefined);
+  assert.equal(preparedMove(linked,"inn",pull,new Set([1]),memory.mechanisms)?.kind,"solved");
+  assert.ok(preparedMove(linked,"inn","Lift the peg",new Set(),memory.mechanisms));
   assert.deepEqual(move("Pull the handle to commit."),move(commit));
   assert.deepEqual(move("Lift the peg to reset it."),move("Lift the peg"));
   assert.equal(move(`Pull the handle to commit the ${wrong} socket.`),undefined);
@@ -840,6 +878,7 @@ test("socket selections survive reload and a wrong demonstration cannot borrow t
   assert.equal(move(`Pull the handle to commit the ${wrong} setting.`),undefined);
   assert.equal(move(`Pull the handle to commit the peg in the ${wrong} socket.`),undefined);
   play(`Move the peg to the ${wrong} socket to preview the intake light.`);
+  assert.deepEqual(blockedInput(),stop);
   assert.equal(socketPreview(puzzle,memory.mechanisms![0].setting)?.position,wrong);
   assert.deepEqual(move(`Pull the handle to commit the peg in the ${wrong} socket.`),move(commit));
   assert.deepEqual(move(`Pull the handle to commit the ${wrong} socket.`),move(commit));
