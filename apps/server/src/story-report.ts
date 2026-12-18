@@ -302,9 +302,51 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
     return {id:data[0].runId,revision:start.revision};
 }
 
+const qualityTargets = {
+  narration:4.5, coherence:4.5, npcConsistency:4, pacing:4, participation:4,
+  engagement:4, uncertainty:4, fairness:4, clarity:4, continuity:4, agency:4,
+  spokenSolvability:4, payoff:4, intent:4,
+};
+type QualityKey=keyof typeof qualityTargets;
+const qualityKeys=Object.keys(qualityTargets) as QualityKey[];
+type Session={
+  attempt:number; runId?:string; profile:string; composition:string; combatSeed:number;
+  scores:Partial<Record<QualityKey,number>>;
+  fulfillment:number|null; suggestionFulfillment:number|null; medianMs:number|null;
+};
+
+// A long session gets the same weight as a short one here. Keep the pooled
+// turn and action metrics below for throughput and validation checks.
+function sessionConsistency(sessions:Session[],attempts:number) {
+  function spread(raw:(number|null|undefined)[],meets:(n:number)=>boolean) {
+    const values=raw.filter((n):n is number=>n!=null).sort((a,b)=>a-b);
+    const n=values.length;
+    const mean=n ? values.reduce((sum,x)=>sum+x,0)/n : null;
+    const met=values.filter(meets).length;
+    return {measured:n,missing:attempts-n,mean,min:values[0] ?? null,max:values.at(-1) ?? null,
+      populationSD:mean===null ? null : Math.sqrt(values.reduce((sum,x)=>sum+(x-mean)**2,0)/n),
+      p10:n>=10 ? values[Math.ceil(n*.1)-1] : null,
+      p90:n>=10 ? values[Math.ceil(n*.9)-1] : null,
+      met,metRate:n ? met/n : null};
+  }
+  const severe=sessions.flatMap(({scores,attempt,runId,profile,composition,combatSeed})=>{
+    const low=qualityKeys.filter(k=>(scores[k] ?? 5)<=2);
+    return low.length ? [{attempt,runId,profile,composition,combatSeed,
+      scores:Object.fromEntries(low.map(k=>[k,scores[k]]))}] : [];
+  });
+  const allTargets=sessions.filter(s=>qualityKeys.every(k=>(s.scores[k] ?? 0)>=qualityTargets[k])).length;
+  return {attempts,allTargets,allTargetsRate:attempts ? allTargets/attempts : null,severe,
+    quality:Object.fromEntries(qualityKeys.map(k=>[k,{target:qualityTargets[k],
+      ...spread(sessions.map(s=>s.scores[k]),v=>v>=qualityTargets[k])}])),
+    fulfillment:spread(sessions.map(s=>s.fulfillment),v=>v>=.8),
+    suggestionFulfillment:spread(sessions.map(s=>s.suggestionFulfillment),v=>v>=.8),
+    medianMs:spread(sessions.map(s=>s.medianMs),v=>v<3000)};
+}
+
 /** Aggregate raw samples, never averages of per-adventure percentages or medians.
  * Matrix children write their own summary before the parent writes matrixRun. */
 export function storyReport(logs:string[]) {
+  const sessions:Session[]=[];
   const runs:z.infer<typeof summary>[] = [];
   const reviews:z.infer<typeof review>[] = [];
   const endingReviews=new Map<string,z.infer<typeof review>[]>();
@@ -328,6 +370,7 @@ export function storyReport(logs:string[]) {
     const initial = runs.length;
     let turns = 0, reviewed = false, finished = false, malformedRun=false, started=false;
     const observed=new Map<string,number>();
+    let suggestions=0, deliveredSuggestions=0;
     const groups = new Map<number,Set<string>>();
     const trials = new Set<number>();
     const rows:unknown[]=[];
@@ -389,6 +432,10 @@ export function storyReport(logs:string[]) {
           const source:unknown=row.submissions[i]?.choiceSource;
           const group=byChoiceSource[source==="suggestion" || source==="custom" || source==="no-options" ? source : "unknown"];
           group.submissions++;
+          if (group===byChoiceSource.suggestion) {
+            suggestions++;
+            if (status==="resolved" || status==="success") deliveredSuggestions++;
+          }
           if (status==="resolved" || status==="success") group.fulfilled++;
           if (status==="denied" || status==="blocked") group.refused++;
           if (status==="rejected") group.rejected++;
@@ -471,6 +518,14 @@ export function storyReport(logs:string[]) {
             p.refused<0 || !Number.isFinite(p.fulfillmentRate) || p.fulfillmentRate<0 ||
             p.fulfillmentRate+p.refused/p.submissions>1.000001) { missingActions++; malformedRun=true; }
         const audit=reviewed ? reviews.at(-1) : undefined;
+        const size=Array.from(observed.values()).reduce((sum,n)=>sum+n,0);
+        sessions.push({attempt:adventures,runId:typeof row.runId==="string" ? row.runId : undefined,
+          profile:run.profile,composition:run.composition,combatSeed:run.combatSeed,
+          scores:Object.fromEntries(qualityKeys.flatMap(k=>audit?.[k]===undefined ? [] : [[k,audit[k]]])),
+          fulfillment:size ? ((observed.get("resolved") ?? 0)+(observed.get("success") ?? 0))/size : null,
+          suggestionFulfillment:suggestions ? deliveredSuggestions/suggestions : null,
+          medianMs:latency(samples.slice(samples.length-turns)).medianMs});
+        suggestions=deliveredSuggestions=0;
         if (unique && audit && run.reachedEnding) {
           const group=endingReviews.get(run.termination) ?? [];
           group.push(audit);
@@ -507,6 +562,7 @@ export function storyReport(logs:string[]) {
           turns=0;
           reviewed=malformedRun=false;
           verified=undefined;
+          suggestions=deliveredSuggestions=0;
           rows.length=0;
           observed.clear();
           groups.clear();
@@ -536,6 +592,7 @@ export function storyReport(logs:string[]) {
   const violations = runs.reduce((sum,r)=>sum+Object.values(r.counts).reduce((a,b)=>a+b,0),0);
   const lowSeats = seats.filter(s=>s.assessment.clarity<4 || (s.assessment.solvability ?? 0)<4).length;
   const metrics = {
+    consistency:sessionConsistency(sessions,adventures),
     byChoiceSource,
     distinctPlans:plans.size,revisions:revisions.size,badSources,matrixRuns,missingSnapshots,missingActions,missingEvidence,
     simultaneous,privateTurns,reconnections,timingErrors,actionErrors,budgetErrors,
@@ -579,6 +636,7 @@ export function storyReport(logs:string[]) {
     unfinishedEndings:runs.filter(r=>r.reachedEnding && r.performance.openActions>0).length,
   };
   const checks = {
+    consistency:adventures>0 && sessions.length===adventures && !missingReviews && !metrics.consistency.severe.length,
     coverage:plans.size>=100 && matrixRuns===adventures && adventures===runs.length && !badSources && !missingEvidence && revisions.size===1 &&
       runs.every(r=>/^[a-f0-9]{64}$/.test(r.planHash ?? "") && r.turns>0) && !incomplete && !missingReviews && !missingListeners && !metrics.incompleteAudits &&
       simultaneous>0 && privateTurns===0 && reconnections>0 && new Set(runs.map(r=>r.targetMinutes)).size===4 &&

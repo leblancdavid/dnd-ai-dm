@@ -17,6 +17,28 @@ function adventure(durations:number[],unresolved:number) {
   ].map(row=>JSON.stringify(row)).join("\n");
 }
 
+test("one poor session remains visible even with a passing average and a short run",()=>{
+  const good=adventure([100,200,300],0);
+  const bad=adventure([9000],0).replace('"narration":5','"narration":1');
+  const report=storyReport([...Array(9).fill(good),bad]);
+  const c=report.metrics.consistency;
+  assert.equal(report.checks.quality,true);
+  assert.equal(report.checks.consistency,false);
+  assert.equal(c.quality.narration.mean,4.6);
+  assert.ok(Math.abs(c.quality.narration.populationSD!-1.2)<1e-9);
+  assert.equal(c.quality.narration.p10,1);
+  assert.equal(c.quality.narration.metRate,.9);
+  assert.equal(c.medianMs.max,9000);
+  assert.equal(c.severe[0].attempt,10);
+  assert.deepEqual(c.severe[0].scores,{narration:1});
+  assert.equal(c.suggestionFulfillment.metRate,null);
+  assert.equal(c.allTargetsRate,0); // legacy reviews omit engagement
+  const short=storyReport([good,'{"matrixRun":{"runId":"lost","status":1}}']);
+  assert.equal(short.metrics.consistency.quality.narration.p10,null);
+  assert.equal(short.metrics.consistency.quality.narration.missing,1);
+  assert.equal(short.checks.consistency,false);
+});
+
 test("release report weights by turn and refuses duplicated runs or missing seats",()=>{
   const sample = adventure([100,200,300],0);
   const {metrics,checks} = storyReport([sample,adventure([9000],1)]);
@@ -164,6 +186,11 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
     return rows.map(row=>JSON.stringify(row)).join("\n");
   });
   assert.equal(storyReport(logs).simulationPassed,true);
+  const outlier=storyReport([logs[0].replace('"narration":5','"narration":1'),...logs.slice(1)]);
+  assert.equal(outlier.metrics.consistency.quality.narration.p10,5);
+  assert.equal(outlier.metrics.consistency.quality.narration.min,1);
+  assert.deepEqual(Object.entries(outlier.checks).filter(([,ok])=>!ok),[["consistency",false]]);
+  assert.equal(outlier.simulationPassed,false);
   // Keep the same decisions, but open the gate before confronting the guard.
   // The heroes lose the fight; what they accomplished still matters.
   function lost(log:string) {

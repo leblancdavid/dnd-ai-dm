@@ -3,6 +3,32 @@
 See [How the server resolves a story turn](story-turns.md) for the runtime
 boundaries and how to turn a live failure into a regression test.
 
+## Session consistency
+
+Read `metrics.consistency` alongside the pooled metrics. A session with one
+submission has the same weight here as one with thirty. `story-report.ts`
+reports the mean, range, population standard deviation and target hit rate
+for each review score, action and suggestion fulfillment (at least 80%),
+and median response time (under 3 seconds). Rates are fractions. Look at
+the low end for quality and the high end for latency. Nearest-rank p10 and
+p90 appear only with at least ten measured sessions. Always inspect the
+worst result too: a single outlier can fall outside those percentiles.
+
+`metRate` uses measured sessions for that metric. Check `missing` for
+unavailable observations, including sessions without suggestions. The
+combined `allTargetsRate` requires all review scores to meet their targets
+in one session and counts all attempts, including interruptions, in its
+denominator. Narration and coherence need a 5 to meet 4.5 individually.
+This is diagnostic; qualification still checks their pooled averages.
+
+`checks.consistency` blocks qualification if any session lacks a summary
+or review, or a reviewer gives any quality dimension 1 or 2 out of 5.
+Use `severe` to locate the run and affected scores. Inspect its transcript
+and repeat the same configuration before attributing a cause. A defeat
+alone is not a quality failure. Different plans, personalities and parties
+contribute to observed variation, so report matched groups separately.
+See the nine-good, one-poor case in `story-report.test.ts`.
+
 ## Fixed regression gate
 
 From `apps/server`, run `npm run benchmark:story` before comparing live runs.
