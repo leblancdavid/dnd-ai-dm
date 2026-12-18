@@ -284,6 +284,10 @@ export function climaxArea(plan: CampaignPlan) {
  * every danger at the battle site disappears when combat ends. */
 export function oppositionAt(plan:CampaignPlan|undefined|null, area:string|null|undefined, danger?:string) {
   const climax = plan?.mainStory.climax;
+  // Two movements of the same armed opponent are one obstruction. Keep
+  // separate hazards and additional actors out of this normalization.
+  const obstruction=danger?.match(/^(\p{Lu}\p{L}+) steps across the (?:approach|path|way) and holds (?:his|her|their) (?:[\p{L}-]+ )?(?:staff|sword|spear|axe|shield) in the way[.!]$/u);
+  if (obstruction) danger=`${obstruction[1]} blocks the way.`;
   if (!danger || !plan || plan.length!=="one-off" || !climax?.requiredBattle || climaxArea(plan)!==area ||
       /\b(?:and|also|while|beside|which|hazard|danger|jammed|disconnected|barred|obstructed|fire|smoke|trap|flood|falling|collapse|unstable|poison|gas|locked|broken|damaged|missing|needs?|must)\b/i.test(danger)) return;
   // Legacy paragraph citations may include a completed preparation before
@@ -298,7 +302,8 @@ export function oppositionAt(plan:CampaignPlan|undefined|null, area:string|null|
   const identities=[...encounter?.monsterKeys ?? [],...climax.requiredBattle.identities ?? []].map(command);
   const described=command(climax.requiredBattle.opposition).match(/^(\w+) (?:guards?|blocks?|bars?|will|refuses?|stands?|attacks?|threatens?)\b/)?.[1];
   const shortName=enemy && command(climax.requiredBattle.opposition).startsWith(`${enemy} and `) &&
-    climax.requiredBattle.identities?.filter(name=>command(name).endsWith(` ${enemy}`)).length===1;
+    climax.requiredBattle.identities?.filter(name=>command(name).endsWith(` ${enemy}`) ||
+      obstruction && name.startsWith(`${obstruction[1]} `) && /^\p{Lu}\p{L}+ \p{Lu}[\p{L}’-]+$/u.test(name)).length===1;
   if (enemy && (identities.includes(enemy) || enemy===described || shortName))
     return climax.encounterIndex;
 }

@@ -113,6 +113,25 @@ and one explicitly unanswered question. It resubmits the original evidence
 to the decision validator and leaves the question open for its speaker.
 See `story-replay.test.ts` for swapped paragraphs and mismatched checks.
 
+`appealCitation` handles a successful persuasion check followed by a
+continued threat. Only the complete sentence granting the requested benefit
+can support the roll. Keep subsequent speech in the narration and revalidate
+the decision. The concession alone grants no travel or combat clearance.
+
+For an encounter summoned by a station, `travelObstacle` checks the
+authored departure trigger before allowing downstream travel. Without that
+check the party could reach a finale that still required an earlier patrol,
+then repeatedly be told to turn back. The trigger must name the current
+site or refer to departure without naming a site. Check the dormant,
+active, defeated and reverse directions in `story-key-bank.test.ts`.
+
+The final rescue still requires the player's command. `preparedRelease`
+accepts the exact offered action after victory with shared route proof,
+one visibly bound subject and no independent hazard. A defeated opponent's
+weapon blocking the approach can be retired with that opponent; a separate
+hazard stays active. The usual action validator and persisted release
+receipt still gate the ending. See the mare rescue in `story-state.test.ts`.
+
 ### Gateway failures during narration
 
 A 502 or 504 before a ChatGPT response stream opens can interrupt an

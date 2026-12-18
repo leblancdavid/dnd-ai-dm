@@ -6,7 +6,7 @@ import { z } from "zod";
 import { generateObject } from "ai";
 import { openai } from "@ai-sdk/openai";
 import { generateWithChatGpt } from "./chatgpt-responses";
-import { partyTravelCommand, requestPlayerChoice } from "./story-player-choice";
+import { partyTravelCommand, requestPlayerChoice, requestSimulationDraft } from "./story-player-choice";
 import { ChatGptSignInRequired, chatGptStatus } from "./chatgpt-auth";
 import { CampaignDifficultySchema, DEFAULT_CAMPAIGN_DIFFICULTY, CampaignPlanSchema, CampaignPlaySchema, campaignConclusion, campaignStoryStages, NewCampaignSchema, RULESET, ScenarioSchema, type CampaignPlay, type ChatMessage, type CombatState,
   STORY_STAGE_PERCENT, encounterMonsters, type Player, type RequestDecisionInput, type SkillCheckRound } from "@dnd/shared";
@@ -331,15 +331,17 @@ async function introduceOpposition(indexOfEncounter=plan.mainStory.climax!.encou
     decision:final ? climax.decision : encounter.objective,
     options:final ? climax.routes?.map(r => ({approach:r.approach, consequence:r.consequence})) : encounter.alternatives,
     recent:history.filter(m => !m.privateTo).slice(-5).map(m => m.content)});
-  for (let attempt=0;attempt<2;attempt++) {
+  const signal=AbortSignal.timeout(90000);
+  const correction=`Use exactly ${roster.opponentCount} opponents. Return a warning of 10–800 characters and one question of 5–250 characters.`;
+  return requestSimulationDraft(async instruction=>{
     totalRequests++;
-    const instruction=attempt ? `${system} Correct the conflicting headcount: show exactly ${roster.opponentCount} opponents.` : system;
     const intro=env.dmMode === "chatgpt"
-      ? await generateWithChatGpt(instruction,prompt,schema,{schemaName:"confrontation",signal:AbortSignal.timeout(90000),lowReasoning:true})
-      : (await generateObject({model:openai.chat(env.model),system:instruction,prompt,schema})).object;
-    if (!contradictsRoster(intro.warning,roster.opponentCount)) return intro;
-  }
-  throw new Error("The confrontation warning contradicts the selected combat roster.");
+      ? await generateWithChatGpt(instruction,prompt,schema,{schemaName:"confrontation",signal,lowReasoning:true})
+      : (await generateObject({model:openai.chat(env.model),system:instruction,prompt,schema,abortSignal:signal})).object;
+    if (contradictsRoster(intro.warning,roster.opponentCount))
+      throw new z.ZodError([{code:"custom",path:["warning"],message:"The confrontation warning contradicts the selected combat roster."}]);
+    return intro;
+  },`${system} ${correction}`,signal,"confrontation",`Shorten and correct the draft. ${correction}`);
 }
 async function* playtest(): AsyncGenerator<Beat> {
   if (!autonomous) { yield* beats; return; }

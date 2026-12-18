@@ -8,7 +8,7 @@ import { recordDetour } from "./story-route";
 import { preparations,readyRoute } from "./story-readiness";
 import { preparedSequence, command, completed, completedIntent, directRequest, interpret, matchesAction, objectiveCommand, subjectMatch, checkSetback, witnessedResult, confirmsVerb, causalResult, followThrough, helpAndAsk, nonEvent, thwarted } from "./story-intent";
 import { clauses, contestedActions, deliveryTarget, permissionRequest, reciprocal, recordTransfer, servingQuote, sharedServing, stepEvidence, transfer, transferEvidence } from "./story-operations";
-import { applyFollowUps, branchEffects, climaxArea, witnessedTerms } from "./story-director";
+import { applyFollowUps, branchEffects, climaxArea, oppositionAt, witnessedTerms } from "./story-director";
 import { requestsControl } from "./story-puzzles";
 import { heroStatus } from "./story-benefits";
 
@@ -334,6 +334,25 @@ export function pendingRelease(plan:CampaignPlan,memory:NarrativeMemory|undefine
 export function releaseDecision(target:string) {
   return {playerId:null,question:`The ${target} is still restrained. What do you do?`,
     suggestions:[`Free the ${target}`,`Inspect the restraints`],suggestionChecks:[null,null]};
+}
+
+export function preparedRelease(plan:CampaignPlan,memory:NarrativeMemory,areaId:string,won:boolean,
+  witnesses:string[],intent:string,actor:string) {
+  const target=pendingRelease(plan,memory);
+  const area=plan.areas.find(a=>a.id===areaId);
+  const proof=memory.finale?.proof;
+  if (!won || !target || !actor || !area || areaId!==climaxArea(plan) || proof?.areaId!==areaId ||
+      !witnesses.length || !witnesses.every(id=>proof.witnesses?.includes(id)) ||
+      intent.trim().replace(/[.!]$/,"").toLowerCase()!==`free the ${target}` ||
+      area.description.match(new RegExp(`\\b${target}\\b`,"giu"))?.length!==1 ||
+      !new RegExp(`\\b${target} (?:is |stands |lies |sits |hangs )?(?:tethered|tied|bound)\\b`,"iu").test(area.description) ||
+      /\b(?:locked|trapped|jammed|requires?|unless|only if)\b/i.test(area.description) ||
+      memory.actions?.some(a=>a.conflict && openAction(a) || a.release?.target===target) ||
+      memory.scenes.some(s=>s.location===area.name && s.danger &&
+        (oppositionAt(plan,areaId,s.danger)!==plan.mainStory.climax?.encounterIndex ||
+          !witnesses.every(id=>s.witnesses.includes(id))))) return;
+  const deed=`${actor} frees the ${target}.`;
+  if (releaseTarget(intent,deed,actor,area.description)===target && !superseded(memory,deed)) return deed;
 }
 
 /** Only ask for a live coda after the same public, persisted proof that will

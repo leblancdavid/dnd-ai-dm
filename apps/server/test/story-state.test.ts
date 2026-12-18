@@ -10,7 +10,7 @@ import { dependencyPassages, finaleRehearsal, rosterPassages } from "../src/scen
 import { CampaignEncounterReviewError } from "../src/campaign-encounter-review";
 import { comparisonQuestion, inspectControls, inspectPreview, witnessClue } from "../src/story-puzzles";
 import { causalResult, checkSetback, completedIntent, followThrough, helpExchange, inspectionResult, matchesAction, repeatedState } from "../src/story-intent";
-import { blockAfterDeath, liveVictory, objectiveError, preparedEnding, superseded, victoryDecision, witnessTravel } from "../src/story-state";
+import { blockAfterDeath, liveVictory, objectiveError, preparedEnding, preparedRelease, superseded, victoryDecision, witnessTravel } from "../src/story-state";
 import type { Character, CombatState } from "@dnd/shared";
 import { advanceDevelopments, availableRoutes, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, pendingBattlePuzzle, unverifiedEnding,
   storyReminder, trackActions, withdrawCheck, withdrawIntent } from "../src/story-state";
@@ -23,7 +23,7 @@ import { npcPresence } from "../src/story-presence";
 import { objectivePassage } from "../src/story-intent";
 import {beforeBattle,preparation,readyRoute,savePreparation} from "../src/story-readiness";
 import {clarificationDecision,pendingDecision,recoveryDecision,unfinishedReminder} from "../src/story-state";
-import {inspectionCitation} from "../src/story-intent";
+import { appealCitation, inspectionCitation } from "../src/story-intent";
 import { moveCargo, travelParty } from "../src/story-route";
 import { contradictsRoster, rosterText, rosterView } from "../src/story-roster";
 import { applyProgressCommand } from "../src/campaign-progress";
@@ -166,6 +166,17 @@ test("personal reminders retain a completed prefix and expose only the owner's r
   assert.equal(withdrawIntent(saved,"a",reminder.split("To cancel: ")[1]),"work");
   assert.equal(saved.actions![0].steps![0].done,true);
   assert.equal(unfinishedReminder(saved,"a","Bridge",witnesses),undefined);
+});
+
+test("a successful appeal can secure a concession while the threat remains",()=>{
+  const intent="Appeal to Ren to grant the workers more time, so everyone can verify the count.";
+  const grant="Iris’s appeal to Ren wins the workers more time: “Check the count,” Ren says.";
+  const reply=`${grant} “I won’t close the gate yet.” The guard remains armed.`;
+  assert.equal(appealCitation(intent,reply,"Iris"),grant);
+  assert.equal(appealCitation(intent,reply,"Ben"),undefined);
+  for (const bad of [reply.replace("Ren says","Tess says"),reply.replace("workers","visitors"),
+    `${reply} Ren revokes the offer.`,`${grant} “I won’t grant the workers more time yet.”`])
+    assert.equal(appealCitation(intent,bad,"Iris"),undefined);
 });
 
 test("a successful inspection can rule out a proposed repair without performing it",()=>{
@@ -728,6 +739,16 @@ test("physical citations cannot drop context; saved objective proof needs its or
     const route=rescue.plan!.mainStory.climax!.routes![1];
     route.approach="Open the gate and free the mare.";
     route.objective!.aftermath="The family welcomes the mare safely home.";
+    const free=(intent="Free the mare",won=true,witnesses=view.witnesses)=>preparedRelease(
+      rescue.plan!,rescue.narrative!,site.id,won,witnesses,intent,"Ada");
+    assert.equal(free(),"Ada frees the mare.");
+    assert.equal(free("Free the mare",false),undefined);
+    assert.equal(free("Free the mare",true,[...view.witnesses,"new"]),undefined);
+    assert.equal(free("Free the mare if safe"),undefined);
+    assert.equal(free("Free the mare and ride away"),undefined);
+    site.description+=" A second mare waits nearby.";
+    assert.equal(free(),undefined);
+    site.description="A young mare stands tethered by the trough.";
     const finish=()=>endingError(rescue,rescue.progress!,["climax"],"completed",1,quote,true);
     const act=(id:string,actor:string,line:string,area=site.id,heard=view.witnesses)=>{
       trackActions(rescue.narrative!,site.name,{party:true,results:[],actions:[{actionId:id,playerId:"a",text:"Free the mare"}]},
@@ -755,6 +776,7 @@ test("physical citations cannot drop context; saved objective proof needs its or
     assert.ok(cite(request.replace("young","older")));
     assert.equal(cite(`${request} The saddle remains on her back.`),null);
     act("identified","Ada","Ada frees the young mare from the post. The rope drops to the ground.");
+    assert.equal(free(),undefined);
     assert.equal(finish(),null);
     assert.equal(live()?.route,1);
     assert.equal(liveVictory(rescue,rescue.progress!,["climax"],true,[...view.witnesses,"new"]),undefined);

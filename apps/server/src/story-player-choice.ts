@@ -9,7 +9,12 @@ export function partyTravelCommand(action:string,destination:string,carry?:strin
 
 // Retry only before a choice is submitted. The caller closes over the same
 // seat snapshot, schema and deadline for both requests.
-export async function requestPlayerChoice<T>(generate:(system:string)=>Promise<T>,system:string,signal:AbortSignal) {
+export function requestPlayerChoice<T>(generate:(system:string)=>Promise<T>,system:string,signal:AbortSignal) {
+  return requestSimulationDraft(generate,system,signal,"player","Return one complete JSON object with objective, action, evidence and kind.");
+}
+
+export async function requestSimulationDraft<T>(generate:(system:string)=>Promise<T>,system:string,signal:AbortSignal,
+  role:"player"|"confrontation",correction:string) {
   try { return await generate(system); }
   catch (error) {
     if (signal.aborted) throw error;
@@ -17,7 +22,7 @@ export async function requestPlayerChoice<T>(generate:(system:string)=>Promise<T
     const interrupted=error instanceof Error &&
       /^(?:OpenAI could not complete the ChatGPT request\.|ChatGPT returned an incomplete response\.|The ChatGPT connection ended before the response completed\.|fetch failed)$|^OpenAI could not complete the ChatGPT request\. \(HTTP (?:500|502|503|504|52[0-4])\b/.test(error.message);
     if (!malformed && !interrupted) throw error;
-    console.error(`${malformed ? "Invalid" : "Interrupted"} simulated player response; retrying once.`);
-    return generate(malformed ? `${system}\nReturn one complete JSON object with objective, action, evidence and kind.` : system);
+    console.error(`${malformed ? "Invalid" : "Interrupted"} simulated ${role} response; retrying once.`);
+    return generate(malformed ? `${system}\n${correction}` : system);
   }
 }

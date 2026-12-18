@@ -218,6 +218,13 @@ test("a partial tune cannot open a passage; a recorded battle exposes only the n
   assert.equal(battleHandoff(plan,dormant,new Set([first]),to),undefined);
   assert.equal(battleHandoff(plan,dormant,new Set([second]),to)?.index,battle);
   assert.equal(nextBattle(plan,dormant,new Set([second])),battle);
+  assert.equal(travelObstacle(plan,from,to,dormant,new Set([first,second]))?.encounter,battle);
+  assert.notEqual(travelObstacle(plan,from,to,dormant,new Set([first]))?.kind,"guard");
+  const place=plan.areas.find(a=>a.id===from)!.name;
+  fight.prep!.trigger=`Solving or bypassing the second station draws the patrol; it attacks when the heroes leave ${place} or threaten its position.`;
+  assert.equal(travelObstacle(plan,from,to,dormant,new Set([first,second]))?.encounter,battle);
+  assert.notEqual(travelObstacle(plan,to,from,dormant,new Set([first,second]))?.kind,"guard");
+  assert.notEqual(travelObstacle(plan,from,to,{...dormant,defeatedEncounters:[battle]},new Set([first,second]))?.kind,"guard");
   assert.deepEqual(dormant,emptyMemory());
   fight.areaId=to;
   puzzles[third].mechanics!.proof!.result="The feed runs and the final station can operate.";
@@ -1345,6 +1352,8 @@ test("reversible tests, near miss, paid bypass and final press use the normal sa
     const test=`Lightly test the ${side} key for the intake`;
     const tap=move(test)!;
     assert.deepEqual(move(`Test the ${side} key with a light press.`),tap);
+    assert.deepEqual(move(`Test the ${side} key with a light touch.`),tap);
+    assert.equal(move(`Test the ${side} key with a light touch and press it.`),undefined);
     assert.deepEqual(move(`Use a safe light test on the ${side} key to identify its service.`),tap);
     assert.deepEqual(move(`Safely light-test the ${side} key.`),tap);
     assert.deepEqual(move(`Lightly test the ${side} key without engaging its pin.`),tap);

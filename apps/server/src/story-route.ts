@@ -199,15 +199,26 @@ export function recordDetour(plan:CampaignPlan,memory:NarrativeMemory,from:strin
 
 // A guarded path can be identified without guessing which way the party
 // meant to go only when it leads to one adjacent downstream route location.
-function exitGuard(plan:CampaignPlan,from:string,to:string,memory?:NarrativeMemory) {
+function exitGuard(plan:CampaignPlan,from:string,to:string,memory?:NarrativeMemory,settled?:Set<number>) {
   const route=plan.oneOffRoute ?? [];
   for (const beat of route) {
     if (beat.kind!=="combat" || memory?.defeatedEncounters?.includes(beat.index)) continue;
     const access=encounterPassage(plan,memory,beat.index);
     if (access?.grant && access.from===from && access.to===to) continue;
     const encounter=plan.encounters[beat.index];
+    if (encounter?.areaId!==from) continue;
+    // A summoned patrol can intercept departure even when the aftermath
+    // describes a lane rather than a door. Preserve the way back.
+    const station=summonedAfter(plan,beat.index);
+    if (station!==undefined) {
+      if (!(settled?.has(station) ?? memory?.mechanisms?.some(m=>m.index===station && m.outcome))) continue;
+      const departure=encounter.prep?.trigger.match(/[.;]\s*(?:it|they|the [\p{L} -]+) attacks? when the (?:party leaves|heroes leave)(?: (?:the )?([\p{L} -]+?))?(?: or threatens? (?:its|their) position)?[.!]?$/iu);
+      const site=plan.areas.find(a=>a.id===from)?.name.replace(/^the /i,"").toLowerCase();
+      if (departure && (!departure[1] || departure[1].toLowerCase()===site) &&
+          encounterExit(plan,beat.index)?.to===to) return beat.index;
+    }
     const passage=encounter?.prep?.aftermath.split(/(?<=[.!?])\s+/)[0] ?? "";
-    if (encounter?.areaId!==from || qualified(passage)) continue;
+    if (qualified(passage)) continue;
     const opening=passage.match(/^(?:the )?(?:path|way|passage|road|gate|door) (?:is (?:now )?(?:open|clear)|opens)(?: (?:to|into|toward) (?:the )?([^.!?]+))?[.!]?$/i);
     const refusal=/\b(?:refuse|deny) passage\b/i.test(encounter.prep?.trigger ?? "") &&
       /\b(?:guarding access|guarding the (?:way|passage|gate|door|path))\b/i.test(encounter.alternatives);
@@ -223,7 +234,7 @@ export function guardedExit(plan:CampaignPlan,from:string,to:string,memory?:Narr
 export function travelObstacle(plan:CampaignPlan,from:string,to:string,memory:NarrativeMemory|undefined,settled:Set<number>) {
   const puzzle=passageGate(plan,from,to,settled);
   if (puzzle) return {kind:"puzzle" as const,puzzle};
-  const encounter=exitGuard(plan,from,to,memory);
+  const encounter=exitGuard(plan,from,to,memory,settled);
   if (encounter!==undefined) return {kind:"guard" as const,encounter};
 }
 

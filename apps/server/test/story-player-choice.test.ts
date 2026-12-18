@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { partyTravelCommand, requestPlayerChoice } from "../src/story-player-choice";
+import { z } from "zod";
+import { partyTravelCommand, requestPlayerChoice, requestSimulationDraft } from "../src/story-player-choice";
+
+test("an oversized warning receives one correction before any narration is published",async()=>{
+  const calls:string[]=[];
+  const result=await requestSimulationDraft(async system=>{
+    calls.push(system);
+    return z.string().max(800).parse(calls.length===1 ? "x".repeat(801) : "Two guards bar the way.");
+  },"Introduce the patrol.",AbortSignal.timeout(1000),"confrontation","Shorten the warning.");
+  assert.equal(result,"Two guards bar the way.");
+  assert.deepEqual(calls,["Introduce the patrol.","Introduce the patrol.\nShorten the warning."]);
+});
 
 test("party travel requires an explicit exit choice without unadjudicated companions or conditions",()=>{
   assert.ok(partyTravelCommand("Travel to East Gate.","East Gate"));

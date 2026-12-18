@@ -44,9 +44,9 @@ import { characterNarrationName, storyNarration } from "./story-narration";
 import { sceneCuePrefix, sceneCueStream } from "./scene-cue";
 import { adjacentExits, confrontationGuidance, publicPayoff, revealedExit, revisitedChecks, sceneBlueprint, scenePacket, turnBrief, turnTools, witnessedCast } from "./turn-brief";
 import { authoredCheck, compoundInspection, preparedBenefits, heroStatus, inspectionMethod, inspectionSubject, investigationChallenge, recordedOutcomes, accessChallenge, stabilizationTarget } from "./story-benefits";
-import { helpAndAsk, inspectionCitation } from "./story-intent";
+import { appealCitation, helpAndAsk, inspectionCitation } from "./story-intent";
 import { canFinishByNote, checkStoryUpdate, decisionStorySchema, expandEvidence, outcomesSchema, recallScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
-import { availableRoutes, openAction, pendingBattlePuzzle, pendingDecision, settledPuzzles, superseded, withdrawIntent } from "./story-state";
+import { availableRoutes, openAction, pendingBattlePuzzle, pendingDecision, preparedRelease, settledPuzzles, superseded, withdrawIntent } from "./story-state";
 import {beforeBattle,preparation,preparationClarification} from "./story-readiness";
 import { actorMention, objectivePassage, command, followThrough, introductionQuestion, introExchange, subjectMatch, thwarted, matchesAction, objectiveCommand, interpret, witnessedResult, spokenQuestion, resemblesObjective, words } from "./story-intent";
 import { bypassDecision, comparisonQuestion, inspectControls, inspectPreview, keyClarification, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, puzzleQuestion, relatedRecollection, selectorTerms, socketClarification, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
@@ -236,6 +236,18 @@ export async function runDmTurn(args: SkillActions & {
       const h=cast.find(c=>c.id===a.characterId && c.playerId===a.playerId);
       return h ? characterNarrationName(h,context.party) : "";
     });
+    if (solo && args.battleWon && args.memory && !solo.plannedCheck && !args.recordedChecks?.length &&
+        !args.plan.mainStory.milestones.some(m=>m.skillChallenges?.some(c=>
+          matchesAction(solo.text,[c.trigger,c.check.reason,...c.commands ?? []])))) {
+      const quote=preparedRelease(args.plan,args.memory,local.id,true,audience,solo.text,names[0]);
+      if (quote) {
+        onEvent({type:"text",value:quote});
+        const answer=await ask.execute({playerId:null,question:"With the restraints off, whose safety do you check first?",
+          suggestions:["Check on the rescued party","Check on the others"],suggestionChecks:[null,null],
+          story:{outcomes:[{action:0,status:"resolved",quote}]}});
+        if (answer.ok || !args.resetDraft?.()) return {text:quote,toolEvents:[],promptRejected:!answer.ok};
+      }
+    }
     // An offered check already specifies the actor, stakes and difficulty.
     // Stage one at a time through the table, preserving earlier rolls.
     if (!solo && !puzzleScene && !args.battleWon && names.every(Boolean) &&
@@ -1584,8 +1596,10 @@ export async function runDmTurn(args: SkillActions & {
             const hero = context.party.find(h => h.id === solo.characterId && h.playerId === roll.playerId);
             const passage = storyNarration(text).join(" ");
             const [earned] = args.plan && local ? preparedBenefits(args.plan,local.id,[solo],args.recordedChecks) : [];
-            const quote = hero && roll.success && !earned && (roll.skill==="investigation" || roll.skill==="perception")
-              ? inspectionCitation(solo.text,passage,characterNarrationName(hero,context.party)) ?? passage : passage;
+            const citation=roll.skill==="investigation" || roll.skill==="perception" ? inspectionCitation :
+              roll.skill==="persuasion" ? appealCitation : undefined;
+            const quote = hero && roll.success && !earned && !roll.challengeId && citation
+              ? citation(solo.text,passage,characterNarrationName(hero,context.party)) ?? passage : passage;
             if (hero && roll.success !== undefined && quote.length <= 400 && actorMention(quote,characterNarrationName(hero,context.party)) &&
                 (!earned || quote.includes(earned.consequence)) && !/\b(?:DC\s*\d|d20|rolls? (?:is |of )?\d+)\b/i.test(quote)) {
               const ask = offeredTools.ask_player as {execute(input:unknown):Promise<{ok:boolean}>};

@@ -350,6 +350,26 @@ export const thwarted = (line: string) =>
   /\b(?:not|never|cannot|fails?|failed|unable|tries|attempts|blocked|still closed|remains? (?:trapped|shut|closed|locked)|doesn['’]t|won['’]t|can['’]t|didn['’]t|refus\w*|declin\w*|jam(?:s|med)?|stuck|resists?|won't budge|no effect|unless|might|would|could|if|plans? to|intends? to)\b/i
     .test(line.replace(/\b(?:the|its|his|her|their|[\p{L}]+['’]s)\s+(?:jammed|stuck)\s+(?=\p{L})/giu,""));
 
+// A concession can coexist with a continued threat. Cite the affirmative
+// grant only when it names the requested speaker and repeats the full
+// benefit. Never infer permission, a delivery or the end of hostilities.
+export function appealCitation(intent:string,quote:string,actor:string) {
+  const request=intent.match(/^appeal to ([\p{L} ’'-]+?) to (?:give|grant|allow) ([\p{L} ’'-]+)(?:, so [\p{L} ’'-]+)?[.!]?$/iu);
+  if (!request || !actor || nonEvent(quote) || /\b(?:and|or|unless|if|then|only|until|without|instead)\b/i.test(intent)) return;
+  const [first,...rest]=quote.split(/(?<=[.!?][”"]?)\s+/);
+  const grant=first.match(/^([\p{L} ’'-]+)['’]s appeal to ([\p{L} ’'-]+?) (?:wins|secures|earns) ([\p{L} ’'-]+)(?:: [“"][^“”"]+[,][”"] ([\p{L} ’'-]+) says)?[.!]$/iu);
+  if (!grant || command(grant[1])!==command(actor) || command(grant[2])!==command(request[1]) ||
+      grant[4] && command(grant[4])!==command(request[1]) || command(grant[3])!==command(request[2]) ||
+      thwarted(first) || /\b(?:revok\w*|withdraw\w*|rescind\w*|refus\w*|denies|denied|deny|mistaken|lied|unless|instead|actually|only if|takes? back)\b/i.test(quote)) return;
+  for (const line of rest) {
+    if (!thwarted(line)) continue;
+    if (subjectMatch(request[2],line)) return;
+    if (/^[“"]I (?:won['’]t|will not) [\p{L} ’'-]+ yet[.!][”"]$/iu.test(line)) continue;
+    if (/[“”"]/.test(line) || thwarted(line.replace(/\bif (?:they|you) (?:confront|attack|fight)\b/i,""))) return;
+  }
+  return first;
+}
+
 /** Keep an inspection's complete first sentence when the only other
  * sentence is a companion describing their own concern. */
 export function inspectionCitation(intent:string,quote:string,actor:string) {
