@@ -339,7 +339,8 @@ import { addQuestUpdate, applyProgressCommand } from "./campaign-progress";
 import { combatEvents, combatFallback, combatFalls, combatScene, consistentCombatProse, narrateCombat } from "./combat-narration";
 import { playerCombat, playerMessage } from "./combat-view";
 import { prepareCombatTravel } from "./combat-travel";
-import { battleHandoff, earlierBattles, moveCargo, nextBattle, recordPassage, unavailableStations } from "./story-route";
+import { battleHandoff, earlierBattles, moveCargo, nextBattle, unavailableStations } from "./story-route";
+import { applyRoundEffects } from "./story-effects";
 import { syncSummonJournal } from "./summon-journal";
 import { settleStoppedTime } from "@dnd/rules-engine";
 import { advanceCounterspellChain, applyAttackReaction, canReact, canReleaseReadiedSpell, counterspellResponseSlots, finishMonsterCounterspell, monsterStats,
@@ -356,15 +357,15 @@ import { resolveCombatRuling, suggestCombatRuling } from "./combat-ruling";
 import { runDmTurn, type CombatAftermath, type PartyDecisionResponse } from "./dm";
 import { arrivalBrief, obstacleDecision, roundBrief } from "./turn-brief";
 import { activePlayMs, setPlayClock } from "./one-off";
-import { availableCover, challengeId, heroStatus, saveBenefits, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
+import { availableCover, challengeId, heroStatus, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
 import { bindDecision, mergeOutcomes, storyAdjudication } from "./story-adjudication";
 import { blockAfterDeath, liveVictory, pendingRelease, releaseDecision, victoryInstruction, witnessTravel } from "./story-state";
-import { beforeBattle,savePreparation } from "./story-readiness";
+import { beforeBattle } from "./story-readiness";
 import { bindCustody } from "./story-operations";
 import { consistencyError, puzzlePromptError, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "./story-memory";
 import { closingTurn, endingError, decisionKey, emptyMemory, openAction, pendingBattlePuzzle, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, victoryDecision, withdrawCheck } from "./story-state";
 import { preparedMove, preparedPassage, resumeOperation, writtenClue } from "./story-puzzles";
-import { achieved, branchEffects, combatChallenge, linkEffects, preparedObservation, record, retireOpposition } from "./story-director";
+import { achieved, combatChallenge, linkEffects, preparedObservation, record, retireOpposition } from "./story-director";
 import { objectivePassage } from "./story-intent";
 import { env } from "./env";
 import { httpOrigin, localNetwork } from "./lan";
@@ -2526,25 +2527,18 @@ async function runTurnChain(
       ? rememberScene(getCampaignPlay(campaignId).narrative, view, outgoingStory, storyUpdate, interrupted, play.plan,skillRound?.actions) : undefined;
     if (nextMemory && play.plan && aftermath==="victory" && battleWon && !storyUpdate?.danger)
       retireOpposition(play.plan,nextMemory,view);
-    if (nextMemory && skillRound) {
-      bindCustody(nextMemory,party);
-      const prior = nextMemory.custody ?? [];
-      trackActions(nextMemory, view.location, skillRound, storyUpdate?.outcomes,
-        party.find(({ id }) => id === stagedSkillCheck?.characterId)?.playerId ?? undefined, !!openingCombat, env.mock, view.witnesses,
-        actingNames,restricted || currentScene || secretActions.length ? undefined : view.areaId,play.plan);
-      bindCustody(nextMemory,party,play.plan,view.areaId,nextMemory.custody?.filter(c => !prior.includes(c)));
-    }
+    const phase = openingCombat ? "combat" : stagedSkillCheck ? "check" : outcomeMissing ? "interrupted" : "complete";
+    if (nextMemory) applyRoundEffects(nextMemory, {
+      plan:play.plan, progress, view, party, actors:actingNames, round:skillRound, outcomes:storyUpdate?.outcomes,
+      settledBefore:new Set(resolvedPuzzles), sharedArea:!restricted && !currentScene && !secretActions.length,
+      allowPreparation:!restricted, battleWon, phase, mock:env.mock,
+      awaiting:party.find(({ id }) => id === stagedSkillCheck?.characterId)?.playerId ?? undefined,
+    });
     if (nextMemory && openingCombat && usedCover) {
       const spent = nextMemory.benefits?.find(b => b.id === usedCover);
       if (spent) spent.spent = true;
     }
-    if (nextMemory && play.plan && !outcomeMissing && !openingCombat && !stagedSkillCheck) {
-      if (skillRound && !restricted && !currentScene && !secretActions.length && !battleWon && view.areaId)
-        recordPassage(play.plan,nextMemory,view.areaId,skillRound,view.witnesses,settledPuzzles(play.narrative,progress));
-      if (skillRound && view.areaId) saveBenefits(play.plan,nextMemory,view.areaId,skillRound,view.witnesses,storyUpdate?.outcomes ?? []);
-      if (skillRound && !restricted && !battleWon && !pendingBattlePuzzle(play.plan,settledPuzzles(nextMemory,progress)))
-        savePreparation(play.plan,nextMemory,view.areaId,view.witnesses,skillRound,actingNames ?? [],storyUpdate?.outcomes);
-      branchEffects(play.plan, nextMemory, view, skillRound, storyUpdate?.outcomes);
+    if (nextMemory && play.plan && phase==="complete") {
       const condition = earned();
       if (condition && !restricted) {
         nextMemory.finale = condition;

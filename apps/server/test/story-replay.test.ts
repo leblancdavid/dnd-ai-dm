@@ -30,7 +30,8 @@ test("a named handle uses the saved setting, requires a physical receipt and com
   const puzzle=compileKeyBank({areaId:"inn",title:"The Casting Station",device:"sockets",reasoning:"allocation",
     target:"intake",other:"vent",third:"drain",purpose:"fill the reservoir",result:"The water climbs to the brass rim.",
     bypass:"Use the spare tank",cost:"The last tank of clean water empties."},true);
-  t.plan.preparation!.puzzles=[puzzle];
+  const preparation=t.plan.preparation!;
+  preparation.puzzles=[puzzle];
   t.plan.oneOffRoute=[{kind:"puzzle",index:0}];
   t.memory=emptyMemory();
   const stage=(id:string,text:string)=>{
@@ -59,10 +60,10 @@ test("a named handle uses the saved setting, requires a physical receipt and com
   for (const request of ["Pull the station handle if it is safe.","Should I pull the station handle?",
     "Do not pull the station handle.","Pull the other station handle."])
     assert.equal(stage("pull",request),undefined);
-  t.plan.preparation.puzzles.push({...puzzle,title:"The Cooling Station"});
+  preparation.puzzles.push({...puzzle,title:"The Cooling Station"});
   assert.equal(stage("pull","Pull the station handle."),undefined);
   assert.deepEqual(stage("pull","Pull the casting station handle."),move);
-  t.plan.preparation.puzzles.pop();
+  preparation.puzzles.pop();
   assert.deepEqual(t.memory,before);
   play(stage("pull","Pull the station handle.")!);
   assert.equal(t.memory.mechanisms?.[0].outcome,"solved");
@@ -82,6 +83,11 @@ test("a correction keeps the other seat's receipt and cannot give one action two
   assert.deepEqual(t.update,prior);
   assert.deepEqual(incoming.outcomes,[amended]);
   const turn=storyAdjudication({...t,allowInspection:true});
+  const original=structuredClone(t.memory);
+  commitTurn(t,false);
+  assert.deepEqual(t.memory,original);
+  commitTurn(t,true);
+  assert.deepEqual(t.memory,original);
   const duplicates=mergeOutcomes([second],[first,amended]);
   assert.match(turn.assess(t.text,{outcomes:duplicates}).error!,/exactly one outcome/);
   assert.equal(turn.assess(t.text,t.update).error,null);

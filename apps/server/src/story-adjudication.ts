@@ -19,15 +19,19 @@ type Turn = {
   allowInspection: boolean;
 };
 
+export function actingNamesFor(round: SkillCheckRound | undefined, party: Character[]) {
+  return (round?.actions ?? []).map(action => {
+    const hero = party.find(h => h.playerId === action.playerId);
+    return hero ? characterNarrationName(hero, party) : "";
+  });
+}
+
 // One pass over the pre-turn state. Rebuild after a roll, never from the
 // narrator's proposed changes. None of these operations commit to the save.
 export function storyAdjudication(turn: Turn) {
   const {plan, progress, memory, view, party, round, stages, victory} = turn;
   const actions = round?.actions ?? [];
-  const actors = actions.map(action => {
-    const hero = party.find(h => h.playerId === action.playerId);
-    return hero ? characterNarrationName(hero, party) : "";
-  });
+  const actors = actingNamesFor(round, party);
   const intents = actions.map(a => a.text);
   const seats = actions.map(a => a.playerId);
   const settled = settledPuzzles(memory, progress);

@@ -14,7 +14,7 @@ import { benchmarkParty } from "./combat-benchmark-party";
 import { combatFallback } from "./combat-narration";
 import { runDmTurn } from "./dm";
 import { assessTurn, commitTurn, type ReplayTurn } from "./story-replay";
-import { bindDecision, mergeOutcomes, storyAdjudication } from "./story-adjudication";
+import { actingNamesFor, bindDecision, mergeOutcomes, storyAdjudication } from "./story-adjudication";
 import { join } from "node:path";
 import { env } from "./env";
 import { mockScenario } from "./mock-scenario";
@@ -32,7 +32,7 @@ import { encounterLayout, isMonsterKey } from "@dnd/rules-engine";
 import { adjacentExits, arrivalBrief, confrontationGuidance, obstacleDecision, roundBrief } from "./turn-brief";
 import { followThrough, objectiveCommand, repeatedState } from "./story-intent";
 import { authoredCheck, availableCover, challengeId, heroStatus, preparedBenefits, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
-import {beforeBattle,savePreparation} from "./story-readiness";
+import {beforeBattle} from "./story-readiness";
 import { journalHash, restartStory } from "./story-restart";
 import { contradictsRoster, rosterView } from "./story-roster";
 
@@ -804,7 +804,7 @@ for await (const beat of playtest()) {
   for (const action of actions) resumeOperation(plan,memory,view,action);
   const round: SkillCheckRound = { actions, results: [], party: true };
   const stages = autonomous ? campaignStoryStages(plan,play.progress!) : ["discovery" as const];
-  const actorNames = beat.acts.map(([actor]) => party[actor].name);
+  const actorNames = actingNamesFor(round,party);
   const failedRoll = { playerId: (players[1] ?? players[0]).id, skill: "athletics" as const, success: false,
     summary: "Ben - Athletics check for climbing wet stone: 8 vs DC 13 — FAILURE" };
   if (!live && beat.title === "failed check") round.results.push(failedRoll);
@@ -1008,8 +1008,6 @@ for await (const beat of playtest()) {
       addressed.set(follow.playerId,[question,...follow.suggestions].join(" "));
     }
   }
-  if (accepted && !privateTo && !battleWon && !pendingBattlePuzzle(plan,settledPuzzles(memory,play.progress!)))
-    savePreparation(plan,memory,view.areaId,view.witnesses,round,actorNames,update.outcomes);
   const restrained=accepted && autonomous && !privateTo && !update.danger && memory.finale?.proof &&
     actions.some(a=>a.actionId===memory.finale!.proof!.actionId) && pendingRelease(plan,memory);
   if (restrained && !rescueDecision(party,view.witnesses)) {
