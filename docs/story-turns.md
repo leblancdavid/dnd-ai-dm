@@ -9,12 +9,31 @@ submitted actions and applying their consequences. Files below are in
 
 | Question | Owner |
 | --- | --- |
+| What prevents the next encounter, and where can the party address it? | `story-progression.ts` reads the current area, settled puzzles, narrative and recorded battle result. `story-route.ts` owns physical access and earlier encounter triggers. `story-readiness.ts` verifies a preparation against its original action. |
 | Who submitted the action, who witnessed it, and which checks have already happened? | The adapter supplies the round, party, viewpoint and progress. `story-adjudication.ts` derives actor names, eligible inspections and settled puzzles. |
 | Which control did the player choose? | `story-puzzles.ts` resolves the target and prepares a move. `story-route.ts` checks access and material prerequisites. |
 | Is an NPC here, and who witnessed their last move? | `story-presence.ts` reads the latest physical record and prepared starting location. `story-director.ts` applies additional scene and disclosure restrictions. |
 | Can the proposed outcome become a fact? | `story-adjudication.ts` checks action ownership, checks, benefits, objective requirements, narrative citations and coverage. `story-memory.ts` validates individual story notes. |
 | Which changes survive into the next turn? | `rememberScene` builds the outgoing scene. `story-effects.ts` applies action records, custody, passage, benefits, preparation and branch effects to the working narrative. |
 | What gets published or saved? | The live adapter owns the turn journal, SQLite transaction, audience-specific delivery and recovery. The simulator records observations for independent review. |
+
+## Encounter progression
+
+`storyProgression` derives the next step from existing save data. Recompute
+it after travel, passage, a completed puzzle, preparation or victory. The
+current area matters: a patrol that was never summoned can remain behind
+when the party takes a different route. A puzzle's area can also differ
+from the encounter it activates.
+
+Use `finaleHere` to decide whether to present the opposition. During
+`preparation` the party can see the threat but `climaxBlock` still prevents
+initiative. The live adapter can include a validated same-turn puzzle result
+when identifying a summoned encounter. The finale uses committed results.
+Keep movement checks in `story-route.ts`: a pending encounter by itself
+doesn't close an exit. Victory still needs independent combat evidence.
+
+See `progression distinguishes` in `story-key-bank.test.ts` and the
+[replay diagnostics](one-off-evaluation.md#diagnose-a-stalled-encounter).
 
 ## Order matters
 

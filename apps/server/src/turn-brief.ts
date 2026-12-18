@@ -6,7 +6,8 @@ import { atWillInvocationSpells, bookRituals, characterSpells, hasEyesOfTheRuneK
 import { z } from "zod";
 import { openingContacts, priorReadings, recallScene, viewpoint } from "./story-memory";
 import type { StoryUpdate } from "./story-memory";
-import { availableRoutes, openAction, pendingBattlePuzzle, pendingRelease, settledPuzzles, superseded, unverifiedEnding } from "./story-state";
+import { availableRoutes, openAction, pendingRelease, superseded, unverifiedEnding } from "./story-state";
+import { finaleHere, progressionQuestion, settledPuzzles, storyProgression, waitingFor } from "./story-progression";
 import { climaxArea, direct, directorBrief, localContacts, puzzleLead, puzzleReturn, recalledAnswers, witnessedTerms } from "./story-director";
 import { command, directRequest, inspectionKey, interpret, objectiveCommand } from "./story-intent";
 import { challengeArea } from "./story-benefits";
@@ -148,7 +149,8 @@ export function obstacleDecision(plan:CampaignPlan, memory:NarrativeMemory|undef
     a.evidence && !openAction(a) && !superseded(memory,a.evidence)) ?? [];
   const obligation = /\brepair obligation\b/i.test(climax.decision ?? "") &&
     /\b(?:fund|funding|repair|repairs|pledge|money)\b/i.test(intent);
-  const pending = pendingBattlePuzzle(plan,settled);
+  const step=storyProgression(plan,memory,settled,view.areaId);
+  const pending=waitingFor(plan,step);
   if (pending) {
     const place = plan.areas.find(a => a.id === pending.areaId);
     if (!place || !adjacentExits(plan,view.areaId).some(e => e.name === place.name) ||
@@ -162,6 +164,7 @@ export function obstacleDecision(plan:CampaignPlan, memory:NarrativeMemory|undef
     if (question.length > 500) return;
     return {question,suggestions:[travel,"Keep preparing here"],suggestionChecks:[null,null]};
   }
+  if (!finaleHere(step,view.areaId)) return;
   const statements = [outcome.quote,...prior.slice(0,4).map(a => a.evidence!)];
   const refusal = /\b(?:won['’]t|will not|refuses?|still bar|block(?:s|ed)? (?:the )?(?:way|path|lane))\b/i;
   const fixed = /\b(?:neither stands down|will not let|will not yield|refuses to stand down|cannot be persuaded)\b/i;
@@ -395,15 +398,18 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   const view = viewpoint(plan, progress.currentAreaId, party, scene);
   const recalled = memory && recallScene(memory, view);
   const returning = recalled?.scene && memory?.scenes.find(s => s.witnesses.length && view.witnesses.every(id => s.witnesses.includes(id))) !== recalled.scene;
-  const resolved = [...settledPuzzles(memory, progress)];
-  const prerequisite = battleWon === false && pendingBattlePuzzle(plan,new Set(resolved));
+  const settled=settledPuzzles(memory,progress);
+  const step=storyProgression(plan,memory,settled,area?.id,battleWon);
+  const waiting=battleWon===false && ("puzzle" in step || step.phase==="route-battle");
   const routes = battleWon === false || storyStages?.slice(0, -1).some(stage => stage !== "resolved")
     ? [] : availableRoutes(plan, memory, storyStages ?? [], progress) ?? [];
   const atClimax = !!area && area.id === climaxArea(plan);
   const choiceDue = atClimax && !memory?.finale &&
     routes.length > 1 && !routes.some(r => r.objective && objectiveCommand(submissions,r.objective));
   const visible = (witnesses: string[]) => view.witnesses.length > 0 && view.witnesses.every((id) => witnesses.includes(id));
-  const direction=oneOffDirection(plan,memory,view.witnesses,activePlayMs,battleWon,!!prerequisite,atClimax);
+  const direction=oneOffDirection(plan,memory,view.witnesses,activePlayMs,battleWon,waiting,atClimax);
+  const redirect=waiting && atClimax && area && progressionQuestion(plan,step,area.id,
+    plan.areas.filter(a=>memory?.scenes.some(s=>s.location===a.name && visible(s.witnesses))).map(a=>a.id));
   const accounts=direction && !scene && (battleWon || memory?.finale || !actions.length || storyStages?.at(-1)==="climax")
     ? endingAccounts(plan,memory,view.witnesses) : undefined;
   const liveAftermath=!!(restrained || needsLiveAftermath(plan,memory) || accounts?.earlierTerms);
@@ -419,9 +425,9 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
        inspectionKey(p.intent)?.subject===target.subject);
     return previous ? [previous.evidence] : [];
   });
-  const blocked=blockedStations(plan,memory,new Set(resolved));
+  const blocked=blockedStations(plan,memory,settled);
   const puzzles = plan.preparation?.puzzles.flatMap((puzzle, index) =>
-    puzzle.areaId === area?.id && !resolved.includes(index) && !blocked.has(index) ? [{ index, title: puzzle.title }] : []);
+    puzzle.areaId === area?.id && !settled.has(index) && !blocked.has(index) ? [{ index, title: puzzle.title }] : []);
   if (recalled) {
     // A previous visit establishes discoveries, not where people are standing now.
     if (recalled.scene) {
@@ -438,11 +444,11 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   const active = atClimax
     ? routes.find(r => actions.some(a => r.objective && objectiveCommand(a.text,r.objective))) : undefined;
   const priorArea = memory?.scenes.find(s => visible(s.witnesses))?.location;
-  const pressure = battleWon === false && atClimax && !prerequisite
+  const pressure = battleWon === false && finaleHere(step,area?.id)
     ? plan.mainStory.climax?.requiredBattle : undefined;
   const roster=pressure && party.length ? rosterView(plan,plan.mainStory.climax!.encounterIndex,party.length) : undefined;
-  const guard=area && guardedApproach(plan,area.id,memory,new Set(resolved));
-  const settledHere = resolved.some(i => plan.preparation?.puzzles[i]?.areaId === view.areaId);
+  const guard=area && guardedApproach(plan,area.id,memory,settled);
+  const settledHere = [...settled].some(i => plan.preparation?.puzzles[i]?.areaId === view.areaId);
   const stations=direction && witnessedStations(plan,memory,view.witnesses,party);
   // Supply the authored finding for a descriptive request without treating
   // a partial noun match as authority to resolve the player's action.
@@ -533,13 +539,13 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
       momentum: plan.length !== "one-off" && memory?.pace?.some(p => visible(p.witnesses) && p.streak >= 2)
         ? "Use a witnessed discovery now. Let someone act on it. Offer a route or immediate choice rather than another interview." : undefined,
       arrival: (!recalled?.scene || returning) && area?.arrivals ? area.arrivals[arrival] : undefined,
-      dramaticPurpose: settledHere || atClimax && (prerequisite || battleWon) ? undefined : compact ? area?.scene?.goal : area?.scene,
+      dramaticPurpose: settledHere || atClimax && (waiting || battleWon) ? undefined : compact ? area?.scene?.goal : area?.scene,
       localAgendas: plan.npcs.flatMap(({ areaId, agenda }, npc) =>
         area && areaId === area.id && agenda && (!compact || /^(?:ask|offer|tell|speak|talk)/i.test(submissions)) ? [{ npc, ...agenda }] : []),
       requiredBattle: battleWon === undefined ? undefined : battleWon
         ? "Won. Carry the victory forward. The defeated opposition no longer blocks the objective. Discard their earlier threats and demands. Preserve unrelated hazards, costs and promises."
-        : prerequisite ? `Waiting for ${prerequisite.title}. Do not narrate the trigger or start battle until solved or bypassed.` +
-          (atClimax ? " Answer the current request, then explain why the unfinished task matters and where to resume it. Make later obligations distinct from immediate requirements. Do not invent a prerequisite errand." : "")
+        : waiting ? `Not won. No successful ending yet. Do not stage the final confrontation yet. Resolve the current request first. ${
+          redirect || (step.phase==="route-battle" ? "The earlier encounter remains unresolved." : "An earlier puzzle still requires a solution or accepted bypass.")}`
         : "Not won. No successful ending yet. Failure or abandonment remains possible.",
       remembered: compact && recalled ? {scene:recalled.scene && {...recalled.scene,recent:undefined},
         callbacks:recalled.callbacks.slice(0,2), puzzles:recalled.puzzles} : recalled,
@@ -549,7 +555,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
         (plan.npcs[npc]?.areaId === area?.id || ["availability", "location", "promise"].includes(facet)))
         .sort((a,b) => Number(b.facet === "promise") - Number(a.facet === "promise")).slice(0, 12)
         .map(({ witnesses, ...entry }) => ({ ...entry, known: visible(witnesses), outdatedBelief: superseded(memory, entry.quote) || undefined })),
-      mechanisms: memory?.mechanisms?.filter(({ index,setting }) => (!resolved.includes(index) || setting) && plan.preparation?.puzzles[index]?.areaId === area?.id)
+      mechanisms: memory?.mechanisms?.filter(({ index,setting }) => (!settled.has(index) || setting) && plan.preparation?.puzzles[index]?.areaId === area?.id)
         .map((item) => item.witnesses && !visible(item.witnesses) ? {index:item.index,completedSteps:item.completedSteps,locked:item.locked}
           : superseded(memory, item.progress) ? { ...item, progress: undefined } : item),
       paidCosts:memory?.mechanisms?.flatMap(m=>m.cost && m.witnesses && visible(m.witnesses) &&
@@ -580,14 +586,14 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
           } : undefined,
         evidenceSource: !storyStages?.[index] || storyStages[index] === "lead" ? act.clue?.discovery : undefined },
       localPuzzleReferences: puzzles?.length ? puzzles : undefined,
-      resolvedPuzzleIndices: resolved.length ? resolved : undefined,
+      resolvedPuzzleIndices: settled.size ? [...settled] : undefined,
     }),
   ].join("\n");
 }
 
 /** Keep array positions stable for tools and journals. Distant locations retain a routing index. */
 export function sceneBlueprint(plan: CampaignPlan, progress: Progress, scene?: PartyScenes[number], recent = "",
-  encounters: unknown[] = plan.encounters, memory?: NarrativeMemory) {
+  encounters: unknown[] = plan.encounters, memory?: NarrativeMemory, battleWon=false) {
   const local = plan.areas.find(({ id, name }) => scene
     ? name.toLowerCase() === scene.location.trim().toLowerCase() : id === progress.currentAreaId);
   const act = progress.storyStages?.findIndex((stage) => stage !== "resolved") ?? -1;
@@ -595,7 +601,8 @@ export function sceneBlueprint(plan: CampaignPlan, progress: Progress, scene?: P
   const text = recent.toLowerCase();
   for (const area of plan.areas) if (text.includes(area.name.toLowerCase())) focus.add(area.id);
   const settled = settledPuzzles(memory, progress);
-  const waiting = pendingBattlePuzzle(plan,settled);
+  const step=storyProgression(plan,memory,settled,local?.id,battleWon);
+  const waiting=waitingFor(plan,step)?.title ?? (step.phase==="route-battle" ? "earlier encounter" : undefined);
   const blocked=blockedStations(plan,memory,settled);
   const prep = plan.preparation;
   return {
@@ -615,8 +622,8 @@ export function sceneBlueprint(plan: CampaignPlan, progress: Progress, scene?: P
       const passage=encounterPassage(plan,memory,i);
       if (passage) return {areaId:item.areaId,defeated:false,
         access:passage.grant ? "Party granted passage" : "Party went around this encounter"};
-      return waiting && i === plan.mainStory.climax?.encounterIndex
-      ? {areaId:item.areaId,waitingFor:waiting.title} : item.areaId === local?.id
+      return waiting && (i === plan.mainStory.climax?.encounterIndex || step.phase==="route-puzzle" && i===step.encounter)
+      ? {areaId:item.areaId,waitingFor:waiting} : item.areaId === local?.id
       ? encounters[i] : { areaId: item.areaId, kind: item.kind, objective: item.objective, trigger: item.prep?.trigger,
         monsterKeys: i === plan.mainStory.climax?.encounterIndex ? (encounters[i] as typeof item)?.monsterKeys : undefined };
     }),

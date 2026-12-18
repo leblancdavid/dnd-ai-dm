@@ -5,7 +5,8 @@ import type { StoryUpdate, viewpoint } from "./story-memory";
 import { bindCustody } from "./story-operations";
 import { savePreparation } from "./story-readiness";
 import { recordPassage } from "./story-route";
-import { pendingBattlePuzzle, settledPuzzles, trackActions } from "./story-state";
+import { trackActions } from "./story-state";
+import { finaleHere, settledPuzzles, storyProgression } from "./story-progression";
 
 type RoundEffects = {
   plan: CampaignPlan | null;
@@ -41,7 +42,7 @@ export function applyRoundEffects(next: NarrativeMemory, turn: RoundEffects) {
     if (turn.sharedArea && !turn.battleWon)
       recordPassage(plan, next, view.areaId, round, view.witnesses, turn.settledBefore);
     saveBenefits(plan, next, view.areaId, round, view.witnesses, outcomes ?? []);
-    if (turn.allowPreparation && !turn.battleWon && !pendingBattlePuzzle(plan, settledPuzzles(next, progress)))
+    if (turn.allowPreparation && finaleHere(storyProgression(plan,next,settledPuzzles(next,progress),view.areaId,turn.battleWon),view.areaId))
       savePreparation(plan, next, view.areaId, view.witnesses, round, actors, outcomes);
   }
   branchEffects(plan, next, view, round, outcomes);

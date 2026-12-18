@@ -39,6 +39,31 @@ against recorded state without calling the provider. Inspect the expected result
 before promoting a capture into the permanent suite. Use new autonomous plans
 separately to assess discovery, pacing and enjoyment.
 
+### Diagnose a stalled encounter
+
+From `apps/server`, use the capture directory above:
+
+```powershell
+node --import tsx src/story-replay-cli.ts --progression (Get-ChildItem $dir.FullName -Filter *.json).FullName
+```
+
+Each line describes the state **before** the proposed update. `here` is
+the party's area; `target` is the site of the next prerequisite or encounter.
+`encounter`, `puzzle` and `settled` use zero-based plan indices. For example,
+`here: mill`, `phase: route-puzzle`, `target: square`, `puzzle: 0` means the
+earlier encounter still depends on puzzle 0 at the square. Check the encounter
+trigger and recorded outcomes before changing the finale. Route order alone
+doesn't establish a puzzle requirement.
+
+The simulator logs the same `progression` fields on the first player choice
+of each round. Group by run and order by event ordinal. A repeated phase is
+a lead: check the actions and receipts for actual progress within that phase.
+These diagnostics stay out of player prompts and grading. Replay still checks
+both the verdict and saved state and exits unsuccessfully on either mismatch.
+When comparing revisions, run both against the same captures: old changes to
+action splitting or opponent recognition can change saved state while preserving
+the verdict.
+
 ## Live evaluation
 
 `report:story` counts every submission on logged turns, even in a failed run or

@@ -46,8 +46,9 @@ import { adjacentExits, confrontationGuidance, publicPayoff, revealedExit, revis
 import { authoredCheck, compoundInspection, preparedBenefits, heroStatus, inspectionMethod, inspectionSubject, investigationChallenge, recordedOutcomes, accessChallenge, stabilizationTarget } from "./story-benefits";
 import { appealCitation, helpAndAsk, inspectionCitation } from "./story-intent";
 import { canFinishByNote, checkStoryUpdate, decisionStorySchema, expandEvidence, outcomesSchema, recallScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
-import { availableRoutes, openAction, pendingBattlePuzzle, pendingDecision, preparedRelease, settledPuzzles, superseded, withdrawIntent } from "./story-state";
-import {beforeBattle,preparation,preparationClarification} from "./story-readiness";
+import { availableRoutes, openAction, pendingDecision, preparedRelease, superseded, withdrawIntent } from "./story-state";
+import { preparation, preparationClarification } from "./story-readiness";
+import { finaleHere, settledPuzzles, storyProgression } from "./story-progression";
 import { actorMention, objectivePassage, command, followThrough, introductionQuestion, introExchange, subjectMatch, thwarted, matchesAction, objectiveCommand, interpret, witnessedResult, spokenQuestion, resemblesObjective, words } from "./story-intent";
 import { bypassDecision, comparisonQuestion, inspectControls, inspectPreview, keyClarification, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, puzzleQuestion, relatedRecollection, selectorTerms, socketClarification, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, sharedServing, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
@@ -491,12 +492,13 @@ export async function runDmTurn(args: SkillActions & {
     const mechanic = test && args.plan?.preparation?.puzzles[test.index]?.mechanics;
     const ask = offeredTools.ask_player as typeof check;
     const hero = context.party.find(h => h.id === solo.characterId && h.playerId===solo.playerId);
-    if (args.plan && local && local.id===climaxArea(args.plan) && !args.scene && !args.battleWon && !args.memory?.finale &&
-        !pendingBattlePuzzle(args.plan,settled) && !test && !solo.plannedCheck && !args.progress?.explorationSpells?.length &&
+    const step=args.plan && storyProgression(args.plan,args.memory,settled,local?.id,args.battleWon);
+    if (args.plan && step && finaleHere(step,local?.id) && !args.scene && !args.memory?.finale &&
+        !test && !solo.plannedCheck && !args.progress?.explorationSpells?.length &&
         hero && heroStatus(hero)==="standing" && ask && args.localCheck && solo.actionId &&
         !args.memory?.actions?.some(a=>a.conflict && openAction(a))) {
       const choice=preparation(args.plan,solo.text);
-      const options=beforeBattle(args.plan,args.memory);
+      const options=step.phase==="preparation" ? step.choice : undefined;
       const tentative=options && preparationClarification(args.plan,solo.text);
       if (tentative && options) {
         const quote=`${characterNarrationName(hero,context.party)} has not yet readied ${tentative.target}. The extra conditions are still uncertain.`;
@@ -857,7 +859,7 @@ export async function runDmTurn(args: SkillActions & {
         const solved = test.kind === "solved" || test.kind==="bypassed";
         const onward = solved && args.plan && local && args.battleWon === false &&
           (revealedExit(args.plan,local.id,test.index,test.quote,settled,args.memory) ||
-           pendingBattlePuzzle(args.plan,settled) === puzzle &&
+            step?.phase==="final-puzzle" && step.puzzle===test.index &&
             args.plan.areas.find(a => a.id === climaxArea(args.plan!) && a.id !== local.id && a.name.length <= 120 &&
               adjacentExits(args.plan!,local.id).some(exit => exit.name === a.name)));
         const lock=locksBoard(puzzle,test);
@@ -1155,7 +1157,7 @@ export async function runDmTurn(args: SkillActions & {
           p.areaId === local.id && !unavailable.has(index) ? [{index,setup:p.setup,clues:p.clues,orientation:p.mechanics?.orientation}] : []))}. Only share evidence this person can give. Record a revealed puzzle clue as kind clue. Never solve for them.` : "",
       ].filter(Boolean).join("\n")
         : narratedPlan ? campaignBlueprint(narratedPlan, context.party.length, args.progress, args.scene,
-        args.skillActions?.map(a => a.text).join(" ") || recent.slice(-2).map(({ content }) => content).join(" "), args.memory, focused ? "local-result" : mode) : undefined),
+        args.skillActions?.map(a => a.text).join(" ") || recent.slice(-2).map(({ content }) => content).join(" "), args.memory, focused ? "local-result" : mode, args.battleWon) : undefined),
       players: context.players,
       party: context.party,
       combat: context.combat,
@@ -1848,7 +1850,7 @@ export async function runDmTurn(args: SkillActions & {
 }
 
 function campaignBlueprint(plan: CampaignPlan, partySize: number, progress?: CampaignPlayView["progress"],
-  scene?: PartyScenes[number], recent?: string, memory?: CampaignPlay["narrative"], mode = "consequence"): string {
+  scene?: PartyScenes[number], recent?: string, memory?: CampaignPlay["narrative"], mode = "consequence", battleWon=false): string {
   const range = plan.partyRange;
   const size = range && plannedPartySize(range, partySize);
   const pacing = plan.oneOffHours && oneOffPacing(plan.oneOffHours, plan.oneOffRoute);
@@ -1875,7 +1877,7 @@ function campaignBlueprint(plan: CampaignPlan, partySize: number, progress?: Cam
       }
     : plan;
 
-  const packet = progress && sceneBlueprint({...plan,mainStory:blueprint.mainStory}, progress, scene, recent, blueprint.encounters, memory);
+  const packet = progress && sceneBlueprint({...plan,mainStory:blueprint.mainStory}, progress, scene, recent, blueprint.encounters, memory,battleWon);
   if (packet && (mode === "puzzle" || mode === "travel" || mode === "local-result")) {
     const local = plan.areas.find(a => scene ? a.name === scene.location : a.id === progress?.currentAreaId);
     if (local) return [

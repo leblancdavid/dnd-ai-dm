@@ -10,6 +10,7 @@ import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions } 
 import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, unnamedControl, writtenClue } from "../src/story-puzzles";
 import { emptyMemory, recoveryDecision, trackActions, withdrawIntent } from "../src/story-state";
 import { applyRoundEffects } from "../src/story-effects";
+import { climaxBlock, earlierEncounterHere, finaleHere, progressionQuestion, progressionTrace, storyProgression } from "../src/story-progression";
 import { actionCheckId } from "../src/story-adjudication";
 import { passageDecision, passageTerms } from "../src/story-passage";
 import { heardPuzzleFacts, preparedObservation, puzzleLead } from "../src/story-director";
@@ -259,6 +260,44 @@ function guardedRoute() {
   const settled=new Set([0,1,2,3]);
   return {plan,index,final,origin,from,to,witnesses,settled};
 }
+
+test("progression distinguishes the party, prerequisite and encounter locations through victory",()=>{
+  const {plan,index,final,from,to,origin}=guardedRoute();
+  const memory=emptyMemory();
+  plan.areas.push({...plan.areas[0],id:origin,name:"Market Square"});
+  plan.preparation!.puzzles[0].areaId=origin;
+  plan.encounters[index].prep!.trigger="After puzzle 0 is solved or bypassed, the workers challenge the party.";
+  const climax=plan.mainStory.climax!;
+  climax.requiredBattle!.afterPuzzle=1;
+  const done=new Set<number>();
+  const current=()=>storyProgression(plan,memory,done,to);
+  const blocked=current();
+  assert.deepEqual(progressionTrace(blocked,to),{here:to,phase:"route-puzzle",encounter:index,target:origin,puzzle:0});
+  assert.ok(climaxBlock(blocked));
+  assert.equal(finaleHere(blocked,to),false);
+  assert.doesNotMatch(progressionQuestion(plan,blocked,to,[])!,/Market Square/);
+  assert.match(progressionQuestion(plan,blocked,to,[origin])!,/Market Square/);
+  done.add(0);
+  assert.equal(earlierEncounterHere(current(),to),undefined);
+  assert.equal(earlierEncounterHere(current(),from),index);
+  assert.ok(climaxBlock(current()));
+  memory.defeatedEncounters=[index];
+  assert.deepEqual(current(),{phase:"final-puzzle",encounter:final,areaId:to,puzzle:1});
+  assert.ok(climaxBlock(current()));
+  done.add(1);
+  for (const [i,route] of climax.routes!.entries()) route.readyTarget=i ? "the gate" : "the lever";
+  const prep=current();
+  assert.equal(prep.phase,"preparation");
+  assert.ok(climaxBlock(prep));
+  assert.doesNotMatch(JSON.stringify(progressionTrace(prep,to)),/gate|lever/);
+  climax.routes=[];
+  assert.equal(current().phase,"final-battle");
+  assert.equal(finaleHere(current(),from),false);
+  assert.equal(finaleHere(current(),to),true);
+  assert.equal(climaxBlock(current()),undefined);
+  assert.deepEqual(storyProgression(plan,memory,done,to,true),{phase:"aftermath"});
+  assert.equal(blocked.phase,"route-puzzle");
+});
 
 test("simultaneous appeals bind permission to the successful speaker through reload",()=>{
   const {plan,index,final,from,to,witnesses,settled}=guardedRoute();

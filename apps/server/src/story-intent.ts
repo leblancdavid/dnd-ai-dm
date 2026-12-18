@@ -1,5 +1,7 @@
 import type { SkillCheckRound } from "@dnd/shared";
 
+export const keyOf = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
+
 export const words = (value: string): string[] => value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 export const command = (value: string) => words(value).filter(w => !/^(i|we|the|a|an|please)$/.test(w)).join(" ");
 

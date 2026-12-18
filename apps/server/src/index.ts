@@ -348,7 +348,7 @@ import { addQuestUpdate, applyProgressCommand } from "./campaign-progress";
 import { combatEvents, combatFallback, combatFalls, combatScene, consistentCombatProse, narrateCombat } from "./combat-narration";
 import { playerCombat, playerMessage } from "./combat-view";
 import { prepareCombatTravel } from "./combat-travel";
-import { battleHandoff, earlierBattles, moveCargo, nextBattle, unavailableStations } from "./story-route";
+import { earlierBattles, moveCargo, unavailableStations } from "./story-route";
 import { applyRoundEffects } from "./story-effects";
 import { syncSummonJournal } from "./summon-journal";
 import { settleStoppedTime } from "@dnd/rules-engine";
@@ -369,10 +369,10 @@ import { activePlayMs, setPlayClock } from "./one-off";
 import { availableCover, heroStatus, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
 import { actionCheckId, bindDecision, mergeOutcomes, storyAdjudication, submitStoryRound } from "./story-adjudication";
 import { blockAfterDeath, liveVictory, pendingRelease, releaseDecision, victoryInstruction, witnessTravel } from "./story-state";
-import { beforeBattle } from "./story-readiness";
+import { climaxBlock, earlierEncounterHere, storyProgression } from "./story-progression";
 import { bindCustody } from "./story-operations";
 import { consistencyError, puzzlePromptError, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "./story-memory";
-import { closingTurn, endingError, decisionKey, emptyMemory, openAction, pendingBattlePuzzle, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, victoryDecision, withdrawCheck } from "./story-state";
+import { closingTurn, endingError, decisionKey, emptyMemory, openAction, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, victoryDecision, withdrawCheck } from "./story-state";
 import { preparedMove, preparedPassage, writtenClue } from "./story-puzzles";
 import { achieved, combatChallenge, linkEffects, preparedObservation, record, retireOpposition } from "./story-director";
 import { objectivePassage } from "./story-intent";
@@ -1979,6 +1979,7 @@ async function runTurnChain(
       allowInspection: !currentScene && !restricted && !battleWon && !skillRound?.followers?.length,
     });
     const {actors: actingNames, resolved: resolvedPuzzles, alreadyDone} = adjudication;
+    const progression=play.plan && storyProgression(play.plan,play.narrative,new Set(resolvedPuzzles),view.areaId,battleWon);
     const situation = JSON.stringify([view.location, storyStages, play.narrative?.world?.map(({ version }) => version),
       play.narrative?.mechanisms?.map(({ index, completedSteps, outcome }) => [index, completedSteps, outcome])]).slice(0, 512);
     const hold = !env.mock && !conclusion && (!!skillRound || !!storyStages?.length);
@@ -2319,22 +2320,21 @@ async function runTurnChain(
             (!requiredBattle || i!==play.plan?.mainStory.climax?.encounterIndex) &&
             [e.monsterKeys, ...(e.prep?.partyVariants ?? []).map(v => v.monsterKeys)]
               .some(keys => [...keys].sort().join(",") === key) ? [i] : []);
-          if (play.plan && matches?.some(i=>earlierBattles(play.plan!).includes(i))) {
-            const done=settledPuzzles(play.narrative,progress);
+          if (play.plan && progression && matches?.some(i=>earlierBattles(play.plan!).includes(i))) {
+            // A validated move may summon a route encounter in the same turn.
+            // The final battle still requires a committed result and warning.
             const event=storyUpdate?.puzzle;
-            if (event && (event.kind==="solved" || event.kind==="bypassed")) done.add(event.index);
-            const next=nextBattle(play.plan,play.narrative,done);
+            const current=event && (event.kind==="solved" || event.kind==="bypassed")
+              ? storyProgression(play.plan,play.narrative,new Set([...resolvedPuzzles,event.index]),view.areaId,battleWon)
+              : progression;
+            const next=earlierEncounterHere(current,view.areaId);
             return next!==undefined && matches.includes(next) ? next : undefined;
           }
           return matches?.length === 1 ? matches[0] : undefined;
         },
         preparedRosters: play.plan?.encounters.flatMap(({ kind, monsterKeys, prep }) =>
           kind === "combat" ? [monsterKeys, ...(prep?.partyVariants ?? []).map((variant) => variant.monsterKeys)] : []),
-        climaxBlocked: play.plan && !battleWon && battleHandoff(play.plan,play.narrative,settledPuzzles(play.narrative,progress),view.areaId ?? undefined)
-          ? "Resolve the earlier route encounter before staging the final battle." :
-          play.plan && !battleWon && pendingBattlePuzzle(play.plan,settledPuzzles(play.narrative,progress))
-          ? "Finish the prerequisite puzzle or its accepted bypass before staging the final battle." :
-          play.plan && !battleWon ? beforeBattle(play.plan,play.narrative)?.question : undefined,
+        climaxBlocked: progression ? climaxBlock(progression) : undefined,
         climaxRosters: climax?.kind === "combat" && climax.areaId === view.areaId
           ? [climax.monsterKeys, ...(climax.prep?.partyVariants ?? []).map(({ monsterKeys }) => monsterKeys)] : undefined,
         redirectDisruptiveActions: play.session.disruptiveActions === "redirect" && Boolean(decisionScope),

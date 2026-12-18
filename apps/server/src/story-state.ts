@@ -11,13 +11,16 @@ import { clauses, contestedActions, deliveryTarget, permissionRequest, reciproca
 import { applyFollowUps, branchEffects, climaxArea, oppositionAt, witnessedTerms } from "./story-director";
 import { requestsControl } from "./story-puzzles";
 import { heroStatus } from "./story-benefits";
+import { keyOf } from "./story-intent";
+import { settledPuzzles } from "./story-progression";
+export { keyOf, settledPuzzles };
+export { pendingBattlePuzzle } from "./story-progression";
 
 export const emptyMemory = (): NarrativeMemory => ({ scenes: [], callbacks: [], puzzles: [] });
 export function unverifiedEnding(text: string) {
   if (/\b(?:every (?:home|family|villager)|all (?:homes|families|villagers)|everyone|the (?:town|village|city|kingdom)) (?:is|are) (?:now |finally )?(?:safe|saved|out of danger)\b/i.test(text)) return true;
   return /\b(?:(?:the |your )?(?:campaign|adventure|quest|main objective|journey) (?:is (?:now )?(?:complete[d]?|over|accomplished|won|lost)|ends here|comes to an end)|(?:you|the heroes|the party) (?:have |has )?(?:won|completed|failed) (?:the|your) (?:campaign|quest|adventure)|the town is saved|and so ends (?:your|the) (?:story|adventure))\b|^the end[.!]?$/im.test(text);
 }
-export const keyOf = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
 
 /** Normalize common restatements, keeping the object and distinguishing actions. */
 export function decisionKey(text: string) {
@@ -108,37 +111,6 @@ export function currentFact(memory: NarrativeMemory, subject: string, quote: str
 
 export function superseded(memory: NarrativeMemory | undefined, text: string) {
   return !!memory?.world?.some(({ history }) => history.some((line) => text.includes(line)));
-}
-
-export function settledPuzzles(memory: NarrativeMemory | undefined, progress: Pick<CampaignProgress, "exploration">) {
-  return new Set([
-    ...progress.exploration.filter(({ kind }) => kind === "puzzle").map(({ index }) => index),
-    ...[...memory?.mechanisms ?? [], ...memory?.puzzles ?? []].filter(({ outcome }) => outcome).map(({ index }) => index),
-  ]);
-}
-
-export function pendingBattlePuzzle(plan:CampaignPlan, settled:Set<number>) {
-  const climax = plan.mainStory.climax;
-  if (!climax?.requiredBattle) return;
-  const puzzles = plan.preparation?.puzzles ?? [];
-  let index = climax.requiredBattle.afterPuzzle;
-  // Older plans expressed prerequisites only in trigger prose. Recognize
-  // explicit prerequisites with a unique matching control, never mere proximity.
-  if (index === undefined) {
-    const trigger = plan.encounters[climax.encounterIndex]?.prep?.trigger ?? "";
-    const candidates = puzzles.flatMap((p,i) => {
-      const subject = keyOf(trigger).replace(/^(after|once) /,"");
-      const named = /^(after|once) /i.test(trigger) && [""," mechanism"].some(suffix =>
-        subject.startsWith(`${keyOf(p.title)}${suffix} is solved or bypassed`));
-      const signal = /^(after|once) the signal is committed or the runner returns\b/i.test(trigger) &&
-        p.mechanics?.moves?.some(m => m.effect === "bypass" && /^send (the )?runner$/i.test(m.action)) &&
-        /\bsignal\b/i.test(p.mechanics.orientation ?? "");
-      return named || signal ? [i] : [];
-    });
-    if (candidates.length !== 1) return;
-    index = candidates[0];
-  }
-  if (!settled.has(index)) return puzzles[index];
 }
 
 /** Route explanations describe options, not transport. Only constrain a

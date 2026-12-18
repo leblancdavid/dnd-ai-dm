@@ -24,16 +24,16 @@ import { branchEffects, climaxArea, combatChallenge, record, retireOpposition } 
 import { resolveSkillCheck } from "./exploration-checks";
 import { buildTools, type ToolContext } from "./tools";
 import { checkStoryUpdate, puzzlePromptError, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "./story-memory";
-import { advanceDevelopments, blockAfterDeath, currentFact, decisionKey, emptyMemory, endingError, openAction, pendingBattlePuzzle, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, victoryDecision, victoryInstruction, withdrawIntent, witnessTravel } from "./story-state";
+import { advanceDevelopments, blockAfterDeath, currentFact, decisionKey, emptyMemory, endingError, openAction, preparedEnding, recoveryDecision, storyReminder, victoryDecision, victoryInstruction, withdrawIntent, witnessTravel } from "./story-state";
 import { simulateBattle } from "./combat-simulation";
 import { closingTurn, pendingRelease, releaseDecision, unfinishedReminder } from "./story-state";
-import { battleHandoff, blockedStations, earlierBattles, localStation, moveCargo, travelObstacle, summonedAfter, travelParty } from "./story-route";
+import { blockedStations, earlierBattles, localStation, moveCargo, travelObstacle, summonedAfter, travelParty } from "./story-route";
 import { passageTerms } from "./story-passage";
 import { encounterLayout, isMonsterKey } from "@dnd/rules-engine";
 import { adjacentExits, arrivalBrief, confrontationGuidance, obstacleDecision, roundBrief } from "./turn-brief";
 import { followThrough, objectiveCommand, repeatedState } from "./story-intent";
 import { authoredCheck, availableCover, heroStatus, preparedBenefits, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
-import {beforeBattle} from "./story-readiness";
+import { earlierEncounterHere, finaleHere, pendingBattlePuzzle, progressionQuestion, progressionTrace, settledPuzzles, storyProgression, waitingFor } from "./story-progression";
 import { journalHash, restartStory } from "./story-restart";
 import { contradictsRoster, rosterView } from "./story-roster";
 
@@ -360,31 +360,26 @@ async function* playtest(): AsyncGenerator<Beat> {
     const decisionStart = performance.now();
     try {
     const completed=settledPuzzles(memory,play.progress!);
-    const handover=battleHandoff(plan,memory,completed,play.progress!.currentAreaId ?? undefined);
-    const pending=handover?.waiting ? undefined : handover?.index;
-    const early=pending!==undefined && plan.encounters[pending].areaId===play.progress!.currentAreaId ? pending : undefined;
-    const beforeFinale=!!handover;
-    if (early!==undefined && !announced.has(early)) {
-      announced.add(early);
-      const roster=rosterView(plan,early,party.length);
-      const intro=plan.encounters[early].prep?.partyVariants?.length ? await introduceOpposition(early) : undefined;
-      const warning=intro?.warning ?? roster.setup;
-      append(warning);
-      handoff=intro?.question ?? "How do you respond to the threat? You can confront it, prepare, or step back.";
-      transcript.push({warning,question:handoff});
+    const area = plan.areas.find(a => a.id === play.progress!.currentAreaId)!;
+    const step=storyProgression(plan,memory,completed,area.id,battleWon);
+    const early=earlierEncounterHere(step,area.id);
+    const finale=finaleHere(step,area.id);
+    const encounterIndex=finale ? plan.mainStory.climax!.encounterIndex : early;
+    // One entrance path for starting here, travel, solving a lock in place
+    // and returning after a detour. Travel has already committed its effects.
+    if (encounterIndex!==undefined && !announced.has(encounterIndex)) {
+      const intro=finale || plan.encounters[encounterIndex].prep?.partyVariants?.length
+        ? await introduceOpposition(encounterIndex)
+        : {warning:rosterView(plan,encounterIndex,party.length).setup,
+          question:"How do you respond to the threat? You can confront it, prepare, or step back."};
+      announced.add(encounterIndex);
+      append(intro.warning);
+      transcript.push(intro);
+      handoff=intro.question;
+      if (finale) firstWarning={location:area.name,quote:intro.warning};
       pendingPrompt=undefined;
     }
-    if (!beforeFinale && !battleWon && !firstWarning && play.progress!.currentAreaId === climaxArea(plan) &&
-        pendingBattlePuzzle(plan,new Set()) && !pendingBattlePuzzle(plan,settledPuzzles(memory,play.progress!))) {
-      const introduction = await introduceOpposition();
-      append(introduction.warning);
-      transcript.push(introduction);
-      handoff = introduction.question;
-      firstWarning = {location:plan.areas.find(a => a.id === play.progress!.currentAreaId)!.name,quote:introduction.warning};
-      pendingPrompt = undefined;
-    }
-    const prep=!beforeFinale && !battleWon && play.progress!.currentAreaId===climaxArea(plan) &&
-      !pendingBattlePuzzle(plan,settledPuzzles(memory,play.progress!)) && beforeBattle(plan,memory);
+    const prep=finale && step.phase==="preparation" ? step.choice : undefined;
     if (prep && !pendingPrompt) {
       handoff=prep.question;
       pendingPrompt={...prep,playerId:null,suggestionChecks:prep.suggestions.map(()=>null)};
@@ -404,7 +399,6 @@ async function* playtest(): AsyncGenerator<Beat> {
     participation[seat]++;
     const choices = decision?.suggestions.filter((_, j) => !decision.suggestionAudiences?.[j] ||
       decision.suggestionAudiences[j]!.includes(players[seat].id)) ?? [];
-    const area = plan.areas.find(a => a.id === play.progress!.currentAreaId)!;
     const exits = adjacentExits(plan,area.id);
     const passengers=party.filter(h=>h.playerId && h.hp<=0);
     const carry=passengers.length ? `Carry ${passengers.map(h=>h.name).join(" and ")} to ` : undefined;
@@ -414,7 +408,7 @@ async function* playtest(): AsyncGenerator<Beat> {
         `This is a ${goal} ending test. Investigate the stakes, then choose kind concede before resolving the primary objective. Explain the reason for this decision in character. ` +
         (goal === "partial" ? "Act to save something secondary before conceding the main quest." :
           goal === "failed" ? "Accept failure when you learn what the threat will destroy." : "Withdraw when you understand the risk."));
-    const threat=early!==undefined || firstWarning && area.id===climaxArea(plan);
+    const threat=encounterIndex!==undefined;
     const cover = threat && availableCover(memory,area.id,players.map(p => p.id));
     decisionsHere++;
     const unexplored = exits.filter(exit => !play.progress!.visitedAreaIds.some(id =>
@@ -447,7 +441,7 @@ async function* playtest(): AsyncGenerator<Beat> {
       table:privacyDiagnostic ? undefined : "All actions are shared. Speak openly; there is no private DM channel." });
     const player = await playerChoice(system,prompt);
     journalSpeech();
-    emit({ turn: i, hero: party[seat].name, seatId:players[seat].id, player });
+    emit({ turn: i, hero: party[seat].name, seatId:players[seat].id, player, progression:progressionTrace(step,area.id) });
     playerDecisions++;
     decisionsByKind[player.kind] = (decisionsByKind[player.kind] ?? 0)+1;
     if (player.kind !== "fight") consecutiveBlockedFights = 0;
@@ -479,7 +473,7 @@ async function* playtest(): AsyncGenerator<Beat> {
       const id = plan.areas.find(a => a.name === exit.name)!.id;
       const barrier=travelObstacle(plan,area.id,id,memory,completed);
       if (barrier) {
-        const obstacle=barrier.puzzle ?? handover?.waiting;
+        const obstacle=barrier.puzzle ?? (step.phase==="route-puzzle" ? waitingFor(plan,step) : undefined);
         const site=obstacle && plan.areas.find(a=>a.id===obstacle.areaId && before.visitedAreaIds.includes(a.id));
         handoff=obstacle && site ? `The passage to ${exit.name} is still closed. What do you try at ${obstacle.title} in ${site.name}?`
           : early!==undefined ? `The way to ${exit.name} is still guarded. Do you confront the guards, try to negotiate or step back?`
@@ -536,58 +530,26 @@ async function* playtest(): AsyncGenerator<Beat> {
           seatQuestions.set(history.length-1,new Map(players.map(p=>[p.id,offered])));
         }
       }
-      const prerequisite = pendingBattlePuzzle(plan,settled);
-      if (!beforeFinale && !battleWon && id === climaxArea(plan) && prerequisite) {
-        const place = plan.areas.find(a => a.id === prerequisite.areaId);
-        if (place && play.progress.visitedAreaIds.includes(place.id))
-          handoff = `${prerequisite.title} is still unsettled at ${place.name}. What do you do next?`;
-      } else if (!beforeFinale && !battleWon && id === climaxArea(plan)) {
-        if (!firstWarning) {
-          const introduction = await introduceOpposition();
-          append(introduction.warning);
-          handoff = introduction.question;
-          firstWarning = {location:exit.name,quote:introduction.warning};
-        } else append("The defenders still bar the way.");
+      if (!battleWon && id===climaxArea(plan)) {
+        const arrival=storyProgression(plan,memory,settled,id);
+        if (firstWarning && finaleHere(arrival,id)) append("The defenders still bar the way.");
+        handoff=progressionQuestion(plan,arrival,id,play.progress.visitedAreaIds) ?? handoff;
       }
       transcript.push({ hero:party[seat].name, proposedTravel: player.action, arrival: exit.name, question:handoff,
         observations: history.slice(arrivalStart).map(m => m.content) });
       continue;
     }
     if (player.kind === "fight" && !battleWon && (early!==undefined || area.id === climaxArea(plan))) {
-      if (prep) {
-        handoff=prep.question;
-        pendingPrompt={...prep,playerId:null,suggestionChecks:prep.suggestions.map(()=>null)};
-        const receipt={hero:party[seat].name,blockedFight:player.action,area:area.name,question:handoff,suggestions:prep.suggestions};
-        transcript.push(receipt);
-        emit(receipt);
+      if (prep || encounterIndex===undefined) {
+        handoff=progressionQuestion(plan,step,area.id,play.progress!.visitedAreaIds) ?? "Which route do you investigate first?";
+        if (prep) pendingPrompt={...prep,playerId:null,suggestionChecks:prep.suggestions.map(()=>null)};
         blockedFights++;
-        if (++consecutiveBlockedFights>=2) break;
-        continue;
-      }
-      const prerequisite = handover ? handover.waiting : pendingBattlePuzzle(plan,completed);
-      if (early===undefined && (prerequisite || beforeFinale)) {
-        const place = prerequisite && plan.areas.find(a => a.id === prerequisite.areaId && play.progress!.visitedAreaIds.includes(a.id));
-        handoff = !prerequisite ? "The final confrontation has not begun. Which earlier obstacle do you return to?"
-          : place?.id === area.id ? `${prerequisite.title} is still unsettled here. Do you examine the controls or look for another way through?`
-          : place ? `${prerequisite.title} is still unsettled at ${place.name}. Do you return there or investigate here?`
-          : "There is no confrontation here yet. Which route do you investigate first?";
-        blockedFights++;
-        const receipt = {hero:party[seat].name,blockedFight:player.action,area:area.name,question:handoff};
+        const receipt = {hero:party[seat].name,blockedFight:player.action,area:area.name,question:handoff,suggestions:prep?.suggestions};
         transcript.push(receipt);
         emit(receipt);
         if (++consecutiveBlockedFights >= 2) break;
         continue;
       }
-      if (early===undefined && !firstWarning) {
-        // A one-location campaign can start at the confrontation.
-        const introduction = await introduceOpposition();
-        append(introduction.warning);
-        handoff = introduction.question;
-        transcript.push({area:area.name,...introduction});
-        firstWarning = {location:area.name,quote:introduction.warning};
-        continue;
-      }
-      const encounterIndex=early ?? plan.mainStory.climax!.encounterIndex;
       const encounter = plan.encounters[encounterIndex];
       if (!player.tactic || !player.evidence.trim()) {
         handoff = "Will you commit your resources early, conserve them, prepare first or withdraw? Explain your choice.";

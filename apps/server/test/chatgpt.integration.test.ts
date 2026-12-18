@@ -1144,9 +1144,11 @@ test("connects a local host, refreshes the plan token, and generates and narrate
            const expectedChecks=mockScenario(brief).blueprint.mainStory.milestones[0].skillChallenges!;
            expectedChecks[0].setback=revisedSetback;
            assert.deepEqual(blueprint.mainStory.milestones[0].skillChallenges,expectedChecks);
-           assert.deepEqual(blueprint.mainStory.climax.requiredBattle, mockScenario(brief).blueprint.mainStory.climax.requiredBattle);
-            assert.deepEqual(blueprint.oneOffRoute, mockScenario(brief).blueprint.oneOffRoute);
-             assert.deepEqual(blueprint.encounters[0].monsterKeys, ["zombie"]);
+           assert.deepEqual(blueprint.oneOffRoute, mockScenario(brief).blueprint.oneOffRoute);
+           assert.equal(blueprint.mainStory.climax,undefined);
+           assert.equal(blueprint.encounters[0].waitingFor,"earlier encounter");
+           assert.equal(blueprint.encounters[0].monsterKeys,undefined);
+           assert.match(body.instructions,/Do not stage the final confrontation yet/);
            assert.match(body.instructions, /Aim for about 3 hour/);
            assert.match(body.instructions, /This one-off has a required final battle/);
            const referenceLine = body.instructions.split("## Prior public references\n")[1].split("\n")[0];
