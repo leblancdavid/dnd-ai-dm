@@ -38,6 +38,23 @@ benefit. Keep the cleanup focused and easy to review, preserve existing behavior
 unless the task calls for changing it, and verify the affected paths. Leave
 larger or unrelated rewrites for a separate change.
 
+## Document as you go
+
+- When you discover a non-obvious rule, failure mode, design decision or
+  useful debugging technique, record it while the evidence is fresh. Update
+  the relevant guide in `docs/` alongside the code. Create a short guide and
+  link it from an existing entry point when there is no natural home.
+- Explain what must stay true, why it matters, which module owns the decision
+  and how to verify it. For a recurring bug, include a minimal example and
+  point to the regression test. Label hypotheses and remaining gaps clearly.
+- During refactors, update stale examples, commands and links. Keep local
+  rationale near the code and cross-system behavior in the guide. Keep this
+  file focused on instructions and navigation. Omit session logs, credentials,
+  machine-specific paths and private play transcripts.
+- For story work, start with [story turn architecture](docs/story-turns.md)
+  and [one-off evaluation](docs/one-off-evaluation.md). Check the documented
+  commands and links you change before finishing.
+
 ## Run and verify
 
 - `npm install`, then `npm run dev` from the root. Vite serves the client on port
