@@ -2,6 +2,7 @@ import {createHash} from "node:crypto";
 import { campaignConclusion, campaignProgress, type CampaignPlay, type CampaignPlan, type CampaignProgress, type Character,
   type NarrativeMemory, type StoryStage, type SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
+import { npcPresence } from "./story-presence";
 import { publicAftermath } from "./one-off";
 import { recordDetour } from "./story-route";
 import { preparations,readyRoute } from "./story-readiness";
@@ -254,7 +255,7 @@ export function victoryDecision(plan:CampaignPlan, memory:NarrativeMemory|undefi
 }
 
 /** Gate the result when spoken, before it can become a fact or be banked for a later checkpoint. */
-export function objectiveError(play: CampaignPlay, areaId: string | null | undefined, stages: (StoryStage | null)[],
+export function objectiveError(play: Pick<CampaignPlay,"plan"|"progress"|"narrative">, areaId: string | null | undefined, stages: (StoryStage | null)[],
   won: boolean, round: SkillCheckRound | undefined, outcomes: StoryUpdate["outcomes"], actors?:string[]) {
   const { plan, narrative, progress } = play;
   if (!plan || !round || !progress) return null;
@@ -488,11 +489,9 @@ function agreedJourney(plan:CampaignPlan,memory:NarrativeMemory,from:string,acto
   if (people.length!==1 || places.length!==1 || command(actor)===command(name) ||
       /\b(?:hidden|missing|absent|opposing|dead|disguised)\b/i.test(people[0].role)) return;
   const npc=plan.npcs.indexOf(people[0]),to=places[0].id;
-  const current=memory.relationships?.find(r=>r.npc===npc && r.facet==="location");
-  if (from===to || (current ? current.areaId : people[0].areaId)!==from ||
-      current && !witnesses.every(id=>current.witnesses.includes(id)) ||
+  const presence=npcPresence(plan,memory,npc);
+  if (from===to || presence.areaId!==from || !presence.available || !presence.witnessedBy(witnesses) ||
       !plan.routes.some(r=>r.from===from && r.to===to || r.from===to && r.to===from) ||
-      memory.relationships?.some(r=>r.npc===npc && r.facet==="availability" && r.availability!=="present") ||
       memory.world?.some(f=>wordsIn(f.subject,name) && /\b(?:location|availability)\b/i.test(f.subject)) ||
       memory.custody?.some(c=>[command(name),command(people[0].name)].includes(command(c.holder))) ||
       plan.preparation?.developments?.some((d,i)=>d.npc===npc &&

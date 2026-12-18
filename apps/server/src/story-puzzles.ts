@@ -430,21 +430,32 @@ function operation(intent: string, puzzle: Puzzle) {
   return intent;
 }
 
-function namedControl(text:string,puzzle:Puzzle) {
+// A device can be named in full or by its authored type. Resolve that name
+// against the room before inspecting progress: a selected socket, lock or
+// hidden prerequisite must never decide which device the player meant.
+function controlNames(puzzle:Puzzle) {
   const title = command(puzzle.title);
-  if (!title || /[?;"“”]|[.!]\s*\S/.test(text) || interpret(text).clarify) return text;
-  const request = command(text);
-  if (title.endsWith(" shutter") && request === "pull shutter handle") return "pull handle";
-  const device=puzzle.mechanics?.socketBoard && title.match(/(?:^| )(selector|board|panel|console|mechanism)$/)?.[1];
-  if (device && request.startsWith(`pull ${device} handle`))
-    return request.replace(`pull ${device} handle`,"pull handle");
-  if (puzzle.mechanics?.socketBoard && title.endsWith(" peg")) {
-    const board=title.slice(0,-4)+" board";
-    if (request.startsWith(`pull ${board} handle`)) return request.replace(`pull ${board} handle`,"pull handle");
+  const names = new Set([title]);
+  if (title.endsWith(" shutter")) names.add("shutter");
+  if (puzzle.mechanics?.socketBoard) {
+    const device=title.split(" ").at(-1)!;
+    if (["selector","board","panel","console","mechanism","station"].includes(device)) names.add(device);
+    if (title.endsWith(" peg")) names.add(title.slice(0,-4)+" board");
   }
-  const prefix = `pull ${title} `;
-  return request.startsWith(prefix) && /^(handle|lever)\b/.test(request.slice(prefix.length))
-    ? `pull ${request.slice(prefix.length)}` : text;
+  return names;
+}
+
+function namedControl(text:string,puzzle:Puzzle) {
+  if (!/^(?:please |i )?pull\b/i.test(text.trim()) || /[?;"“”]|[.!]\s*\S/.test(text) || interpret(text).clarify) return text;
+  const request = command(text);
+  for (const name of controlNames(puzzle)) {
+    const prefix = `pull ${name} `;
+    if (!name || !request.startsWith(prefix)) continue;
+    const control=request.slice(prefix.length);
+    if (/^handle\b/.test(control) || name===command(puzzle.title) && /^lever\b/.test(control))
+      return `pull ${control}`;
+  }
+  return text;
 }
 
 export function inspectionPreview(puzzle:Puzzle,intent:string) {
@@ -1060,10 +1071,16 @@ function earlyGong(puzzle:Puzzle,index:number) {
 // Number the complete local route, never just the remaining controls.
 // A qualifier identifies a station; it cannot supply a missing choice.
 export function stationRequest(plan:CampaignPlan,index:number,text:string) {
-  const match=text.trim().match(/^((?:press|test|read|examine|inspect|study|check) [\p{L} ’'-]+?) (?:on|at|beside|near) (?:the )?(first|second|third|fourth) (?:instrument|station|mechanism)[.!]?$/iu);
-  if (!match) return text;
   const puzzles=plan.preparation?.puzzles;
   const area=puzzles?.[index]?.areaId;
+  const qualified=command(text).match(/(?:^| )pull ([\p{L}\p{N} -]+?) handle\b/u);
+  if (qualified && puzzles && area) {
+    const targets=puzzles.filter(p=>p.areaId===area && controlNames(p).has(qualified[1]) &&
+      p.mechanics?.moves?.some(m=>command(m.action)==="pull handle"));
+    if (targets.length>1 || targets.length===1 && targets[0]!==puzzles[index]) return;
+  }
+  const match=text.trim().match(/^((?:press|test|read|examine|inspect|study|check) [\p{L} ’'-]+?) (?:on|at|beside|near) (?:the )?(first|second|third|fourth) (?:instrument|station|mechanism)[.!]?$/iu);
+  if (!match) return text;
   if (!puzzles || !area) return;
   const order=plan.oneOffRoute?.flatMap(b=>b.kind==="puzzle" && puzzles[b.index]?.areaId===area ? [b.index] : []);
   if (!order || order.length!==puzzles.filter(p=>p.areaId===area).length || new Set(order).size!==order.length) return;

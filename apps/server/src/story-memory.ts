@@ -3,10 +3,10 @@ import { NpcFacetSchema, RecordQuestUpdateSchema, StoryStageSchema, storyNarrati
   type PartyScenes, type SkillCheckRound } from "@dnd/shared";
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { controlSnapshot, currentFact, keyOf, meaningfulOutcome, openAction, pendingRelease, releaseTarget, superseded } from "./story-state";
-import { inspectionPassage, inspectionPreview, isControlRequest, lockedKeys, locksBoard, puzzleActionEvidence, puzzleTransition, socketPreview, stationRequest } from "./story-puzzles";
+import { inspectionPassage, inspectionPreview, isControlRequest, lockedKeys, locksBoard, needsStationInput, puzzleActionEvidence, puzzleTransition, socketPreview, stationRequest } from "./story-puzzles";
 import {preparationClarification} from "./story-readiness";
 import { blockedStations, missingStationInput } from "./story-route";
-import { needsStationInput } from "./story-puzzles";
+import { locationEvidence, npcNames, npcPresence } from "./story-presence";
 import { actorMention, preparedSequence, subjectMatch, command, thwarted, checkSetback, causalResult, matchesAction, objectiveCommand, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence, introductionQuestion, introExchange, executesUnconfirmed, nonEvent } from "./story-intent";
 import { climaxArea, direct, localContacts, observationSubject, oppositionAt, record, requestedServing } from "./story-director";
 import { helpAndAsk, helpExchange } from "./story-intent";
@@ -630,22 +630,23 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
           /\b(?:must|needs? to|has to) be (?:secured|attached|installed|repaired|connected|replaced|removed|unlocked|restored|fixed|opened)\b[^.!?]*\bbefore\b/i.test(line) &&
           !memory?.world?.some(f=>f.quote===line && view.witnesses.every(id=>f.witnesses.includes(id)))))
       return "Do not add an unrecorded prerequisite to the final choice. State the established obstacle or explain the available approaches.";
-    for (const [index,npc] of plan.npcs.entries()) {
-      const prior = memory?.relationships?.find(n=>n.npc===index && n.facet==="location");
-      const unavailable = memory?.relationships?.find(n=>n.npc===index && n.facet==="availability");
-      if ((prior ? prior.areaId : npc.areaId)===view.areaId && (!unavailable || unavailable.availability==="present") &&
-          !/\b(dead|deceased|absent|departed|unavailable)\b/i.test(unavailable?.quote ?? "")) continue;
-      const first = words(npc.name)[0];
-      const names = [command(npc.name)];
-      if (plan.npcs.filter(n=>words(n.name)[0]===first).length===1) names.push(first);
+    for (const index of plan.npcs.keys()) {
+      const presence=npcPresence(plan,memory,index);
+      const locations=update.npcs?.filter(n=>n.npc===index && n.facet==="location") ?? [];
+      if (locations.length>1) return "Record one location per person for this scene.";
+      if (presence.areaId===view.areaId && presence.available && !locations.length) continue;
+      const names=npcNames(plan,index);
+      const movement=locations.length && locationEvidence(locations[0].quote,names,spoken);
+      if (movement==="unrelated") return "Cite the named person whose location changed, or omit the location note.";
+      if (presence.areaId===view.areaId && presence.available) continue;
       const actsHere = dialogueHere(spoken,names) || spoken.split(/(?<=[.!?])\s+/).some(s=>names.some(name=>
         new RegExp(`(?:^| )${name} (?:says|answers|replies|nods|smiles|whispers|murmurs|asks|speaks|calls out|hands|takes|steps forward|points)\\b`).test(command(s.replace(/“[^”]*”|"[^"]*"/g," "))) &&
         !/\b(?:letter|note|recording|message|through|from|across|over the)\b/i.test(s)));
-      if (actsHere && (unavailable?.availability==="dead" || /\b(?:dead|deceased)\b/i.test(unavailable?.quote ?? "")))
+      if ((actsHere || movement) && presence.dead)
         return "That person is dead. Use a living witness or an established recorded message.";
-      if (actsHere && !update.npcs?.some(n=>n.npc===index && n.facet==="location" && arrival(n.quote,npc.name)) &&
+      if ((actsHere || movement) && movement!=="arrival" &&
           !plan.preparation?.developments?.some((d,i)=>d.npc===index && d.areaId===view.areaId &&
-            (update.developments?.some(e=>e.index===i) || memory?.developments?.some(e=>e.index===i && e.shown)) && arrival(d.change,npc.name)))
+            (update.developments?.some(e=>e.index===i) || memory?.developments?.some(e=>e.index===i && e.shown)) && locationEvidence(d.change,names)==="arrival"))
         return "That speaker has no recorded arrival here. Use a local witness, or establish and record a plausible arrival before dialogue.";
     }
   }
@@ -657,7 +658,7 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
     const line = command(spoken);
     if (contact.names.some(name => name && new RegExp(`\\b(?:${name} (?:is |was |has )?(?:absent|not here|not in sight|nowhere to be found|gone home|already left)|(?:no sign of|cannot find) ${name}(?! s\\b))\\b`).test(line)) &&
         !update.npcs?.some(n => n.npc === contact.index && n.facet === "location" &&
-          /\b(leaves|departs|heads|walks|moves|returns)\b/i.test(n.quote)))
+          locationEvidence(n.quote,contact.names,spoken)==="departure"))
       return `${contact.name} is assigned to this scene. Resolve the interaction here unless an established event moved them. A handoff can fail without removing its recipient.`;
   }
   for (const entry of update.outcomes ?? []) {
@@ -966,12 +967,6 @@ function dialogueHere(text:string,names:string[]) {
   });
 }
 
-function arrival(line:string,name:string) {
-  const text = command(line);
-  return !thwarted(line) && !nonEvent(line) && [command(name),words(name)[0]].some(subject=>
-    text.startsWith(subject+" ") && /^(?:arrives|enters|returns here|joins (?:you|group)|steps inside)\b/.test(text.slice(subject.length+1)));
-}
-
 // The request was already spoken. Link a witnessed answer (including a
 // refusal) to that request, without performing anything discussed in it.
 function answeredRequest(memory:NarrativeMemory|undefined,view:View,prior:Scene|undefined,
@@ -1079,38 +1074,35 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
     const name = plan?.npcs[entry.npc]?.name;
     // An optional note about an already-local speaker can cite their whole
     // reply. It is not a departure, nor a change in anyone's availability.
-    const prior=next.relationships?.find(r=>r.npc===entry.npc && r.facet==="location");
-    // A location citation without travel used to overwrite the last known
-    // location with undefined. Keep a witnessed introduction or gesture as
-    // a sighting; ignore a mismatched NPC index rather than moving anyone.
-    const first=name && words(name)[0];
-    const identifies=(text:string)=>!!(name && first && (actorMention(text,name) ||
-      actorMention(text,first) && plan?.npcs.filter(n=>words(n.name)[0]===first).length===1));
-    if (name && entry.facet==="location" && !identifies(entry.quote)) continue;
-    if (name && plan && view.areaId && (prior ? prior.areaId : plan.npcs[entry.npc].areaId)===view.areaId &&
-        (entry.facet==="location" || entry.facet==="availability") &&
-        !next.relationships?.some(r=>r.npc===entry.npc && r.facet==="availability" && r.availability!=="present")) {
+    const names=name && plan ? npcNames(plan,entry.npc) : [];
+    const presence=name && plan ? npcPresence(plan,next,entry.npc) : undefined;
+    const local=view.areaId && presence?.areaId===view.areaId && presence.available;
+    const movement=entry.facet==="location" && presence && locationEvidence(entry.quote,names,passage.join(" "));
+    if (movement==="unrelated") continue;
+    if (movement==="sighting") {
+      if (local) record(next,view,"personal",`sighting:${entry.npc}:${entry.facet}:${entry.hero ?? "party"}`,entry.quote);
+      continue;
+    }
+    if (movement==="departure" && presence?.areaId!==view.areaId) continue;
+    if (name && local && entry.facet==="availability") {
       const narration=entry.quote.replace(/“[^”]*”|"[^"]*"/g," ");
       const line=command(narration);
       // A witnessed interaction with an already-present NPC is not travel.
       // Ignore direction words in dialogue and incidental "from" phrases.
-      const named=identifies(narration);
+      const named=names.some(n=>actorMention(narration,n));
       const present=named && (entry.quote!==narration ||
         /\b(?:finds?|sees?|spots?|meets?)\b/i.test(narration) && /\b(?:at|beside|by|near|here)\b/i.test(narration));
-      const speech=entry.quote!==narration && [command(name),words(name)[0]].some(n=>line.startsWith(n+" ") &&
+      const speech=entry.quote!==narration && names.some(n=>line.startsWith(n+" ") &&
         /^(?:says|answers|replies|whispers|lowers (?:his|her|their) voice(?: over [\p{L} ]+)?)$/u.test(line.slice(n.length+1)));
-      const sighting=entry.facet==="location" && !arrival(entry.quote,name) &&
-        (named || actorMention(entry.quote,name) && /[“"]I(?:['’]m| am) /i.test(entry.quote));
-      const movement=narration.replace(/\b(?:before|as) it falls\b/gi,"");
-      if (speech || (sighting || present || dialogueHere(entry.quote,[command(name),words(name)[0]])) &&
+      if (speech || (present || dialogueHere(entry.quote,names)) &&
           !/\b(?:not|never|no longer|missing|nowhere|away|elsewhere|outside|left|absent|departed|unconscious|dying|killed|fled|disappeared|vanished|lost|last seen)\b/i.test(narration) &&
-          !/\b(?:leaves?|depart\w*|exits?|goes|walks?|moves?|heads?|returns?|flees?|runs?|vanishes|disappears?|dies|dead|gone|absent|unavailable|falls?|collapses?|carried|taken|led|travels?|rides?|crosses|sails?|boards?)\b/i.test(movement)) {
+          !/\b(?:leaves?|depart\w*|exits?|goes|walks?|moves?|heads?|returns?|flees?|runs?|vanishes|disappears?|dies|dead|gone|absent|unavailable|falls?|collapses?|carried|taken|led|travels?|rides?|crosses|sails?|boards?)\b/i.test(narration)) {
         record(next,view,"personal",`sighting:${entry.npc}:${entry.facet}:${entry.hero ?? "party"}`,entry.quote);
         continue;
       }
     }
     changes.push(entry);
-    const areaId = entry.facet==="location" && name && arrival(entry.quote,name) ? view.areaId ?? undefined : undefined;
+    const areaId = movement==="arrival" ? view.areaId ?? undefined : undefined;
     const availability=entry.facet!=="availability" ? undefined : /\b(dead|deceased|dies|died)\b/i.test(entry.quote) ? "dead" as const :
       /\b(absent|departed|unavailable|gone|left)\b/i.test(entry.quote) ? "absent" as const :
       /\b(present|available|returns|arrives|revived)\b/i.test(entry.quote) ? "present" as const : undefined;

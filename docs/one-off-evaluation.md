@@ -1,5 +1,8 @@
 # One-off release evaluation
 
+See [How the server resolves a story turn](story-turns.md) for the runtime
+boundaries and how to turn a live failure into a regression test.
+
 ## Fixed regression gate
 
 From `apps/server`, run `npm run benchmark:story` before comparing live runs.

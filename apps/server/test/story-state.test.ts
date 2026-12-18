@@ -19,6 +19,7 @@ import { missingSetting, preparedMove, preparedPassage, puzzleActionEvidence, pu
 import { bindCustody, clauses, conflict, interactions, transfer, waitingHandoff, witnessedPickup } from "../src/story-operations";
 import { availableCover, benefitError, challengeId, preparedBenefits, saveBenefits } from "../src/story-benefits";
 import { localContacts, pairedObservations, recalledAnswers, retireOpposition, witnessedReplies, witnessedTerms } from "../src/story-director";
+import { npcPresence } from "../src/story-presence";
 import { objectivePassage } from "../src/story-intent";
 import {beforeBattle,preparation,readyRoute,savePreparation} from "../src/story-readiness";
 import {clarificationDecision,pendingDecision,recoveryDecision,unfinishedReminder} from "../src/story-state";
@@ -1625,6 +1626,43 @@ test("a private speech citation cannot move a local witness or publish their rep
     assert.match(checkStoryUpdate(note,line,plan,memory,{...view,areaId:"road",location:"Road"},[])!,/arrival/);
     assert.match(checkStoryUpdate(note,line,plan,gone,view,[])!,/arrival/);
   }
+});
+
+test("location notes require the person to move; sightings survive reload without relocating the speaker",()=>{
+  const {plan,memory}=fixture();
+  const view={location:"Inn",areaId:"inn",witnesses:["a"]};
+  const note=(quote:string)=>({npcs:[{npc:0,facet:"location" as const,quote}]});
+  let saved=memory;
+  function play(text:string,quote=text) {
+    const update=note(quote);
+    assert.equal(checkStoryUpdate(update,text,plan,saved,view,[]),null);
+    saved=CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(rememberScene(saved,view,text,update,[],plan))))!;
+  }
+  for (const text of [
+    'Mara taps the wood. “We can’t lose the field.” The gates determine where the water goes.',
+    'Ada asks about the missing tools. Mara flexes the fingers that still move.',
+    'Mara says, “The driver leaves for the shore.” Ada walks away.',
+    'Mara moves to block the doorway.',
+    'Mara leaves the ledger on the counter.',
+    'Mara leaves for the coast if the cart arrives.',
+  ]) {
+    play(text);
+    assert.equal(npcPresence(plan,saved,0).areaId,"inn");
+    assert.equal(checkStoryUpdate({},'Mara replies, “Of course.”',plan,saved,view,[]),null);
+    assert.equal(localContacts(plan,saved,view,"Ask Mara").length,1);
+  }
+  play("Ada imagines Mara leaves for the coast.","Mara leaves for the coast.");
+  assert.equal(npcPresence(plan,saved,0).areaId,"inn");
+  play("Mara says goodbye and leaves for the coast.");
+  assert.equal(npcPresence(plan,saved,0).areaId,undefined);
+  assert.equal(localContacts(plan,saved,view,"Ask Mara").length,0);
+  for (const line of ['Mara nods.', 'Mara arrives if the cart returns.', 'Ada says, “Mara arrives.”']) {
+    assert.match(checkStoryUpdate(note(line),line,plan,saved,view,[])!,/arrival/);
+  }
+  play("Mara arrives.");
+  assert.equal(npcPresence(plan,saved,0).areaId,"inn");
+  assert.equal(localContacts(plan,saved,view,"Ask Mara").length,1);
+  assert.equal(localContacts(plan,saved,{...view,witnesses:["a","b"]},"Ask Mara").length,0);
 });
 
 test("a blocked delivery cannot erase a local contact; recorded departures supersede initial placement", () => {

@@ -9,6 +9,7 @@ import { alternateEvidence, compileKeyBank, keyBankDraft } from "../src/story-ke
 import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions } from "../src/story-memory";
 import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, unnamedControl, writtenClue } from "../src/story-puzzles";
 import { emptyMemory, recoveryDecision, trackActions, withdrawIntent } from "../src/story-state";
+import { applyRoundEffects } from "../src/story-effects";
 import { heardPuzzleFacts, preparedObservation, puzzleLead } from "../src/story-director";
 import { arrivalBrief, obstacleDecision, revealedExit } from "../src/turn-brief";
 import { commitsChoice, inputDecision, inspectControls, keyClarification, lockedDecision, noteClarification, puzzleQuestion, socketClarification } from "../src/story-puzzles";
@@ -264,6 +265,21 @@ test("a public grant or a travelled detour clears only the earlier handoff, neve
     assert.ok(guardedExit(plan,from,to,rejected));
   }
   const granted=attempt(quote);
+  // During an interruption the receipt can survive even though the route
+  // cannot change until the complete public decision has been validated.
+  for (const phase of ["complete","interrupted","combat","check"] as const) {
+    const next=emptyMemory();
+    applyRoundEffects(next,{
+      plan,phase,view:{areaId:from,location:"Warehouse Towpath",witnesses},
+      progress:{revision:0,currentAreaId:from,visitedAreaIds:[from],elapsedMinutes:0,exploration:[],travelledPaths:[],quests:[]},
+      party:[],actors:["Ben"],sharedArea:true,allowPreparation:true,battleWon:false,settledBefore:settled,
+      round:{party:true,actions:[{playerId:"b",actionId:"7-0",text}],
+        results:[{playerId:"b",success:true,summary:"Recorded",skill:"persuasion"}]},
+      outcomes:[{action:0,status:"success",quote}],
+    });
+    assert.equal(next.actions?.[0].evidence,quote);
+    assert.deepEqual(next.passages,phase==="complete" ? granted.passages : undefined);
+  }
   const negotiate="Ask the worker to open the way so the party can reach the lock without harming the crew.";
   const gap="Ben’s request to open the way to the lock succeeds: the worker shifts a crate aside, opening a gap in the barricade.";
   const response=`${gap} The worker says, “I don’t want anyone stranded.”`;
