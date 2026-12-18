@@ -345,6 +345,12 @@ allows the second description when the impact qualifies a removed risk.
 The first statement remains conditional. A later slip or break still
 contradicts success. See the prevented risk test in `story-state.test.ts`.
 
+For an inspection, “Ben finds tracks in the ford” can answer a request
+for signs of passage even when the next sentence says the tracks cannot
+be dated. Keep both sentences and the original roll. Finding the ford
+alone is insufficient, and a request for **recent** passage still needs
+evidence of timing. See the undated inspection in `story-state.test.ts`.
+
 For “Compare the clues”, check both the saved puzzle notes and the public
 assistant messages. `heardPuzzleFacts` in `story-director.ts` requires both.
 A narrator can join two sources with a semicolon and follow them with a

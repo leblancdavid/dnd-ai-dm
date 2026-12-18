@@ -55,8 +55,23 @@ test("a prevented risk does not reverse an earned fastening or imply possession"
   assert.equal(checkSetback("Brace the beam.",impact),false);
   assert.equal(checkSetback("Brace the beam.",impact.replace("no longer ","")),true);
   assert.equal(checkSetback("Brace the beam.",impact+" The beam comes loose."),true);
+  const wind="Ada braces the beam. The roof will no longer shed tiles if the wall is shaken.";
+  assert.equal(checkSetback("Brace the beam.",wind),false);
+  assert.equal(checkSetback("Brace the beam.",wind.replace("no longer shed tiles","no longer stay upright")),true);
   assert.equal(transfer("Keep the apprentice clear of the spill."),undefined);
   assert.equal(transfer("Keep the apprentice's bag.")?.mode,"possession");
+});
+
+test("evidence of use can remain undated without failing an inspection",()=>{
+  const intent="Examine the ford for signs of passage.";
+  const finding="Ben finds tracks in the ford. The mud shows that a cart crossed, though it does not reveal when.";
+  assert.equal(checkSetback(intent,finding),false);
+  assert.equal(checkSetback(intent.replace("passage","recent passage"),finding),true);
+  assert.equal(checkSetback("Determine when the cart crossed.",finding),true);
+  assert.equal(checkSetback(intent,finding+" Ben was mistaken."),true);
+  assert.equal(checkSetback(intent,finding.replace("finds","cannot find")),true);
+  assert.equal(checkSetback(intent,finding.replace("tracks in the ford","the ford")),true);
+  assert.equal(checkSetback(intent,finding.replace("when","whether a cart crossed")),true);
 });
 
 test("only fully tested roster substitutions inside the original cast get narrow prose repairs",()=>{

@@ -426,7 +426,7 @@ export function checkSetback(intent:string, quote:string) {
     const [result,hazard,...extra]=quote.split(/(?<=[.!?])\s+/);
     if (!extra.length && hazard && /\b(?:secures|braces|steadies)\b/i.test(result) &&
         subjectMatch(intent,result) && !thwarted(result) && !nonEvent(result) &&
-        (/\bno longer threatens? to [\p{L} -]+ if (?:the )?[\p{L} -]+ (?:is|are) (?:struck|hit|shaken|disturbed)[.!]$/iu.test(hazard) ||
+        (/\bno longer (?:threatens? to [\p{L} -]+|(?:shed|drop|scatter|spill) [\p{L} -]+|fall|collapse|break free) if (?:the )?[\p{L} -]+ (?:is|are) (?:struck|hit|shaken|disturbed)[.!]$/iu.test(hazard) ||
          /\beven if (?:the )?[\p{L} -]+ (?:takes? a (?:heavy )?blow|(?:is|are) (?:struck|hit|shaken|disturbed)), (?:the )?[\p{L} -]+ can no longer (?:fall|collapse|shed|shower|drop|scatter|spill|break free)\b[\p{L} -]*[.!]$/iu.test(hazard)) &&
         !thwarted(hazard.replace(/ if /i," "))) return false;
   }
@@ -474,6 +474,14 @@ export function checkSetback(intent:string, quote:string) {
     if (finding!==quote && !thwarted(finding) && inspectionResult(intent,finding) &&
         /\b(?:finds|discovers|identifies|confirms|reveals|shows|traces)\b/i.test(finding)) return false;
     const lines=quote.split(/(?<=[.!?])\s+/);
+    // Evidence of activity can be conclusive without identifying a date
+    // or cause. Preserve the limitation in the receipt for later turns.
+    if (/^(?:examine|inspect|study|investigate|check) (?:the )?[\p{L} -]+ for signs of (?:use|traffic|activity|passage|entry|movement|wear)[.!]?$/iu.test(intent) &&
+        !interpret(intent).clarify && !/\b(?:and|then|when|who|what|how|recent|today|yesterday)\b/i.test(intent) &&
+        lines.length>=2 && !nonEvent(quote) && !/[“”"]|\b(?:mistaken|wrong|false|incorrect|actually|imagined|instead)\b/i.test(quote) &&
+        /\b(?:finds|spots|observes|notices)\b/i.test(lines[0]) && subjectMatch(intent,lines[0]) && inspectionResult(intent,lines[0]) &&
+        /\b(?:shows?|confirms?|proves?) that [\p{L} -]+, (?:though|but) it does not (?:reveal|show|establish) when(?: or (?:what|who) [\p{L} -]+)?[.!]$/iu.test(lines[1]) &&
+        !thwarted(quote.replace(/ it does not /i," it does "))) return false;
     const rest=lines.filter(line=>!/^The [\p{L} -]+ continues to \p{L}+(?: untouched)?\.$/iu.test(line) ||
       thwarted(line.replace(/continues to /i,"")));
     if (rest.length<lines.length && /\b(?:finds|discovers|learns|identifies|confirms|reveals)\b/i.test(rest.join(" ")) &&
@@ -600,6 +608,7 @@ export function inspectionResult(intent: string, quote: string): boolean {
     if (!mentions && !subjectMatch(intent,quote)) return false;
     if (mentions && !` ${evidence.replace(/\b(?:beside|near|past|beyond|next to) [\p{L} ]+/gu,"")} `.includes(` ${subject} `)) return false;
     if (new RegExp(`\\b(?:sees|spots|notices|finds) (?:[\\p{L}]+ ){0,3}${subject}$`,"u").test(evidence) &&
+        !new RegExp(`\\b(?:tracks|marks|residue|scratches|stains|traces) (?:in|on|across|along) ${subject}$`,"u").test(evidence) &&
         !/\b(?:broken|locked|barred|empty|sealed|frayed|open|closed|hidden)\b/.test(evidence)) return false;
   }
   const observation = evidence.replace(interpret(intent).object, "");

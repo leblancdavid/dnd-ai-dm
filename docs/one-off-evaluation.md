@@ -53,6 +53,36 @@ the strongest pairs untouched and increased the caster pair's death rate
 (battles with any death) from 14% to 27%. Keep the shipped roster pending
 a candidate with better pacing and safety across parties.
 
+## Matched repeat on `676c104`
+
+Same protocol as `927ef22`, with the revised prepared opening evidence
+and aftermath, still matching the generated plan's three homunculi.
+Keep both interrupted sessions and their original grades.
+
+| Metric | Prepared `e0c90c78` | Generated `a1d1e6d4` |
+| --- | ---: | ---: |
+| Valid turns | 57/58 | 63/64 |
+| Actions fulfilled / suggestions fulfilled | 65/75 · 43/46 | 68/85 · 47/56 |
+| Unresolved routine | 3/38 | 0/42 |
+| Narration / coherence / pacing | 3.75 / 4.75 / 3 | 4 / 4 / 2.5 |
+| Agency / intent / payoff | 4.5 / 4.25 / 3.75 | 3.75 / 3.5 / 3.75 |
+| Severe sessions / clean endings | 2/4 · 3/4 | 3/4 · 3/4 |
+| Median / p95 response (ms) | 26 / 9638 | 3839.5 / 9652 |
+
+Five victories and one defeat closed cleanly. The 31-round defeat earned
+5/5 for payoff and 2/5 for pacing. Four reviews scored pacing at 2:
+repeated previews, deferred requests and withdrawals slowed play. The
+increase from four to six clean endings coincided with lower fulfillment
+(133/160) and five severe reviews. This sample cannot establish a
+consistent improvement or distinguish the effect of the audit correction.
+
+Both interrupted sessions stopped on validation. Reconstructing citations
+from the saved paragraphs and original rolls reproduced both failures.
+One described a hazard removed even under a future impact; the other
+established signs of activity without dating them. The revised checks
+accepted both and retained the companion's failed roll. These are offline
+checks; the missing decisions and subsequent play remain unmeasured.
+
 ## Matched repeat on `927ef22`
 
 Repeat the `01fcd99` protocol, retaining all eight children including
