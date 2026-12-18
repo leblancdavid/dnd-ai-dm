@@ -45,9 +45,17 @@ From `apps/server`, use the capture directory above:
 
 ```powershell
 node --import tsx src/story-replay-cli.ts --progression (Get-ChildItem $dir.FullName -Filter *.json).FullName
+node --import tsx src/story-replay-cli.ts --guide (Get-ChildItem $dir.FullName -Filter *.json).FullName
 ```
 
-Each line describes the state **before** the proposed update. `here` is
+`--guide` reconstructs the private starting snapshot for shared turns.
+Replay lacks the offered tool list, so omits proposed checks. It still
+verifies the saved result. It cannot measure how a model would respond.
+For live comparisons, count `guideUsage` characters and lookup topics,
+then compare `packetCharacters`, provider token counts, extra requests and
+latency on matched plans. Local decisions have no guide cost.
+
+Each `--progression` line describes the state **before** the proposed update. `here` is
 the party's area; `target` is the site of the next prerequisite or encounter.
 `encounter`, `puzzle` and `settled` use zero-based plan indices. For example,
 `here: mill`, `phase: route-puzzle`, `target: square`, `puzzle: 0` means the

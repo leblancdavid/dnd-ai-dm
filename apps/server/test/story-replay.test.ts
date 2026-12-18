@@ -5,6 +5,7 @@ import { CampaignPlaySchema, type SkillCheckRound } from "@dnd/shared";
 import { inspectionResult } from "../src/story-intent";
 import { bindDecision, mergeOutcomes, recoverAfterRound, storyAdjudication, submitStoryRound } from "../src/story-adjudication";
 import { localProposal } from "../src/story-local";
+import { dmGuide } from "../src/dm-guide";
 import { compileKeyBank } from "../src/story-key-bank";
 import { preparedPassage } from "../src/story-puzzles";
 import { recallScene, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "../src/story-memory";
@@ -26,6 +27,25 @@ test("13 frozen adjudications preserve the entire saved narrative",()=>{
   for (const {title} of fixed.turns) verifyReplay(snapshot(title));
 });
 
+test("DM lookup restricts history to shared receipts and never exposes authored solutions",()=>{
+  const t=snapshot("opening").before;
+  const seats=t.party.map(h=>h.playerId!);
+  assert.ok(seats.length>1);
+  const memory=emptyMemory();
+  memory.relationships=[
+    {npc:0,facet:"location",areaId:"secret",quote:"Secret departure.",witnesses:seats.slice(1)},
+    {npc:0,facet:"promise",quote:"Secret arrangement.",witnesses:seats.slice(1)},
+    {npc:1,facet:"promise",quote:"A shared promise.",witnesses:seats},
+  ];
+  const input={...t,memory,here:t.view.areaId!,settled:new Set<number>()};
+  const guide=dmGuide(input)!;
+  assert.deepEqual(guide.lookup.promises,["A shared promise."]);
+  assert.doesNotMatch(JSON.stringify(guide),/secret|solution/i);
+  assert.equal(dmGuide({...input,round:{...t.round,party:false}}),undefined);
+  assert.equal(dmGuide({...input,party:[]}),undefined);
+  assert.equal(dmGuide({...input,plan:{...t.plan,length:"long"}}),undefined);
+});
+
 test("local planning stages only the missing hero's roll and never writes to the saved round",()=>{
   const t=snapshot("opening").before;
   const check={skill:"investigation" as const,dc:13,reason:"Inspect the door"};
@@ -35,6 +55,10 @@ test("local planning stages only the missing hero's roll and never writes to the
   const turn={plan:t.plan,area:t.plan.areas.find(a=>a.id===t.view.areaId)!,party:t.party,memory:emptyMemory(),
     actions,results,settled:new Set<number>(),puzzleScene:false,battleWon:false};
   const original=structuredClone(turn);
+  const preview=dmGuide({...turn,here:turn.area.id,canCheck:true,round:{actions,results,party:true}})!;
+  assert.equal(preview.snapshot.checks?.[0].binding,"unbound");
+  assert.equal(preview.snapshot.checks?.[0].check,undefined);
+  assert.deepEqual(preview.snapshot.checks?.[1].check,check);
   assert.deepEqual(localProposal(turn),{kind:"check",check:{characterId:actions[1].characterId,...check}});
   assert.deepEqual(turn,original);
   const invalid=structuredClone(turn);

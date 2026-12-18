@@ -39,6 +39,7 @@ import { env } from "./env";
 import { buildSystemPrompt } from "./prompt";
 import type { ToolContext } from "./tools";
 import { correctionInstructions, streamWithChatGpt } from "./chatgpt-responses";
+import { dmGuide } from "./dm-guide";
 import { npcNameCandidates } from "./npc-names";
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { sceneCuePrefix, sceneCueStream } from "./scene-cue";
@@ -126,6 +127,7 @@ export async function runDmTurn(args: SkillActions & {
   resetDraft?: () => boolean;
   onUsage?: (input: number, output: number) => void;
   onPacket?: (sizes:{system:number;tools:number;messages:number}) => void;
+  onGuide?: (event:{characters:number}|{topic:string})=>void;
   onToolRejection?: (name: string, reason: string) => void;
   onRejectedEnding?: () => void;
 }): Promise<DmTurnResult> {
@@ -860,7 +862,24 @@ export async function runDmTurn(args: SkillActions & {
     if (context.party.every(h => h.hp > 0)) delete offeredTools.stabilize;
     if (!/\b(travel|journey|road|camp|march|wander|encounter)\b/i.test(intents)) delete offeredTools.roll_random_encounter;
   }
+  const guide=args.plan && local && args.progress && args.localCheck && args.skillActions?.length && !args.scene &&
+    !args.conclusion && !args.aftermath && !context.combat?.active && !history.at(-1)?.privateTo
+    ? dmGuide({plan:args.plan,memory:args.memory,party:context.party,here:local.id,settled,
+      victory:args.battleWon,canCheck:!!offeredTools.request_skill_check,
+      round:{actions:args.skillActions,results:args.recordedChecks ?? [],party:true}})
+    : undefined;
+  if (guide) args.onGuide?.({characters:guide.instructions.length});
   const tools = {
+    ...(guide && {
+      consult_guide:tool({
+        description:"Private read-only start-of-turn reference. Use only for unresolved uncertainty. Missing records mean unknown.",
+        inputSchema:z.object({topic:z.enum(["rules","people","promises"])}),
+        execute:async ({topic})=>{
+          args.onGuide?.({topic});
+          return guide.lookup[topic];
+        },
+      }),
+    }),
     ...(args.aftermath ? { ask_player: offeredTools.ask_player } : offeredTools),
     ...(!routine && args.recordOutcomes && (!offeredTools.ask_player || !args.preparedTest && (!!recordStoryCheckpoint || !!offeredTools.start_combat)) && {
       record_outcomes: tool({
@@ -1123,9 +1142,10 @@ export async function runDmTurn(args: SkillActions & {
       ? turnBrief(narratedPlan!, args.progress, args.scene, args.memory, context.party, args.battleWon, args.skillActions,routine || focused || localRound,args.activePlayMs) : "",
     args.plan && local && !payoff && !args.conclusion && (conversation || solo && transfer(solo.text)) &&
       `Private starting locations for consistency only. Never reveal unseen contents or grant an NPC knowledge from this list. Honor recorded moves. Do not invent local copies. If an item is elsewhere, show the failed search and mark the request blocked before any pickup or inspection: ${JSON.stringify(args.plan.areas.map(a=>[a.name,a.geography?.objects]))}`,
-    local && args.plan && args.recordedChecks?.length && args.skillActions &&
+    guide?.instructions,
+    !guide && local && args.plan && args.recordedChecks?.length && args.skillActions &&
       `Quote each earned consequence VERBATIM in the matching hero's paragraph, including secondary discoveries. Preserve any benefit in story.fact: ${JSON.stringify(preparedBenefits(args.plan,local.id,args.skillActions,args.recordedChecks))}`,
-    args.plan && local && args.skillActions?.length && !context.combat?.active
+    !guide && args.plan && local && args.skillActions?.length && !context.combat?.active
       ? `Stay at ${local.name} until movement is recorded${offeredTools.set_party_scenes ? " with set_party_scenes or by the host" : " by the host"}. For a distant destination defer the action and offer a connecting exit. Do not bring distant people into earshot. Adjacent exits: ${adjacentExits(args.plan,local.id).map(e => e.name).join(", ")}.` : "",
     solo && verb === "offer" && !solo.plannedCheck && !args.recordedChecks?.length &&
       "Resolve the offer as dialogue: show the hero offering, any message they asked to convey, and the recipient's reply. Do not perform or roll for the proposed work yet.",
@@ -1261,6 +1281,7 @@ export async function runDmTurn(args: SkillActions & {
         break;
       }
       case "tool-call": {
+        if (part.toolName==="consult_guide") break;
         if (part.toolName === "record_outcomes" || part.toolName === "consult_scene" || part.toolName === "assess_encounter" || part.toolName === "record_quest_update" ||
           part.toolName === "record_story_checkpoint" || part.toolName === "record_character_knowledge") break;
         // Player prompts are delivered through the viewer's decision state.
@@ -1280,6 +1301,7 @@ export async function runDmTurn(args: SkillActions & {
         break;
       }
       case "tool-result": {
+        if (part.toolName==="consult_guide") break;
         prose.endResponse();
         afterTool = true;
         const value = part.result ?? part.output;
@@ -1479,6 +1501,8 @@ export async function runDmTurn(args: SkillActions & {
               }
             }
             correction = JSON.stringify({draft:text, rejected:submittedPrompt, reason:value.error,
+              startOfTurn:guide?.snapshot,
+              ...(guide && {limits:"Keep startOfTurn gates and settings until changed by a verified result. Preserve requiredVerbatim. An agreed companion has not travelled yet."}),
               ...(/^(?:Describe what the inspection|For action \d+, cite a sentence naming the hero and inspected object)/.test(String(value.error)) && {
                 instruction:"Give each inspector a separate paragraph. Begin with their name and 'finds' followed by the exact inspected subject and the specific finding, including what is absent. For a survey name the surroundings and a visible landmark. Cite that entire paragraph. Do not invent evidence."}),
               results:args.recordedChecks?.length ? args.skillActions?.map((a,i)=>{

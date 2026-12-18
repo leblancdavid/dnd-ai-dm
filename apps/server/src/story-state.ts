@@ -508,6 +508,18 @@ function agreedJourney(plan:CampaignPlan,memory:NarrativeMemory,from:string,acto
   return {npc,from,to,actor};
 }
 
+export function pendingJourney(plan:CampaignPlan,memory:NarrativeMemory|undefined,from:string,witnesses:string[]) {
+  const invitations=memory?.actions?.filter(a=>a.nextJourney) ?? [];
+  if (!memory || invitations.length!==1) return;
+  const [a]=invitations;
+  const trip=a.nextJourney!;
+  if (trip.from!==from || !a.evidence || !["resolved","success","partial"].includes(a.status) ||
+      !witnesses.includes(a.playerId) || witnesses.length!==a.witnesses?.length ||
+      !witnesses.every(id=>a.witnesses!.includes(id)) || a.location!==plan.areas.find(p=>p.id===from)?.name) return;
+  const agreement=agreedJourney(plan,memory,from,trip.actor,a.intent,a.evidence,witnesses);
+  if (agreement?.npc===trip.npc && agreement.to===trip.to) return agreement;
+}
+
 /** Call only for a successful whole-party travel command. The returned
  * sentences are part of its public log, before any arrival recap. */
 export function witnessTravel(play:CampaignPlay,before:CampaignProgress,witnesses:string[]) {
@@ -520,15 +532,9 @@ export function witnessTravel(play:CampaignPlay,before:CampaignProgress,witnesse
   const memory=play.narrative??=emptyMemory();
   const settled=settledPuzzles(memory,before);
   const lines:string[]=[];
-  const invitations=memory.actions?.filter(a=>a.nextJourney) ?? [];
-  for (const a of invitations) {
-    const trip=a.nextJourney!;
-    delete a.nextJourney;
-    if (invitations.length!==1 || trip.from!==from || trip.to!==to || !a.evidence ||
-        !["resolved","success","partial"].includes(a.status) || !witnesses.includes(a.playerId) ||
-        witnesses.length!==a.witnesses?.length || !witnesses.every(id=>a.witnesses!.includes(id)) ||
-        a.location!==plan.areas.find(p=>p.id===from)?.name ||
-        agreedJourney(plan,memory,from,trip.actor,a.intent,a.evidence,witnesses)?.npc!==trip.npc) continue;
+  const trip=pendingJourney(plan,memory,from,witnesses);
+  for (const a of memory.actions ?? []) delete a.nextJourney;
+  if (trip?.to===to) {
     const npc=trip.npc;
     const quote=`${plan.npcs[npc].name.split(" ")[0]} travels with the party to ${plan.areas.find(p=>p.id===to)!.name}.`;
     memory.relationships=[{npc,facet:"location",areaId:to,quote,witnesses},

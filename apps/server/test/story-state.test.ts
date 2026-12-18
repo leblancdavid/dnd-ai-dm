@@ -2982,7 +2982,8 @@ test("persistent action follows the roll, rejects contradictions and survives in
   assert.equal(resumed.actions?.[0].check, "Failed climb");
 });
 
-test("an invitation survives reload but moves a consenting witness only on the agreed journey",()=>{
+test("an invitation survives reload but moves a consenting witness only on the agreed journey",async ()=>{
+  const {dmGuide}=await import("../src/dm-guide");
   const witnesses=["a","b"];
   function setup(reply:string) {
     const {plan,play,memory,progress}=fixture();
@@ -3003,7 +3004,14 @@ test("an invitation survives reload but moves a consenting witness only on the a
     return {play,before};
   }
   const yes=setup("I will come with you.");
+  const party=witnesses.map(playerId=>({playerId,name:playerId,hp:10})) as Character[];
+  const preview=()=>dmGuide({plan:yes.play.plan!,memory:yes.play.narrative,party,here:"inn",settled:new Set()})!;
+  const original=structuredClone(yes.play.narrative);
+  assert.equal(preview().snapshot.exits[0].agreedCompanion,"Mara Bell");
+  assert.deepEqual(yes.play.narrative,original);
   assert.deepEqual(witnessTravel(yes.play,yes.before,witnesses),["Mara travels with the party to Island Landing."]);
+  assert.equal(preview().snapshot.exits[0].agreedCompanion,undefined);
+  assert.equal(preview().lookup.people.find(p=>p.name==="Mara Bell")?.area,"island");
   assert.deepEqual(witnessTravel(yes.play,yes.before,witnesses),[]);
   for (const answer of ["I will come after sunset.","Let me show you the stores first.","I will tell him."]) {
     const no=setup(answer);

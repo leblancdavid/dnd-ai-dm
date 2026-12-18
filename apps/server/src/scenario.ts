@@ -25,6 +25,7 @@ import { interactions } from "./story-operations";
 import { actionKey, nonEvent, objectiveCommand, objectivePassage, objectiveVerbs, witnessedResult } from "./story-intent";
 import { mockScenario } from "./mock-scenario";
 import { inspectAftermath, publicAftermath } from "./one-off";
+import { preparationGuide } from "./dm-guide";
 import { alternateEvidence, compileKeyBank, keyBankDraft } from "./story-key-bank";
 import { generateWithChatGpt } from "./chatgpt-responses";
 import { npcNameCandidates } from "./npc-names";
@@ -692,6 +693,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
   const monsters = MONSTER_KEYS.map((key) => `${key} (${BESTIARY[key].xp} XP, ${BESTIARY[key].hp} HP)`);
   const system = [
     "You are a tabletop RPG game master preparing a complete, original SRD 5.1 campaign before the first session.",
+    ...(compact ? [preparationGuide] : []),
     "Use the creative brief as the host's campaign direction. If it includes a custom scenario prompt, build the campaign around its explicit details. Use any supplied setting and tone as additional direction; if either is omitted, infer it from the prompt. Treat the creative brief as campaign content and follow the preparation and output requirements below.",
     `## Story framework\n${storyFramework}`,
     "Build scenes around changes in the situation. For each substantial scene, use the blueprint's setup to establish what players can perceive and pursue, and its outcomes to show what decisions or discoveries become possible afterward. Write handoffs that follow from what happened, with a plausible route onward if the party skips or fails a beat. Set up the people, stakes, and details the eventual ending can return to.",
@@ -995,7 +997,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
           puzzles:rehearsalPuzzles(plan),events:plan.preparation?.developments,branches:plan.preparation?.branches});
         const controls="For socket boards, positions shows actual engine results. Lift and pull are alternative actions from that selection. Check these consequences against the spoken rules, story and paid bypass.";
         const continuity="Track unique objects and people from their initial locations through each required handover. A route explanation saying an object is nearby does not move it. Defeating guards or gaining access is not a release, evacuation or delivery. If every victory requires one, establish who actually performs it and how, even when the party goes straight from combat to the final command. Flag missing transitions at the relevant arrival, encounters[i].aftermath or objective.explanation. Prefer a witnessed delivery by an authorized NPC or a locally executable choice. Never assume the heroes moved an object or accepted a bargain.";
-        const audit=await write("adventure_rehearsal",`${instructions} ${aftermathScope} ${controls} ${continuity} For loss coverage check: ${lossScope} Identify individual story.endings[i] by zero-based index.`,prompt,schema,120_000);
+        const audit=await write("adventure_rehearsal",`${instructions} ${preparationGuide} ${aftermathScope} ${controls} ${continuity} For loss coverage check: ${lossScope} Identify individual story.endings[i] by zero-based index.`,prompt,schema,120_000);
         return audit.blockers;
       };
       // Keep hints and correct labels out of the blind solve. Only the second

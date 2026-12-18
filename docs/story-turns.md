@@ -18,6 +18,28 @@ submitted actions and applying their consequences. Files below are in
 | Which changes survive into the next turn? | `rememberScene` builds the outgoing scene. `story-effects.ts` applies action records, custody, passage, benefits, preparation and branch effects to the working narrative. |
 | What gets published or saved? | The live adapter owns the turn journal, SQLite transaction, audience-specific delivery and recovery. The simulator records observations for independent review. |
 
+## What the DM can see
+
+`dm.ts` resolves local proposals first. For shared one-off submissions that
+reach a model, `dm-guide.ts` adds a private operating guide after the scene
+brief. The provider's actual tool schemas define what it can call. The
+guide describes the starting state; accepted tool results take precedence.
+`travelObstacle` evaluates each adjacent edge independently of the next
+story beat. `pendingJourney` rechecks the same consent before preview and
+travel. Boarding, capacity and independent passenger lists have no automatic
+simulation. `scenario.ts` gives these limits to both drafting and rehearsal.
+
+`consult_guide` retrieves rules, shared promises or known NPC positions on
+demand. Neither tool events nor results go to players. A missing record is
+unknown. Keep the guide out of split scenes, private actions, combat and
+public epilogues. A rejected decision starts a smaller request with only
+`ask_player`; carry the original snapshot there so the draft cannot replace
+the server's facts. An unbound roll still counts, but provides no verified
+authored consequence. Investigate its check binding before changing prose.
+
+Tests: `DM lookup` in `story-replay.test.ts`, `an invitation survives` in
+`story-state.test.ts` and `a request for access` in `story-key-bank.test.ts`.
+
 ## Encounter progression
 
 `storyProgression` derives the next step from existing save data. Recompute

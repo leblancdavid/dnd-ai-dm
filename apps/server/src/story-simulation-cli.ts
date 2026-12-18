@@ -785,6 +785,7 @@ for await (const beat of playtest()) {
   const rejections: { tool: string; reason: string }[] = [];
   let usageReports = 0, inputTokens = 0, outputTokens = 0, extraChecks = 0;
   const packetCharacters: {system:number;tools:number;messages:number}[] = [];
+  const guideUsage:({characters:number}|{topic:string})[]=[];
   let question = beat.question;
   let publicQuestion = "";
   const addressed = new Map<string,string>();
@@ -890,6 +891,7 @@ for await (const beat of playtest()) {
         },
         onRequest: () => { requests++; requestTimes.push(Math.round(performance.now()-sessionStart)); },
         onPacket: sizes => packetCharacters.push(sizes),
+        onGuide: event=>guideUsage.push(event),
         resetDraft: () => {
           if (roll || question || Object.keys(update).length) return false;
           draft = "";
@@ -1064,6 +1066,7 @@ for await (const beat of playtest()) {
     submissions:actions.map((a,j)=>({id:a.actionId,seat:a.playerId,text:beat.acts[j][1],planned:!!a.plannedCheck})),
     tokens: usageReports ? { inputTokens, outputTokens, usageReports } : null,
     validatedMs, durationMs, ...(packetCharacters.length && {packetCharacters}),
+    ...(guideUsage.length && {guideUsage}),
     violations, ...(live && { text, question:closingNow ? undefined : question, rejections, outcomes: update.outcomes,
       danger:memory.scenes.find(s=>s.location===view.location)?.danger,
       checks:round.results.map(r=>({seat:r.playerId,skill:r.skill,success:r.success,challenge:r.challengeId})) }) });
