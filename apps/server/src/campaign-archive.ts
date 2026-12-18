@@ -2451,6 +2451,10 @@ export function importCampaign(input: unknown) {
         },
         narrative: archive.play.narrative && {
           ...archive.play.narrative,
+          openingAccount: archive.play.narrative.openingAccount && remapWitnesses(archive.play.narrative.openingAccount),
+          openingWitnesses: archive.play.narrative.openingWitnesses?.map(remapWitnesses),
+          openingCommunity: archive.play.narrative.openingCommunity?.witnesses.some(id=>playerIds.has(id))
+            ? remapWitnesses(archive.play.narrative.openingCommunity) : undefined,
           readiness: archive.play.narrative.readiness && playerIds.has(archive.play.narrative.readiness.playerId) ? {
             ...remapWitnesses(archive.play.narrative.readiness),
             playerId:playerIds.get(archive.play.narrative.readiness.playerId)!,

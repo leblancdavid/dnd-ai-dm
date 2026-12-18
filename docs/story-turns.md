@@ -414,6 +414,30 @@ and direct claims, not arbitrary terrain prose. It does not create a combat
 benefit. Keep the actual rules benefit in `story-benefits.ts`. Verify with
 the bypass and split-witness examples in `prepared-adventure.test.ts`.
 
+An opening can establish evidence before the first decision. For example,
+if the party heard a rope snap and a porter blamed the ferryman, the sound
+and the accusation have different evidentiary value. `rememberOpening`
+retains up to 2,400 characters of complete trailing paragraphs from the
+public scene and hook. It excludes the world introduction and party profiles.
+`turn-brief.ts` supplies them for investigations, conversations and closing
+narration when everyone present heard them. This is historical context;
+neither the allegation nor an object's present location becomes a world
+fact. Current state still takes precedence. The narrator may still err.
+
+Opening presence expires on travel. The witnessed account survives it.
+`campaign-archive.ts` remaps seat IDs for the account, community and
+opening roles on import. Older saves lacking the account remain playable;
+the server does not reconstruct it from private plans. Check the harbor
+example in `story-endurance.test.ts` and the import in `table.integration.test.ts`.
+
+When a single submission both selects a setting and commits it,
+`witnessedStations` can credit its operator from the ordered pair of
+prepared responses, saved setting and actor's shared receipt. Ambiguous
+matches carry no attribution. Live endings receive this evidence; ordinary
+prepared endings retain their route-specific closing image. Use a personal
+detail from the opening to show who bears the cost. If a named participant
+has since moved or become unavailable, leave the closing to live narration.
+
 At a final checkpoint `dm.ts` checks the outcome and epilogue separately.
 `checkpointExcerpt` tolerates straight versus curly quotes and returns the
 characters actually narrated. A mismatched citation calls for a tool-only

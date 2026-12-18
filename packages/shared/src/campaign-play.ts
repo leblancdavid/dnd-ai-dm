@@ -1561,6 +1561,7 @@ const narrativeMemory = z.object({
   })).optional(),
   openingWitnesses: z.array(z.object({role:key.regex(/^[\p{L}-]+$/u),quote:memoryLine,witnesses:z.array(z.string())})).max(8).optional(),
   openingCommunity: z.object({name:key,witnesses:z.array(key).min(1)}).optional(),
+  openingAccount: z.object({text:z.string().trim().min(1).max(2400),witnesses:z.array(z.string())}).optional(),
   developments: z.array(z.object({ index: entryIndex, minute: z.number().int().nonnegative(), shown: z.boolean() })).max(8).optional(),
   pronunciations: z.array(z.object({ name: key, sounds: key })).max(48).optional(),
   defeatedEncounters: z.array(entryIndex).max(16).optional(),

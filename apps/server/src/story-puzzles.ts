@@ -1652,6 +1652,18 @@ export function preparedPassage(puzzle:Puzzle,event:Event,actor:string):string|u
   return result.length <= 400 && puzzleActionEvidence(puzzle,event,actor,result) ? result : undefined;
 }
 
+// A saved selection and commitment may have been spoken in one turn.
+// Rebind the actual request before crediting that operator in the coda.
+export function solvedMoves(puzzle:Puzzle,progress:string,setting:string|undefined,intent:string) {
+  const moves=puzzle.mechanics?.moves;
+  if (!moves) return;
+  const single=moves.flatMap((m,i)=>m.effect==="advance" && m.response===progress ? [i] : []);
+  if (single.length) return single.length===1 ? single : undefined;
+  const chain=sequence(puzzle,0,intent);
+  if (chain?.length===2 && moves[chain[0]].action===setting && chain.every(i=>moves[i].effect==="advance") &&
+      chain.map(i=>moves[i].response).join(" ")===progress) return chain;
+}
+
 /** Feedback alone is not the player's action. Keep the subject attached to
  * the active verb; a bystander, a quotation or an unsuccessful attempt cannot
  * supply a missing physical operation. */

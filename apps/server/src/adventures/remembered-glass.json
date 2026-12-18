@@ -144,9 +144,9 @@
       {
         "id": "guildhall",
         "name": "Guildhall",
-        "description": "A long workroom with a cooling rack, a washbasin, and a seated artisan cradling one hand.",
+        "description": "A long workroom with a cooling rack and a washbasin. A seated artisan cradles one hand. The curved pieces of a shattered cup lie at his feet.",
         "arrivals": {
-          "first": "Alden sits beside the cooling rack, turning his rigid fingers toward the light.",
+          "first": "Alden sits beside the cooling rack, turning his rigid fingers toward the light. A curved shard of glass rocks to a stop at his feet.",
           "peaceful": "The washbasin has been refilled and the workroom smells of soap.",
           "urgent": "Alden calls out as another worker's cup slips from stiff fingers.",
           "setback": "A wet cloth lies abandoned beside the cooling rack.",
@@ -208,7 +208,7 @@
           "elevation": "Flat stone floor.",
           "sight": "The rack, basin, Alden, and both exits are visible.",
           "concealed": "A service channel beneath the rack is visible when its loose cover is lifted.",
-          "objects": "Cooling rack, work tags, basin, service-channel cover, and chairs.",
+          "objects": "Cooling rack, work tags, basin, service-channel cover, chairs, and pieces of Alden's shattered cup.",
           "hazards": "Water around the basin makes the floor slick; careful walking avoids trouble."
         },
         "discovery": "On arrival, Alden's hand is visibly stiff and pale residue lies on the cooling rack. Ask Alden: his hand stiffened after using a shelf supplied by the old service channel; he did not visit the founder's workshop. Lift the rack's loose cover: the channel runs toward that workshop. Read work tags: affected artisans used that shelf on different days. Ask Kizzi: the channel once carried tempering vapor, not drinking water. Sources work in either order.",
@@ -382,7 +382,7 @@
               ],
               "result": "The river shutter opens and a pale plume rolls out above the water.",
               "explanation": "The river shutter vents reversing vapor over the river. It restores exposed artisans but contaminates the local water.",
-              "aftermath": "Frigg sees the petrified artisans recover, while the river becomes unsafe to use. Later, boat crews sound their whistles at a closed quay while neighbors fetch water upstream."
+              "aftermath": "Frigg watches the artisans stir as the stone recedes, and Alden curls his fingers around a cup again. Later, the fish stalls stand empty at the closed quay, and Alden carries water from upstream because the river here is unsafe."
             }
           },
           {
@@ -397,7 +397,7 @@
               ],
               "result": "The guild channel closes and the pale flow stops at its iron gate.",
               "explanation": "The guild channel gate contains the vapor. It protects the river and prevents new exposures, but does not restore petrified artisans.",
-              "aftermath": "Frigg keeps the remaining artisans safe, but their petrified colleagues remain stone. Later, boat crews sound their whistles at the working quay while empty guild stalls stay closed."
+              "aftermath": "Frigg puts down her chalk as the vapor clears, with no more names to erase, but the petrified artisans remain stone. Later, boats unload at the busy quay and Alden steadies his cup with his good hand."
             }
           }
         ],
@@ -461,7 +461,7 @@
         "role": "Affected glassworker",
         "motive": "Keep working long enough to support his household, without endangering his colleagues.",
         "conversation": {
-          "knows": "His hand stiffened after work at the affected shelf.",
+          "knows": "His hand stiffened after work at the affected shelf. Three cups slipped from that hand this morning. The last shattered at his feet.",
           "suspects": "The shelf's pale residue is involved.",
           "mistaken": "He thinks touching another worker might pass the condition on.",
           "conceals": "He hid his earliest symptoms to finish an order.",

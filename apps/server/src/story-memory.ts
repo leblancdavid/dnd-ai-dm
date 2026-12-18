@@ -222,6 +222,16 @@ type View = { location: string; witnesses: string[]; areaId?: string | null };
 // elsewhere. Keep the actual sighting, not an inferred identity or expertise.
 export function rememberOpening(plan:CampaignPlan,memory:NarrativeMemory,scene:string,witnesses:string[],world="") {
   if (plan.length!=="one-off" || !witnesses.length) return;
+  // Retain public prose separately from current presence and physical state.
+  // Keep complete paragraphs only; a truncated quote can reverse a claim.
+  const paragraphs=scene.split(/\n+/).map(p=>p.trim()).filter(p=>p && !/^\*\*.*\*\*$/.test(p));
+  let text="";
+  for (const paragraph of paragraphs.reverse()) {
+    const candidate=text ? `${paragraph}\n${text}` : paragraph;
+    if (candidate.length>2400) break;
+    text=candidate;
+  }
+  if (text) memory.openingAccount={text,witnesses:[...witnesses]};
   // Bind a request for local help only to a community the opening explicitly
   // locates here. Never search the private plot for a matching place name.
   const places=new Set(Array.from(world.matchAll(/\b(?:town|city|village|settlement|community) of (\p{Lu}[\p{L}-]+)(?=[,.'’ ]|$)/gu),

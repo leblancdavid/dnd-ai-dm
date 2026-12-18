@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { CampaignPlanSchema, CampaignPlaySchema, RULESET, type CampaignPlay, type Character } from "@dnd/shared";
 import { mockScenario } from "../src/mock-scenario";
 import { advanceDevelopments, emptyMemory, endingError, settledPuzzles, trackActions } from "../src/story-state";
-import { checkStoryUpdate, rememberScene, type StoryUpdate } from "../src/story-memory";
+import { checkStoryUpdate, rememberOpening, rememberScene, type StoryUpdate } from "../src/story-memory";
 import { achieved, branchEffects } from "../src/story-director";
 import { preparedMove } from "../src/story-puzzles";
 import { publicPayoff, revisitedChecks, sceneBlueprint, turnBrief } from "../src/turn-brief";
@@ -42,6 +42,27 @@ test("a private physical setback cautions a later attempt without sharing its hi
   assert.equal(packet("Secure the gate").changedOpportunity,undefined);
   memory.actions[0].location="Elsewhere";
   assert.equal(packet("Secure the cart").changedOpportunity,undefined);
+});
+
+test("a distant investigation recalls the public opening without turning hearsay into a fact",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,ruleset:RULESET,...brief});
+  const party=[{name:"Ada",playerId:"a"},{name:"Ben",playerId:"b"}] as Character[];
+  const before=emptyMemory();
+  const sound="Across the harbor a mooring rope snaps.";
+  const account="The porter whispers, “I think the ferryman cut it.”";
+  rememberOpening(plan,before,`${sound}\n\n**The story begins**\n\n${account}`,["a","b"],"Unrelated background.");
+  const memory=CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(before)))!;
+  const progress={currentAreaId:"bell",quests:[],revision:0,areas:[],paths:[],elapsedMinutes:0,exploration:[]};
+  const read=()=>JSON.parse(turnBrief(plan,progress,undefined,memory,party,false,
+    [{playerId:"a",actionId:"inspect",text:"Examine the broken rope."}],true).split("\n").at(-1)!).opening;
+  assert.equal(read().heard,`${sound}\n${account}`);
+  assert.equal(memory.world,undefined);
+  assert.equal(memory.ledger,undefined);
+  memory.openingAccount!.witnesses=["a"];
+  assert.equal(read(),undefined);
+  delete memory.openingAccount;
+  assert.equal(read(),undefined);
 });
 
 test("a paid bypass suppresses the ordinary closing image and preserves only witnessed costs",()=>{
@@ -95,6 +116,10 @@ test("live victory narration sees the earned consequence and shared receipts wit
   objective.aftermath="The unbroken windows shine at sunset.";
   plan.mainStory.climax!.routes![1].consequence="The crowd celebrates the other choice.";
   const packet=()=>publicPayoff(plan,areaId!,memory,party);
+  rememberOpening(plan,memory,"A cracked lantern hangs from the rail.",["a"]);
+  assert.doesNotMatch(packet()!,/cracked lantern/);
+  memory.openingAccount!.witnesses=witnesses;
+  assert.match(packet()!,/cracked lantern/);
   assert.deepEqual(JSON.parse(packet()!).defeated,[]);
   memory.actions[1].witnesses=witnesses;
   assert.deepEqual(JSON.parse(packet()!).defeated,[first]);
@@ -121,6 +146,23 @@ test("live victory narration sees the earned consequence and shared receipts wit
   memory.actions.push({...move,location,actionId:"look",intent:"Examine the vent",evidence:"Ada finds soot inside the vent."},
     {...move,location,actionId:"secret",intent:"Inspect the vault",evidence:"Ada sees a secret seal.",witnesses:["a"]});
   assert.equal(JSON.parse(packet()!).completedStations[0].operation,operation);
+  const stationState=memory.mechanisms[0];
+  station.mechanics!.moves=[
+    {at:0,action:"Place the peg in the middle socket",effect:"advance",response:"An amber line appears."},
+    {at:1,action:"Pull the handle",effect:"advance",response:"The door opens."}];
+  stationState.setting=station.mechanics!.moves[0].action;
+  stationState.progress="An amber line appears. The door opens.";
+  const both=`Ben places the peg in the middle socket, then pulls the handle. ${stationState.progress}`;
+  const operator=memory.actions.find(a=>a.actionId==="operate")!;
+  operator.evidence=both;
+  assert.equal(JSON.parse(packet()!).completedStations[0].operation,undefined);
+  operator.intent="Place the peg in the middle socket and pull the handle.";
+  assert.equal(JSON.parse(packet()!).completedStations[0].operation,both);
+  operator.evidence=both.replace("Ben places","Ada places");
+  assert.equal(JSON.parse(packet()!).completedStations[0].operation,undefined);
+  operator.evidence=both;
+  stationState.setting="Test the left socket";
+  assert.equal(JSON.parse(packet()!).completedStations[0].operation,undefined);
   assert.deepEqual(JSON.parse(packet()!).inspections,[{location,evidence:"Ada finds soot inside the vent."}]);
   assert.doesNotMatch(packet()!,/secret seal/);
   assert.match(packet()!,/windows shatter/);

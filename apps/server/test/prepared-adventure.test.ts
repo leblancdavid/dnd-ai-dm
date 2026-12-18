@@ -14,7 +14,7 @@ import { achieved, applyFollowUps, branchEffects } from "../src/story-director";
 import { objectivePassage } from "../src/story-intent";
 import { pendingBattlePuzzle } from "../src/story-progression";
 import { bypassDecision, locksBoard, preparedMove } from "../src/story-puzzles";
-import { emptyMemory, endingError, trackActions, victoryDecision } from "../src/story-state";
+import { emptyMemory, endingError, preparedEnding, trackActions, victoryDecision } from "../src/story-state";
 
 const [entry]=PREPARED_ADVENTURES;
 const brief=NewCampaignSchema.parse({preparedAdventure:entry.id,oneOffHours:entry.hours,
@@ -263,5 +263,13 @@ test("both paid and solved paths require battle and the selected outlet's own pr
     trackActions(memory,view.location,round,results,undefined,false,false,view.witnesses,["Ada"]);
     assert.equal(endingError(play,progress,["climax"],"completed",route,objective!.result,true),null);
     assert.ok(endingError(play,progress,["climax"],"completed",1-route,objective!.result,true));
+    const closing=preparedEnding(play,progress,["climax"],true,view.witnesses);
+    if (outcome==="bypassed") assert.equal(closing,undefined);
+    else {
+      assert.match(closing!.epilogue,/Alden/);
+      assert.match(closing!.epilogue,route===0 ? /unsafe/ : /remain stone/);
+      memory.relationships=[{npc:plan.npcs.findIndex(n=>n.name==="Alden Hollis"),facet:"location",witnesses:view.witnesses,quote:"Alden has left the district."}];
+      assert.equal(preparedEnding(play,progress,["climax"],true,view.witnesses),undefined);
+    }
   }
 });

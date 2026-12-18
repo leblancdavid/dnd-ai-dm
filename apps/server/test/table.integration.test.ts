@@ -1553,6 +1553,9 @@ describe("campaign plans and session decisions", () => {
     const original=getCampaignPlay(host.state.campaign.id);
     const memory=original.narrative ??= emptyMemory();
     const privateTask="Inspect the hidden manifest";
+    memory.openingAccount={text:"A warning bell rings twice.",witnesses:[seat(cal)]};
+    memory.openingWitnesses=[{role:"sailor",quote:"A sailor by the quay waves.",witnesses:[seat(cal)]}];
+    memory.openingCommunity={name:"Portland",witnesses:[seat(cal)]};
     (memory.actions ??= []).push({actionId:"wharf-inspection",playerId:seat(cal),location:"the wharf",
       witnesses:[seat(cal)],intent:privateTask,status:"interrupted"});
     memory.mechanisms=[{index:0,locked:true,completedSteps:1,progress:"The damper sticks.",witnesses:[seat(cal)]}];
@@ -1575,6 +1578,10 @@ describe("campaign plans and session decisions", () => {
     const owner=restored.state.players.find(p=>p.name==="Cal")!.id;
     const other=restored.state.players.find(p=>p.name==="Ada")!.id;
     assert.notEqual(owner,seat(cal));
+    assert.deepEqual(imported.narrative?.openingAccount,{...memory.openingAccount,witnesses:[owner]});
+    assert.deepEqual(imported.narrative?.openingWitnesses,[{...memory.openingWitnesses[0],witnesses:[owner]}]);
+    assert.deepEqual(imported.narrative?.openingCommunity,{name:"Portland",witnesses:[owner]});
+    assert.doesNotMatch(JSON.stringify(restored.state.play),/warning bell rings twice|openingAccount/);
     assert.deepEqual(imported.narrative?.mechanisms,[{...memory.mechanisms[0],witnesses:[owner]}]);
     assert.deepEqual(imported.narrative?.transports,[{...memory.transports[0],witnesses:[owner]}]);
     assert.deepEqual(imported.narrative?.passages?.[0].grant,{...memory.passages[0].grant,playerId:owner,witnesses:[owner]});

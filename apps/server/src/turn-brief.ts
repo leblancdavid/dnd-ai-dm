@@ -11,7 +11,7 @@ import { finaleHere, progressionQuestion, settledPuzzles, storyProgression, wait
 import { climaxArea, direct, directorBrief, localContacts, puzzleLead, puzzleReturn, recalledAnswers, witnessedTerms } from "./story-director";
 import { command, directRequest, inspectionKey, interpret, objectiveCommand } from "./story-intent";
 import { challengeArea } from "./story-benefits";
-import { puzzleActionEvidence, writtenClue } from "./story-puzzles";
+import { puzzleActionEvidence, solvedMoves, writtenClue } from "./story-puzzles";
 import { characterNarrationName } from "./story-narration";
 import { blockedStations, encounterPassage, guardedApproach, nextBattle, travelObstacle } from "./story-route";
 import { rosterView } from "./story-roster";
@@ -369,18 +369,25 @@ function witnessedStations(plan:CampaignPlan,memory:NarrativeMemory|undefined,se
     const station=plan.preparation?.puzzles[m.index];
     const location=plan.areas.find(a=>a.id===station?.areaId)?.name;
     if (!station || !location) return [];
-    const moves=station.mechanics?.moves?.flatMap((move,i)=>move.effect==="advance" && move.response===m.progress ? [i] : []);
-    const operators=m.outcome==="solved" && moves?.length===1 ? memory?.actions?.flatMap(a=>{
+    const operators=m.outcome==="solved" ? memory?.actions?.flatMap(a=>{
       if (a.location!==location || !["resolved","success"].includes(a.status) ||
           !a.evidence?.endsWith(m.progress) || !seats.includes(a.playerId) ||
           !seats.every(id=>a.witnesses?.includes(id)) || superseded(memory,a.evidence)) return [];
       const hero=party.find(h=>h.playerId===a.playerId);
-      return hero && puzzleActionEvidence(station,{index:m.index,kind:"solved",moves,quote:m.progress},
+      const moves=solvedMoves(station,m.progress,m.setting,a.intent);
+      return hero && moves && puzzleActionEvidence(station,{index:m.index,kind:"solved",moves,quote:m.progress},
         characterNarrationName(hero,party),a.evidence) ? [a.evidence] : [];
     }) : undefined;
     return [{location,outcome:m.outcome,evidence:m.progress,
       ...(operators?.length===1 && {operation:operators[0]})}];
   });
+}
+
+function openingAccount(memory:NarrativeMemory|undefined,seats:string[]) {
+  const opening=memory?.openingAccount;
+  if (!opening || !seats.length || !seats.every(id=>opening.witnesses.includes(id))) return;
+  const heard=opening.text.split("\n").filter(line=>!superseded(memory,line)).join("\n");
+  if (heard) return {heard,guidance:"This happened earlier. Preserve observable traces unless events changed them. Keep reports attributed to their speakers. If accounts conflict, acknowledge the discrepancy without inventing a cause. Current positions and custody take precedence."};
 }
 
 function publicInspections(memory:NarrativeMemory|undefined,seats:string[]) {
@@ -426,11 +433,11 @@ export function publicPayoff(plan:CampaignPlan,areaId:string,memory:NarrativeMem
     return seen ? [first] : [];
   });
   return JSON.stringify({
-    location,defeated,
+    location,defeated,opening:openingAccount(memory,seats),
     releases:work.flatMap(a=>a.release ? [{location:a.location,evidence:a.evidence,limit:"Release alone does not establish transport or arrival."}] : []),
     completedStations:witnessedStations(plan,memory,seats,party),
     inspections:publicInspections(memory,seats),
-    attribution:"Credit a station operation only to its recorded operator. Reading clues is separate. Preserve what inspections established, even if the motive or wider cause is unknown.",
+    attribution:"Connect the final decision to one earlier contribution by a different hero when witnessed. Credit a station operation only to its recorded operator. Reading clues is separate. Preserve what inspections established, even if the motive or wider cause is unknown.",
     route:finale.route,result:objective.result,consequence:route.consequence,decision:proof.quote,
     ...endingAccounts(plan,memory,seats),
     costs:memory.mechanisms?.flatMap(m=>m.cost && shared(m.witnesses) ? [m.cost] : []),
@@ -562,6 +569,8 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
     "Use as a lookup, not a script. Of the background developments, only due events are new. Show the remaining effects of past events, never replay the original actions. Mention a settled bypass cost again only when it takes effect.",
     JSON.stringify({
       location: scene?.location ?? area?.name,
+      opening:(!actions.length || conversation || actions.some(a=>/^(?:look|inspect|examine|search|study|investigate|ask|question|check|find)$/.test(interpret(a.text).verb)))
+        ? openingAccount(memory,view.witnesses) : undefined,
       localStations:direction && !scene && area && !battleWon ? plan.preparation?.puzzles.flatMap((p,index)=>
         p.areaId===area.id && !blocked.has(index) && p.writtenSources?.length ?
           [{index,sources:p.writtenSources,settled:settled.has(index),
