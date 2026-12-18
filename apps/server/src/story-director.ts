@@ -1,5 +1,6 @@
 import type { CampaignPlan, CampaignProgress, Character, ChatMessage, CombatState, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
+import { npcNames, npcPresence } from "./story-presence";
 import { characterNarrationName } from "./story-narration";
 import { actorMention, causalResult, command, completed, confirmsVerb, directRequest, inspectionKey, interpret, matchesAction as matches, objectiveCommand, surveyRequest, thwarted, witnessedResult, words } from "./story-intent";
 import { currentFact, decisionKey, openAction, superseded, unverifiedEnding } from "./story-state";
@@ -450,11 +451,8 @@ export function direct(memory: NarrativeMemory, view: View, update: StoryUpdate,
  * one witnessed by another group, supersedes the prepared starting area. */
 export function localContacts(plan:CampaignPlan,memory:NarrativeMemory|undefined,view:View,submission:string) {
   return plan.npcs.flatMap((npc,index) => {
-    const moved = memory?.relationships?.find(r=>r.npc===index && r.facet==="location");
-    if (!view.areaId || (moved ? moved.areaId : npc.areaId) !== view.areaId ||
-        moved && !view.witnesses.every(id=>moved.witnesses.includes(id)) ||
-        memory?.relationships?.some(r => r.npc === index && r.facet==="availability" &&
-          (r.availability!=="present" || !view.witnesses.every(id=>r.witnesses.includes(id)))) ||
+    const {areaId,moved,available,witnessedBy}=npcPresence(plan,memory,index);
+    if (!view.areaId || areaId !== view.areaId || !available || !witnessedBy(view.witnesses) ||
         memory?.world?.some(f => actorMention(f.subject,npc.name) && /\b(location|availability)\b/i.test(f.subject)) ||
         memory?.developments?.some(d => {
           const event = plan.preparation?.developments?.[d.index];
@@ -469,9 +467,7 @@ export function localContacts(plan:CampaignPlan,memory:NarrativeMemory|undefined
             /\b(?:and|then|before|after|leaves?|departs?|goes|walks?|dies|flees|disappears?)\b/i.test(event.change);
         }) ||
         /\b(hidden|missing|absent|concealed|disguised|opposing|dead)\b/i.test(npc.role)) return [];
-    const first = words(npc.name)[0];
-    const names = [command(npc.name)];
-    if (first && plan.npcs.filter(n => words(n.name)[0] === first).length === 1) names.push(first);
+    const names = npcNames(plan,index);
     if (!names.some(name => name && actorMention(submission,name))) return [];
     return [{index,name:npc.name,names}];
   });
