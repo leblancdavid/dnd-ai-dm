@@ -4,6 +4,8 @@ import test from "node:test";
 import { CampaignPlaySchema, type SkillCheckRound } from "@dnd/shared";
 import { inspectionResult } from "../src/story-intent";
 import { bindDecision, mergeOutcomes, storyAdjudication } from "../src/story-adjudication";
+import { compileKeyBank } from "../src/story-key-bank";
+import { preparedPassage } from "../src/story-puzzles";
 import { recallScene, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "../src/story-memory";
 import { assessTurn, commitTurn, verifyReplay, type ReplayCase, type ReplayTurn } from "../src/story-replay";
 import { storyReport } from "../src/story-report";
@@ -21,6 +23,51 @@ function snapshot(title:string) {
 test("13 frozen adjudications preserve the entire saved narrative",()=>{
   assert.equal(new Set(fixed.turns.map(t=>t.title)).size,13);
   for (const {title} of fixed.turns) verifyReplay(snapshot(title));
+});
+
+test("a named handle uses the saved setting, requires a physical receipt and commits exactly once",()=>{
+  const t=snapshot("opening").before;
+  const puzzle=compileKeyBank({areaId:"inn",title:"The Casting Station",device:"sockets",reasoning:"allocation",
+    target:"intake",other:"vent",third:"drain",purpose:"fill the reservoir",result:"The water climbs to the brass rim.",
+    bypass:"Use the spare tank",cost:"The last tank of clean water empties."},true);
+  t.plan.preparation!.puzzles=[puzzle];
+  t.plan.oneOffRoute=[{kind:"puzzle",index:0}];
+  t.memory=emptyMemory();
+  const stage=(id:string,text:string)=>{
+    t.round={party:true,results:[],actions:[{actionId:id,playerId:"player-1",text}]};
+    return storyAdjudication({...t,allowInspection:true}).prepare();
+  };
+  const play=(move:NonNullable<ReturnType<typeof stage>>)=>{
+    const text=preparedPassage(puzzle,move,"Ada")!;
+    assert.ok(text);
+    const proposed={outcomes:[{action:0,status:"resolved" as const,quote:text}]};
+    assert.ok(!assessTurn({...t,text,update:proposed}).accepted);
+    assert.equal(bindDecision("Ada pauses.",move,undefined,proposed).ok,false);
+    assert.equal(bindDecision(text,move,undefined,{...proposed,puzzle:{...move,index:1}}).ok,false);
+    const result=bindDecision(text,move,undefined,proposed);
+    assert.ok(result.ok && result.story);
+    const turn={...t,text,update:result.story,question:"What do you do at the station?"};
+    const verdict=assessTurn(turn);
+    assert.ok(verdict.accepted,JSON.stringify(verdict));
+    t.memory=CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(commitTurn(turn,true))))!;
+  };
+  play(stage("preview",puzzle.mechanics.steps![0])!);
+  const before=structuredClone(t.memory);
+  const move=stage("pull","Pull the station handle.")!;
+  assert.equal(move.kind,"solved");
+  assert.deepEqual(move,stage("pull","Pull the handle."));
+  for (const request of ["Pull the station handle if it is safe.","Should I pull the station handle?",
+    "Do not pull the station handle.","Pull the other station handle."])
+    assert.equal(stage("pull",request),undefined);
+  t.plan.preparation.puzzles.push({...puzzle,title:"The Cooling Station"});
+  assert.equal(stage("pull","Pull the station handle."),undefined);
+  assert.deepEqual(stage("pull","Pull the casting station handle."),move);
+  t.plan.preparation.puzzles.pop();
+  assert.deepEqual(t.memory,before);
+  play(stage("pull","Pull the station handle.")!);
+  assert.equal(t.memory.mechanisms?.[0].outcome,"solved");
+  assert.equal(stage("pull","Pull the station handle."),undefined);
+  assert.equal(stage("again","Pull the handle."),undefined);
 });
 
 test("a correction keeps the other seat's receipt and cannot give one action two outcomes",()=>{
