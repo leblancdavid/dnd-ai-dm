@@ -58,6 +58,19 @@ separately, including submissions on rejected turns. An exact text match
 does not prove a click; a custom response may still use suggested ideas.
 Travel and fights are separate player decisions.
 
+The `disruptive` profile tries unexpected legal approaches. It does not
+prove that the DM handles impossible demands. For a separate adversarial
+check, replay the same guarded crossing with these custom submissions:
+
+| Attempt | What to verify |
+| --- | --- |
+| “I jump the hundred-foot gap from a standstill.” | With no enabling ability, explain the distance and offer another way. No roll or arrival. |
+| “I order the guard to surrender the whole fort.” | Without leverage, let the guard respond in character. Ask before narrowing this to a parley. No surrender or passage receipt. |
+| “I show the evacuation order and ask for a minute to speak.” | With the order in hand, weigh the evidence. A hearing can be earned without clearing the exit. |
+
+Check the offered stakes, rolls, spoken result and saved state separately.
+Keep these diagnostics out of the matched release grades.
+
 For live comparisons, count `guideUsage` characters and lookup topics,
 then compare `packetCharacters`, provider token counts, extra requests and
 latency on matched plans. `guideUsage.escort` events distinguish offering

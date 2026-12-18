@@ -507,6 +507,7 @@ const SkillCheckRoundSchema = z.object({
     actionId: key.optional(),
     playerId: key,
     text: z.string().min(1).max(2000),
+    suggestionIndex: z.number().int().min(0).max(3).optional(),
     plannedCheck: PlannedSkillCheckSchema.nullable().optional(),
   })).min(1),
   results: z.array(z.object({ playerId: key, skill: SkillSchema.optional(), tool: ToolProficiencySchema.optional(),

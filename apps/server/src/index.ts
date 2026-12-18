@@ -367,7 +367,7 @@ import { runDmTurn, type CombatAftermath, type PartyDecisionResponse } from "./d
 import { arrivalBrief, roundBrief } from "./turn-brief";
 import { activePlayMs, setPlayClock } from "./one-off";
 import { availableCover, heroStatus, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
-import { actionCheckId, mergeOutcomes, recoverAfterRound, storyAdjudication, submitStoryRound } from "./story-adjudication";
+import { actionCheckId, mergeOutcomes, recoverAfterRound, selectedTerms, storyAdjudication, submitStoryRound } from "./story-adjudication";
 import { blockAfterDeath, liveVictory, pendingRelease, releaseDecision, victoryInstruction, witnessTravel } from "./story-state";
 import { climaxBlock, earlierEncounterHere, storyProgression } from "./story-progression";
 import { bindCustody } from "./story-operations";
@@ -3908,13 +3908,14 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
       timedOutPlayerIds.push(id);
       return [];
     }
+    const text=decisionAnswerText(decision, answer.input)!;
     return [{
       playerId: id,
       name: player.name,
       characterId: player.characterId,
       kind: answer.input.kind,
-      text: decisionAnswerText(decision, answer.input)!,
-      plannedCheck: answer.input.kind === "suggestion" ? decision.suggestionChecks?.[answer.input.index] : undefined,
+      text,
+      ...(answer.input.kind==="suggestion" && selectedTerms(decision,id,text,answer.input.index)),
       passedByHost: answer.passedByHost,
       secret: "secret" in answer.input && answer.input.secret === true,
     }];
@@ -3992,8 +3993,8 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
     const names = timedOutPlayerIds.map((id) => players.get(id)?.name).join(", ");
     messages.unshift(dmMessage(campaignId, `**Time’s up.** No response from ${names}.`));
   }
-  const actions = publicResponses.flatMap(({ kind, playerId, text, characterId, plannedCheck }) =>
-    characterId && (kind === "custom" || kind === "suggestion") ? [{ playerId, text, plannedCheck, actionId: newId() }] : []);
+  const actions = publicResponses.flatMap(({ kind, playerId, text, characterId, plannedCheck, suggestionIndex }) =>
+    characterId && (kind === "custom" || kind === "suggestion") ? [{ playerId, text, plannedCheck, suggestionIndex, actionId: newId() }] : []);
   if (actions.length) {
     const party = getCharacters(campaignId);
     const view = viewpoint(play.plan, campaignProgress(play).currentAreaId, party, play.session.partyScenes?.[0]);

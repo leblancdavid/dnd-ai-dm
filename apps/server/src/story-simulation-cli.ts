@@ -14,7 +14,7 @@ import { benchmarkParty } from "./combat-benchmark-party";
 import { combatFallback } from "./combat-narration";
 import { runDmTurn, type GuideUsage } from "./dm";
 import { assessTurn, commitTurn, type ReplayTurn } from "./story-replay";
-import { actionCheckId, mergeOutcomes, recoverAfterRound, storyAdjudication, submitStoryRound } from "./story-adjudication";
+import { actionCheckId, mergeOutcomes, recoverAfterRound, selectedTerms, storyAdjudication, submitStoryRound } from "./story-adjudication";
 import { join } from "node:path";
 import { env } from "./env";
 import { mockScenario } from "./mock-scenario";
@@ -225,7 +225,7 @@ if (!generated) {
 }
 type Beat = {
   area: string; title: string; acts: [number, string, string][];
-  plannedChecks?: SkillCheckRound["actions"][number]["plannedCheck"][];
+  selections?: ReturnType<typeof selectedTerms>[];
   choiceSources?: ("suggestion"|"custom"|"no-options")[];
   question: string; update?: StoryUpdate; absent?: number; privateSeat?:number; forbidden?: RegExp; required?: RegExp; victory?: boolean;
 };
@@ -679,8 +679,7 @@ async function* playtest(): AsyncGenerator<Beat> {
     for (const [who,action] of acts) append(`${party[who].name} proposes: ${action}`,false,aside ? [players[seat].id] : undefined);
     yield { area: area.id, title: `autonomous ${i}`, acts, question: "", victory: battleWon,privateSeat:aside ? seat : undefined,
       choiceSources:acts.map(([,action])=>choiceSource(action)),
-      plannedChecks:acts.map(([,action])=>choices.includes(action) ?
-        decision?.suggestionChecks?.[decision.suggestions.indexOf(action)] : undefined) };
+      selections:acts.map(([who,action])=>selectedTerms(decision,players[who].id,action)) };
     if (aside) {
       privateTrial=false;
       pendingPrompt=undefined;
@@ -769,7 +768,7 @@ for await (const beat of playtest()) {
   if (previousScene !== sceneKey) previous = "";
   previousScene = sceneKey;
   const actions = beat.acts.map(([actor, text], j) => ({ actionId: `${i}-${j}`, playerId: players[actor].id,
-    characterId: party[actor].id, text, plannedCheck: autonomous ? beat.plannedChecks?.[j] : beat.title === "failed check"
+    characterId: party[actor].id, text, ...beat.selections?.[j], plannedCheck: autonomous ? beat.selections?.[j]?.plannedCheck : beat.title === "failed check"
       ? { skill: "athletics" as const, dc: 13, reason: "Climb wet stone" } : null }));
   const deferredIds = new Set(memory.actions?.filter(a=>a.status==="deferred").map(a=>a.actionId));
   const round: SkillCheckRound = { actions, results: [], party: true };

@@ -40,6 +40,22 @@ authored consequence. Investigate its check binding before changing prose.
 Tests: `DM lookup` in `story-replay.test.ts`, `an invitation survives` in
 `story-state.test.ts` and `a request for access` in `story-key-bank.test.ts`.
 
+### Selected options and free text
+
+`selectedTerms` binds the visible option index and check together. Live
+custom submissions never inherit a menu check, even with identical text.
+Simulated selections require a unique visible match. The optional index in
+`SkillCheckRound` survives roll continuations; old saves can omit it.
+`localProposal` may request an offered check directly. Each hero still
+needs a separate result. See “option terms belong to the visible index”
+in `story-replay.test.ts` for duplicate labels and mixed rolls.
+
+`attemptLimits` in `prompt.ts` applies to both paths. Judge feasibility
+from the situation. For example, flattery might earn a hearing with a
+hostile ruler. If the hero demands the crown, explain the obstacle and
+offer the hearing before rolling. This is DM guidance; authoritative
+checks for travel, puzzle changes and ending evidence still apply.
+
 ### Companion consent
 
 For a shared solo request, `story-local.ts` builds an optional

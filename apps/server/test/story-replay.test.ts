@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { CampaignPlaySchema, type SkillCheckRound } from "@dnd/shared";
 import { inspectionResult } from "../src/story-intent";
-import { bindDecision, mergeOutcomes, recoverAfterRound, storyAdjudication, submitStoryRound } from "../src/story-adjudication";
+import { bindDecision, mergeOutcomes, recoverAfterRound, selectedTerms, storyAdjudication, submitStoryRound } from "../src/story-adjudication";
 import { localProposal } from "../src/story-local";
 import { dmGuide } from "../src/dm-guide";
 import { compileKeyBank } from "../src/story-key-bank";
@@ -44,6 +44,34 @@ test("DM lookup restricts history to shared receipts and never exposes authored 
   assert.equal(dmGuide({...input,round:{...t.round,party:false}}),undefined);
   assert.equal(dmGuide({...input,party:[]}),undefined);
   assert.equal(dmGuide({...input,plan:{...t.plan,length:"long"}}),undefined);
+});
+
+test("option terms belong to the visible index and each selected approach keeps its own failure",()=>{
+  const t=snapshot("opening").before;
+  const text="Approach the recessed doorway along the warehouse wall, stepping around the cargo line.";
+  const check={skill:"stealth" as const,dc:15,reason:"Approach the doorway without drawing attention."};
+  const menu={suggestions:[text,text],suggestionChecks:[null,check],suggestionAudiences:[["other"],null]};
+  const actions=t.party.map((h,i)=>({actionId:`walk-${i}`,characterId:h.id,playerId:h.playerId!,text,
+    ...selectedTerms(menu,h.playerId!,text)!}));
+  assert.equal(actions[0].suggestionIndex,1);
+  assert.equal(selectedTerms(menu,"other",text),undefined);
+  assert.equal(selectedTerms(menu,"other",text,0)?.plannedCheck,null);
+  assert.equal(selectedTerms(menu,actions[0].playerId,text,0),undefined);
+  assert.equal(selectedTerms(menu,actions[0].playerId,text+" Then steal the cargo."),undefined);
+  const results=actions.map(a=>({playerId:a.playerId,skill:check.skill,success:false,challengeId:null,summary:"Stealth failed."}));
+  const turn={plan:t.plan,area:t.plan.areas.find(a=>a.id===t.view.areaId)!,party:t.party,memory:emptyMemory(),
+    actions,results,settled:new Set<number>(),puzzleScene:false,battleWon:false};
+  for (const [i,a] of actions.entries())
+    assert.deepEqual(localProposal({...turn,results:results.slice(0,i)}),{kind:"check",check:{characterId:a.characterId,...check}});
+  const proposal=localProposal(turn);
+  assert.ok(proposal?.kind==="decision");
+  const round={actions,party:true,results};
+  const replay={...t,round,memory:turn.memory,text:proposal.text,question:proposal.prompt.question,update:proposal.prompt.story};
+  assert.ok(assessTurn(replay).accepted);
+  assert.deepEqual(commitTurn(replay,true).actions?.map(a=>a.status),["failure","failure"]);
+  assert.equal(localProposal({...turn,results:[results[0],{...results[1],success:true}]}),undefined);
+  assert.equal(localProposal({...turn,actions:actions.map(a=>({...a,suggestionIndex:undefined}))}),undefined);
+  assert.equal(localProposal({...turn,results:results.map(r=>({...r,challengeId:"authored"}))}),undefined);
 });
 
 test("local planning stages only the missing hero's roll and never writes to the saved round",()=>{

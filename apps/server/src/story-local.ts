@@ -82,6 +82,10 @@ function offeredCheck({plan,area,memory,actions,results}:LocalRound) {
     if (!check || results.some(r=>r.playerId===a.playerId) ||
         memory?.actions?.some(r=>r.actionId===a.actionId && (r.check || !openAction(r)))) continue;
     const {verb,clarify,condition}=interpret(a.text);
+    // Selected checks already have terms. Request the roll only; this
+    // confers no authority to complete a second step or grant a reward.
+    if (a.suggestionIndex!==undefined && !condition && clauses(a.text).length===1 &&
+        !/[?;"“”]|[.!]\s*\S/.test(a.text)) return a;
     const partner=actions.length===2 && results.length===1 && actions.find(other=>
       other.playerId!==a.playerId && other.text===a.text && other.plannedCheck?.skill===check.skill &&
       other.plannedCheck.dc===check.dc && other.plannedCheck.reason===check.reason &&
@@ -108,6 +112,23 @@ function offeredCheck({plan,area,memory,actions,results}:LocalRound) {
     const pair=a.text.match(/^((?:I )?(?:inspect|examine|study|check|search) [\p{L} -]+) and (?:the )?[\p{L}-]+[.!]?$/iu);
     if (pair && !interpret(pair[1]).clarify && clauses(a.text).length===1) return a;
   }
+}
+
+// Duplicate choices still have independent rolls. Unbound failed approaches
+// establish only that the party couldn't pass unnoticed.
+function failedApproach({actions,results,memory}:LocalRound,names:string[]) {
+  const [first]=actions;
+  const check=first.plannedCheck;
+  if (first.suggestionIndex===undefined || check?.skill!=="stealth" ||
+      results.length!==actions.length || new Set(actions.map(a=>a.playerId)).size!==actions.length ||
+      !actions.every(a=>a.suggestionIndex===first.suggestionIndex && a.text===first.text &&
+        a.plannedCheck?.skill===check.skill && a.plannedCheck.dc===check.dc && a.plannedCheck.reason===check.reason &&
+        !memory?.actions?.some(m=>m.actionId===a.actionId && !openAction(m)) &&
+        results.some(r=>r.playerId===a.playerId && r.skill===check.skill && r.success===false && r.challengeId===null))) return;
+  const approach=first.text.match(/^approach (the [\p{L} ’'-]+)(?:, [\p{L} ’'-]+)?[.!]?$/iu);
+  if (!approach || interpret(first.text).condition || /\b(?:and|then|without|unseen|unnoticed)\b/i.test(first.text)) return;
+  return names.map((name,action)=>({action,status:"failure" as const,
+    quote:`${name} cannot approach ${approach[1]} unseen.`}));
 }
 
 // Read-only planning for an eligible shared round. No provider, roll, text
@@ -162,6 +183,12 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
     if (!solo && !puzzleScene && !danger) {
       const pending=offeredCheck(turn);
       if (pending?.plannedCheck) return {kind:"check",check:{characterId:pending.characterId,...pending.plannedCheck}};
+      const outcomes=failedApproach(turn,names);
+      if (outcomes) {
+        const text=outcomes.map(o=>o.quote).join("\n\n");
+        if (valid(text,{outcomes})) return shared(text,"Stealth has failed. What do you do now?",
+          ["Call out openly","Look for another approach"],outcomes);
+      }
     }
     if (results.some(r=>r.challengeId?.startsWith("passage:"))) {
       const batch=preparedPassageGrant(plan,area.id,memory,settled,round,names,witnesses);

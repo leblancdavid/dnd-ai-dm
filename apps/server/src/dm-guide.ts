@@ -70,6 +70,8 @@ export function dmGuide({plan,memory,party,here,settled,victory,round,canCheck}:
     (victory || step.phase==="final-battle") && guidance.ending,
   ].filter(Boolean);
   const snapshot={
+    selected:round?.actions.some(a=>a.suggestionIndex!==undefined) ? round.actions.flatMap((a,action)=>
+      a.suggestionIndex===undefined ? [] : [{action,option:a.suggestionIndex,noRoll:a.plannedCheck===null || undefined}]) : undefined,
     here,exits,carry:travelParty(party).error,stations:stations.length ? stations : undefined,
     phase:step.phase,stepHere:"areaId" in step ? step.areaId===here : undefined,
     releaseStillRequired:victory && shared(memory?.finale?.proof?.witnesses) ? pendingRelease(plan,memory) : undefined,

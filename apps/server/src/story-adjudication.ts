@@ -1,4 +1,5 @@
 import type { CampaignPlan, CampaignProgress, Character, NarrativeMemory, RequestDecisionInput, SkillCheckRound, StoryStage } from "@dnd/shared";
+import { canChooseSuggestion } from "@dnd/shared";
 import { benefitError, challengeId, heroStatus } from "./story-benefits";
 import { passageCheckId } from "./story-passage";
 import { checkStoryUpdate, puzzlePromptError, uncoveredActions, type StoryUpdate, type viewpoint } from "./story-memory";
@@ -20,6 +21,18 @@ type Turn = {
   victory: boolean;
   allowInspection: boolean;
 };
+
+// Live clients select an index. Simulated players submit text, so only a
+// unique, visible exact match can stand in for selecting an option.
+export function selectedTerms(decision:Pick<RequestDecisionInput,"suggestions"|"suggestionAudiences"|"suggestionChecks">|undefined,
+  seat:string,text:string,index?:number) {
+  const visible=decision?.suggestions.flatMap((label,i)=>{
+    return label===text && (index===undefined || index===i) && canChooseSuggestion(decision,i,seat) ? [i] : [];
+  });
+  if (visible?.length!==1) return;
+  const suggestionIndex=visible[0];
+  return {suggestionIndex,plannedCheck:decision?.suggestionChecks?.[suggestionIndex]};
+}
 
 export function actionCheckId(plan: CampaignPlan, area: string, action: SkillCheckRound["actions"][number],
   check: Parameters<typeof challengeId>[3]) {
