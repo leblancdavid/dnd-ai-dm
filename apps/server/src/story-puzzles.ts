@@ -539,7 +539,12 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
     if (pin) return label===`press ${pin.side} key`;
     const purpose=command(puzzle.mechanics?.orientation?.split(",")[0] ?? "");
     const raw=command(request);
-    const key = (purpose.startsWith("to ") && raw.endsWith(` ${purpose}`) ? raw.slice(0,-purpose.length-1) : raw)
+    // A player can name the product without repeating its provenance
+    // ("prepare a wax impression" for "prepare a wax impression of the seal").
+    // Match the purpose only; the selected side still determines the result.
+    const product=purpose.match(/^(to (?:prepare|make|create) (?:\p{L}+ ){0,2}\p{L}+) of [\p{L} ]+$/u)?.[1];
+    const suffix=[purpose,product].find(p=>p?.startsWith("to ") && raw.endsWith(` ${p}`));
+    const key = (suffix ? raw.slice(0,-suffix.length-1) : raw)
       .replace(/\b(?:center|centre)\b/,"middle").replace(/ key directly$/," key").replace(/\bspring key$/,"key");
     // The position is the player's selection. A stated function is a
     // hypothesis, never permission to silently move to the winning side.

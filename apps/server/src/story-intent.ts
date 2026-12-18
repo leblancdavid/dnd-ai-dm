@@ -180,6 +180,16 @@ export function objectivePassage(text:string, objective:Objective, actor:string)
 /** For clarification only. A proposed operation may refer to the mechanism
  * by its parts instead of using an authored command. Never authorize by overlap. */
 export function resemblesObjective(text:string, objective:{commands:string[];result:string}) {
+  // A confirmation can restate a protected operation in progress. This
+  // detects a possible choice only; it never authorizes the final result.
+  const confirmation=command(text).match(/^(?:proceed with|continue with|go ahead with) (.+)$/)?.[1];
+  if (confirmation && objective.commands.some(label=>{
+    const [verb,...object]=command(label).split(" ");
+    if (!object.length) return false;
+    const stem=verb.replace(/e$/,"");
+    const ongoing=/^(?:set|put|cut|shut|stop)$/.test(verb) ? verb+verb.at(-1)+"ing" : stem+"ing";
+    return [verb,ongoing].some(v=>` ${confirmation} `.startsWith(` ${v} ${object.join(" ")} `));
+  })) return true;
   const parsed = interpret(text);
   if (!/^(?:place|put|set|insert|move|lift|turn|open|shut|close|brace|secure|wedge|release|free|press|push|pull|raise|lower|slide|attach|fit)$/.test(parsed.verb)) return false;
   const submitted = new Set(words(text.split(/\b(?:before|after|without|unless|if|then)\b/i)[0]));

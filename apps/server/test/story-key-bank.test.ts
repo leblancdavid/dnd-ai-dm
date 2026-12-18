@@ -1581,6 +1581,15 @@ test("reversible tests, near miss, paid bypass and final press use the normal sa
   const answer = puzzle.mechanics.steps![0];
   const position = answer.split(" ")[2];
   assert.equal(move(`Fully press the ${position} spring key.`)?.kind,"solved");
+  const bank=plan.preparation!.puzzles[0].mechanics!;
+  const orientation=bank.orientation;
+  bank.orientation="To prepare a wax impression of the seal, press the reed key.";
+  for (const side of ["left","middle","right"]) {
+    assert.deepEqual(move(`Fully press the ${side} key to prepare a wax impression.`),move(`Press the ${side} key.`));
+    assert.equal(move(`Fully press the ${side} key to prepare a wax impression of another seal.`),undefined);
+    assert.equal(move(`Fully press the ${side} key to prepare a wax impression and pull the lever.`),undefined);
+  }
+  bank.orientation=orientation;
   for (const side of ["left","middle","right"]) {
     assert.deepEqual(move(`Fully depress the ${side} key.`),move(`Press the ${side} key`));
     for (const verb of ["press","test"]) {

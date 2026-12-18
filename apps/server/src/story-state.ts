@@ -480,16 +480,26 @@ function departureTrip(change:string) {
 
 const qualifiedJourney=/\b(?:if|unless|before|after|instead|or|until|once|later|first|provided|only|pretends?|imagines?|refuses?|declines?|stay|wait|won['’]t|will not|changed my mind|can['’]t come)\b/i;
 
+// Separate the proposed journey from its social purpose. Meeting someone
+// at the other end does not imply their presence, movement or assent.
+function sharedCrossing(intent:string) {
+  const ask=intent.trim().match(/^ask ([\p{L}’-]+) to ([\p{L} ’'-]+?)[.!]?$/iu);
+  if (!ask) return;
+  const trip=command(ask[2]).replace(/ to (?:meet|speak (?:with|to)) [\p{L}-]+(?: and (?:families|crew|workers|delegates))?$/u,"");
+  const crossing=trip.match(/^(?:accompany (?:us|you|party) across|(?:cross|come across|go across) with (?:us|party))(?: now)?(?: to ([\p{L} -]+))?$/u);
+  if (crossing) return {name:ask[1],place:crossing[1]};
+}
+
 // Bind a single invitation before asking the DM about consent. An implicit
 // crossing must have one physical destination, even counting blocked exits.
 export function journeyOffer(plan:CampaignPlan,memory:NarrativeMemory,from:string,actor:string,intent:string,witnesses:string[]) {
   if (plan.length!=="one-off" || !actor || !witnesses.length || qualifiedJourney.test(intent)) return;
   const request=intent.trim().match(/^ask ([\p{L}’-]+) to (?:accompany (?:us|the party) to|(?:come|travel|leave|depart) with (?:us|the party) (?:to|for)) (?:the )?([\p{L} -]+?)(, unarmed)?(?:,? (?:and|to) speak to [\p{L} -]+)?[.!]?$/iu);
   const arrange=intent.trim().match(/^arrange for ([\p{L}’-]+) to (?:depart|travel|come) with (?:us|the party)(?: on the (?:ferry|boat|wagon|cart))? to (?:the )?([\p{L} -]+?)[.!]?$/iu);
-  const cross=intent.trim().match(/^ask ([\p{L}’-]+) to cross with (?:us|the party)(?: now)?(?: to speak (?:with|to) ([\p{L}’-]+))?[.!]?$/iu);
-  const name=request?.[1] ?? arrange?.[1] ?? cross?.[1];
+  const cross=sharedCrossing(intent);
+  const name=request?.[1] ?? arrange?.[1] ?? cross?.name;
   if (!name) return;
-  const place=request?.[2] ?? arrange?.[2];
+  const place=request?.[2] ?? arrange?.[2] ?? cross?.place;
   const people=plan.npcs.filter(n=>command(n.name.split(" ")[0])===command(name));
   const places=plan.areas.filter(a=>place ? command(a.name)===command(place) :
     plan.routes.some(r=>r.from===from && r.to===a.id || r.to===from && r.from===a.id));

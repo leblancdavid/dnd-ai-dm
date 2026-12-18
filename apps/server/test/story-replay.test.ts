@@ -413,6 +413,18 @@ test("same-named areas keep separate witnessed memories through a reload, includ
   assert.deepEqual(recallScene(legacy,west).scene?.facts,[note]);
 });
 
+test("a restated finale operation cannot change the world before the battle",()=>{
+  const t=snapshot("aftermath").before;
+  t.victory=false;
+  t.round.actions[0].text="Proceed with opening the relief channel despite the guardians.";
+  const quote=`${t.party[0].name} operates the controls, opening the relief channel.`;
+  t.text=quote;
+  t.update={outcomes:[{action:0,status:"resolved",quote}],world:[{subject:"relief channel",quote}]};
+  const verdict=assessTurn(t);
+  assert.match(verdict.error!,/final choice/);
+  assert.equal(commitTurn(t,verdict.accepted).world?.some(w=>w.quote===quote) ?? false,false);
+});
+
 test("counterfactuals cannot invert checks, force conflicting actions or claim the finale before combat",()=>{
   for (const title of ["failed check","conflicting plans","aftermath"]) {
     const {before:t}=snapshot(title);

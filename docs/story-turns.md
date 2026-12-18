@@ -46,6 +46,9 @@ For a shared solo request, `story-local.ts` builds an optional
 `accompaniment` proposal. `journeyOffer` binds the actor, NPC and adjacent
 destination before the model decides. “Ask Mara to cross with us” needs
 one adjacent destination; a blocked second exit still makes this ambiguous.
+`sharedCrossing` treats a meeting at the far end as a purpose only. It
+cannot establish another person's arrival or authorize a second action
+such as boarding passengers.
 The DM can decline, request a necessary check, or call `agree_to_accompany`
 with no arguments. The server supplies the agreed sentence and ordinary
 `ask_player` decision. This tool neither moves anyone nor lets a model
@@ -62,6 +65,15 @@ successful persuasion check to its speaker and guarded edge. A purpose such
 as “so you can check on the miners” grants no credit for helping them.
 
 ## Encounter progression
+
+Check the protected operation even when an action confirms an earlier
+choice. “Proceed with opening the relief channel” can otherwise bypass the
+exact command check and leave an unearned world fact after defeat.
+`resemblesObjective` can defer such requests but cannot authorize a result.
+See `a restated finale operation` in `story-replay.test.ts`. For a full
+key press, `story-puzzles.ts` can match a shortened product name from the
+spoken purpose. The requested position still controls success or lockout;
+test all three positions in `story-key-bank.test.ts`.
 
 `storyProgression` derives the next step from existing save data. Recompute
 it after travel, passage, a completed puzzle, preparation or victory. The

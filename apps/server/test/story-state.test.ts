@@ -2996,14 +2996,19 @@ test("a companion is bound to one eligible leg before consent and rechecked on a
   const original=structuredClone(memory);
   const consent=accompaniment(turn)!;
   assert.equal(consent.trip.to,"island");
+  const meeting={...action,text:"Ask Mara to accompany you across to meet Ira and the families."};
+  assert.deepEqual(accompaniment({...turn,actions:[meeting]})?.trip,consent.trip);
+  assert.doesNotMatch(consent.text,/Ira|families/);
   assert.deepEqual(memory,original);
   assert.equal(accompaniment({...turn,actions:[action,action]}),undefined);
   for (const text of ["Ask Mara to cross without us.","Ask Mara to cross with us if the tide turns.",
-      "Ask Mara to cross with us now and take the key.","Arrange for Mara to travel with us to the mountain."])
+      "Ask Mara to cross with us now and take the key.","Arrange for Mara to travel with us to the mountain.",
+      "Ask Mara to cross with the party and help the families aboard.","Ask Mara to take the ferry across alone."])
     assert.equal(accompaniment({...turn,actions:[{...action,text}]}),undefined);
   plan.areas.push({...plan.areas[1],id:"quay",name:"Lower Quay"});
   plan.routes.push({from:"inn",to:"quay",description:"A second ferry."});
   assert.equal(accompaniment(turn),undefined);
+  assert.equal(accompaniment({...turn,actions:[meeting]}),undefined);
   action.text="Arrange for Mara to depart with the party on the ferry to Island Landing.";
   const explicit=accompaniment(turn)!;
   assert.equal(explicit.trip.to,"island");
