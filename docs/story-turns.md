@@ -252,6 +252,27 @@ station receiving the clue. A logbook at another station cannot stand in for
 the local letter. See the combined preview and logbook cases in
 `story-key-bank.test.ts`.
 
+`socketDecision` in `story-puzzles.ts` uses the public goal and the actual
+peg position. Both a test and a successful placement can leave a peg in
+place. After a comparison or reset, offer direct placements in physical
+order. When seated, offer the handle and the other positions. Players can
+still lift the peg separately, request a hint or review a clue. Withdrawing
+an unresolved request leaves the device unchanged. `story-local.ts` may
+resume its prompt only when the setting is shared with the entire audience.
+
+“Lift the peg, place it in the middle socket, and pull the handle” is a
+single submission on a board with a free lift and a seated peg. Check the
+prior setting before evaluating the placement and pull. Apply the same rule
+to wrong commitments, including lockout. Watching the preview light alone
+never commits. Check the greenhouse example in `prepared-adventure.test.ts`.
+
+For simultaneous investigations, an authored lift alone can expose a
+feature. `sharedInspection` in `story-round.ts` requires its own matching
+test command and subject. A deeper inspection can have a different result:
+raising a flap can reveal a trail without establishing where it goes.
+See the tent test in `story-replay.test.ts` and the two submission orders
+in `prepared-adventure.test.ts`.
+
 For a directed passage request, `passageRequest` distinguishes the stated
 purpose from an immediate second act. Permission to pass so the party can
 help a crew leaves the rescue outstanding. The check must match the defenders

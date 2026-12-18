@@ -5,6 +5,7 @@ import { fasteningPassage, interpret, matchesAction } from "./story-intent";
 import { checkStoryUpdate, uncoveredActions, type StoryUpdate } from "./story-memory";
 import { characterNarrationName } from "./story-narration";
 import { clauses } from "./story-operations";
+import { socketDecision } from "./story-puzzles";
 import { informationRound, proofFor, type InspectionProof } from "./story-round";
 import { preparedPassageGrant, travelObstacle, travelParty } from "./story-route";
 import { currentOption, preparedAppeal } from "./story-options";
@@ -179,8 +180,15 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
       const next=cast.find(h=>h.playerId===follow?.playerId);
       if (follow && next && follow.playerId!==solo.playerId)
         follow.question=`${characterNarrationName(next,party)}, ${follow.question.replace(/^Your /,"your ")}`;
-      return {kind:"decision",text:quote,prompt:{...(follow ?? {playerId:null,question:"What do you do about the remaining consequences?",
-        suggestions:["Review the outcome","Check on the people affected"],suggestionChecks:[null,null]}),
+      const stations=plan.preparation?.puzzles.flatMap((p,index)=>p.areaId===area.id && !settled.has(index) ? [{p,index}] : []);
+      const station=stations?.length===1 && !battleWon && !danger && puzzleScene ? stations[0] : undefined;
+      const device=station && memory.mechanisms?.find(m=>m.index===station.index);
+      const choice=station && device && !device.locked && !device.outcome && !superseded(memory,device.progress) &&
+        witnesses.every(id=>device.witnesses?.includes(id)) && socketDecision(station.p,device.setting);
+      const resume=choice || (battleWon && memory.finale ?
+        {question:"What do you do about the remaining consequences?",suggestions:["Review the outcome","Check on the people affected"]} :
+        {question:`What do you do next at ${area.name}?`,suggestions:["Look around","Discuss the next step"]});
+      return {kind:"decision",text:quote,prompt:{...(follow ?? {playerId:null,...resume,suggestionChecks:resume.suggestions.map(()=>null)}),
         story:{outcomes:[{action:0,status:"abandoned",quote}]}}};
     }
   }

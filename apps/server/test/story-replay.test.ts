@@ -386,6 +386,12 @@ test("joint inspection needs an exact, available and unopposed reversible test",
   const turn={...t,memory,round,text:batch.text,update:batch.prompt.story,question:batch.prompt.question};
   assert.ok(assessTurn(turn).accepted);
   assert.equal(assessTurn({...turn,text:"The tracks are visible."}).accepted,false);
+  for (const a of actions) a.text="Raise the tent flap";
+  assert.equal(attempt(),undefined);
+  area.observations.push({...test,commands:["Raise the tent flap"],finding:"A muddy path comes into view."});
+  assert.match(attempt()!.text,/raise the tent flap\. A muddy path/);
+  area.observations=[test];
+  for (const a of actions) a.text=text;
   actions[1].text+=" and take the tent";
   assert.equal(attempt(),undefined);
   actions[1].text=text;

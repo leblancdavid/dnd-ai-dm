@@ -13,7 +13,7 @@ import { generateScenario } from "../src/scenario";
 import { achieved, applyFollowUps, branchEffects } from "../src/story-director";
 import { objectivePassage } from "../src/story-intent";
 import { pendingBattlePuzzle } from "../src/story-progression";
-import { bypassDecision, locksBoard, preparedMove } from "../src/story-puzzles";
+import { bypassDecision, locksBoard, preparedMove, preparedPassage, socketDecision, solvedMoves } from "../src/story-puzzles";
 import { emptyMemory, endingError, preparedEnding, trackActions, victoryDecision } from "../src/story-state";
 
 const [entry]=PREPARED_ADVENTURES;
@@ -94,9 +94,10 @@ test("one or several players can inspect a covered feature with one witnessed fi
   const view={areaId:area.id,location:area.name,witnesses};
   const progress=campaignLobby(brief,generated).play.progress!;
   progress.currentAreaId=area.id;
-  for(const reverse of [true,false]) {
+  for(const reverse of [true,false]) for(const short of [true,false]) {
     const memory=emptyMemory();
-    const labels=[inspection.commands![0],"Read the work tags"];
+    const lift=short ? area.observations!.find(o=>o.subjects.includes("cooling rack’s loose cover"))! : inspection;
+    const labels=[lift.commands![0],"Read the work tags by the cooling rack"];
     if (reverse) labels.reverse();
     const actions=party.map((h,i)=>({characterId:h.id,playerId:h.playerId!,actionId:`seat-${i}`,text:labels[i]}));
     const round={actions,party:true,results:[]};
@@ -107,7 +108,9 @@ test("one or several players can inspect a covered feature with one witnessed fi
       text:proposal.text,update:proposal.prompt.story,question:proposal.prompt.question};
     assert.ok(assessTurn(turn).accepted);
     const saved=commitTurn(turn,true);
-    for (const o of [inspection,area.observations!.find(o=>o.kind==="read")!])
+    assert.match(proposal.text,/work tags by the cooling rack/);
+    if(short) assert.doesNotMatch(proposal.text,/runs north|white crust/);
+    for (const o of [lift,area.observations!.find(o=>o.kind==="read")!])
       assert.deepEqual(saved.ledger?.find(l=>l.quote===o.finding)?.witnesses,witnesses);
   }
   for(const label of [...inspection.commands!,
@@ -178,6 +181,7 @@ test("a free reset and new preview remain one reversible operation, with no impl
   assert.equal(expected?.reposition,"lift");
   assert.equal(expected?.kind,"progress");
   for(const text of ["Lift the peg, place it in the middle socket, and inspect the preview light.",
+    "Lift the peg and place it in the middle socket to preview the glass strip.",
     "Lift the peg, place it in the middle socket, and observe the glass strip without pulling the handle.",
     "Lift the peg, place it in the middle socket, and inspect the glass-strip preview.",
     "Lift the peg, then place it in the middle socket to preview its light on the glass strip."]) {
@@ -190,6 +194,59 @@ test("a free reset and new preview remain one reversible operation, with no impl
   assert.equal(move("Pull the handle and inspect the glass-strip preview."),undefined);
   assert.equal(move("Place the peg in the left socket and read the preview light on the glass strip.")?.reposition,"keep");
   assert.equal(preparedMove(plan,p.areaId,"Examine the control station and place the peg in the left socket to preview its light.",new Set())?.inspected,true);
+});
+
+test("a seated peg can be moved and committed once, with the same risk on every side",async()=>{
+  const {plan}=await generateScenario(brief);
+  const p=plan.preparation!.puzzles[0];
+  const state={index:0,setting:"Test the left socket",completedSteps:0};
+  const move=(text:string)=>preparedMove(plan,p.areaId,text,new Set(),[state]);
+  const preview="Place the peg in the left socket to preview the glass-strip light without pulling the handle.";
+  assert.equal(preparedMove(plan,p.areaId,preview,new Set())?.moves?.length,1);
+  const pull="Lift the peg, place it in the middle socket, and pull the handle.";
+  const event=move(pull)!;
+  assert.equal(event.kind,"solved");
+  assert.deepEqual(solvedMoves(p,event.quote,p.mechanics!.moves![event.moves![0]].action,pull),event.moves);
+  assert.match(preparedPassage(p,event,"Ada")!,/Ada lifts the peg free.*middle socket, then pulls the handle/);
+  assert.equal(locksBoard(p,move(pull.replace("middle","right"))!),true);
+  assert.equal(preparedMove(plan,p.areaId,pull,new Set()),undefined);
+  assert.equal(preparedMove(plan,p.areaId,pull,new Set(),[{...state,locked:true}]),undefined);
+  assert.equal(move(pull.replace("and pull","and if safe pull")),undefined);
+  assert.equal(move(pull.replace("pull the handle","open the door")),undefined);
+  assert.equal(move(preview.replace("glass-strip","unrelated dial")),undefined);
+  // A different installation can use the same controls and a different goal.
+  p.mechanics!.orientation="To supply the greenhouse, find the mist socket. Left, middle and right serve heat, mist, shade, one each.";
+  const free=socketDecision(p)!;
+  assert.match(free.question,/mist/);
+  assert.equal(free.suggestions.length,3);
+  for(const text of free.suggestions) assert.equal(preparedMove(plan,p.areaId,text,new Set())?.moves?.length,1);
+  const seated=socketDecision(p,state.setting)!;
+  assert.match(seated.question,/left socket/);
+  assert.ok(seated.suggestions.every(text=>move(text)));
+  assert.ok(!seated.suggestions.some(text=>/left/.test(text)));
+  assert.equal(socketDecision(p,"unknown"),undefined);
+  assert.equal(move(preview),undefined);
+});
+
+test("withdrawing a request resumes the witnessed setting without ending the puzzle",async()=>{
+  const {plan}=await generateScenario(brief);
+  const p=plan.preparation!.puzzles[0];
+  const area=plan.areas.find(a=>a.id===p.areaId)!;
+  const party=benchmarkParty(2,3,BENCHMARK_PARTY);
+  const witnesses=party.map(h=>h.playerId!);
+  const memory=emptyMemory();
+  memory.actions=[{actionId:"old",playerId:witnesses[0],location:area.name,status:"deferred",witnesses,intent:"Check the light"}];
+  memory.mechanisms=[{index:0,setting:"Test the left socket",completedSteps:0,witnesses,progress:"A blue line appears."}];
+  const actions=[{characterId:party[0].id,playerId:witnesses[0],actionId:"cancel",text:"Withdraw my action: Check the light"}];
+  const resume=()=>{
+    const proposal=localProposal({actions,results:[],area,memory,party,plan,settled:new Set(),battleWon:false,puzzleScene:true});
+    assert.ok(proposal?.kind==="decision");
+    return proposal.prompt;
+  };
+  assert.match(resume().question,/left socket/);
+  assert.equal(memory.actions[0].status,"deferred");
+  memory.mechanisms[0].witnesses=witnesses.slice(0,1);
+  assert.doesNotMatch(JSON.stringify(resume()),/socket|consequences|handle/);
 });
 
 test("observations cannot overwrite a saved socket or hide a contradictory second light",async()=>{

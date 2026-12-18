@@ -211,7 +211,8 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
       memory?.world?.some(f => f !== prerequisite && subjects.some(alias => command(`${f.subject} ${f.quote}`).includes(command(alias))))) return;
   const action = recall ? "recalls the" : { inspect: "examines the", collect: "takes the", test: "tests the",
     read:verb==="read" ? "reads the" : "examines the", ask: "asks" }[kind];
-  const label=subjectHere && subjectHere!==subject ? intent.trim().replace(/^(?:I )?(?:read|inspect|examine|study|look at|check) (?:the )?/i,"").replace(/[.!]$/,"") : subject;
+  const label=subjectHere && subjectHere!==subject ? intent.trim().replace(/^(?:I )?(?:read|inspect|examine|study|look at|check) (?:the )?/i,"").replace(/[.!]$/,"") :
+    kind==="read" ? subjects.find(s=>command(s)===subject && /\bthe\b/i.test(s))?.replace(/^the /i,"") ?? subject : subject;
   const lead = speaker ? `${actor} asks ${intent.trim().replace(/^(?:I )?ask /i,"").replace(/[.!]$/,"")}.` :
     `${actor} ${action} ${label}.`;
   const text = `${lead} ${finding}`;

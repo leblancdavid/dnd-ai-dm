@@ -153,6 +153,27 @@ export function keyClarification(puzzle:Puzzle,intent:string,actor:string) {
 }
 
 // The question describes the choice of action, never a favored setting.
+// Once the players have compared their clues, offer operations in physical
+// order. A test and an advance can both leave the peg seated.
+export function socketDecision(puzzle:Puzzle,setting?:string) {
+  const m=puzzle.mechanics;
+  const target=m?.orientation?.match(/\bfind the ([\p{L} -]+) socket\./iu)?.[1];
+  if (m?.socketBoard?.reset!=="free" || m.socketBoard.commit!=="handle" ||
+      !target || !circuits(puzzle)?.includes(target) ||
+      !m.moves?.some(move=>move.at===1 && command(move.action)==="pull handle") ||
+      !m.moves.some(move=>move.at===1 && command(move.action)==="lift peg" && move.effect==="test" && !move.locksUntilBypass) ||
+      !sides.every(side=>m.moves!.some(move=>!move.locksUntilBypass && socketPreview(puzzle,move.action)?.position===side))) return;
+  if (!setting) return {
+    question:`Which socket fits the clues for ${target}: left, middle or right? You can place the peg and pull the handle in one turn, or just preview the light.`,
+    suggestions:sides.map(side=>`Place the peg in the ${side} socket`),
+  };
+  const current=socketPreview(puzzle,setting);
+  if (current) return {
+    question:`The peg is in the ${current.position} socket. Does that fit the clues for ${target}?${m.socketBoard.wrongCommit==="lock" ? " A wrong pull locks the board." : ""} Do you pull the handle or move the peg?`,
+    suggestions:["Pull the handle",...sides.filter(s=>s!==current.position).map(s=>`Place the peg in the ${s} socket`)],
+  };
+}
+
 export function puzzleQuestion(puzzle:Puzzle,step=0) {
   const m=puzzle.mechanics;
   if (m?.keyBank && !step)
@@ -338,6 +359,7 @@ function operation(intent: string, puzzle: Puzzle) {
     // Reading the automatic light between two unconditional commands is
     // already covered by the placement response. Keep the explicit pull.
     if (puzzle.mechanics.socketBoard.reset==="free" && /\bglass strip\b/i.test(puzzle.mechanics.orientation ?? "")) {
+      intent=intent.replace(/^(.*\bsocket) to preview (?:the |its )?glass[ -]strip(?: light)?(?= without pulling (?:the )?handle[.!]?$|[.!]?$)/i,"$1 to preview the light");
       // Keep the explicit exclusion for the reset-and-place validator. It
       // still requires a selected peg and an available free lift.
       if (puzzle.mechanics.moves?.some(m=>m.at===1 && command(m.action)==="pull handle"))
@@ -729,10 +751,19 @@ function acceptsBypass(intent: string, action: string, cost: string) {
 
 // A single hero may explicitly perform consecutive prepared steps. Match
 // every clause in order; never cherry-pick a setting from a longer request.
+// A free lift belongs to the replacement, not to a third mechanism step.
+// Validate it against the prior setting before parsing either kind of pull.
+function replacementPull(puzzle:Puzzle,request:string,setting?:string) {
+  const match=request.match(/^((?:lift|remove) (?:the )?peg(?:,? then| and(?: then)?|,) (?:place|put|insert|set) (?:it|the peg) (?:in|into) (?:the )?(left|middle|right) socket),? (?:and then|and|then) pull (?:the )?handle[.!]?$/i);
+  if (!match || !puzzle.mechanics?.moves?.some(m=>!m.at && socketPreview(puzzle,m.action)?.position===match[2].toLowerCase() &&
+      selected(m.action,match[1],puzzle,setting))) return request;
+  return `Place the peg in the ${match[2]} socket then pull the handle`;
+}
+
 function sequence(puzzle: Puzzle, start: number, intent: string, setting?:string) {
   const moves = puzzle.mechanics?.moves;
   if (!moves || interpret(intent).excluded || /[.!]\s*\S/.test(intent)) return;
-  const request=operation(intent,puzzle).trim();
+  const request=replacementPull(puzzle,operation(intent,puzzle).trim(),setting);
   const calls=/\bfirst and last calls\b/i.test(puzzle.mechanics?.orientation ?? "") &&
     request.match(/^((?:play|sound) (?:the )?(?:low|middle|high) bell first) (?:and|then|and then) (?:the )?((?:low|middle|high) gong last)[.!]?$/i);
   const clauses = calls ? [calls[1],`play ${calls[2]}`] :
@@ -763,10 +794,10 @@ function sequence(puzzle: Puzzle, start: number, intent: string, setting?:string
 // Older practice devices describe a free, reversible demonstration in their
 // rule but only store a preview and the winning handle response. Never borrow
 // that response (or infer a free reset on a device with a real cost).
-function demonstration(puzzle:Puzzle,intent:string,start:number) {
+function demonstration(puzzle:Puzzle,intent:string,start:number,setting?:string) {
   const {rule,moves,steps} = puzzle.mechanics ?? {};
   if (!moves || steps?.length !== 2 || start > 1 || !freeReset(puzzle)) return;
-  const parts = operation(intent,puzzle).trim().split(/\s+(?:and then|and|then)\s+/i);
+  const parts = replacementPull(puzzle,operation(intent,puzzle).trim(),setting).split(/\s+(?:and then|and|then)\s+/i);
   if (parts.length !== 2 || /[?;"“”]|[.!]\s*\S/.test(intent) || interpret(intent).excluded || interpret(intent).condition) return;
   const tests = moves.flatMap((m,i) => m.at === 0 && m.effect === "test" && /^test \w+ socket$/.test(command(m.action)) &&
     selected(m.action,parts[0],puzzle) && (!start || reselect(puzzle,start,i)) ? [i] : []);
@@ -1191,10 +1222,11 @@ function candidateMove(plan: CampaignPlan | null, areaId: string | null, request
     const reposition=(first:number)=>{
       const prior=socketPreview(puzzle,physical?.setting);
       const placement=socketPreview(puzzle,puzzle.mechanics?.moves?.[first]?.action);
-      return puzzle.mechanics?.socketBoard?.reset==="free" && prior && placement && prior.position!==placement.position
+      return puzzle.mechanics?.socketBoard?.reset==="free" && prior && placement &&
+        (prior.position!==placement.position || /^(lift|remove) peg /.test(command(intent)))
         ? {reposition:"lift" as const} : {};
     };
-    const demo = demonstration(puzzle,intent,at);
+    const demo = demonstration(puzzle,intent,at,physical?.setting);
     if (demo) {
       candidates.push({index,moves:demo.moves,quote:demo.quote,kind:"test",reset:at > 0,...reposition(demo.moves[0])});
       return;
@@ -1659,7 +1691,7 @@ export function solvedMoves(puzzle:Puzzle,progress:string,setting:string|undefin
   if (!moves) return;
   const single=moves.flatMap((m,i)=>m.effect==="advance" && m.response===progress ? [i] : []);
   if (single.length) return single.length===1 ? single : undefined;
-  const chain=sequence(puzzle,0,intent);
+  const chain=sequence(puzzle,0,intent,setting);
   if (chain?.length===2 && moves[chain[0]].action===setting && chain.every(i=>moves[i].effect==="advance") &&
       chain.map(i=>moves[i].response).join(" ")===progress) return chain;
 }
@@ -1781,7 +1813,7 @@ export function puzzleTransition(puzzle: Puzzle, start: number, event: Event, in
     }
   }
   if (event.kind === "test" && event.moves?.length === 2 && intents.length === 1 && !moves[event.moves[1]]?.locksUntilBypass) {
-    const demo = demonstration(puzzle,intents[0],start);
+    const demo = demonstration(puzzle,intents[0],start,setting);
     if (!demo || demo.quote !== event.quote || event.moves.some((m,i) => m !== demo.moves[i]) ||
         event.steps || event.cost || event.alternative) return "Use only the reversible demonstration for this setting.";
     event.reset = start > 0;

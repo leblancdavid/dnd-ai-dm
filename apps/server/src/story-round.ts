@@ -149,21 +149,27 @@ function sharedInspection(plan:CampaignPlan,area:Area,memory:NarrativeMemory,
   const {actions}=round;
   const request=normalize(actions[0].text);
   const parts=inspectionParts(actions[0].text);
-  if (!parts ||
+  // Lifting alone may reveal a feature. Only an explicit standalone test
+  // authorizes that finding; never borrow the result of a deeper search.
+  const lift=!parts && request.match(/^(lift|raise) (the [\p{L} '-]+)$/u);
+  const surface=parts ?? lift;
+  if (!surface ||
       round.results.length || actions.some(a=>a.plannedCheck || a.operation || normalize(a.text)!==request) ||
       memory.scenes.some(s=>s.location===area.name && s.danger) ||
       memory.developments?.some(d=>plan.preparation?.developments?.[d.index]?.areaId===area.id && !d.shown)) return;
-  const options=area.observations?.filter(o=>o.commands && sameInspection(area,parts,o.commands));
+  const options=area.observations?.filter(o=>o.commands && (parts ? sameInspection(area,parts,o.commands) :
+    !interpret(request).clarify && o.commands.some(c=>normalize(c)===request) &&
+    o.subjects.some(s=>command(s)===command(surface[2]))));
   if (options?.length!==1 || options[0].kind!=="test" || options[0].requires) return;
   const {subjects,finding,question,suggestions}=options[0];
-  const steps=[`${parts[1]} ${parts[2]}`,`${parts[3]} ${parts[4]}`];
+  const steps=parts ? [`${parts[1]} ${parts[2]}`,`${parts[3]} ${parts[4]}`] : [request];
   const relevant=(s:string)=>subjects.some(label=>words(command(label)).some(w=>words(command(s)).includes(w)));
   // An unrelated partial look stays on its owner's ledger. Never work
   // around an outstanding roll, a physical change or the same subject.
   if (memory.actions?.some(a=>a.location===area.name && openAction(a) &&
       (a.status!=="partial" || a.check || a.pendingCommand || a.steps?.length ||
        !/^(inspect|examine|study|read)$/.test(interpret(a.intent).verb) || relevant(a.intent)))) return;
-  if (!relevant(parts[2]) || memory.world?.some(f=>relevant(f.subject)) || memory.custody?.some(c=>relevant(c.item)) ||
+  if (!relevant(surface[2]) || memory.world?.some(f=>relevant(f.subject)) || memory.custody?.some(c=>relevant(c.item)) ||
       superseded(memory,finding) || unverifiedEnding([finding,question,...suggestions].join(" ")) ||
       memory.ledger?.some(e=>e.areaId===area.id && (e.kind==="branch" || e.kind==="combat")) ||
       [request,...steps].some(text=>authoredCheck(plan,area.id,text) || accessChallenge(plan,area.id,text) ||
@@ -175,7 +181,8 @@ function sharedInspection(plan:CampaignPlan,area:Area,memory:NarrativeMemory,
   const together=actions.length>1 ? actions.map((_,i)=>i) : undefined;
   const actors=together ? `${names.slice(0,-1).join(", ")} and ${names.at(-1)}` : names[0];
   const suffix=together ? "" : "s";
-  const text=`${actors} ${parts[1]}${suffix} ${parts[2]} and ${parts[3]}${suffix} ${parts[4]}. ${finding}`;
+  const look=parts ? ` and ${parts[3]}${suffix} ${parts[4]}` : "";
+  const text=`${actors} ${surface[1]}${suffix} ${surface[2]}${look}. ${finding}`;
   if (text.length>400) return;
   const outcomes=actions.map((_,action)=>({action,status:"resolved" as const,quote:text,...(together && {together})}));
   if (checkDisposition(round,outcomes,names)) return;

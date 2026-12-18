@@ -185,13 +185,25 @@
             "suggestions": ["Read the work tags", "Travel to Founder's Workshop"]
           },
           {
+            "kind": "test",
+            "commands": [
+              "Lift the cooling rack’s loose cover",
+              "Lift the loose cover beneath the cooling rack"
+            ],
+            "subjects": ["cooling rack’s loose cover", "loose cover beneath the cooling rack"],
+            "finding": "A narrow service channel comes into view beneath the rack.",
+            "question": "What do you want to learn about the channel?",
+            "suggestions": ["Examine the service channel", "Examine the cooling rack"]
+          },
+          {
             "kind": "read",
             "commands": [
               "Read the work tags",
+              "Read the work tags by the cooling rack",
               "Inspect the work tags"
             ],
             "subjects": [
-              "work tags",
+              "work tags", "work tags by the cooling rack",
               "tags"
             ],
             "finding": "Alden’s tag hangs beside the names of the two absent workers. Each used this shelf on a different day. Nobody from the opposite shelf is missing.",
