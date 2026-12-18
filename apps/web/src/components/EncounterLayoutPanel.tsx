@@ -234,11 +234,11 @@ export default function EncounterLayoutPanel({
       <details>
         <summary>Paths and distances</summary>
         <ul>
-           {layout.paths.map(({ from, to, feet, difficult, climb, swim, fly, jumpable, burrow, blocksLineOfEffect }, index) => (
+            {layout.paths.map(({ from, to, feet, difficult, climb, swim, fly, jumpable, jumpHeight, burrow, blocksLineOfEffect }, index) => (
             <li key={index}>{zones.get(from)} ↔ {zones.get(to)} · {feet} ft
               {climb ? " · climb" : ""}
               {swim ? " · swim" : ""}
-               {jumpable ? " · jump or fly" : fly ? " · flight only" : ""}
+                {jumpHeight ? ` · ${jumpHeight}-ft high jump or fly` : jumpable ? " · jump or fly" : fly ? " · flight only" : ""}
               {burrow ? " · burrow only" : ""}
               {difficult || isDifficultArea(combat, from) || isDifficultArea(combat, to) ? " · difficult terrain" : ""}
               {blocksLineOfEffect || burrow ? " · blocks direct attacks and spells" : ""}</li>

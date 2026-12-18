@@ -60,10 +60,11 @@ export const SummonMemberSchema = z.discriminatedUnion("kind", [
 export type SummonMember = z.infer<typeof SummonMemberSchema>;
 
 export const SummonedCombatantSchema = z.object({
-  spell: z.enum([...SUMMONING_SPELLS, "find_familiar"]), casterId: id, concentrationId: id.optional(), memberId: id,
+  spell: z.enum([...SUMMONING_SPELLS, "find_familiar", "find_steed"]), casterId: id, concentrationId: id.optional(), memberId: id,
   familiarSpirit: z.enum(["celestial", "fey", "fiend"]).optional(),
   familiarShape: AlternateFamiliarShapeSchema.optional(),
   familiarScareSpent: z.literal(true).optional(),
+  mounted: z.literal(true).optional(),
   expiresRound: z.number().int().positive().safe().optional(),
   object: AnimatedObjectSchema.optional(), order: SummonOrderSchema.optional(), hostile: z.literal(true).optional(),
 });

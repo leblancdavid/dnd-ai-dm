@@ -3,11 +3,17 @@ import { z } from "zod";
 export const EncounterPresetSchema = z.enum([
   "close-quarters", "open-approach", "barricaded-approach", "shadowed-ruins", "unlit-cavern",
   "rocky-escarpment", "flooded-crossing", "snowbound-pass", "sunlit-clearing", "broken-bridge", "earthen-bank",
-  "submerged-grotto",
+  "submerged-grotto", "raised-landing",
 ]);
 export type EncounterPreset = z.infer<typeof EncounterPresetSchema>;
 
 const zoneId = z.string().min(1).max(80);
+export const DivineSenseSiteSchema = z.object({
+  zoneId,
+  name: z.string().trim().min(1).max(80),
+  type: z.enum(["consecrated", "desecrated"]),
+});
+export type DivineSenseSite = z.infer<typeof DivineSenseSiteSchema>;
 export const EncounterTaskKindSchema = z.enum(["lock", "trap", "sleight-of-hand", "use-object"]);
 export const ENCOUNTER_TASK_LABELS = {
   lock: "Open lock", trap: "Disarm trap", "sleight-of-hand": "Sleight of Hand", "use-object": "Use Object",
@@ -47,13 +53,15 @@ export const EncounterLayoutSchema = z.object({
     climb: z.literal(true).optional(),
     swim: z.literal(true).optional(),
      fly: z.literal(true).optional(),
-     jumpable: z.literal(true).optional(),
+      jumpable: z.literal(true).optional(),
+      jumpHeight: z.number().int().min(1).max(30).optional(),
     burrow: z.literal(true).optional(),
     blocksLineOfEffect: z.boolean().optional(),
   })).min(1).max(60),
   partyStart: zoneId,
   enemyStart: zoneId,
-  tasks: z.array(EncounterTaskSchema).max(12).optional(),
+   tasks: z.array(EncounterTaskSchema).max(12).optional(),
+   divineSenseSites: z.array(DivineSenseSiteSchema).max(12).optional(),
 }).superRefine((layout, ctx) => {
   const ids = new Set(layout.zones.map(({ id }) => id));
   const paths = new Set(layout.paths.map(({ from, to }) => JSON.stringify([from, to].sort())));
@@ -61,7 +69,7 @@ export const EncounterLayoutSchema = z.object({
     paths.size !== layout.paths.length ||
     !ids.has(layout.partyStart) || !ids.has(layout.enemyStart) ||
     layout.paths.some(({ from, to }) => from === to || !ids.has(from) || !ids.has(to));
-  if (invalid) {
+   if (invalid) {
     ctx.addIssue({ code: "custom", message: "Encounter paths and starts must reference distinct, defined zones." });
     return;
   }
@@ -73,7 +81,10 @@ export const EncounterLayoutSchema = z.object({
    if (layout.paths.some(({ climb, swim, fly, burrow }) => [climb, swim, fly, burrow].filter(Boolean).length > 1)) {
     ctx.addIssue({ code: "custom", path: ["paths"], message: "A path can require only one of climbing, swimming, flying, or burrowing." });
    }
-   if (layout.paths.some(({ jumpable, fly, blocksLineOfEffect }) => jumpable && (!fly || blocksLineOfEffect))) {
+   if (layout.divineSenseSites?.some(site => !ids.has(site.zoneId))) {
+     ctx.addIssue({ code: "custom", path: ["divineSenseSites"], message: "Divine Sense sites must reference encounter zones." });
+   }
+    if (layout.paths.some(({ jumpable, fly, blocksLineOfEffect }) => jumpable && (!fly || blocksLineOfEffect))) {
      ctx.addIssue({ code: "custom", path: ["paths"], message: "A jumpable path must be an open gap marked for flight." });
    }
   const connected = new Set([layout.partyStart]);
@@ -81,6 +92,9 @@ export const EncounterLayoutSchema = z.object({
     for (const { from, to } of layout.paths) {
       if (connected.has(from)) connected.add(to);
       if (connected.has(to)) connected.add(from);
+    }
+    if (layout.paths.some(path => path.jumpHeight !== undefined && (!path.jumpable || path.jumpHeight > path.feet))) {
+      ctx.addIssue({ code: "custom", path: ["paths"], message: "Set a jump height no greater than the movement cost on a jumpable path." });
     }
   }
   if (connected.size !== ids.size) {

@@ -81,7 +81,7 @@ export function reviewEncounterRoster(
     let shrink = -1;
     for (const [index, group] of monsters.entries()) {
       const hasAnother = monsters.some((other, i) => other.kind === group.kind && i !== index);
-      if (group.name || (group.count <= 1 && !hasAnother)) continue;
+      if (group.name || group.ghostKey || (group.count <= 1 && !hasAnother)) continue;
       const previous = monsters[shrink];
       if (!previous || BESTIARY[group.kind].xp > BESTIARY[previous.kind].xp) shrink = index;
     }

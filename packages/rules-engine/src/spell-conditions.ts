@@ -1,7 +1,7 @@
 import type { Ability, Character, Combatant, CombatState, MonsterAilment, PendingCombatReaction, RestorableCondition, SpellCondition } from "@dnd/shared";
 import { applyTimedEffect, auraOfProtectionBonus, automaticallyFailsCombatSave, canConcentrate, combatSaveMode, combatSavingThrow, dancingLightsRange,
-  randomId, removeAid, rollCantripSource, useLegendaryResistance, wildShapePounceVictim } from "./combat";
-import { monsterStats, wildShapeStats } from "./bestiary";
+   protectedFromCreature, reconcilePossession, randomId, removeAid, rollCantripSource, useLegendaryResistance, wildShapePounceVictim } from "./combat";
+import { hasWebWalker, monsterStats, wildShapeStats } from "./bestiary";
 import { savingThrow, type Rng, type RollMode, type SavingThrowResult } from "./dice";
 import { saveReroll } from "./class-features";
 import { antimagicAt, canSeeCombatant, encounterEffectDistance, zoneDistance } from "./encounter-layout";
@@ -86,10 +86,12 @@ export function combatConditions(actor: Combatant, state?: CombatState | null): 
   if (!actor.spellConditions?.length && !restrained && !blinded && !actor.heroism?.length && !immunities?.length &&
     !actor.venom && !actor.repeatingPoison && !actor.persistentPoison && !actor.monsterAilments?.length &&
      !actor.turnedUndead && !actor.kiStuns?.length && !hasPoisonImmunity(actor) && !actor.emptyBodyExpiresRound &&
-    !actor.harmReduction && !charmImmune && !actor.intimidatingPresence && !actor.exhaustion && !actor.conditions.includes("frightened")) return actor.conditions;
+     !actor.harmReduction && !charmImmune && !actor.intimidatingPresence && !actor.exhaustion && !actor.possessedBy &&
+     !actor.conditions.includes("frightened")) return actor.conditions;
   const freedom = hasFreedomOfMovement(actor);
   const spellConditions = actor.spellConditions?.filter(({ condition, spell, progress }) =>
-    (!actor.antimagicSuppressed || spell === "prismatic_wall" || (condition === "petrified" && progress?.failures === 3)) &&
+     (!actor.antimagicSuppressed || spell === "prismatic_wall" || (condition === "petrified" && progress?.failures === 3)) &&
+     !(spell === "web" && hasWebWalker(actor)) &&
     (!freedom || (condition !== "paralyzed" && condition !== "restrained"))) ?? [];
   const conditions = [
     ...actor.conditions, ...spellConditions.map(({ condition }) => condition), ...(restrained ? ["restrained"] : []),
@@ -100,6 +102,7 @@ export function combatConditions(actor: Combatant, state?: CombatState | null): 
     ...(actor.venom?.paralyzedUntilRound ? ["paralyzed"] : []),
     ...(actor.monsterAilments ?? []).map(({ condition }) => condition),
     ...(actor.turnedUndead ? ["turned"] : []),
+    ...(actor.possessedBy ? ["possessed", "incapacitated"] : []),
     ...(actor.exhaustion ? ["exhausted"] : []),
     ...(actor.intimidatingPresence?.some(effect => !effect.resisted) ? ["frightened"] : []),
     ...(actor.harmReduction ? ["diseased"] : []),
@@ -162,7 +165,7 @@ function reconcileTemporaryHp(state: CombatState): CombatState {
   if (!state.combatants.some(({ temporaryHp, heroism, concentration }) =>
     temporaryHp || heroism?.length || concentration?.spell === "heroism")) return state;
   const sources = new Map(state.combatants.filter((actor) =>
-    actor.concentration?.spell === "heroism" && canConcentrate(actor))
+    actor.concentration?.spell === "heroism" && !actor.concentration.readiedTrigger && canConcentrate(actor))
     .map((actor) => [actor.id, actor.concentration!.id]));
   const recipients = new Map<string, string>();
   let changed = false;
@@ -180,7 +183,7 @@ function reconcileTemporaryHp(state: CombatState): CombatState {
     return { ...actor, heroism: heroism?.length ? heroism : undefined, temporaryHp: expired ? undefined : pool };
   });
   const combatants = remaining.map((actor) => {
-    if (actor.concentration?.spell !== "heroism") return actor;
+    if (actor.concentration?.spell !== "heroism" || actor.concentration.readiedTrigger) return actor;
     const targetId = recipients.get(actor.concentration.id);
     if (targetId === actor.concentration.targetId) return actor;
     changed = true;
@@ -240,7 +243,10 @@ export function reconcileSpellConditions(state: CombatState, atTurnStart = false
       state = { ...state, turn: { ...state.turn, chargeFrom: undefined } };
     }
   }
-  state = reconcileDefensiveMagic(state);
+  state = reconcilePossession(reconcileDefensiveMagic(state));
+  if (state.turn?.beastMultiattack && state.combatants[state.turnIndex]?.wildShape?.form !== state.turn.beastMultiattack) {
+    state = { ...state, turn: { ...state.turn, beastMultiattack: undefined } };
+  }
   state = resolveEndingBattlefields(state, canConcentrate, defaultRng);
   state = reconcileCombatSummons(state);
   state = reconcileCombatSpellDurations(state);
@@ -287,7 +293,8 @@ export function reconcileSpellConditions(state: CombatState, atTurnStart = false
   const remaining = state.combatants.map((actor) => {
     if (!actor.spellConditions?.length) return actor;
     const spellConditions = actor.spellConditions.filter((effect) => {
-      if (actor.withdrawn || actor.life?.status === "dead" || (actor.kind === "monster" && actor.hp === 0)) return false;
+       if (actor.withdrawn || actor.life?.status === "dead" || (actor.kind === "monster" && actor.hp === 0) ||
+         (effect.spell === "web" && hasWebWalker(actor))) return false;
       const sourceIndex = order.get(effect.sourceId);
        if (!((effect.spell === "prismatic_spray" || effect.spell === "prismatic_wall") && effect.condition === "blinded" && effect.dc !== undefined) &&
          effect.spell !== "telekinesis" &&
@@ -312,7 +319,7 @@ export function reconcileSpellConditions(state: CombatState, atTurnStart = false
   });
   const combatants = remaining.map((actor) => {
     const concentration = actor.concentration;
-     if (!concentration || (!linkedConditions.has(concentration.spell) &&
+     if (!concentration || concentration.readiedTrigger || (!linkedConditions.has(concentration.spell) &&
        (concentration.spell !== "branding_smite" || concentration.targetId === actor.id))) return actor;
     const targetId = linkedTargets.get(concentration.id);
     if (targetId === concentration.targetId) return actor;
@@ -498,7 +505,9 @@ function* endSaveSequence(state: CombatState): Generator<EndSave, { state: Comba
     const ability = (effect.spell === "prismatic_spray" || effect.spell === "prismatic_wall") && effect.progress ? "con" : SPELLS[effect.spell].saveAbility;
     const suppressed = actor.antimagicSuppressed && effect.spell !== "prismatic_wall";
     if (!suppressed && effect.spell === "command" && effect.startsRound === state.round) continue;
-    const source = state.combatants.find(({ id }) => id === effect.sourceId);
+     const source = state.combatants.find(({ id }) => id === effect.sourceId);
+     const wards = source && ["charmed", "frightened", "hypnotized", "compelled", "dancing", "possessed"].includes(effect.condition) &&
+       protectedFromCreature(state, actor, source);
     if (suppressed || (effect.spell === "compulsion" && !compulsionDirection(state, actor)) ||
       effect.spell === "phantasmal_killer" || effect.spell === "weird" || effect.progress?.failures === 3 ||
       !ability || SPELLS[effect.spell].condition?.noRepeatSave || effect.dc === undefined || effect.saveModifier === undefined ||
@@ -508,7 +517,8 @@ function* endSaveSequence(state: CombatState): Generator<EndSave, { state: Comba
     }
     const result = resolveSave(yield {
       key: `${index}:${effect.spell}`, reason: SPELLS[effect.spell].name, ability, modifier: effect.saveModifier + aura,
-      dc: effect.dc, mode: combatSaveMode(actor, ability, "spell", false, effect.condition, true, nimbusSpellAdvantage(actor, source)),
+       dc: effect.dc, mode: combatSaveMode(actor, ability, "spell", false, effect.condition, true,
+         Boolean(wards) || nimbusSpellAdvantage(actor, source)),
     });
     const counted = countedControlSave(effect, result.save.success);
     if (counted?.condition === "petrified") updated = { ...updated, concentration: undefined };
@@ -536,7 +546,7 @@ function* endSaveSequence(state: CombatState): Generator<EndSave, { state: Comba
     const result = resolveSave(yield { key, reason: conditionSaveNames[ailment.effect], ability,
       modifier: ailment.saveModifier + aura, dc: ailment.dc,
       mode: combatSaveMode(updated, ability, against, Boolean(source && canSeeCombatant(state, actor, source)),
-        scare ? "frightened" : undefined) });
+        scare ? "frightened" : undefined, undefined, Boolean(source && protectedFromCreature(state, actor, source))) });
     const { save } = result;
     const petrifies = (ailment.effect === "cockatrice_bite" || ailment.effect === "petrifying_breath") && !save.success;
     saves.push({ targetId: actor.id, name: actor.name, effect: ailment.effect, ...result, ...(petrifies && { petrified: true as const }) });

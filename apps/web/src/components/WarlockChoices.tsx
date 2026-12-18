@@ -23,7 +23,8 @@ export default function WarlockChoices({ character, disabled, onUse }: {
   const [firstRitual, secondRitual] = ritualChoices;
   const pactForms = pactWeaponOptions(character);
   const pactForm = form && pactForms.includes(form) ? form : pactForms[0];
-  const pact = supplies.conjuredPactWeapon;
+   const pact = supplies.conjuredPactWeapon;
+   const bond = supplies.pactRelics?.find(relic => relic.id === supplies.pactBondId);
   return <details className="sheet-supplies">
     <summary>Warlock · Patron{limit > 0 && " and invocations"}{ranks.length > 0 && " · Mystic Arcanum"}</summary>
     {limit > 0 && <fieldset disabled={disabled || !character.hp} className="combat-action-fields">
@@ -82,10 +83,17 @@ export default function WarlockChoices({ character, disabled, onUse }: {
     {character.level >= 3 && !supplies.pactTome && !supplies.pactChain && <fieldset className="combat-action-fields" disabled={disabled || !character.hp}>
       <legend>Pact of the Blade{Boolean(supplies.pactBlade) && " · chosen"}</legend>
        <p className="small">Conjure a magical melee weapon in an empty hand. You are proficient with it.</p>
-      {!supplies.pactBlade && <button type="button" className="ghost-button"
+       {!supplies.pactBlade && <button type="button" className="ghost-button"
          onClick={() => onUse({ kind: "pact-blade", revision })}>Choose Pact of the Blade permanently</button>}
+       {supplies.pactBlade && supplies.pactRelics?.map(relic => <div key={relic.id}>
+         {relic.name}{relic.bonus ? ` (+${relic.bonus})` : ""}{" "}
+         <button type="button" className="ghost-button" disabled={supplies.equipment?.weapon !== null || Boolean(supplies.equipment?.offhand)}
+           onClick={() => onUse(relic === bond ? { kind: "unbind-pact-relic", revision } : { kind: "bind-pact-relic", revision, relicId: relic.id })}>
+           {relic === bond ? "Break bond" : "Bind weapon"} · one-hour ritual
+         </button>
+       </div>)}
        {supplies.pactBlade && (pact ? <>
-         <p>{gearName(pact.weapon)}{pact.twoHanded && " · two-handed grip"}</p>
+         <p>{bond?.name ?? gearName(pact.weapon)}{pact.twoHanded && " · two-handed grip"}</p>
          {versatileDamage(pact.weapon) && !supplies.equipment?.shield && <button type="button" className="ghost-button"
            onClick={() => onUse({ kind: "pact-weapon", revision, change: { kind: "grip", twoHanded: !pact.twoHanded } })}>
            {pact.twoHanded ? "Use one hand" : "Use both hands"}
@@ -145,5 +153,28 @@ export default function WarlockChoices({ character, disabled, onUse }: {
         </>}
       </fieldset>;
     })}
+  </details>;
+}
+
+export function GrantPactRelic({ character, disabled, onUse }: {
+  character: Character; disabled: boolean; onUse: (input: UseSuppliesInput) => void;
+}) {
+  const [weapon, setWeapon] = useState<(typeof WeaponKeySchema.options)[number]>("dagger");
+  const [name, setName] = useState("");
+  const [bonus, setBonus] = useState(1);
+  return <details className="panel">
+    <summary>Found magic weapon · {character.name}</summary>
+    <p className="small">Record an owned weapon eligible for Pact of the Blade. Exclude artifacts and sentient weapons.</p>
+    <label className="field">Name <input value={name} maxLength={80} onChange={event => setName(event.target.value)} /></label>
+    <label className="field">Weapon <select value={weapon} onChange={event => setWeapon(WeaponKeySchema.parse(event.target.value))}>
+      {WeaponKeySchema.options.map(key => <option key={key} value={key}>{gearName(key)}</option>)}
+    </select></label>
+    <label className="field">Attack and damage bonus <select value={bonus} onChange={event => setBonus(Number(event.target.value))}>
+      {[0, 1, 2, 3].map(value => <option key={value} value={value}>+{value}</option>)}
+    </select></label>
+    <button type="button" className="ghost-button" disabled={disabled || !name.trim()} onClick={() => {
+      onUse({ kind: "grant-pact-relic", revision: characterSupplies(character).revision, relic: { name: name.trim(), weapon, bonus } });
+      setName("");
+    }}>Grant magic weapon</button>
   </details>;
 }

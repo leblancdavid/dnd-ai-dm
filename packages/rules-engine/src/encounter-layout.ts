@@ -4,7 +4,7 @@ import type {
   EncounterLayout,
   EncounterPreset,
 } from "@dnd/shared";
-import { monsterStats, wildShapeStats } from "./bestiary";
+import { hasWebWalker, monsterStats, wildShapeStats } from "./bestiary";
 import { combatConditions, hasFreedomOfMovement, hasTimedCombatEffect } from "./spell-conditions";
 import { abilityModifier } from "./dice";
 import { gazeSenseObserver } from "./gaze-of-two-minds";
@@ -58,6 +58,22 @@ export function encounterLayout(preset: EncounterPreset): EncounterLayout {
        { from: "party", to: "enemy", feet: 20, fly: true, jumpable: true },
       { from: "party", to: "bend", feet: 25 },
       { from: "bend", to: "enemy", feet: 25 },
+    ],
+    partyStart: "party",
+    enemyStart: "enemy",
+  };
+  if (preset === "raised-landing") return {
+    zones: [
+      { id: "exit", name: "Road", exit: true },
+      { id: "party", name: "Courtyard" },
+      { id: "stairs", name: "Stone stairs" },
+      { id: "enemy", name: "Raised landing" },
+    ],
+    paths: [
+      { from: "exit", to: "party", feet: 10 },
+      { from: "party", to: "enemy", feet: 5, fly: true, jumpable: true, jumpHeight: 4 },
+      { from: "party", to: "stairs", feet: 15 },
+      { from: "stairs", to: "enemy", feet: 10 },
     ],
     partyStart: "party",
     enemyStart: "enemy",
@@ -192,11 +208,11 @@ export function suffersSunlightSensitivity(state: CombatState, actor: Combatant)
 }
 
 function adjacentPaths(layout: EncounterLayout, zoneId: string, clearPath = false) {
-   return layout.paths.flatMap(({ from, to, feet, difficult, climb, swim, fly, jumpable, burrow, blocksLineOfEffect }) => {
+    return layout.paths.flatMap(({ from, to, feet, difficult, climb, swim, fly, jumpable, jumpHeight, burrow, blocksLineOfEffect }) => {
     if (clearPath && (blocksLineOfEffect || burrow)) return [];
     const moveCost = difficult ? feet * 2 : feet;
-     if (from === zoneId) return [{ zoneId: to, feet, moveCost, climb, swim, fly, jumpable, burrow, blocksLineOfEffect }];
-     if (to === zoneId) return [{ zoneId: from, feet, moveCost, climb, swim, fly, jumpable, burrow, blocksLineOfEffect }];
+      if (from === zoneId) return [{ zoneId: to, feet, moveCost, climb, swim, fly, jumpable, jumpHeight, burrow, blocksLineOfEffect }];
+      if (to === zoneId) return [{ zoneId: from, feet, moveCost, climb, swim, fly, jumpable, jumpHeight, burrow, blocksLineOfEffect }];
     return [];
   });
 }
@@ -299,7 +315,16 @@ export function encounterCoverBonus(state: CombatState, source: Combatant, targe
   return zone?.threeQuartersCover ? 5 : zone?.halfCover ? 2 : 0;
 }
 
-export function encounterEffectDistance(state: CombatState, source: Pick<Combatant, "zoneId">, target: Pick<Combatant, "zoneId">): number | null {
+type CombatPosition = Pick<Combatant, "zoneId"> & Partial<Pick<Combatant, "id" | "grapple">>;
+
+export function swallowedBy(actor?: Partial<Pick<Combatant, "grapple">>) {
+  const link = actor?.grapple;
+  return link && "swallowed" in link && link.swallowed ? link.sourceId : undefined;
+}
+
+export function encounterEffectDistance(state: CombatState, source: CombatPosition, target: CombatPosition): number | null {
+  const swallower = swallowedBy(source);
+  if ((!source.id || source.id !== target.id) && (swallowedBy(target) || (swallower && swallower !== target.id))) return Infinity;
   if (!state.layout) return null;
   return source.zoneId && target.zoneId ? zoneDistance(state.layout, source.zoneId, target.zoneId, true,
     (from, path) => solidBarrierBlocks(state, from, path.zoneId) ? Infinity : path.feet) : Infinity;
@@ -361,7 +386,20 @@ export function canLocateCombatant(state: CombatState, observer: Combatant, targ
   if (observer.id !== target.id) observer = gazeSenseObserver(state, observer);
   return !combatConditions(target).includes("banished") && !target.conditions.includes("blink ethereal") &&
     (!isHiddenFrom(target, observer) || canUseBlindsight(state, observer, target) || canUseBlindsense(state, observer, target) ||
-      canUseTremorsense(state, observer, target));
+       canUseTremorsense(state, observer, target) || canUseWebSense(state, observer, target));
+}
+
+/** Web Sense provides a location through shared webbing, even without sight. */
+export function canUseWebSense(state: CombatState, observer: Combatant, target: Combatant): boolean {
+  observer = gazeSenseObserver(state, observer);
+  const { zoneId: from } = observer;
+  const { zoneId: to } = target;
+  if (!from || !to || !observer.hp || observer.withdrawn || target.withdrawn || swallowedBy(observer) || swallowedBy(target) ||
+    !(wildShapeStats(observer) ?? monsterStats(observer))?.webSense ||
+    combatConditions(observer).includes("unconscious") ||
+    [observer, target].some(actor => combatConditions(actor).some(condition => condition === "banished" || condition === "blink ethereal")) ||
+    antimagicAt(state, to)) return false;
+  return Boolean(spellAreaAt(state, from, "web", area => area.zoneIds.includes(to)));
 }
 
 /** Vibrations travel through connected ground, including burrow paths, but do not grant sight or line of effect. */
@@ -392,10 +430,11 @@ export function canUseBlindsight(state: CombatState, observer: Combatant, target
 }
 
 /** Light spreads from each bearer along paths that admit line of effect. */
-export function spellAreaAt(state: CombatState, zoneId: string, spell: NonNullable<CombatState["spellAreas"]>[number]["spell"]) {
+export function spellAreaAt(state: CombatState, zoneId: string, spell: NonNullable<CombatState["spellAreas"]>[number]["spell"],
+  matches?: (area: NonNullable<CombatState["spellAreas"]>[number]) => boolean) {
   if (spell !== "antimagic_field" && spell !== "prismatic_wall" && antimagicAt(state, zoneId)) return undefined;
   return state.spellAreas?.find((area) => area.spell === spell && area.expiresRound > state.round &&
-    area.zoneIds.includes(zoneId) && (!area.concentrationId || state.combatants.some((source) =>
+    area.zoneIds.includes(zoneId) && (!matches || matches(area)) && (!area.concentrationId || state.combatants.some((source) =>
       source.id === area.sourceId && source.hp > 0 && !source.withdrawn && source.concentration?.id === area.concentrationId)));
 }
 
@@ -417,6 +456,7 @@ const obscuringClouds = ["fog_cloud", "cloudkill", "incendiary_cloud", "stinking
 
 function inObscuringCloud(state: CombatState, zoneId: string): boolean {
   return Boolean(spellAreaAt(state, zoneId, "sleet_storm") ||
+    state.inkClouds?.some(cloud => cloud.expiresRound > state.round && cloud.zoneIds.includes(zoneId)) ||
     (!spellAreaAt(state, zoneId, "wind_wall") && !spellAreaAt(state, zoneId, "gust_of_wind") &&
       obscuringClouds.some((spell) => spellAreaAt(state, zoneId, spell))));
 }
@@ -550,6 +590,7 @@ export function seesFearSource(actor: Combatant, state?: CombatState | null): bo
 export function canSeeCombatant(state: CombatState, observer: Combatant, target: Combatant, useBlindsight = true): boolean {
   if (observer.id === target.id) return true;
   observer = gazeSenseObserver(state, observer);
+  if (swallowedBy(target) || (swallowedBy(observer) && swallowedBy(observer) !== target.id)) return false;
   if (combatConditions(target).includes("banished") || combatConditions(observer).includes("banished") ||
     target.conditions.includes("blink ethereal")) return false;
   if (useBlindsight && canUseBlindsight(state, observer, target)) return true;
@@ -654,7 +695,7 @@ export function remainingMovement(state: CombatState, actor: Combatant, mode?: P
 export const RETREAT_MOVEMENT_FEET = 5;
 
 export function retreatMovementCost(actor: Combatant, state?: CombatState): number {
-  const difficult = Boolean(state && actor.zoneId && !hasFreedomOfMovement(actor) && isDifficultArea(state, actor.zoneId));
+  const difficult = Boolean(state && actor.zoneId && !hasFreedomOfMovement(actor) && isDifficultArea(state, actor.zoneId, actor));
   return RETREAT_MOVEMENT_FEET * (1 + Number(actor.conditions.includes("prone")) + Number(difficult));
 }
 
@@ -662,25 +703,40 @@ export function isEncounterExit(state: CombatState, actor: Combatant): boolean {
   return state.layout?.zones.some(({ id, exit }) => id === actor.zoneId && exit) ?? false;
 }
 
-export function isDifficultArea(state: CombatState, zoneId: string): boolean {
+export function isDifficultArea(state: CombatState, zoneId: string, actor?: Combatant): boolean {
   const spells = ["entangle", "grease", "spike_growth", "web", "insect_plague", "black_tentacles", "sleet_storm", "blade_barrier", "wall_of_thorns", "earthquake"] as const;
-  if (violentStormAt(state, zoneId) || spells.some((spell) => spellAreaAt(state, zoneId, spell))) return true;
+  if (violentStormAt(state, zoneId) || spells.some(spell => !(spell === "web" && actor && hasWebWalker(actor)) &&
+    spellAreaAt(state, zoneId, spell))) return true;
   return state.difficultAreas?.some(({ zoneIds }) => zoneIds.includes(zoneId)) ?? false;
 }
 
-function canJumpPath(state: CombatState, actor: Combatant, path: AdjacentPath) {
-  if (!path.jumpable || actor.kind !== "pc" || state.combatants[state.turnIndex]?.id !== actor.id ||
+function canJumpPath(state: CombatState, actor: Combatant, path: AdjacentPath, readiedRunUp?: number) {
+  const form = wildShapeStats(actor) ?? monsterStats(actor);
+  if (!path.jumpable || (actor.kind !== "pc" && !form?.standingLeap) ||
+      (readiedRunUp === undefined && state.combatants[state.turnIndex]?.id !== actor.id) ||
       combatConditions(actor).includes("prone") || submerged(state, actor) ||
       state.layout?.zones.some(({ id, underwater }) => id === path.zoneId && underwater) ||
       state.combatants.some(target => target.grapple?.sourceId === actor.id)) return false;
-  const form = wildShapeStats(actor);
   const strength = form?.strength ?? actor.strengthScore;
   if (strength === undefined) return false;
   const runUp = state.turn?.jumpRunUp;
-  const running = runUp?.zoneId === actor.zoneId && runUp?.feet === 10;
+  const running = readiedRunUp === undefined ? runUp?.zoneId === actor.zoneId && runUp?.feet === 10 : readiedRunUp === 10;
   const secondStory = running && actor.thiefLevel ? Math.max(0, abilityModifier(form?.dex ?? actor.dexterityScore ?? 10)) : 0;
-  const base = form?.key === "frog" ? 10 : (running ? strength : Math.floor(strength / 2)) + secondStory;
-  return path.feet <= base * (state.turn?.stepOfTheWind ? 2 : 1) * (hasTimedCombatEffect(actor, "jump") ? 3 : 1);
+  const high = path.jumpHeight !== undefined;
+  const distance = high ? Math.max(0, 3 + abilityModifier(strength)) : strength;
+  const standingLeap = high ? form?.standingLeap?.highFeet : form?.standingLeap?.longFeet;
+  const base = standingLeap ?? ((running ? distance : Math.floor(distance / 2)) + secondStory);
+  const step = readiedRunUp === undefined && state.turn?.stepOfTheWind ? 2 : 1;
+  return (path.jumpHeight ?? path.feet) <= base * step * (hasTimedCombatEffect(actor, "jump") ? 3 : 1);
+}
+
+export function mountedSteed(state: CombatState, rider: Combatant) {
+  return state.combatants.find(actor => actor.summoned?.spell === "find_steed" && actor.summoned.mounted &&
+    actor.summoned.casterId === rider.id && actor.zoneId === rider.zoneId && actor.hp > 0 && !actor.withdrawn &&
+    rider.hp > 0 && !rider.withdrawn && !rider.wildShape &&
+     !combatConditions(actor).includes("prone") &&
+     ![rider, actor].some(entry => combatConditions(entry).some(condition =>
+       ["banished", "blink ethereal", "unconscious", "paralyzed", "petrified"].includes(condition))));
 }
 
 function pathMovementCost(state: CombatState, actor: Combatant, from: string, path: AdjacentPath, mode: PathMode | undefined, jumping = false): number {
@@ -695,7 +751,7 @@ function pathMovementCost(state: CombatState, actor: Combatant, from: string, pa
      return Infinity;
    }
    if (jumping) return path.feet;
-  const affected = hand === "difficult" || isDifficultArea(state, from) || isDifficultArea(state, path.zoneId);
+  const affected = hand === "difficult" || isDifficultArea(state, from, actor) || isDifficultArea(state, path.zoneId, actor);
   const thorny = spellAreaAt(state, from, "wall_of_thorns") || spellAreaAt(state, path.zoneId, "wall_of_thorns");
   const gust = spellAreaAt(state, from, "gust_of_wind");
   const againstGust = gust && state.layout && gust.sourceId !== actor.id && gust.zoneIds.includes(path.zoneId) &&
@@ -717,10 +773,12 @@ export function encounterMovementDistance(state: CombatState, actor: Combatant, 
      (start, path) => pathMovementCost(state, actor, start, path, pathMode(actor, path), start === actor.zoneId && canJumpPath(state, actor, path))) : Infinity;
 }
 
-export function encounterDestinations(state: CombatState, actor: Combatant, readied = false, forced = false) {
+export function encounterDestinations(state: CombatState, actor: Combatant, readied = false, forced = false, readiedRunUp = 0) {
   const { layout } = state;
-  if (!layout || !actor.zoneId || sphereAround(state, actor) || combatConditions(actor).includes("suspended")) return [];
+  if (!layout || !actor.zoneId || swallowedBy(actor) || sphereAround(state, actor) || combatConditions(actor).includes("suspended")) return [];
   const from = actor.zoneId;
+  const mount = !forced && mountedSteed(state, actor);
+  if (mount && readied) return [];
   const threats = !forced && combatConditions(actor, state).includes("frightened")
     ? state.combatants.filter(source => source.zoneId && !source.withdrawn && (
        actor.intimidatingPresence?.some(effect => !effect.resisted && effect.sourceId === source.id) ||
@@ -729,12 +787,16 @@ export function encounterDestinations(state: CombatState, actor: Combatant, read
         (effect.spell === "fear" || effect.spell === "eyebite") && effect.sourceId === source.id)))) : [];
   const paths = adjacentPaths(layout, from).flatMap((path) => {
     if (threats.some(source => zoneDistance(layout, path.zoneId, source.zoneId!) < zoneDistance(layout, from, source.zoneId!))) return [];
-     const mode = pathMode(actor, path);
-     const jumping = !mode && !readied && !forced && canJumpPath(state, actor, path);
-     const moveCost = pathMovementCost(state, actor, from, path, mode, jumping);
+      const mover = mount || actor;
+      const mode = pathMode(mover, path);
+      const jumping = !mount && !mode && !forced && canJumpPath(state, actor, path, readied ? readiedRunUp : undefined);
+      const moveCost = pathMovementCost(state, mover, from, path, mode, jumping);
     if (!Number.isFinite(moveCost)) return [];
     const zone = layout.zones.find(({ id }) => id === path.zoneId);
-    const movement = remainingMovement(state, actor, mode, readied);
+     const movement = mount
+       ? Math.max(0, remainingMovement(state, mount, mode, true) * (state.turn?.steedAction === "dash" ? 2 : 1) -
+           (state.turn?.steedMovementSpent ?? 0))
+       : remainingMovement(state, actor, mode, readied);
      return [{ ...path, moveCost, movement, flying: mode === "fly", jumping, name: zone?.name ?? path.zoneId, exit: zone?.exit ?? false }];
   });
   const rule = state.combatants[state.turnIndex]?.id === actor.id ? state.turn?.control : undefined;

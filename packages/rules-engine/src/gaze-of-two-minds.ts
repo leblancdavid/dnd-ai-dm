@@ -1,8 +1,8 @@
 import type { Character, Combatant, CombatState, PendingCombatReaction } from "@dnd/shared";
 import { canTakeCombatAction, combatTurn, currentCombatant, pendingCombatReaction, randomId, spendCombatAction } from "./combat";
-import { sphereAround } from "./defensive-magic";
-import { antimagicAt, encounterEffectDistance } from "./encounter-layout";
-import { hasGazeOfTwoMinds } from "./invocations";
+import { creatureType, sphereAround } from "./defensive-magic";
+import { antimagicAt, encounterDistance, encounterEffectDistance } from "./encounter-layout";
+import { hasGazeOfTwoMinds, hasVoiceOfTheChainMaster } from "./invocations";
 import { combatConditions } from "./spell-conditions";
 import { updateHiding } from "./stealth";
 
@@ -18,8 +18,9 @@ function present(actor: Combatant) {
 export function linkedGazeTarget(state: CombatState, caster: Combatant) {
   const link = caster.gaze;
   if (!link || !state.active || link.expiresRound < state.round || !present(caster)) return;
-  return state.combatants.find(target => target.id === link.targetId && target.id !== caster.id &&
-    target.kind === "pc" && present(target));
+  return state.combatants.find(target => target.id === link.targetId && target.id !== caster.id && present(target) &&
+    (link.familiar ? target.hp > 0 && target.summoned?.spell === "find_familiar" && target.summoned.casterId === caster.id
+       : target.kind === "pc" || target.visibleHumanoid || creatureType(target) === "humanoid"));
 }
 
 function activeGazeTarget(state: CombatState, caster: Combatant) {
@@ -42,19 +43,20 @@ export function reconcileGazeLinks(state: CombatState) {
     expired.has(actor.id) ? { ...actor, gaze: undefined } : actor) } : state;
 }
 
-function gazeAction(state: CombatState, hero: Character) {
+function senseAction(state: CombatState, hero: Character) {
   const actor = currentCombatant(state);
   if (!state.active || !state.layout || state.timeStop || pendingCombatReaction(state) || actor?.id !== hero.id ||
-      !hasGazeOfTwoMinds(hero) || !actor.zoneId || actor.wildShape?.magic || !canTakeCombatAction(actor) ||
+      !actor.zoneId || actor.wildShape?.magic || !canTakeCombatAction(actor) ||
       !present(actor) || antimagicAt(state, actor.zoneId)) return;
   const spent = spendCombatAction(combatTurn(state));
   if (spent.ok) return { actor, turn: spent.turn };
 }
 
 export function gazeTouchTargets(state: CombatState, hero: Character) {
-  const ready = gazeAction(state, hero);
+  const ready = hasGazeOfTwoMinds(hero) && senseAction(state, hero);
   if (!ready || ready.actor.gaze || sphereAround(state, ready.actor)) return [];
-  return state.combatants.filter(target => target.kind === "pc" && target.playerId && target.id !== ready.actor.id &&
+  return state.combatants.filter(target => (target.kind === "pc" ? Boolean(target.playerId) : target.visibleHumanoid || creatureType(target) === "humanoid") &&
+    target.id !== ready.actor.id &&
     !target.wildShape && target.hp > 0 && present(target) && !combatConditions(target).includes("unconscious") &&
     !antimagicAt(state, target.zoneId) && !sphereAround(state, target) &&
     (encounterEffectDistance(state, ready.actor, target) ?? Infinity) <= 5);
@@ -72,8 +74,8 @@ export function validGazeConsent(state: CombatState, hero: Character, prompt: Ga
     gazeTouchTargets({ ...state, pendingReaction: undefined }, hero).some(target => target.id === prompt.targetId);
 }
 
-function setGaze(state: CombatState, actor: Combatant, targetId?: string) {
-  const gaze = targetId ? { targetId, expiresRound: state.round + 1 } : undefined;
+function setGaze(state: CombatState, actor: Combatant, targetId?: string, familiar?: true) {
+  const gaze = targetId ? { targetId, expiresRound: state.round + 1, ...(familiar && { familiar }) } : undefined;
   return updateHiding({ ...state, combatants: state.combatants.map(candidate => candidate.id === actor.id ? { ...candidate, gaze } : candidate) });
 }
 
@@ -81,14 +83,30 @@ export function respondGazeConsent(state: CombatState, hero: Character, prompt: 
   const ready = { ...state, pendingReaction: undefined };
   if (!accept) return ready;
   if (!validGazeConsent(state, hero, prompt)) return;
-  const action = gazeAction(ready, hero);
+  const action = senseAction(ready, hero);
   if (action) return setGaze({ ...ready, turn: action.turn }, action.actor, prompt.targetId);
 }
 
 export function maintainGaze(state: CombatState, hero: Character) {
-  const action = gazeAction(state, hero);
-  const subject = action && activeGazeTarget(state, action.actor);
+  const action = hasGazeOfTwoMinds(hero) && senseAction(state, hero);
+  const subject = action && !action.actor.gaze?.familiar && activeGazeTarget(state, action.actor);
   if (action && subject) return setGaze({ ...state, turn: action.turn }, action.actor, subject.id);
+}
+
+export function familiarSenseTargets(state: CombatState, hero: Character) {
+  const action = senseAction(state, hero);
+  if (!action || action.actor.gaze) return [];
+  return state.combatants.filter(target => target.hp > 0 && target.zoneId && present(target) &&
+    target.summoned?.spell === "find_familiar" && target.summoned.casterId === hero.id &&
+    !antimagicAt(state, target.zoneId) &&
+    (hasVoiceOfTheChainMaster(hero) || (encounterDistance(state, action.actor, target) ?? Infinity) <= 100));
+}
+
+export function useFamiliarSenses(state: CombatState, hero: Character, targetId: string) {
+  const action = senseAction(state, hero);
+  if (action && familiarSenseTargets(state, hero).some(target => target.id === targetId)) {
+    return setGaze({ ...state, turn: action.turn }, action.actor, targetId, true);
+  }
 }
 
 export function endGaze(state: CombatState, actor: Combatant) {

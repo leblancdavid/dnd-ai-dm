@@ -44,10 +44,13 @@ export function divineSenseReadings(state: CombatState, heroId?: string | null):
   const readings: NonNullable<CombatState["divineSenseReadings"]> = [];
   if (sphereAround(state, source)) return readings;
   for (const actor of state.combatants) {
-    if (actor.id === heroId || !actor.hp || !onPlane(actor) || sphereAround(state, actor) ||
+     if (actor.id === heroId || !actor.hp || actor.possession || !onPlane(actor) || sphereAround(state, actor) ||
       (encounterEffectDistance(state, source, actor) ?? 0) > 60) continue;
     const type = creatureType(actor);
     if (type === "celestial" || type === "fiend" || type === "undead") readings.push({ type, zoneId: actor.zoneId });
+  }
+  for (const site of state.layout?.divineSenseSites ?? []) {
+    if ((encounterEffectDistance(state, source, site) ?? Infinity) <= 60) readings.push(site);
   }
   // Do not leak the order of hidden creatures in initiative.
   return readings.sort((a, b) => (a.zoneId ?? "").localeCompare(b.zoneId ?? "") || a.type.localeCompare(b.type));

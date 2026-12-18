@@ -1,6 +1,6 @@
 import { campaignProgress, characterSupplies, type Campaign, type CampaignDifficulty, type Character, type CombatState, type Player } from "@dnd/shared";
 import { clearContactMadness, combatOutcome, damageHero, reconcileSpellConditions, relieveHeroExhaustion, samePartyScene, savingThrowModifier, syncHeroVitality, updateGrapples } from "@dnd/rules-engine";
-import { getCampaignPlay, getCharacterById, getCharacters, getCombat, inTransaction, saveCampaignPlay, saveCombat as dbSaveCombat, touchCampaign, updateCampaignSummary, updateCharacter } from "./db";
+import { carryGhostPossessionImmunities, getCampaignPlay, getCharacterById, getCharacters, getCombat, inTransaction, saveCampaignPlay, saveCombat as dbSaveCombat, touchCampaign, updateCampaignSummary, updateCharacter } from "./db";
 import { encounterHeroWards, resolveExplorationCast, resolveExplorationConcentration, resolveExplorationPrayer, resolveExplorationRevival, resolveThoughtProbe } from "./exploration-spells";
 import { syncExplorationWards } from "./exploration-wards";
 import { applyProgressCommand } from "./campaign-progress";
@@ -67,6 +67,9 @@ export function createToolContext(
     campaignMinute() {
       const progress = campaignProgress(getCampaignPlay(campaign.id));
       return progress.elapsedMinutes + (progress.activityMinutes ?? 0);
+    },
+    ghostPossessionImmunities() {
+      return campaignProgress(getCampaignPlay(campaign.id)).ghostPossessionImmunities;
     },
     grantExplorationInspiration(bardId, targetId) {
       return inTransaction(() => {
@@ -482,7 +485,8 @@ export function createToolContext(
         } else if (combat || currentCombat?.active) {
           const original = getCampaignPlay(campaign.id);
           const closing = combat ?? reconcileSpellConditions({ ...currentCombat!, active: false });
-           const play = syncExplorationWards(syncSummonJournal(original, closing), closing);
+           const synced = syncExplorationWards(syncSummonJournal(original, closing), closing);
+           const play = currentCombat?.active ? carryGhostPossessionImmunities(synced, closing) : synced;
           if (play !== original) saveCampaignPlay(campaign.id, play);
         }
         syncPartyFromCombat(combat);

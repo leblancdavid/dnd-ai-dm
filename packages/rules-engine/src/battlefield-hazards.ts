@@ -1,12 +1,12 @@
 import type { Ability, Combatant, CombatState, SpellArea } from "@dnd/shared";
-import { monsterStats } from "./bestiary";
+import { hasWebWalker, monsterStats } from "./bestiary";
 import {
   applySpellCondition, auraOfProtectionBonus, automaticallyFailsCombatSave, combatSavingThrow, combatSaveMode,
-  combatTurn, damageForSavingThrow, damageSaveMode, dangerSenseAdvantage, isCombatTarget, resolveCombatDamage, spellAreaZoneIds,
+   combatTurn, damageForSavingThrow, damageSaveMode, dangerSenseAdvantage, isCombatTarget, protectedFromCreature, resolveCombatDamage, resolveMountDisplacement, spellAreaZoneIds,
   spendCombatAction, useLegendaryResistance,
 } from "./combat";
 import { abilityModifier, defaultRng, rollDice, type Rng, type Roll } from "./dice";
-import { antimagicAt, canSeeCombatant, clearPathsFrom, directionalAreaZoneIds, spellAreaAt, windWallBetween, zoneDistance } from "./encounter-layout";
+import { antimagicAt, canSeeCombatant, clearPathsFrom, directionalAreaZoneIds, spellAreaAt, swallowedBy, windWallBetween, zoneDistance } from "./encounter-layout";
 import { hasHalflingLuck } from "./lineages";
 import { combatConditions, hasFreedomOfMovement, hasPoisonImmunity, reconcileSpellConditions } from "./spell-conditions";
 import { SPELLS, spellDamageRoll } from "./spells";
@@ -47,7 +47,7 @@ const gasHazards = new Set<SpellArea["spell"]>(["cloudkill", "incendiary_cloud",
 export type HeroAreaSave = (target: Combatant, ability: Ability) => number;
 export type AreaEvent = {
   deferredFocus?: boolean;
-  spell: SpellArea["spell"] | "phantasmal_killer" | "weird" | "blink" | "prismatic_spray" | "acid_arrow" | "holy_nimbus";
+  spell: SpellArea["spell"] | "phantasmal_killer" | "weird" | "blink" | "prismatic_spray" | "acid_arrow" | "holy_nimbus" | "swallow";
   sourceId?: string;
   targetId: string;
   name: string;
@@ -108,7 +108,7 @@ function prepareHazard(state: CombatState, target: Combatant, area: SpellArea, t
   if (area.dc === undefined || !ability || !triggers[area.spell]?.includes(trigger) ||
     ["earthquake", "reverse_gravity", "wall_of_ice", "storm_of_vengeance", "sleet_storm"].includes(area.spell)) return null;
   const stats = monsterStats(target);
-  if (area.spell === "web" && (hasFreedomOfMovement(target) || stats?.conditionImmunities?.includes("restrained") ||
+  if (area.spell === "web" && (hasWebWalker(target) || hasFreedomOfMovement(target) || stats?.conditionImmunities?.includes("restrained") ||
     target.spellConditions?.some(({ spell, concentrationId }) => spell === "web" && concentrationId === area.concentrationId))) return null;
   if (area.spell === "stinking_cloud" && (hasPoisonImmunity(target) || stats?.conditionImmunities?.includes("poisoned") ||
     stats?.damageImmunities?.includes("poison") ||
@@ -297,7 +297,7 @@ export function initialBattlefieldPulse(state: CombatState, area: SpellArea, rng
 function specialBattlefieldPulse(state: CombatState, area: SpellArea, trigger: Trigger, rng: Rng, heroSave?: HeroAreaSave) {
   const events: AreaEvent[] = [];
   const combatants = state.combatants.map((target) => {
-    if (!areaContains(area, target) || sphereAround(state, target) || !isCombatTarget(target) ||
+    if (!areaContains(area, target) || swallowedBy(target) || sphereAround(state, target) || !isCombatTarget(target) ||
       globeBlocks(state, area.castZoneId, target.zoneId, SPELLS[area.spell].level)) return target;
     const impact = specialHazard(state, target, area, trigger, rng, heroSave);
     if (impact) events.push({ ...impact.event, sourceId: area.sourceId });
@@ -321,7 +321,7 @@ export function detonateBead(state: CombatState, area: SpellArea, zoneId = area.
   let next = withoutArea(state, area);
   const events: AreaEvent[] = [];
   for (const target of next.combatants) {
-    if (!target.zoneId || !zones.has(target.zoneId) || !isCombatTarget(target) || sphereAround(next, target)) continue;
+    if (!target.zoneId || !zones.has(target.zoneId) || swallowedBy(target) || !isCombatTarget(target) || sphereAround(next, target)) continue;
     const check = saveAgainstArea(next, target, "dex", area.dc!, rng, area.sourceId, heroSave);
     const hit = resolveCombatDamage(check.target, damageForSavingThrow(check.target, "dex", total, check.success, true), false, rng, "fire", next);
     next = replaceActor(next, hit.target);
@@ -483,8 +483,8 @@ function prismaticWallImpact(state: CombatState, target: Combatant, area: SpellA
 }
 
 export function hazardReaches(state: CombatState, target: Combatant, area: SpellArea) {
-  if (!isCombatTarget(target) || area.expiresRound <= state.round ||
-    (area.spell !== "prismatic_wall" && antimagicAt(state, target.zoneId))) return false;
+  if (!isCombatTarget(target) || swallowedBy(target) || area.expiresRound <= state.round ||
+    (area.spell !== "prismatic_wall" && antimagicAt(state, target.zoneId)) || (area.spell === "web" && hasWebWalker(target))) return false;
   const source = state.combatants.find(actor => actor.id === area.sourceId);
   if (sphereAround(state, target) || globeBlocks(state, area.castZoneId ?? source?.zoneId, target.zoneId, SPELLS[area.spell].level)) return false;
   if (area.spell === "gust_of_wind" && area.sourceId === target.id) return false;
@@ -537,7 +537,10 @@ export function applyAreaHazards(state: CombatState, targetId: string, trigger: 
     const impact = resolveHazard(state, target, area, trigger, rng, options.heroSave, options.choose);
     if (!impact) continue;
     if (impact.retching) state = { ...state, turn: { ...combatTurn(state), action: "other", retching: true } };
-    state = saveAreaTarget(state, impact.updated);
+    const beforeImpact = state;
+    const updated = { ...state, combatants: state.combatants.map(actor => actor.id === targetId ? impact.updated : actor) };
+    state = "pushedFeet" in impact && impact.pushedFeet ? updated
+      : reconcileSpellConditions(resolveMountDisplacement(state, updated, rng, options.heroSave));
     if (area.spell === "guardian_of_faith" && impact.event.damage) {
       const dealt = (area.guardianDamageDealt ?? 0) + impact.event.damage;
       state = { ...state, spellAreas: state.spellAreas?.flatMap((entry) => entry !== area ? [entry]
@@ -546,9 +549,7 @@ export function applyAreaHazards(state: CombatState, targetId: string, trigger: 
     }
     events.push({ ...impact.event, sourceId: area.sourceId });
     if ("pushedFeet" in impact && impact.pushedFeet) {
-      const crossed = applyAreaHazards(state, target.id, "entry", rng, {
-        previousZone: target.zoneId, feet: impact.pushedFeet, heroSave: options.heroSave,
-      });
+      const crossed = applyMovementHazards(beforeImpact, state, impact.pushedFeet, false, rng, options.heroSave);
       state = crossed.state;
       events.push(...crossed.events);
     }
@@ -556,13 +557,28 @@ export function applyAreaHazards(state: CombatState, targetId: string, trigger: 
   return { state, events };
 }
 
-export function applyMovementHazards(previous: CombatState, moved: CombatState, feet: number, flying: boolean, rng: Rng, heroSave?: HeroAreaSave,
+export function applyMovementHazards(previous: CombatState, moved: CombatState, distance: number | ReadonlyMap<string, number>,
+  flying: boolean, rng: Rng, heroSave?: HeroAreaSave,
   interactive?: { moverId: string; cross: (state: CombatState, from: string, prior: AreaEvent[]) => { state: CombatState; events: AreaEvent[] } }) {
-  let state = reconcileSpellConditions(moved);
+  let state = reconcileSpellConditions(distance ? resolveMountDisplacement(previous, moved, rng, heroSave) : moved);
   const events: AreaEvent[] = [];
   if (!state.spellAreas?.length) return { state, events };
-  for (const actor of previous.combatants) {
+  // Resolve the other moved creatures before an interactive save can pause the route.
+  // A resumed entry reconstructs only the prompted mover's former position.
+  const movers = interactive ? [
+    ...previous.combatants.filter(actor => actor.id !== interactive.moverId),
+    ...previous.combatants.filter(actor => actor.id === interactive.moverId),
+  ] : previous.combatants;
+  const carriedDistances = new Map<string, number>();
+  if (typeof distance !== "number") for (const former of previous.combatants) {
+    if (!former.summoned?.mounted || !distance.has(former.id)) continue;
+    const mount = state.combatants.find(actor => actor.id === former.id);
+    const rider = state.combatants.find(actor => actor.id === former.summoned?.casterId);
+    if (mount && rider && mount.zoneId === rider.zoneId) carriedDistances.set(rider.id, distance.get(former.id)!);
+  }
+  for (const actor of movers) {
     if (!actor.zoneId || !state.combatants.some(({ id, zoneId }) => id === actor.id && zoneId !== actor.zoneId)) continue;
+    const feet = typeof distance === "number" ? distance : distance.get(actor.id) ?? carriedDistances.get(actor.id) ?? 0;
     const crossed = interactive?.moverId === actor.id ? interactive.cross(state, actor.zoneId, events)
       : applyAreaHazards(state, actor.id, "entry", rng, { previousZone: actor.zoneId, feet, flying, heroSave });
     state = crossed.state;
@@ -642,10 +658,12 @@ export function resolvePhantasmalKiller(state: CombatState, target: Combatant, r
   const effect = target.spellConditions?.find(({ spell }) => spell === key);
   if (!effect?.dc || effect.saveModifier === undefined || !isCombatTarget(target) ||
     !combatConditions(target, state).includes("frightened")) return { state, events: [] as AreaEvent[] };
+  const source = state.combatants.find(actor => actor.id === effect.sourceId);
   const save = combatSavingThrow(state, target, { ability: "wis", dc: effect.dc, rng,
     modifier: effect.saveModifier + auraOfProtectionBonus(state, target),
     mode: combatSaveMode(target, "wis", "spell", false, "frightened", true,
-      nimbusSpellAdvantage(target, state.combatants.find(actor => actor.id === effect.sourceId))), lucky: hasHalflingLuck(target.lineage) });
+       Boolean(source && protectedFromCreature(state, target, source)) || nimbusSpellAdvantage(target, source)),
+     lucky: hasHalflingLuck(target.lineage) });
   const result = useLegendaryResistance(target, save);
   const spell = SPELLS[key];
   if (result.success) {

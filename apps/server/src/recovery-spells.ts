@@ -129,7 +129,7 @@ export function prepareRecovery(progress: CampaignProgress, caster: Character, s
             shape: existing.status === "lost" ? undefined : existing.shape,
           }) };
       } else {
-        next = existing?.kind === "steed" ? { ...existing, status: "present" }
+        next = existing?.kind === "steed" ? { ...existing, status: "present", hp: existing.status === "lost" ? undefined : existing.hp }
           : { ...common, kind: "steed", form: recovery.form, spirit: recovery.spirit, language: recovery.language, status: "present" };
       }
       setup.companions = [...companions.filter((entry) => entry !== existing), next];

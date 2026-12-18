@@ -80,7 +80,8 @@ export function lineageTraitNotes(lineage?: Lineage): string[] {
       "Artificer’s Lore: double proficiency on History checks about magic items, alchemical objects and technological devices."];
     case "half_orc": return ["Savage Attacks: roll one extra weapon damage die on a melee weapon critical hit.",
       "Relentless Endurance: stay at 1 HP instead of dropping to 0 HP without dying outright, once per long rest."];
-    case "tiefling": return ["Hellish Resistance: resist fire damage."];
+    case "tiefling": return ["Hellish Resistance: resist fire damage.",
+      "Infernal Legacy: know Thaumaturgy. From level 3, cast Hellish Rebuke at 2nd level once per long rest without a spell slot."];
     case "dragonborn": {
       const ancestry = DRACONIC_ANCESTRIES[lineage.dragon ?? "red"];
       return [`Draconic Ancestry: resist ${ancestry.damageType} damage.`,

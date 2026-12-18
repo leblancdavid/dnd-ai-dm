@@ -18,10 +18,9 @@ export function explorationJumpLimits(hero: Character, runUpFeet: number, jumpSp
   const height = Math.max(0, 3 + abilityModifier(strength));
   const multiplier = (step ? 2 : 1) * (jumpSpell ? 3 : 1);
   const speed = exhaustedSpeed(form?.speed ?? walkingSpeedFor(hero), hero.supplies?.exhaustion);
-  const frog = form?.key === "frog";
   return {
-     longFeet: (frog ? 10 : (running ? strength : Math.floor(strength / 2)) + secondStory) * multiplier,
-     highFeet: (frog ? 5 : (running ? height : Math.floor(height / 2)) + secondStory) * multiplier,
+    longFeet: (form?.standingLeap?.longFeet ?? ((running ? strength : Math.floor(strength / 2)) + secondStory)) * multiplier,
+    highFeet: (form?.standingLeap?.highFeet ?? ((running ? height : Math.floor(height / 2)) + secondStory)) * multiplier,
     movementFeet: Math.max(0, speed * (step === "dash" ? 2 : 1) - runUpFeet),
     secondStory,
   };

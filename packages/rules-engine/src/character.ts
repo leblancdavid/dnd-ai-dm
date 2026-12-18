@@ -199,12 +199,23 @@ export function hasPactBlade(hero: Pick<Character, "className" | "level" | "supp
   return hero.className === "warlock" && hero.level >= 3 && Boolean(hero.supplies?.pactBlade);
 }
 
+/** A lance can be held with a shield, but needs a mount to attack in that grip. */
+export function weaponFitsShield(character: Pick<Character, "className" | "lineage" | "supplies">, equipped?: Equipment["weapon"]) {
+  return equipped === "lance" || !weaponForEquipment(character, equipped).twoHanded;
+}
+
+export function boundPactRelic(hero: Pick<Character, "supplies">) {
+  return hero.supplies?.pactRelics?.find(relic => relic.id === hero.supplies?.pactBondId);
+}
+
 export function pactWeaponOptions(hero: Pick<Character, "className" | "level" | "supplies">) {
   const gear = hero.supplies?.equipment;
   if (!hasPactBlade(hero) || gear?.weapon !== null || gear.offhand) return [];
-  return WeaponKeySchema.options.filter(key => {
+   const relic = boundPactRelic(hero);
+   if (relic) return gear.shield && relic.weapon !== "lance" && (WEAPONS[relic.weapon] as WeaponPreset).twoHanded ? [] : [relic.weapon];
+   return WeaponKeySchema.options.filter(key => {
     const weapon: WeaponPreset = WEAPONS[key];
-    return !weapon.range && !(weapon.twoHanded && gear.shield);
+    return !weapon.range && (!gear.shield || key === "lance" || !weapon.twoHanded);
   });
 }
 
@@ -264,6 +275,12 @@ function martialArtsDie(level: number) {
   return level >= 17 ? 10 : level >= 11 ? 8 : level >= 5 ? 6 : 4;
 }
 
+export function wildShapeAttack(actor: Parameters<typeof wildShapeStats>[0], choice?: import("@dnd/shared").NaturalAttack) {
+  const beast = wildShapeStats(actor);
+  if (choice === "swallow") return beast?.swallow ? { ...beast, meleeName: "Swallow" } : undefined;
+  return choice === "ranged" ? beast?.rangedAttack : choice === undefined ? beast : beast?.alternateMelee?.[choice];
+}
+
 export function characterWeapon(
   character: Pick<Character, "className" | "level" | "abilities" | "supplies" | "proficiencyBonus" | "lineage" | "martialTraining">,
   actor?: WeaponActor,
@@ -271,17 +288,21 @@ export function characterWeapon(
   offhand = false,
   thrown = false,
   pounce = false,
+  naturalAttack?: import("@dnd/shared").NaturalAttack,
+  mounted = false,
 ) {
   const beast = wildShapeStats(actor ?? { wildShape: character.supplies?.carriedWildShape });
-  const form = pounce && beast?.pounce ? beast.alternateMelee?.[0] : beast;
+  const form = wildShapeAttack(actor ?? { wildShape: character.supplies?.carriedWildShape },
+    pounce && beast?.pounce ? 0 : naturalAttack);
   const harmless = !pounce && beast?.harmless;
   const naturalDamage = form && (harmless || form.damage === "1" ?
     { count: 1, sides: 1, modifier: 0 } : parseDice(form.damage));
   if (form && naturalDamage) {
     const weapon: WeaponPreset = {
-      name: harmless ? "No effective attack" : form.meleeName ?? "Natural Attack",
+      name: harmless ? "No effective attack" : ("name" in form && "range" in form) ? form.name : form.meleeName ?? "Natural Attack",
       damage: `${naturalDamage.count}d${naturalDamage.sides}`,
-      damageType: form.damageType, ability: "str", reach: form.meleeReach,
+      damageType: form.damageType, ability: "str",
+      ...("range" in form ? { range: form.range, longRange: form.longRange } : { reach: form.meleeReach }),
       ...(harmless ? { fixedDamage: 0 } : form.damage === "1" ? { fixedDamage: 1 } : {}),
     };
     return { ...weapon, modifier: naturalDamage.modifier, attackBonus: form.attackBonus - (character.supplies?.resurrectionPenalty ?? 0),
@@ -298,7 +319,10 @@ export function characterWeapon(
   const martialArtsSides = martialArtsDie(character.level);
   const twoHandedGrip = pactWeapon ? (actor ? actor.pactWeaponTwoHanded : character.supplies?.conjuredPactWeapon?.twoHanded) : equipment?.twoHandedGrip;
   const versatile = !unarmed && !offhand && !thrown && twoHandedGrip && versatileDamage(equipped);
-  const baseWeapon = weaponForEquipment(character, equipped);
+   const relic = pactWeapon && boundPactRelic(character);
+   const preset = weaponForEquipment(character, equipped);
+   const baseWeapon = relic || (equipped === "lance" && mounted)
+     ? { ...preset, ...(relic && { name: relic.name }), ...(equipped === "lance" && mounted && { twoHanded: false }) } : preset;
   const weapon: WeaponPreset = unarmed
     ? { name: "Unarmed Strike", damage: `1d${martialArts ? martialArtsSides : 1}`, damageType: "bludgeoning", ability: "str",
       ...(!martialArts && { fixedDamage: 1 }) }
@@ -315,7 +339,7 @@ export function characterWeapon(
   const shillelagh = !unarmed && !offhand && !actor?.antimagicSuppressed &&
     Boolean(actor?.shillelagh && actor.shillelagh.weapon === shillelaghWeapon(character));
   const weaponBonus = unarmed || offhand || actor?.antimagicSuppressed ? 0 :
-    Math.max(0, ...(actor?.spellConditions ?? []).map(({ weaponBonus }) => weaponBonus ?? 0));
+     Math.max(relic ? relic.bonus : 0, ...(actor?.spellConditions ?? []).map(({ weaponBonus }) => weaponBonus ?? 0));
   const sacredBonus = !unarmed && !actor?.antimagicSuppressed && actor?.sacredWeapon?.offhand === offhand
     ? Math.max(1, abilityModifier(abilities.cha)) : 0;
   const magical = (!unarmed && Boolean(pactWeapon)) || shillelagh || weaponBonus > 0 || sacredBonus > 0 ||
@@ -326,7 +350,7 @@ export function characterWeapon(
   const offhandPenalty = offhand && !hasFightingStyle(character, "two_weapon_fighting") ? Math.max(0, abilityBonus) : 0;
   const dueling = !unarmed && !offhand && !equipment?.offhand && !weapon.range && !weapon.twoHanded && hasFightingStyle(character, "dueling");
   const archery = Boolean(weapon.range) && hasFightingStyle(character, "archery");
-  const rerollWeaponDice = Boolean(weapon.twoHanded && !weapon.range) && hasFightingStyle(character, "great_weapon_fighting");
+  const rerollWeaponDice = equipped !== "lance" && Boolean(weapon.twoHanded && !weapon.range) && hasFightingStyle(character, "great_weapon_fighting");
   const modifier = abilityBonus + weaponBonus - offhandPenalty + (dueling ? 2 : 0);
   const heavyDisadvantage = Boolean(weapon.heavy && lineage && LINEAGES[lineage.key].size === "Small");
   const baseDamage = shillelagh ? "1d8" : weapon.damage;

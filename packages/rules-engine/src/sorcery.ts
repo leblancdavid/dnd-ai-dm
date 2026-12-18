@@ -36,7 +36,7 @@ const heightenedSpells = new Set<SpellKey>([
 const extendedSpells = new Set<SpellKey>([
   "blindness_deafness", "blur", "dancing_lights", "darkness", "darkvision", "enlarge_reduce", "expeditious_retreat", "false_life",
   "fog_cloud", "gust_of_wind", "hold_person", "invisibility", "jump", "light", "mage_armor", "minor_illusion", "mirror_image",
-  "see_invisibility", "sleep", "spider_climb", "web",
+  "see_invisibility", "sleep", "spider_climb", "web", "feather_fall",
 ]);
 
 export function carefulSpellLimit(character: Pick<Character, "abilities">) {
@@ -70,7 +70,7 @@ export function canEmpowerSpell(hero: Character, spell: SpellKey, option?: Metam
   return metamagicLimit(hero) > 0 && hero.supplies?.metamagic?.includes("empowered") &&
     sorceryPointsRemaining(hero) >= METAMAGIC.empowered.cost + (option && !paid ? metamagicCost(option, slotLevel) : 0) &&
     ["acid_splash", "fire_bolt", "chill_touch", "ray_of_frost", "shocking_grasp", "poison_spray", "magic_missile",
-      "burning_hands", "thunderwave", "shatter", "scorching_ray"].includes(spell);
+      "burning_hands", "thunderwave", "shatter", "scorching_ray", "hellish_rebuke"].includes(spell);
 }
 
 export function empoweredDiceLimit(hero: Pick<Character, "abilities">) {
@@ -125,7 +125,7 @@ export function metamagicCost(option: Metamagic, slotLevel: number) {
 
 export function metamagicSpell(spell: Spell, option: Metamagic, slotLevel = spell.level): Spell | undefined {
    const sustainedExtension = spell.key === "gust_of_wind" && option === "extended";
-   const reactionOption = (spell.key === "feather_fall" && option === "distant") ||
+   const reactionOption = (spell.key === "feather_fall" && (option === "distant" || option === "extended")) ||
      ((spell.key === "shield" || spell.key === "feather_fall") && option === "subtle");
    if (option === "empowered" || spell.level > 2 || (!reactionOption && !sustainedExtension && !supportsCombatSpell(spell))) return;
   if (option === "twinned") {

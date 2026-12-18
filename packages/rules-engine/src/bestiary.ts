@@ -103,6 +103,8 @@ export interface Monster extends MonsterAttack {
   /** Saving throw modifiers for the abilities that spells commonly target. */
   saves?: Partial<Record<Ability, number>>;
   packTactics?: boolean;
+  webWalker?: boolean;
+  webSense?: boolean;
   recklessAttack?: boolean;
   nimbleEscape?: boolean;
   undeadFortitude?: boolean;
@@ -166,6 +168,7 @@ export interface Monster extends MonsterAttack {
   invisible?: true;
   brave?: boolean;
   engulf?: { dc: number; initialDamage: string; ongoingDamage: string };
+  swallow?: { maxSize: "Small" | "Medium"; ongoingDamage: string };
   deathGlareDc?: number;
   proneAc?: number;
   advantageOnHeldTarget?: boolean;
@@ -173,6 +176,7 @@ export interface Monster extends MonsterAttack {
   cunningAction?: boolean;
   sneakAttack?: string;
   amphibious?: boolean;
+  standingLeap?: { longFeet: number; highFeet: number };
   parryBonus?: number;
   shrieker?: boolean;
   bloodDrain?: string;
@@ -237,9 +241,9 @@ export const BESTIARY = {
   frog: {
     key: "frog", name: "Frog", creatureType: "beast", size: "Tiny", hp: 1, ac: 11, dex: 13, strength: 1,
     speed: 20, swimSpeed: 20, passivePerception: 11, stealth: 3, darkvision: 30, xp: 0,
-    harmless: true, attackBonus: 0, damage: "0", damageType: "bludgeoning",
+     harmless: true, standingLeap: { longFeet: 10, highFeet: 5 }, attackBonus: 0, damage: "0", damageType: "bludgeoning",
     saves: { str: -5, dex: 1, con: -1, int: -5, wis: -1, cha: -4 },
-    blurb: "Amphibious with no effective attacks. Standing Leap (10 ft long, 5 ft high) is adjudicated by the DM.",
+     blurb: "Amphibious with no effective attacks. Can jump 10 ft long or 5 ft high without a run-up.",
   },
   goat: {
     key: "goat", name: "Goat", creatureType: "beast", hp: 4, ac: 10, dex: 10, strength: 12,
@@ -296,10 +300,10 @@ export const BESTIARY = {
   },
   spider: {
     key: "spider", name: "Spider", creatureType: "beast", size: "Tiny", hp: 1, ac: 12, dex: 14, strength: 2,
-    speed: 20, climbSpeed: 20, darkvision: 30, passivePerception: 12, stealth: 4, xp: 10,
+    speed: 20, climbSpeed: 20, darkvision: 30, passivePerception: 12, stealth: 4, xp: 10, webWalker: true, webSense: true,
     attackBonus: 4, damage: "1", damageType: "piercing", meleeName: "Bite", poison: { dc: 9, damage: "1d4", negatedOnSave: true },
     saves: { str: -4, dex: 2, con: -1, int: -5, wis: 0, cha: -4 },
-    blurb: "Climb 20 ft. Bite adds 1d4 poison damage on a failed DC 9 Constitution save. Web Sense and Web Walker are adjudicated by the DM.",
+    blurb: "Climb 20 ft. Bite adds 1d4 poison damage on a failed DC 9 Constitution save. Ignores Web and senses creatures in the same webbing.",
   },
   bystander: {
     creatureType: "humanoid",
@@ -713,6 +717,10 @@ type FormBearer = { wildShape?: Pick<NonNullable<Combatant["wildShape"]>, "form"
 export function wildShapeStats(target?: FormBearer): Monster | undefined {
   const form = target?.wildShape?.form;
   return form && isMonsterKey(form) ? BESTIARY[form] : undefined;
+}
+
+export function hasWebWalker(actor: Parameters<typeof monsterStats>[0]) {
+  return Boolean((wildShapeStats(actor) ?? monsterStats(actor))?.webWalker);
 }
 
 export function wildShapeAbilityModifier(target: FormBearer | undefined, ability: Ability): number | undefined {

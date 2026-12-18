@@ -17,7 +17,17 @@ export const MAX_ENCOUNTER_GROUPS = 3;
 export const MAX_MONSTERS_PER_GROUP = 12;
 export const MAX_ENCOUNTER_MONSTERS = 18;
 
-export type MonsterGroup = { kind: MonsterKey; count: number; name?: string };
+export type MonsterGroup = { kind: MonsterKey; count: number; name?: string; ghostKey?: string };
+
+export function validRecurringGhosts(groups: readonly MonsterGroup[]) {
+  const keys = new Set<string>();
+  for (const { kind, count, ghostKey } of groups) {
+    if (!ghostKey) continue;
+    if (kind !== "ghost" || count !== 1 || keys.has(ghostKey)) return false;
+    keys.add(ghostKey);
+  }
+  return true;
+}
 type Hero = Pick<Character, "level" | "hp">;
 
 export function encounterSceneParty(scenes: PartyScenes | undefined, party: readonly Character[]): Character[] {
@@ -85,7 +95,7 @@ export function balanceEncounter(
   for (const { kind, count } of proposed) counts.set(kind, (counts.get(kind) ?? 0) + count);
   const kinds = [...counts.keys()];
   const eligible = kinds.filter((kind) => BESTIARY[kind].xp <= budget.singleMonsterLimit);
-  const named = proposed.filter(({ name }) => Boolean(name));
+  const named = proposed.filter(({ name, ghostKey }) => Boolean(name || ghostKey));
   let best: { monsters: MonsterGroup[]; score: ReturnType<typeof scoreEncounter>; distance: number; changes: number } | null = null;
   for (const monsters of rosters(eligible)) {
     if (kinds.some((kind) => named.reduce((total, group) => total + (group.kind === kind ? group.count : 0), 0) >

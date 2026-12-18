@@ -9,8 +9,10 @@ interface Props {
 }
 
 export function GrantWrittenSpell({ character, disabled, onUse }: Props) {
-  const [selection, setSelection] = useState("");
-  const { revision, spellbook, ancientRituals, foundSpells } = characterSupplies(character);
+   const [selection, setSelection] = useState("");
+   const [scroll, setScroll] = useState(false);
+   const { revision, spellbook, ancientRituals, foundSpells, pactTome, spellbookLost, shadowsLost } = characterSupplies(character);
+   if (spellbookLost || shadowsLost) return null;
   const tome = hasBookOfAncientSecrets(character);
   const book = tome ? ancientRituals : spellbook;
   const options = (tome ? tomeRitualOptions(9) : preparableSpellsFor("wizard", 20))
@@ -25,13 +27,22 @@ export function GrantWrittenSpell({ character, disabled, onUse }: Props) {
         {options.map(({ key, level, name }) => <option key={key} value={key}>{level} · {name}</option>)}
       </select>
     </label>
-    <button type="button" className="ghost-button" disabled={disabled || !spell || !character.hp}
-      onClick={() => spell && onUse({ kind: "found-spell", revision, spell: spell.key })}>Grant access</button>
+     <label><input type="checkbox" checked={scroll} onChange={event => setScroll(event.target.checked)} /> Spell scroll (Arcana check to copy)</label>
+     <button type="button" className="ghost-button" disabled={disabled || !spell || !character.hp}
+       onClick={() => spell && onUse({ kind: "found-spell", revision, spell: spell.key, ...(scroll && { scroll: true }) })}>Grant access</button>
+     {(spellbook || pactTome) && <button type="button" className="ghost-button" disabled={disabled}
+       onClick={() => {
+         if (window.confirm(`Record the loss of ${character.name}’s ${pactTome ? "Book of Shadows" : "spellbook"}?`)) onUse({ kind: "lose-book", revision });
+       }}>Record lost book</button>}
   </details>;
 }
 
 export function CopyWrittenSpell({ character, disabled, onUse }: Props) {
-  const { revision, spellbook, foundSpells, copper = 0 } = characterSupplies(character);
+   const { revision, spellbook, foundSpells, foundSpellScrolls, spellbookLost, shadowsLost, copper = 0 } = characterSupplies(character);
+   if (spellbookLost || shadowsLost) return <button type="button" className="ghost-button" disabled={disabled || !character.hp}
+     onClick={() => onUse({ kind: "replace-book", revision })}>
+     {shadowsLost ? "Replace Book of Shadows · one-hour ceremony" : "Replace spellbook from prepared spells · 10 gp and 1 hour per spell level"}
+   </button>;
   if (!foundSpells) return null;
   const tome = hasBookOfAncientSecrets(character);
   const maxLevel = tome ? Math.ceil(character.level / 2) : maxSpellLevelFor("wizard", character.level);
@@ -46,7 +57,8 @@ export function CopyWrittenSpell({ character, disabled, onUse }: Props) {
       return <button key={spell} type="button" className="ghost-button"
         disabled={disabled || !character.hp || !ready || locked || copper < cost.copper}
         onClick={() => onUse({ kind: "copy-spell", revision, spell })}>
-        Copy {name} · {cost.copper / 100} gp · {cost.minutes / 60} {cost.minutes === 60 ? "hour" : "hours"}{locked && ` · Requires rank ${level}`}
+         Copy {name} · {cost.copper / 100} gp · {cost.minutes / 60} {cost.minutes === 60 ? "hour" : "hours"}
+         {foundSpellScrolls?.includes(spell) && ` · Arcana DC ${10 + level}`}{locked && ` · Requires rank ${level}`}
       </button>;
     })}
   </details>;

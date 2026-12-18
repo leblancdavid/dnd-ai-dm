@@ -1,6 +1,6 @@
 import { CHARACTER_GENDERS, characterSupplies, versatileDamage, type Character, type Equipment, type UseSuppliesInput } from "@dnd/shared";
-import { canDualWield, canEquipArmor, canEquipShield, characterArmorClass, chooseDraconicBloodline, CLASS_PRESETS, gearName, hasPactBlade, isGearWeapon, isLightMeleeWeapon, pactWeaponOptions, weaponForEquipment } from "./character";
-import { abilityModifier, defaultRng, rollDice, type Rng } from "./dice";
+import { boundPactRelic, canDualWield, canEquipArmor, canEquipShield, characterArmorClass, chooseDraconicBloodline, CLASS_PRESETS, gearName, hasPactBlade, isGearWeapon, isLightMeleeWeapon, pactWeaponOptions, weaponFitsShield } from "./character";
+import { abilityModifier, defaultRng, rollD20, rollDice, type Rng } from "./dice";
 import { alwaysPreparedSpells, arcanumOptions, canChooseEvocationSchool, cantripOptions, characterSpells, landCircleFor, mysticArcanumSpells,
    hasBookOfAncientSecrets, normalizePreparedSpells, restoreSpellSlots, SPELLS, spellCopyCost, spellSlotsFor, tomeCantripOptions, validSpellbook } from "./spells";
 import { METAMAGIC, sorcerousRestorationPoints, useFlexibleCasting, validMetamagic } from "./sorcery";
@@ -11,7 +11,7 @@ import { isDevotion, isOpenHand } from "./martial";
 import { chooseInvocation } from "./invocations";
 import { validRangerTraining } from "./ranger";
 import { recoverableAmmunition, trade } from "./market";
-import { ancestryTrainingOptions, characterTraining, classToolOptions } from "./skills";
+import { ancestryTrainingOptions, characterTraining, classToolOptions, skillCheckModifier } from "./skills";
 import { BackgroundSchema, ItemInventorySchema } from "@dnd/shared";
 import { HEALERS_KIT, HEALING_POTIONS, healingPotionKey, remainingKitUses, TRACKED_ITEMS, type CharacterSupplies } from "@dnd/shared";
 
@@ -196,18 +196,73 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
     return { ok: true as const, target, roll: null, action: `joins the Circle of the Land (${input.terrain}) and learns ${SPELLS[input.cantrip].name}` };
   }
   if (input.kind === "background") return chooseBackground(character, next, input.background);
+  if (input.kind === "grant-pact-relic" || input.kind === "bind-pact-relic" || input.kind === "unbind-pact-relic") {
+    const fail = (error: string) => ({ ok: false as const, error });
+    if (!hasPactBlade(character)) return fail("Choose a Pact of the Blade warlock.");
+    const relics = next.pactRelics ?? [];
+    if (input.kind === "grant-pact-relic") {
+      if (relics.length >= 12) return fail("This warlock already has twelve recorded magic weapons.");
+      next.pactRelics = [...relics, { ...input.relic, id: `weapon-${next.revision}` }];
+      return { ok: true as const, target: { ...character, supplies: next }, roll: null, action: `receives ${input.relic.name}` };
+    }
+    if (character.hp <= 0 || next.contactMadness || next.carriedWildShape || next.permanentForm ||
+        next.equipment?.weapon !== null || next.equipment.offhand) return fail("The ritual requires a conscious warlock with their main hand free to hold the weapon.");
+    const selected = input.kind === "bind-pact-relic" ? relics.find(relic => relic.id === input.relicId) : undefined;
+    if (input.kind === "bind-pact-relic" && (!selected || next.pactBondId === selected.id)) return fail("Choose another owned magic weapon.");
+    if (input.kind === "unbind-pact-relic" && !boundPactRelic(character)) return fail("There is no bond to break.");
+    next.pactBondId = selected?.id;
+    next.conjuredPactWeapon = undefined;
+    return { ok: true as const, target: { ...character, supplies: next }, roll: null, bookMinutes: 60,
+      action: selected ? `binds ${selected.name} over a one-hour ritual` : "breaks the magic weapon bond over a one-hour ritual" };
+  }
+  if (input.kind === "lose-book" || input.kind === "replace-book") {
+    if (character.className === "warlock" && next.pactTome) {
+      if (Boolean(next.shadowsLost) !== (input.kind === "replace-book")) {
+        return { ok: false as const, error: "The Book of Shadows is already in that state." };
+      }
+      next.shadowsLost = input.kind === "lose-book" ? true : undefined;
+      if (next.shadowsLost) next.ancientRituals = next.ancientRituals?.slice(0, 2);
+      return { ok: true as const, target: { ...character, supplies: next }, roll: null,
+        action: next.shadowsLost ? "loses the Book of Shadows" : "receives a replacement Book of Shadows after a one-hour ceremony",
+        bookMinutes: next.shadowsLost ? 0 : 60 };
+    }
+    if (character.className !== "wizard" || !next.spellbook || Boolean(next.spellbookLost) !== (input.kind === "replace-book")) {
+      return { ok: false as const, error: "Choose a wizard with a recorded spellbook in the appropriate state." };
+    }
+    if (input.kind === "lose-book") {
+      next.spellbookLost = true;
+      return { ok: true as const, target: { ...character, supplies: next }, roll: null, action: "loses the spellbook", bookMinutes: 0 };
+    }
+    const retained = character.preparedSpells.filter(key => next.spellbook?.includes(key));
+    const ranks = retained.reduce((sum, key) => sum + SPELLS[key].level, 0);
+    const copper = ranks * 1000;
+    if ((next.copper ?? 0) < copper) return { ok: false as const, error: "Not enough money to transcribe your prepared spells." };
+    const copied = new Set(next.copiedSpells);
+    const lost = next.spellbook.filter(key => !retained.includes(key) && !copied.has(key)).map(key => SPELLS[key].level);
+    if (lost.length) next.lostWizardPicks = [...(next.lostWizardPicks ?? []), ...lost];
+    next.spellbook = retained;
+    const retainedCopies = retained.filter(key => copied.has(key));
+    next.copiedSpells = retainedCopies.length ? retainedCopies : undefined;
+    next.spellbookLost = undefined;
+    next.copper = (next.copper ?? 0) - copper;
+    return { ok: true as const, target: { ...character, supplies: next }, roll: null,
+      action: `replaces the spellbook and transcribes ${retained.length} prepared spells for ${copper / 100} gp`, bookMinutes: ranks * 60 };
+  }
   if (input.kind === "found-spell" || input.kind === "copy-spell") {
     const spell = SPELLS[input.spell];
     const found = next.foundSpells ?? [];
     const tome = hasBookOfAncientSecrets(character);
+    if (next.spellbookLost || next.shadowsLost) return { ok: false as const, error: "Replace the lost book first." };
     if (!spell.level || (tome ? !spell.ritual || next.ancientRituals?.includes(spell.key)
       : character.className !== "wizard" || !spell.classes.includes("wizard") || next.spellbook?.includes(spell.key))) {
       return { ok: false as const, error: tome ? "Choose a ritual not already in your Book of Shadows." : "Choose a leveled wizard spell not already recorded." };
     }
     if (input.kind === "found-spell") {
       if (found.includes(spell.key)) return { ok: false as const, error: "That spell is already available to copy." };
-      next.foundSpells = [...found, spell.key];
-      return { ok: true as const, target: { ...character, supplies: next }, roll: null, action: `finds a written copy of ${spell.name}` };
+       next.foundSpells = [...found, spell.key];
+       if (input.scroll) next.foundSpellScrolls = [...(next.foundSpellScrolls ?? []), spell.key];
+       return { ok: true as const, target: { ...character, supplies: next }, roll: null,
+         action: input.scroll ? `finds a spell scroll of ${spell.name}` : `finds a written copy of ${spell.name}` };
     }
     if (!(tome || next.spellbook) || !found.includes(spell.key)) {
       return { ok: false as const, error: tome ? "Find a written copy of the ritual first." : "Record your spellbook and find the spell first." };
@@ -224,10 +279,22 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
     }
     const { copper, minutes } = spellCopyCost(character, spell);
     if ((next.copper ?? 0) < copper) return { ok: false as const, error: "Not enough money for ink and materials." };
-    next.copper = (next.copper ?? 0) - copper;
-    next.foundSpells = found.length > 1 ? found.filter((key) => key !== spell.key) : undefined;
-    return { ok: true as const, target: { ...character, supplies: next }, roll: null,
-      action: `copies ${spell.name} into the ${tome ? "Book of Shadows" : "spellbook"} for ${copper / 100} gp over ${minutes / 60} ${minutes === 60 ? "hour" : "hours"}` };
+     next.copper = (next.copper ?? 0) - copper;
+     next.foundSpells = found.length > 1 ? found.filter((key) => key !== spell.key) : undefined;
+     const fromScroll = next.foundSpellScrolls?.includes(spell.key);
+     const scrolls = next.foundSpellScrolls?.filter(key => key !== spell.key);
+     next.foundSpellScrolls = scrolls?.length ? scrolls : undefined;
+     const dc = 10 + spell.level;
+     const roll = fromScroll ? rollD20(skillCheckModifier(character, "arcana"), "normal", rng) : null;
+     if (roll && roll.total < dc) {
+       next.spellbook = character.supplies?.spellbook;
+       next.copiedSpells = character.supplies?.copiedSpells;
+       next.ancientRituals = character.supplies?.ancientRituals;
+       return { ok: true as const, target: { ...character, supplies: next }, roll,
+         action: `fails to copy ${spell.name} (Arcana ${roll.total} vs DC ${dc}); the scroll is destroyed` };
+     }
+     return { ok: true as const, target: { ...character, supplies: next }, roll,
+       action: `copies ${spell.name} into the ${tome ? "Book of Shadows" : "spellbook"} for ${copper / 100} gp over ${minutes / 60} ${minutes === 60 ? "hour" : "hours"}` };
   }
   if (input.kind === "ancestry-training" || input.kind === "class-tool") {
     if (input.kind === "ancestry-training") {
@@ -352,7 +419,7 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
     } else {
       return { ok: false as const, error: "Choose an item that fits that equipment slot." };
     }
-    if (equipment.shield && (equipment.twoHandedGrip || weaponForEquipment(character, equipment.weapon).twoHanded)) {
+    if (equipment.shield && (equipment.twoHandedGrip || !weaponFitsShield(character, equipment.weapon))) {
       return { ok: false as const, error: "A shield and a two-handed weapon cannot be equipped together." };
     }
     if (equipment.offhand && !canDualWield({ ...character, supplies: { ...next, equipment } })) {
@@ -480,7 +547,7 @@ export function recoverLongRestSupplies(character: Character, nourished = true):
     !supplies.divineSenseSpent && !supplies.holyNimbusSpent && !supplies.relentlessRageAttempts && recovered === character &&
      !supplies.kiSpent && !supplies.channelDivinitySpent && !supplies.wildShapeSpent && !supplies.wildShapeRelentlessSpent && !supplies.sorceryPointsSpent &&
      !supplies.createdSpellSlots?.length && !supplies.eldritchMasterSpent && !supplies.arcanumSpent?.length && !supplies.thiefOfFiveFatesSpent &&
-      !supplies.relentlessEnduranceSpent && !supplies.breathWeaponSpent && !supplies.resurrectionPenalty &&
+       !supplies.relentlessEnduranceSpent && !supplies.breathWeaponSpent && !supplies.infernalRebukeSpent && !supplies.resurrectionPenalty &&
        !supplies.auguryCasts && !supplies.communeCasts && !supplies.divinationCasts && !supplies.contactMadness) return character;
   return {
     ...recovered,
@@ -511,7 +578,8 @@ export function recoverLongRestSupplies(character: Character, nourished = true):
        ...(supplies.arcanumSpent?.length && { arcanumSpent: undefined }),
        ...(supplies.thiefOfFiveFatesSpent && { thiefOfFiveFatesSpent: undefined }),
       ...(supplies.breathWeaponSpent && { breathWeaponSpent: undefined }),
-      ...(supplies.relentlessEnduranceSpent && { relentlessEnduranceSpent: undefined }),
+       ...(supplies.relentlessEnduranceSpent && { relentlessEnduranceSpent: undefined }),
+       ...(supplies.infernalRebukeSpent && { infernalRebukeSpent: undefined }),
       ...(supplies.resurrectionPenalty && { resurrectionPenalty: supplies.resurrectionPenalty > 1 ? supplies.resurrectionPenalty - 1 : undefined }),
        ...(supplies.auguryCasts && { auguryCasts: undefined }),
        ...(supplies.communeCasts && { communeCasts: undefined }),

@@ -98,8 +98,21 @@ export function syncSummonJournal(play: CampaignPlay, state: CombatState): Campa
   const original = current.explorationSpells ?? [];
   const recorded = new Set(original.flatMap(({ summons }) => summons?.map(({ id }) => id) ?? []));
   const spellCompanions = current.spellCompanions?.map(companion => {
-    if (companion.kind !== "familiar" || companion.status !== "present") return companion;
+    if (companion.kind === "awakened" || companion.status !== "present") return companion;
     const actor = deployed.get(companion.id);
+    if (companion.kind === "steed") {
+      if (actor?.summoned?.spell !== "find_steed") return companion;
+      const maximum = monsterStats(actor)?.hp ?? actor.maxHp;
+      const hp = Math.min(maximum, Math.max(1, actor.hp - (actor.aid?.amount ?? 0)));
+      if (actor.hp <= 0) {
+        changed = true;
+        return { ...companion, status: "lost" as const, hp: undefined };
+      }
+      const stored = hp === maximum ? undefined : hp;
+      if (stored === companion.hp) return companion;
+      changed = true;
+      return { ...companion, hp: stored };
+    }
     if (actor?.summoned?.spell !== "find_familiar") return companion;
     if (actor.hp <= 0) {
       changed = true;

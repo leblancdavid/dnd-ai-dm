@@ -6,7 +6,7 @@ import { animatedObjectCost, animatedObjectStats } from "./animated-objects";
 import { BESTIARY, familiarShapes, isMonsterKey, type Monster } from "./bestiary";
 import { canConcentrate, canReact, canTakeCombatAction, combatTargetBlocker, combatTurn, currentCombatant, randomId, rollInitiative, sortByInitiative, spendBonusAction,
   spendCombatAction } from "./combat";
-import { antimagicAt, canSeeCombatant, encounterDistance, encounterEffectDistance, isSilenced } from "./encounter-layout";
+import { antimagicAt, canSeeCombatant, encounterDistance, encounterEffectDistance, isSilenced, mountedSteed } from "./encounter-layout";
 import { savingThrowModifier } from "./character";
 import { abilityModifier, defaultRng, type Rng } from "./dice";
 import { SPELLS, canCastInForm, characterSpells, hasVerbalComponent, spellRangeFeet, spendSpellSlot, type Spell } from "./spells";
@@ -151,7 +151,7 @@ export function summonMembers(input: SummonCast, slot: number, newId: () => stri
   return { ok: true as const, members };
 }
 
-function buildCohort(members: SummonMember[], spell: SummoningSpell | "find_familiar", caster: Combatant, zoneId?: string,
+function buildCohort(members: SummonMember[], spell: NonNullable<Combatant["summoned"]>["spell"], caster: Combatant, zoneId?: string,
   concentrationId?: string, expiresRound?: number, hostile = false, rng: Rng = defaultRng,
 ) {
   const first = summonStats(members[0]);
@@ -173,20 +173,25 @@ export function familiarProfile(form: string): Monster | undefined {
   return isMonsterKey(key) ? BESTIARY[key] : undefined;
 }
 
+export function steedProfile(form: string): Monster | undefined {
+  const profile = familiarProfile(form.trim().toLowerCase().replaceAll("-", " "));
+  if (profile?.creatureType === "beast" && ["Medium", "Large", "Huge", "Gargantuan"].includes(profile.size ?? "")) return profile;
+}
+
 export function deployFamiliars(state: CombatState, companions: readonly SpellCompanion[], rng: Rng = defaultRng, minute = 0) {
   const roster = [...state.combatants];
   for (const companion of companions) {
-    if (companion.kind !== "familiar" || companion.status !== "present" || roster.length >= maxCombatants ||
+    if (companion.kind === "awakened" || companion.status !== "present" || roster.length >= maxCombatants ||
       roster.some(actor => actor.summoned?.memberId === companion.id)) continue;
     const caster = state.combatants.find(actor => actor.id === companion.casterId && actor.kind === "pc" && !actor.withdrawn);
-    const profile = familiarProfile(companion.form);
+    const profile = companion.kind === "steed" ? steedProfile(companion.form) : familiarProfile(companion.form);
     if (!caster || !profile) continue;
     const [actor] = buildCohort([{
       kind: "creature", id: companion.id, name: companion.name, hp: companion.hp ?? profile.hp, profile: profile.key,
-    }], "find_familiar", caster, caster.zoneId, undefined, undefined, false, rng);
+    }], companion.kind === "steed" ? "find_steed" : "find_familiar", caster, caster.zoneId, undefined, undefined, false, rng);
     if (actor?.summoned) roster.push({ ...actor, summoned: { ...actor.summoned, familiarSpirit: companion.spirit,
-      familiarShape: companion.shape,
-      familiarScareSpent: companion.form === "quasit" && companion.lastScareDay === Math.floor(minute / 1440) ? true : undefined,
+      ...(companion.kind === "familiar" && { familiarShape: companion.shape,
+        familiarScareSpent: companion.form === "quasit" && companion.lastScareDay === Math.floor(minute / 1440) ? true : undefined }),
     } });
   }
   return roster.length === state.combatants.length ? state : { ...state, combatants: sortByInitiative(roster), turnIndex: 0 };
@@ -323,12 +328,13 @@ export function orderCombatSummons(state: CombatState, caster: Combatant, ids: s
   const selected = new Set(ids);
   const members = state.combatants.filter(({ id }) => selected.has(id));
   if (!ids.length || new Set(ids).size !== ids.length || members.length !== ids.length ||
-    members.some(({ summoned, hp, withdrawn }) => !summoned || summoned.casterId !== caster.id || hp <= 0 || withdrawn || summoned.hostile)) {
+    members.some(({ summoned, hp, withdrawn }) => !summoned || summoned.casterId !== caster.id || hp <= 0 || withdrawn || summoned.hostile || summoned.mounted)) {
     return failure("Choose distinct living creatures under this caster's control.");
   }
   const spell = members[0].summoned!.spell;
   if (members.some((member) => member.summoned?.spell !== spell)) return failure("Order creatures controlled by the same spell together.");
   const familiar = spell === "find_familiar";
+  const steed = spell === "find_steed";
   if (familiar && (members.length !== 1 || !validFamiliarOrder(members[0], order) || !familiarInContact(state, caster, members[0], hero))) {
     return failure("Choose an available action for your familiar within telepathic range. Pact of the Chain attacks use a separate action.");
   }
@@ -339,7 +345,10 @@ export function orderCombatSummons(state: CombatState, caster: Combatant, ids: s
     return failure("Use a positioned encounter to establish the familiar's range.");
   }
   const limit = summonCommandRange(spell);
-  if (!familiar && (limit === undefined ? isSilenced(state, caster) : members.some((member) => (encounterDistance(state, caster, member) ?? 0) > limit))) {
+  if (steed && members.some(member => (encounterDistance(state, caster, member) ?? 0) > 5280)) {
+    return failure("The steed must be within one mile to receive a telepathic order.");
+  }
+  if (!familiar && !steed && (limit === undefined ? isSilenced(state, caster) : members.some((member) => (encounterDistance(state, caster, member) ?? 0) > limit))) {
     return failure("Issue the verbal order from outside Silence, or move controlled creatures within mental range.");
   }
   if ((order.kind === "attack" || order.kind === "help" || order.kind === "scare") &&
@@ -357,8 +366,15 @@ export function reconcileCombatSummons(state: CombatState): CombatState {
   if (!state.combatants.some(({ summoned }) => summoned)) return state;
   const sources = new Map(state.combatants.map((actor) => [actor.id, actor]));
   let changed = false;
-  const combatants = state.combatants.map((actor) => {
-    const member = actor.summoned;
+  const combatants = state.combatants.map((entry) => {
+    let actor = entry;
+    let member = actor.summoned;
+    const rider = member?.mounted && sources.get(member.casterId);
+    if (member?.mounted && (!rider || mountedSteed(state, rider)?.id !== actor.id)) {
+      member = { ...member, mounted: undefined };
+      actor = { ...actor, summoned: member };
+      changed = true;
+    }
     if (!member || actor.withdrawn) return actor;
     if (actor.hp <= 0 || (member.expiresRound !== undefined && member.expiresRound <= state.round)) {
       changed = true;

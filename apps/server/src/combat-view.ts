@@ -1,21 +1,30 @@
 import { playerToolEvent, privateConstruction, privateEnvironment, privateRecovery,
   type ChatMessage, type CombatState, type ExplorationSpellEffect } from "@dnd/shared";
-import { divineSenseReadings, monsterStats, partySide } from "@dnd/rules-engine";
+import { canUseWebSense, creatureType, divineSenseReadings, monsterStats, partySide } from "@dnd/rules-engine";
 
 export function playerCombat(combat: CombatState | null, heroId?: string | null): CombatState | null {
   if (!combat) return null;
   if (heroId !== undefined && combat.travel?.some(t => t.characterId === heroId && !t.aware)) return null;
+  const observer = combat.combatants.find(fighter => fighter.id === heroId);
   const pending = combat.pendingReaction;
   return {
     ...combat,
-    ...(combat.layout?.tasks && { layout: { ...combat.layout,
-      tasks: combat.layout.tasks.map(task => ({ ...task, dc: undefined })),
+    ...(combat.layout && { layout: { ...combat.layout,
+      tasks: combat.layout.tasks?.map(task => ({ ...task, dc: undefined })),
+      divineSenseSites: undefined,
     } }),
     ...((combat.turn?.metamagic?.heightenedTargetId || combat.turn?.metamagic?.carefulIds) && {
       turn: { ...combat.turn, metamagic: { ...combat.turn.metamagic, heightenedTargetId: undefined, carefulIds: undefined } },
     }),
     ...((pending?.kind === "cutting-words" || pending?.kind === "protection") &&
       { pendingReaction: heroId === pending.targetId ? { ...pending, passed: undefined } : undefined }),
+    ...(pending?.kind === "cutting-words-area" && {
+      pendingReaction: heroId === pending.targetId ? { ...pending, passed: undefined,
+        areaCast: { ...pending.areaCast, targets: [], completed: [] } } : undefined,
+    }),
+    ...(pending?.kind === "hellish-rebuke" && pending.empowered && heroId !== pending.targetId && {
+      pendingReaction: { ...pending, empowered: { ...pending.empowered, dice: [] } },
+    }),
     ...(pending?.kind === "save" && pending.playerBurst && {
       pendingReaction: { ...pending, playerBurst: pending.playerBurst.kind === "direct"
         ? { ...pending.playerBurst, dice: [] } : pending.playerBurst.kind !== "focus"
@@ -61,16 +70,20 @@ export function playerCombat(combat: CombatState | null, heroId?: string | null)
       }
       const stats = monsterStats(fighter);
       if (fighter.hiding && (!heroId || fighter.hiding.from.includes(heroId))) {
-        // Keep the initiative slot stable without revealing identity, position or condition.
-        return { id: fighter.id, kind: fighter.kind, name: "Hidden foe", hp: 1, maxHp: 1, ac: 0, initiative: 0,
+        const sensed = observer && canUseWebSense(combat, observer, fighter);
+        // Web Sense gives this observer the zone; the rest of the hidden record stays private.
+        return { id: fighter.id, kind: fighter.kind, name: sensed ? "Sensed creature" : "Hidden foe",
+          ...(sensed && { zoneId: fighter.zoneId }), hp: 1, maxHp: 1, ac: 0, initiative: 0,
           conditions: [], hiding: { stealth: 0, from: heroId ? [heroId] : [] } };
       }
       // Keep eligibility and the readiness band available to the client-side action picker.
       const hp = fighter.hp <= 0 ? 0 : fighter.hp >= fighter.maxHp ? 4 : fighter.hp <= fighter.maxHp / 4 ? 1 : 2;
       return {
         ...fighter, hp, maxHp: 4, ac: 0, initiative: 0,
+        visibleHumanoid: creatureType(fighter) === "humanoid" ? true : undefined,
         monsterKind: undefined, monsterSlotsUsed: undefined, passivePerception: undefined,
-        breathSpent: undefined, teleportSpent: undefined, temporaryHp: undefined, heroism: undefined,
+         breathSpent: undefined, teleportSpent: undefined, temporaryHp: undefined, heroism: undefined,
+         ghostKey: undefined, possessionImmunity: undefined, possessionImmunityExpiry: undefined,
         spellConditions: fighter.spellConditions?.map((effect) => ({ ...effect, saveModifier: 0 })),
         hiding: fighter.hiding && { ...fighter.hiding, stealth: 0 },
          size: stats?.size, shedsLight: stats?.illumination,

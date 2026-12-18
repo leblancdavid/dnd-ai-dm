@@ -1,9 +1,9 @@
 import { characterSupplies, gearQuantity, type Character, type CombatActionInput, type Combatant, type CombatState, type Equipment } from "@dnd/shared";
-import { canDualWield, canUseMartialArts, gearName, hasPactBlade, pactWeaponOptions, throwableWeapon, weaponForEquipment } from "./character";
+import { canDualWield, canUseMartialArts, gearName, hasPactBlade, pactWeaponOptions, throwableWeapon, weaponFitsShield, weaponForEquipment } from "./character";
 import { canTakeCombatAction, combatTurn, currentCombatant, pendingCombatReaction, spendBonusAction, spendCombatAction } from "./combat";
 import { isThief } from "./martial";
 import { controlAllows } from "./combat-control";
-import { antimagicAt } from "./encounter-layout";
+import { antimagicAt, mountedSteed } from "./encounter-layout";
 import { pactWeaponWithinReach } from "./pact-weapon";
 
 type Change = Extract<CombatActionInput, { kind: "change-weapon" }>;
@@ -50,8 +50,9 @@ export function changeCombatWeapon(state: CombatState, hero: Character, hand: Ch
     return fail("No spare copy of that weapon is available.");
   if (equipment.offhand && (!equipment.weapon || !canDualWield(character))) return fail("Use two light melee weapons without a shield.");
   const weapon = weaponForEquipment(character, equipment.weapon);
-  if (weapon.twoHanded && equipment.shield) return fail("Your shield occupies the other hand.");
-  if ((weapon.twoHanded || equipment.offhand) && state.combatants.some(t => t.grapple?.sourceId === actor.id))
+  if (equipment.shield && !weaponFitsShield(character, equipment.weapon)) return fail("Your shield occupies the other hand.");
+  const needsTwoHands = weapon.twoHanded && (equipment.weapon !== "lance" || !mountedSteed(state, actor));
+  if ((needsTwoHands || equipment.offhand) && state.combatants.some(t => t.grapple?.sourceId === actor.id))
     return fail("Release your grapple first.");
   if (turn.flurryStrikes && !canUseMartialArts(character)) return fail("Finish this turn before equipping a non-monk weapon.");
 

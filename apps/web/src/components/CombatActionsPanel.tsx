@@ -4,7 +4,10 @@ import SummonCombatPanel from "./SummonCombatPanel";
 import type { ControlCast } from "@dnd/shared";
 import { ABILITY_LABELS, ENCOUNTER_TASK_LABELS, THIEVES_TOOLS, EnergyDamageTypeSchema, MetamagicSchema, characterSupplies, combatantReadiness, type Character, type CombatActionInput, type Combatant, type CombatState, type DamageType, type EnergyDamageType, type Metamagic, type RestorableCondition } from "@dnd/shared";
 import {
-  actionSurgeRemaining,
+   actionSurgeRemaining,
+   wildShapeStats,
+   beastMultiattackForm,
+   beastMultiattackStrike,
   activeSpiritualWeapon,
   bonusHideFeature,
   areaUpcastDamageTypes,
@@ -14,7 +17,7 @@ import {
   metamagicCost,
   hasRepellingBlast,
    hasPactBlade,
-   gazeTouchTargets, hasGazeOfTwoMinds, linkedGazeTarget,
+   familiarSenseTargets, gazeTouchTargets, hasGazeOfTwoMinds, linkedGazeTarget,
   pactWeaponOptions,
   hordeBreakerTargets,
   changePactWeapon,
@@ -87,6 +90,9 @@ import {
   sorceryPointLimit,
   spellAreaOrigins,
   sculptSpellLimit,
+  mountedSteed,
+  canSwallow,
+  swallowedBy,
   sculptSpellTargets,
   spellAreaTargets,
   canDualWield,
@@ -281,6 +287,7 @@ export default function CombatActionsPanel({
   };
   const actionErrorNotice = actionError && <p className="combat-action-error form-error" role="alert">{actionError}</p>;
   const [choice, setChoice] = useState("attack");
+  const [naturalChoice, setNaturalChoice] = useState<{ form: string; attack: import("@dnd/shared").NaturalAttack }>();
   const [volleyChoice, setVolleyChoice] = useState<{ turnId: string; zoneId: string }>();
   const [whirlwindChoice, setWhirlwindChoice] = useState<{ turnId: string; enabled: boolean }>();
   const [showWeapons, setShowWeapons] = useState(false);
@@ -413,7 +420,7 @@ export default function CombatActionsPanel({
     const spellBlocker = spell && (metamagic && !modifiedSpell ? "not enough sorcery points"
      : silenced && hasVerbalComponent(spell, character) && metamagic !== "subtle" ? "choose Subtle Spell to cast inside Silence"
       : spellSetupProblem(spell));
-    const readyMetamagic = metamagic === "distant" || metamagic === "subtle" ? metamagic : undefined;
+    const readyMetamagic = metamagic === "distant" || metamagic === "subtle" || metamagic === "extended" ? metamagic : undefined;
    const slots = spell && !atWill ? combatSpellSlotLevels(character, spell).filter(level =>
      metamagic !== "twinned" || Boolean(baseSpell && canUseMetamagic(character, baseSpell, metamagic, false, level))) : [];
     const lostSlot = Boolean(hasPlan && spell && !atWill && chosenSlot && !slots.includes(chosenSlot));
@@ -468,7 +475,9 @@ export default function CombatActionsPanel({
    const areaZones = origin && areaSpell?.areaEffect
      ? shape?.kind === "wall" ? selectedZones : spellAreaZoneIds(combat, origin.id, areaSpell, slotLevel) : [];
   const showAreaZones = areaZones.length > 0 && areaSpell?.resolution === "ward" && areaSpell.key !== "grease";
-   const normalBudget = frenzy && frenzyBudget ? frenzyBudget : choice === "attack" || monkStrike || offhand || shove || grapple
+    const beastStrike = actor && turn.beastMultiattack ? beastMultiattackStrike(turn, actor) : undefined;
+    const normalBudget = choice === "attack" && beastStrike ? { ok: true as const, turn: beastStrike.turn }
+      : frenzy && frenzyBudget ? frenzyBudget : choice === "attack" || monkStrike || offhand || shove || grapple
      ? spendWeaponAttack(shove || grapple ? { ...turn, hasted: undefined } : turn, character, monkStrike, offhand) : spendCombatAction(turn, spell);
   const actionAvailable = spendCombatAction(turn).ok && turn.control?.kind !== "curse";
   const readyDisabled = disabled || !actionAvailable || Boolean(combat.timeStop);
@@ -511,18 +520,25 @@ export default function CombatActionsPanel({
         onChange={(event) => setReadyTrigger(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} />
     </label>}
   </>;
-  const equippedWeapon = characterWeapon(character, actor ?? undefined);
+   const beast = actor && wildShapeStats(actor);
+   const heldTarget = actor && combat.combatants.find(candidate => candidate.grapple?.sourceId === actor.id && !swallowedBy(candidate));
+   const swallowAvailable = Boolean(actor && heldTarget && canSwallow(combat, actor, heldTarget));
+   const naturalAttack = choice === "attack" && beastStrike ? beastStrike.naturalAttack
+     : choice === "attack" && !turn.beastMultiattack && naturalChoice?.form === beast?.key &&
+       (naturalChoice?.attack !== "swallow" || swallowAvailable) ? naturalChoice?.attack : undefined;
+   const equippedWeapon = characterWeapon(character, actor ?? undefined, false, false, false, false, naturalAttack,
+     Boolean(actor && mountedSteed(combat, actor)));
    const offhandWeapon = characterWeapon(character, actor ?? undefined, false, true);
    const availableProjectile = choice === "attack" || offhand ? throwableWeapon(character, actor ?? undefined, offhand) : undefined;
    const projectile = availableProjectile?.pact && !combat.layout ? undefined : availableProjectile;
   const hand = offhand ? "offhand" : "main";
   const thrown = projectile && projectile.remaining > 0 && (throwHand === hand || projectile.automatic) ? true : undefined;
-  const heldTarget = actor && combat.combatants.find(({ grapple }) => grapple?.sourceId === actor.id);
   const frenzyWeapon = equippedWeapon.range || (equippedWeapon.twoHanded && heldTarget)
     ? characterWeapon(character, actor ?? undefined, true) : equippedWeapon;
   const weapon = frenzy ? frenzyWeapon : thrown ? characterWeapon(character, actor ?? undefined, false, offhand, true)
     : offhand ? offhandWeapon : monkStrike ? characterWeapon(character, actor ?? undefined, true) : equippedWeapon;
   const monsterGrapple = actor?.grapple && "escapeDc" in actor.grapple ? actor.grapple : undefined;
+  const swallower = actor && combat.combatants.find(candidate => candidate.id === swallowedBy(actor));
   const ammo = choice === "attack" ? ammunitionStatus(character, weapon, Boolean(heldTarget)) : undefined;
   const multiattack = !planning && choice === "attack" && !turn.slowed && combat.layout && hunterMultiattack(character);
   const whirlwindAvailable = multiattack === "whirlwind" && !weapon.range && !thrown;
@@ -536,7 +552,8 @@ export default function CombatActionsPanel({
     [volleyAvailable, combat, character]);
   const volleyZoneId = volleyAvailable && volleyChoice?.turnId === turn.id ? volleyChoice.zoneId || undefined
     : volleyAvailable && turn.volley && volleyCenters.length ? turn.volley.zoneId : undefined;
-  const handsBlocked = Boolean(ammo?.error || (choice === "attack" && weapon.twoHanded && heldTarget));
+  const shieldBlocksWeapon = choice === "attack" && weapon.twoHanded && character.supplies?.equipment?.shield;
+  const handsBlocked = Boolean(ammo?.error || shieldBlocksWeapon || (choice === "attack" && weapon.twoHanded && heldTarget));
    const canBeReckless = !offhand && character.className === "barbarian" && character.level >= 2 && weapon.ability === "str" && !weapon.range;
   const bonusHide = bonusHideFeature(character);
   const cunningAction = bonusHide === "Cunning Action";
@@ -565,13 +582,14 @@ export default function CombatActionsPanel({
     const targets = areaSpell && groupSpell && actor ? areaTargets.filter((candidate) => !combatTargetBlocker(combat, actor, candidate, groupSpell))
       : stabilize ? allies : (shove || grapple) && actor ? maneuverTargets(combat, actor, character, shove ? "shove" : "grapple")
        : help && actor ? nearbyEnemies(combat, actor) : combatActionTargets(combat, spell, spellOrigin ?? undefined);
-    return targets.filter(candidate => whirlwind ? whirlwindTargets.includes(candidate) :
+    return targets.filter(candidate => naturalAttack === "swallow" ? candidate.id === heldTarget?.id : whirlwind ? whirlwindTargets.includes(candidate) :
       volleyZoneId ? spendVolleyShot(combat, character, candidate, volleyZoneId).ok :
       spell?.key !== "produce_flame" || combat.layout || candidate.id !== actor?.id).map((candidate) => {
        const distance = spellOrigin ? encounterEffectDistance(combat, spellOrigin, candidate) : null;
       return { candidate, distance, inRange: Boolean(areaSpell) || distance === null || (range !== null && distance <= range) };
     });
-   }, [actor, allies, areaSpell, areaTargets, character, combat, grapple, groupSpell, help, range, shove, spell, spellOrigin, stabilize, volleyZoneId, whirlwind, whirlwindTargets]);
+   }, [actor, allies, areaSpell, areaTargets, character, combat, grapple, groupSpell, heldTarget, help, naturalAttack,
+     range, shove, spell, spellOrigin, stabilize, volleyZoneId, whirlwind, whirlwindTargets]);
   const blockedTargets = usesTargetForm && actor && !areaSpell && !selfSpell && !stabilize && !help && !shove && !grapple
     ? combat.combatants.flatMap((candidate) => {
       if (candidate.id === actor.id || (!spell && candidate.kind === actor.kind) || !isCombatTarget(candidate)) return [];
@@ -833,7 +851,7 @@ export default function CombatActionsPanel({
           greaterRestoration, ...((greaterRestoration || spell.key === "true_seeing" || defensiveConfirmation) &&
             restorationComponents && { componentsConfirmed: true }),
           ...(spell.key === "enlarge_reduce" && { sizeChange }), control: controlCast?.kind === spell.key ? controlCast : undefined }
-       : { kind: "attack", turnId: turn.id, targetId: target.id, monkStrike, thrown, volleyZoneId, whirlwind,
+       : { kind: "attack", turnId: turn.id, targetId: target.id, monkStrike, thrown, volleyZoneId, whirlwind, naturalAttack,
          frenzy: frenzy ? true : undefined, offhand: offhand ? true : undefined,
          reckless: reckless && canBeReckless && !turn.weaponAttacks && !turn.frenzyAttacked });
   };
@@ -1096,8 +1114,9 @@ export default function CombatActionsPanel({
          {!planning && category === "Spells" && spell && !atWill && ReadiedSpellKeySchema.safeParse(spell.key).success &&
           <details className="combat-action-fields">
             <summary>Ready selected spell</summary>
-             <p className="small">Cast {spell.name} now and hold it with concentration. Choose {spell.group ? "targets" : "a target"} when you release it.</p>
-             {metamagic && !readyMetamagic && <p className="small">Choose Distant Spell, Subtle Spell, or no Metamagic to Ready this spell.</p>}
+              <p className="small">Cast {spell.name} now and hold it with concentration. Choose {spellUsesZones(spell) ? "a zone"
+                : spell.group ? "targets" : "a target"} when you release it.</p>
+             {metamagic && !readyMetamagic && <p className="small">Choose Distant, Subtle, or Extended Spell where supported, or Ready without Metamagic.</p>}
             {readyTriggerField}
             <button type="button" className="ghost-button"
                disabled={readyDisabled || Boolean(actor?.rage) || !readyPreparation.trigger || Boolean(spellBlocker) ||
@@ -1205,7 +1224,12 @@ export default function CombatActionsPanel({
           </button>}
         </div>
       ))}
-      {category === "Defense & movement" && monsterGrapple && (
+      {category === "Defense & movement" && swallower && actor && <div className="combat-action-buttons">
+        <span className="small">Swallowed by {swallower.name}</span>
+        {swallower.hp === 0 && <button type="button" className="ghost-button" disabled={disabled || remainingMovement(combat, actor) < 5}
+          onClick={() => onAction({ kind: "exit-swallowed", turnId: turn.id })}>Climb out · 5 ft, exit prone</button>}
+      </div>}
+      {category === "Defense & movement" && monsterGrapple && !monsterGrapple.swallowed && (
         <div className="combat-action-buttons">
           <span className="small">{monsterGrapple.engulfed ? "Escape Engulf" : "Escape grapple"} · uses an action</span>
           <button className="ghost-button" type="button" disabled={disabled || !actionAvailable}
@@ -1314,7 +1338,13 @@ export default function CombatActionsPanel({
        ) : !clericChanneling && !druidWildShape && !pactBlade && !["fighter", "paladin", "barbarian", "bard", "monk"].includes(character.className) && (
         <p className="small">No class actions available here.</p>
        ))}
-        {classCategory && actor && hasGazeOfTwoMinds(character) && <fieldset className="combat-action-fields">
+        {classCategory && actor && familiarSenseTargets(combat, character).map(familiar =>
+          <button type="button" className="ghost-button" key={familiar.id} disabled={disabled}
+            onClick={() => onAction({ kind: "familiar-senses", turnId: turn.id, targetId: familiar.id })}>
+            See and hear through {familiar.name} · action
+          </button>)}
+        {classCategory && actor?.gaze?.familiar && <p className="small">Borrowing your familiar’s senses until your next turn.</p>}
+        {classCategory && actor && !actor.gaze?.familiar && hasGazeOfTwoMinds(character) && <fieldset className="combat-action-fields">
           <legend>Gaze of Two Minds</legend>
           {actor.gaze ? <>
             <p className="small">Borrowing {combat.combatants.find(target => target.id === actor.gaze?.targetId)?.name ?? "an ally"}’s senses.</p>
@@ -1357,7 +1387,7 @@ export default function CombatActionsPanel({
           </> : <p className="small">Stow your weapons under Attacks to free your main hand.</p>)}
        </fieldset>}
       {druidWildShape && (classCategory || actor?.wildShape) && (
-        <WildShapeControls character={character} actor={actor ?? undefined} showTransform={classCategory}
+         <WildShapeControls character={character} actor={actor ?? undefined} showTransform={classCategory}
           actionAvailable={!disabled && actionAvailable} bonusAvailable={!disabled && !bonusUsed}
           onTransform={(form) => onAction({ kind: "wild-shape", turnId: turn.id, form })}
           onRevert={() => onAction({ kind: "revert-wild-shape", turnId: turn.id })} />
@@ -1370,6 +1400,13 @@ export default function CombatActionsPanel({
           Turn Undead · Channel Divinity ({channelDivinity}/{channelDivinityUses(character.level)})
         </DescribedAction>
        )}
+       {actor?.wildShape && ["octopus", "giant_octopus"].includes(actor.wildShape.form) && !actor.wildShape.inkSpent &&
+         combat.layout?.zones.some(zone => zone.id === actor.zoneId && zone.underwater) && <div className="combat-action-buttons">
+           <button type="button" disabled={disabled || !actionAvailable}
+             onClick={() => onAction({ kind: "ink-cloud", turnId: turn.id })}>Ink Cloud · action</button>
+           <button type="button" disabled={disabled || !actionAvailable || bonusUsed}
+             onClick={() => onAction({ kind: "ink-cloud", turnId: turn.id, dash: true })}>Ink Cloud and Dash · action + bonus</button>
+         </div>}
        {actor?.spellConditions?.some(({ spell }) => spell === "black_tentacles") && !hasFreedomOfMovement(actor) &&
          (["str", "dex"] as const).map((ability) => <button key={ability} type="button" className="ghost-button"
            disabled={disabled || !actionAvailable}
@@ -1710,7 +1747,7 @@ export default function CombatActionsPanel({
          {actor && category === "Spells" && canUseWish && <WishControl character={character} actor={actor}
            combat={combat} disabled={disabled} onAction={onAction} />}
          {combat.timeStop?.casterId === actor?.id && combat.timeStop && <p className="small">Time Stop: {combat.timeStop.turns} extra turns left, including this one.</p>}
-       {actor?.grapple && category === "Defense & movement" && hasFreedomOfMovement(actor) &&
+        {actor?.grapple && !swallower && category === "Defense & movement" && hasFreedomOfMovement(actor) &&
          <button type="button" className="ghost-button" disabled={disabled}
            onClick={() => onAction({ kind: "freedom-escape", turnId: turn.id })}>Escape grapple (5 ft)</button>}
          {category === "Spells" && !knownSpells.length && !canCastRevivify && !hasSustainedSpells && !hasBattlefieldSpells &&
@@ -1974,6 +2011,23 @@ export default function CombatActionsPanel({
                     position === index ? event.target.checked : beam) })} /> Push with beam {index + 1}
               </label>)}
             </fieldset>}
+          {choice === "attack" && actor && beastMultiattackForm(actor) && !turn.beastMultiattack &&
+            <button type="button" className="ghost-button" disabled={setupDisabled || !actionAvailable || turn.slowed}
+              onClick={() => onAction({ kind: "beast-multiattack", turnId: turn.id })}>Use beast Multiattack · action</button>}
+          {choice === "attack" && beast && (beast.alternateMelee?.length || beast.rangedAttack || swallowAvailable) && <label className="field">
+             <span>Beast attack</span>
+             <select value={naturalAttack ?? ""} disabled={setupDisabled || Boolean(turn.beastMultiattack)} onChange={event => {
+               const value = event.target.value;
+                setNaturalChoice(value ? { form: beast.key, attack: value === "ranged" || value === "swallow" ? value : Number(value) } : undefined);
+             }}>
+               <option value="">{beast.meleeName ?? "Natural attack"}</option>
+               {beast.alternateMelee?.map((attack, index) => <option key={index} value={index}>
+                 {attack.meleeName}{attack.proneTargetOnly ? " (prone target only)" : ""}
+               </option>)}
+                {beast.rangedAttack && <option value="ranged">{beast.rangedAttack.name}</option>}
+                {swallowAvailable && <option value="swallow">Swallow held creature</option>}
+             </select>
+           </label>}
            {groupSpell && (!repeatedHits || splitTargets) && (!areaSpell || origin) ? (
            Array.from({ length: groupCount }, (_, index) => (
              <label className="field" key={index}>
@@ -2165,7 +2219,9 @@ export default function CombatActionsPanel({
         {spellBlocker && <p className="muted small">{spell?.name} · {spellBlocker}.</p>}
       {ammo && <p className="muted small">{ammo.error ?? `${ammo.name} × ${ammo.quantity} remaining.`}
         {weapon.loading && " Loading: one shot per action."}</p>}
-      {handsBlocked && !ammo && <p className="muted small">Release your grapple to attack with {weapon.name}.</p>}
+       {handsBlocked && !ammo && <p className="muted small">{shieldBlocksWeapon
+         ? "Your shield occupies the other hand. You can wield a lance one-handed while mounted."
+         : `Release your grapple to attack with ${weapon.name}.`}</p>}
         {!areaSpell && !hasTargetInRange && targetOptions.length > 0 && zone && category !== "Support & items" && (
           <div className="combat-range-notice">
             <p className="small">No targets in range. Move closer or choose another action.</p>

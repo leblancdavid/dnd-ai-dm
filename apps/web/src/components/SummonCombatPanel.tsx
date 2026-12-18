@@ -21,7 +21,7 @@ export default function SummonCombatPanel({ character, combat, disabled, onActio
   const [mobility, setMobility] = useState("walk");
   const [position, setPosition] = useState("");
   const [confirmed, setConfirmed] = useState(false);
-  const [orderSpell, setOrderSpell] = useState<SummoningSpell | "find_familiar">();
+  const [orderSpell, setOrderSpell] = useState<SummoningSpell | "find_familiar" | "find_steed">();
   const [memberId, setMember] = useState("");
   const [directive, setDirective] = useState("defend");
   const [shapeChoice, setShape] = useState("true-form");
@@ -42,6 +42,7 @@ export default function SummonCombatPanel({ character, combat, disabled, onActio
   const groups = [...new Set(owned.flatMap(({ summoned }) => summoned ? [summoned.spell] : []))];
   const selectedGroup = groups.includes(orderSpell!) ? orderSpell : groups[0];
   const members = owned.filter(({ summoned }) => summoned?.spell === selectedGroup);
+  const steed = owned.find(({ summoned }) => summoned?.spell === "find_steed");
   const selectedMember = members.find(({ id }) => id === memberId);
   const familiar = selectedGroup === "find_familiar" ? members[0] : undefined;
   const chain = Boolean(familiar && hasPactChain(character));
@@ -122,7 +123,25 @@ export default function SummonCombatPanel({ character, combat, disabled, onActio
           onClick={cast}>Cast {spell.name}</button>
       </>}
     </>}
-    {members.length > 0 && <>
+     {steed && caster && combat.layout && <div className="combat-action-buttons">
+       <button type="button" className="ghost-button" disabled={disabled || steed.zoneId !== caster.zoneId}
+         onClick={() => onAction({ kind: "ride-steed", turnId: turn.id, action: steed.summoned?.mounted ? "dismount" : "mount" })}>
+         {steed.summoned?.mounted ? "Dismount" : "Mount"} {steed.name}
+       </button>
+       {steed.summoned?.mounted && (["dash", "disengage", "dodge"] as const).map(action =>
+         <button key={action} type="button" className="ghost-button" disabled={disabled || Boolean(turn.steedAction)}
+           onClick={() => onAction({ kind: "ride-steed", turnId: turn.id, action })}>{steed.name}: {action}</button>)}
+        {steed.summoned?.mounted &&
+          <button type="button" className="ghost-button" disabled={disabled} aria-pressed={Boolean(turn.shareSteedSpell)}
+             onClick={() => onAction({ kind: "ride-steed", turnId: turn.id, action: "share-spell" })}>Share supported spells cast on yourself</button>}
+        {steed.summoned?.mounted &&
+          <label>
+            <input type="checkbox" disabled={disabled} checked={Boolean(caster.landOnFeetFromMount)}
+              onChange={() => onAction({ kind: "ride-steed", turnId: turn.id, action: "land-on-feet" })} />
+            Use my reaction to land on my feet if my mount is knocked prone
+          </label>}
+     </div>}
+     {members.length > 0 && !members.some(member => member.summoned?.mounted) && <>
       <label className="field"><span>Creatures to command</span><select value={selectedGroup} disabled={disabled}
         onChange={(event) => { setOrderSpell(groups.find((key) => key === event.target.value)); setMember(""); }}>
         {groups.map((key) => <option key={key} value={key}>{SPELLS[key].name}</option>)}

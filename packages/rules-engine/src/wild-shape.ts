@@ -62,7 +62,8 @@ type CarriedForm = NonNullable<CharacterSupplies["carriedWildShape"]>;
 function withCarriedWildShape(hero: Character, shape?: CarriedForm) {
   const supplies = characterSupplies(hero);
   const before = supplies.carriedWildShape;
-  if (before?.form === shape?.form && before?.hp === shape?.hp && before?.rounds === shape?.rounds && before?.minute === shape?.minute) return hero;
+  if (before?.form === shape?.form && before?.hp === shape?.hp && before?.rounds === shape?.rounds &&
+    before?.minute === shape?.minute && before?.inkSpent === shape?.inkSpent) return hero;
   return { ...hero, supplies: { ...supplies, revision: supplies.revision + 1, carriedWildShape: shape } };
 }
 
@@ -101,7 +102,9 @@ export function explorationVitality(hero: Character) {
 export function enterCarriedWildShape(hero: Character, actor: Combatant, minute: number, round: number) {
   const shape = wildShapeAtMinute(hero, minute);
   const rounds = shape ? shape.rounds - (round - 1) : 0;
-  return shape && rounds > 0 ? applyWildShape(hero, actor, shape.form, shape.hp, round + rounds) : actor;
+  if (!shape || rounds <= 0) return actor;
+  const shifted = applyWildShape(hero, actor, shape.form, shape.hp, round + rounds);
+  return shifted.wildShape && shape.inkSpent ? { ...shifted, wildShape: { ...shifted.wildShape, inkSpent: true as const } } : shifted;
 }
 
 export function carryWildShape(hero: Character, combat: CombatState, minute: number) {
@@ -114,7 +117,8 @@ export function carryWildShape(hero: Character, combat: CombatState, minute: num
   const shape = actor.wildShape;
   const form = shape && !shape.magic ? WildShapeFormSchema.safeParse(shape.form).data : undefined;
   const rounds = shape ? shape.expiresRound - combat.round : 0;
-  return withCarriedWildShape(hero, form && actor.hp > 0 && rounds > 0 ? { form, hp: actor.hp, rounds, minute } : undefined);
+  return withCarriedWildShape(hero, form && actor.hp > 0 && rounds > 0
+    ? { form, hp: actor.hp, rounds, minute, inkSpent: shape?.inkSpent } : undefined);
 }
 
 export function revertWildShape(actor: Combatant): Combatant {

@@ -1089,6 +1089,7 @@ describe("cast_spell tool", () => {
   it("resolves each exploration cantrip only for a known, supported effect without spending slots", async () => {
     const casts = [
       { className: "druid", spell: "druidcraft", effect: "bloom", detail: "the closed rosebud", range: "30 feet" },
+      { className: "druid", spell: "druidcraft", effect: "weather", detail: "clear skies, then rain at dusk", range: "30 feet" },
       { className: "wizard", spell: "prestidigitation", effect: "clean", detail: "the muddy key", range: "10 feet" },
       { className: "cleric", spell: "thaumaturgy", effect: "open", detail: "the unlocked window", range: "30 feet" },
     ] as const;
@@ -1098,7 +1099,8 @@ describe("cast_spell tool", () => {
       const input = { spell, explorationCantrip: { effect, detail } };
       const result = await run(tools, "cast_spell", input);
       assert.equal(result.ok, true);
-      assert.partialDeepStrictEqual(result, { spell, effect, detail, range });
+       assert.partialDeepStrictEqual(result, { spell, effect, detail, range });
+       if (effect === "weather") assert.partialDeepStrictEqual(result, { forecastHours: 24, signRounds: 1 });
       assert.deepEqual(party()[0], hero);
       assert.match((await run(tools, "cast_spell", { spell })).error ?? "", /Choose one supported effect/);
       assert.match((await run(tools, "cast_spell", { ...input, slotLevel: 1 })).error ?? "", /do not use a spell slot/);

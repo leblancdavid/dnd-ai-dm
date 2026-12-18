@@ -73,10 +73,11 @@ export default function CombatPartyStatus({ combat, hero, characterLabel = ({ na
                 {effects.length ? effects.map((effect) => <span key={effect}>{effect}</span>) : <span className="muted">No active effects</span>}
               </div>
               {mine && combat.divineSenseReadings && <p className="small" role="status">
-                Divine Sense: {combat.divineSenseReadings.map(({ type, zoneId }) => {
+                 Divine Sense: {combat.divineSenseReadings.map(({ type, zoneId, name }) => {
                   const zone = combat.layout?.zones.find(entry => entry.id === zoneId);
-                  return zone ? `${type} in ${zone.name}` : `${type} nearby`;
-                }).join("; ") || "No celestials, fiends or undead detected."}
+                   const presence = name ? `${type} ${name}` : type;
+                   return zone ? `${presence} in ${zone.name}` : `${presence} nearby`;
+                 }).join("; ") || "No presence detected."}
               </p>}
               {mine && combatConditions(actor).includes("poisoned") && <p className="small muted">
                 Poisoned gives disadvantage on attack rolls and ability checks.

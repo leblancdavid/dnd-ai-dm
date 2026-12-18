@@ -34,6 +34,12 @@ import {
   armorImposesStealthDisadvantage,
   asiSlotsFor,
   assumeWildShape,
+  explorationJumpLimits,
+  useExplorationWildShape,
+  canSwallow,
+  swallowedBy,
+  exitSwallowed,
+  updateGrapples,
   awardXp,
   grantPrimalChampion, indomitableMight,
   BESTIARY,
@@ -2985,6 +2991,53 @@ describe("Wild Shape", () => {
     expect(applyDamage(form!.actor, 11)).toMatchObject({ hp: 8, wildShape: undefined, concentration: { saveModifier: 3 } });
     expect(applyDamage(form!.actor, 14)).toMatchObject({ hp: 5, maxHp: druid.maxHp, ac: druid.ac, wildShape: undefined });
     expect(recoverLongRestSupplies(form!.character).supplies?.wildShapeSpent).toBe(0);
+  });
+
+  it("uses each frog form's Standing Leap limits in exploration and on jump paths", () => {
+    const druid: Character = { ...character, ...createCharacterDraft({ name: "Rowan", ancestry: "Human", className: "druid", level: 4 }) };
+    const state = startCombat({ characters: [druid], monsters: [{ kind: "ogre", count: 1 }], rng: seq(0.99, 0),
+      layout: {
+        partyStart: "start", enemyStart: "gap",
+        zones: [{ id: "start", name: "Bank" }, { id: "gap", name: "Far bank" }, { id: "ledge", name: "Ledge" }],
+        paths: [{ from: "start", to: "gap", feet: 20, fly: true, jumpable: true },
+          { from: "start", to: "ledge", feet: 10, fly: true, jumpable: true, jumpHeight: 10 }],
+      } });
+    for (const [form, longFeet, highFeet] of [["frog", 10, 5], ["giant_frog", 20, 10]] as const) {
+      const exploration = useExplorationWildShape(druid, 0, form);
+      expect(exploration.ok).toBe(true);
+      if (!exploration.ok) throw new Error(exploration.error);
+      expect(explorationJumpLimits(exploration.target, 0)).toMatchObject({ longFeet, highFeet });
+      const shaped = assumeWildShape(druid, state.combatants[0], form, state.round)!;
+      const positioned = { ...state, combatants: [shaped.actor, state.combatants[1]] };
+      const jumps = encounterDestinations(positioned, shaped.actor);
+      expect(jumps.map(path => [path.zoneId, path.jumping, path.moveCost])).toEqual(form === "frog" ? []
+        : [["gap", true, 20], ["ledge", true, 10]]);
+    }
+  });
+
+  it("lets a swallowed hero spend movement to leave a dead toad without spending an action", () => {
+    const state = startCombat({ characters: [character], monsters: [{ kind: "giant_toad", count: 1 }, { kind: "goblin", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0.99, 0.2, 0) });
+    const [hero, toad, goblin] = state.combatants;
+    const held: Combatant = { ...hero, conditions: ["grappled"], grapple: {
+      sourceId: toad.id, escapeDc: 13, reach: 5, restrains: true, slowsMovement: true,
+    } };
+    const gripping = { ...state, combatants: [held, { ...toad, zoneId: hero.zoneId }, goblin] };
+    expect(canSwallow(gripping, gripping.combatants[1], held)).toBe(true);
+    const turn = resolveMonsterTurn({ ...gripping, turnIndex: 1 }, seq(0.9, 0.9, 0, 0, 0));
+    expect(turn).not.toBeNull();
+    const taken = turn!.state;
+    const trapped = taken.combatants[0];
+    expect(swallowedBy(trapped)).toBe(toad.id);
+    const live = { ...gripping, combatants: [trapped, taken.combatants[1], goblin] };
+    expect(exitSwallowed(live, trapped)).toBeNull();
+    const corpse = updateGrapples({ ...live, combatants: [trapped, { ...live.combatants[1], hp: 0 }, goblin] });
+    expect(combatConditions(corpse.combatants[0])).toEqual(["blinded"]);
+    expect(encounterDestinations(corpse, corpse.combatants[0])).toEqual([]);
+    const escaped = exitSwallowed(corpse, corpse.combatants[0]);
+    expect(escaped?.turn).toMatchObject({ action: null, movementSpent: 5 });
+    expect(swallowedBy(escaped?.combatants[0])).toBeUndefined();
+    expect(combatConditions(escaped!.combatants[0])).toEqual(["prone"]);
   });
 });
 

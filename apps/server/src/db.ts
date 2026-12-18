@@ -4,9 +4,9 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
-import { CampaignSessionSchema, CharacterGenderSchema, CombatLogTurnSchema, fixSentenceSpacing, upgradeEquipment } from "@dnd/shared";
+import { campaignProgress, CampaignSessionSchema, CharacterGenderSchema, CombatLogTurnSchema, fixSentenceSpacing, upgradeEquipment } from "@dnd/shared";
 import { clearCombatConditions, combatClassFeatures, encumbrancePenalty, walkingSpeedFor, updateGrapples, reconcileDevotion } from "@dnd/rules-engine";
-import { battlefieldSaves, grantPrimalChampion } from "@dnd/rules-engine";
+import { battlefieldSaves, grantPrimalChampion, recordGhostPossessionImmunities } from "@dnd/rules-engine";
 import type {
   AbilityScores,
   Campaign,
@@ -607,6 +607,14 @@ export function saveCombat(campaignId: string, combat: CombatState | null): void
   );
 }
 
+export function carryGhostPossessionImmunities(play: CampaignPlay, closing: CombatState): CampaignPlay {
+  const progress = campaignProgress(play);
+  const records = recordGhostPossessionImmunities(progress.ghostPossessionImmunities ?? [], closing,
+    progress.elapsedMinutes + (progress.activityMinutes ?? 0));
+  if (!records.length && !progress.ghostPossessionImmunities?.length) return play;
+  return { ...play, progress: { ...progress, revision: progress.revision + 1, ghostPossessionImmunities: records.length ? records : undefined } };
+}
+
 /* ------------------------------------------------------------------ */
 /* Characters                                                          */
 /* ------------------------------------------------------------------ */
@@ -670,6 +678,16 @@ export function deleteCharacter(characterId: string): void {
 }
 
 export function updateCharacter(character: Character): void {
+  if (character.life?.status === "dead" && character.supplies?.pactBondId) {
+    const supplies = character.supplies;
+    character = { ...character, supplies: { ...supplies, revision: supplies.revision + 1,
+      pactBondId: undefined, conjuredPactWeapon: undefined } };
+  }
+  if (character.life?.status === "dead" && character.supplies?.pactTome && !character.supplies.shadowsLost) {
+    const supplies = character.supplies;
+    character = { ...character, supplies: { ...supplies, revision: supplies.revision + 1,
+      shadowsLost: true, ancientRituals: supplies.ancientRituals?.slice(0, 2) } };
+  }
   db.prepare(
     `UPDATE characters SET
       player_id = ?, name = ?, gender = ?, ancestry = ?, class_name = ?, level = ?, xp = ?, slots_used_json = ?, prepared_spells_json = ?, asi_taken = ?, feats_json = ?, abilities_json = ?,

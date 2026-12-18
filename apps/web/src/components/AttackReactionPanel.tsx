@@ -2,13 +2,15 @@ import { useState } from "react";
 import { classAbilityHelp } from "../class-ability-help";
 import RuleHelp, { SpellHelp } from "./RuleHelp";
 import { ABILITY_LABELS, ENCOUNTER_TASK_LABELS, MAX_READIED_PATHS, ReactionMetamagicSchema, type ReactionMetamagic,
-  type CampaignDifficulty, type Character, type Combatant, type CombatReactionInput, type CombatState, type PendingCombatReaction } from "@dnd/shared";
+  type CampaignDifficulty, type Character, type Combatant, type CombatReactionInput, type CombatState,
+  type NaturalAttack, type PendingCombatReaction, type RestorableCondition } from "@dnd/shared";
 import { SHIELD_AC_BONUS, SPELLS, characterWeapon, counterspellResponseSlots, formatModifier,
-   canReleaseReadiedSpell, combatTargetBlocker, encounterEffectDistance, hasImprovedDivineSmite, heroDifficultyClass,
-   weaponDistanceLimit, saveReroll, missileTargets, abilityModifier, throwableWeapon,
+   canReleaseReadiedSpell, combatConditions, combatTargetBlocker, encounterEffectDistance, hasImprovedDivineSmite, heroDifficultyClass,
+   weaponDistanceLimit, saveReroll, missileTargets, abilityModifier, throwableWeapon, spellAreaOrigins, spellUsesZones,
+   sculptSpellLimit, sculptSpellTargets, mountedSteed,
   readiedMovementPaths, remainingSlots, spellForCaster, spellRangeFeet, spellTargetCount, validateSpellGroupTargets,
     inspirationDie, pendingEndSave, pendingGreaseSave, savingThrowModifier, featherFallTargets, METAMAGIC, spellReactionSlots,
-   empoweredDiceLimit, readyMetamagicSpell, unprotectedMissileTargetIds } from "@dnd/rules-engine";
+    empoweredDiceLimit, readyMetamagicSpell, unprotectedMissileTargetIds, hasRepellingBlast, spellAreaDamageExpressions, wildShapeStats } from "@dnd/rules-engine";
 import DivineSmiteControls from "./DivineSmiteControls";
 import StunningStrikeControl from "./StunningStrikeControl";
 
@@ -30,10 +32,16 @@ export default function AttackReactionPanel({
   reaction, target, combatant, combat, auraBonus = 0, resistanceAvailable, attackerName, difficulty, isOwner, disabled, onRespond,
 }: Props) {
   const [chosenSlot, setChosenSlot] = useState(0);
+  const [naturalAttack, setNaturalAttack] = useState<NaturalAttack>();
+  const [sculptedTargets, setSculptedTargets] = useState<string[]>([]);
+  const [readyCondition, setReadyCondition] = useState<"blinded" | "deafened">("blinded");
+  const [restoreCondition, setRestoreCondition] = useState<RestorableCondition>();
+  const mounted = Boolean(combat && combatant && mountedSteed(combat, combatant));
   const [protectedChoice, setProtected] = useState<string[]>();
    const [readyTargetId, setReadyTargetId] = useState("");
    const [throwReadyWeapon, setThrowReadyWeapon] = useState(false);
-  const [groupTargets, setGroupTargets] = useState<string[]>([]);
+   const [groupTargets, setGroupTargets] = useState<string[]>([]);
+   const [repellingBeams, setRepellingBeams] = useState<boolean[]>([]);
   const [route, setRoute] = useState<string[]>([]);
    const [empoweredDice, setEmpoweredDice] = useState<number[]>([]);
    const [chosenMetamagic, setChosenMetamagic] = useState<ReactionMetamagic>();
@@ -92,6 +100,19 @@ export default function AttackReactionPanel({
       <button disabled={disabled} onClick={() => onRespond({ id: reaction.id, response: "pass" })}>Keep damage</button>
     </div>;
   }
+  if (reaction.kind === "cutting-words-area") {
+    const { spell, slotLevel, dice } = reaction.areaCast;
+    const parts = spellAreaDamageExpressions(SPELLS[spell], 1, slotLevel);
+    return <section className="combat-action-fields" aria-label="Cutting Words">
+      <p>{attackerName} rolls shared damage for {SPELLS[spell].name}. Choose one damage roll to reduce.</p>
+      {isOwner && parts.map(({ type }, index) => <button key={index} type="button" className="primary-button" disabled={disabled}
+        onClick={() => onRespond({ id: reaction.id, response: "cutting-words", damagePart: index })}>
+        Reduce {dice[index]?.reduce((total, face) => total + face, 0)} {type} damage (1d{inspirationDie(target.level)})
+      </button>)}
+      <button type="button" className="ghost-button" disabled={disabled}
+        onClick={() => onRespond({ id: reaction.id, response: "pass" })}>{isOwner ? "Pass" : `Pass for ${target.name}`}</button>
+    </section>;
+  }
   if (reaction.kind === "cutting-words") {
     const victim = combat?.combatants.find(actor => actor.id === reaction.victimId);
     const sides = inspirationDie(target.level);
@@ -104,7 +125,17 @@ export default function AttackReactionPanel({
           reaction.stealthCheck === "hide" ? `${attackerName} rolls ${reaction.attack.total} on a Stealth check to Hide.` :
             `${attackerName} rolls ${reaction.attack.total} to hit ${victim?.name ?? "an ally"} (${attack}).`}</p>
       {isOwner && <button type="button" className="primary-button" disabled={disabled}
-        onClick={() => onRespond({ id: reaction.id, response: "cutting-words" })}>Use Cutting Words (1d{sides})</button>}
+        onClick={() => onRespond({ id: reaction.id, response: "cutting-words" })}>
+        {reaction.extraDamageRoll || reaction.poisonDamageRoll ? "Reduce primary damage" : "Use Cutting Words"} (1d{sides})
+      </button>}
+      {isOwner && reaction.extraDamageRoll && <button type="button" className="ghost-button" disabled={disabled}
+        onClick={() => onRespond({ id: reaction.id, response: "cutting-words", damagePart: 1 })}>
+        Reduce {reaction.extraDamageRoll.total} extra {reaction.extraDamageRoll.type} damage (1d{sides})
+      </button>}
+      {isOwner && reaction.poisonDamageRoll && <button type="button" className="ghost-button" disabled={disabled}
+        onClick={() => onRespond({ id: reaction.id, response: "cutting-words", damagePart: 2 })}>
+        Reduce {reaction.poisonDamageRoll.total} poison damage before the save (1d{sides})
+      </button>}
       <button type="button" className="ghost-button" disabled={disabled}
         onClick={() => onRespond({ id: reaction.id, response: "pass" })}>{isOwner ? "Pass" : `Pass for ${target.name}`}</button>
     </section>;
@@ -219,8 +250,26 @@ export default function AttackReactionPanel({
       </button>
     </section>;
   }
-  if ((reaction.kind === "ready-attack" || reaction.kind === "opportunity") && reaction.hit) {
-    const weapon = characterWeapon(target, combatant);
+  if (reaction.kind === "ready-spell" && reaction.spellRoll) {
+    return <section className="combat-actions">
+      <p>{target.name} rolled {reaction.spellRoll.attack.total} for {SPELLS[reaction.spellRoll.spell].name}.</p>
+      {isOwner && <button type="button" className="primary-button" disabled={disabled}
+        onClick={() => onRespond({ id: reaction.id, response: "finish-ready-spell", spendInspiration: true })}>Use Bardic Inspiration</button>}
+      <button type="button" className="ghost-button" disabled={disabled}
+        onClick={() => onRespond({ id: reaction.id, response: "finish-ready-spell", spendInspiration: false })}>Keep the roll</button>
+    </section>;
+  }
+  if (reaction.kind === "ready-attack" && reaction.bardicRoll) {
+    return <section className="combat-actions">
+      <p>{target.name} rolled {reaction.bardicRoll.attack.total} on the readied attack.</p>
+      {isOwner && <button type="button" className="primary-button" disabled={disabled}
+        onClick={() => onRespond({ id: reaction.id, response: "finish-ready-attack", spendInspiration: true })}>Use Bardic Inspiration</button>}
+      <button type="button" className="ghost-button" disabled={disabled}
+        onClick={() => onRespond({ id: reaction.id, response: "finish-ready-attack", spendInspiration: false })}>Keep the roll</button>
+    </section>;
+  }
+   if ((reaction.kind === "ready-attack" || reaction.kind === "opportunity") && reaction.hit) {
+     const weapon = characterWeapon(target, combatant, false, false, false, false, reaction.hit.naturalAttack, mounted);
     const ready = reaction.kind === "ready-attack";
     const response = ready ? "roll-ready-damage" : "roll-opportunity-damage";
     const victimId = reaction.kind === "ready-attack" ? reaction.hit.victimId : reaction.attackerId;
@@ -252,17 +301,35 @@ export default function AttackReactionPanel({
      const projectile = !spellReaction && combatant ? throwableWeapon(target, combatant) : undefined;
      const canThrow = Boolean(projectile && projectile.remaining > 0 && (!projectile.pact || (combat?.layout && combatant?.zoneId)));
      const thrown = canThrow && (throwReadyWeapon || projectile?.automatic);
-     const weapon = characterWeapon(target, combatant, false, false, thrown);
-    const canRespond = combat && combatant && isOwner && (!spellReaction || (spell && canReleaseReadiedSpell(combat, combatant)));
-    const range = spell ? spellRangeFeet(spell) ?? 0 : combat && combatant ? weaponDistanceLimit(combat, combatant, weapon) : 0;
-    const targets = canRespond ? combat.combatants.filter((candidate) =>
-       (candidate.id !== combatant.id || spell?.resolution === "heal" || spell?.resolution === "ward") &&
+      const form = !spellReaction && combatant ? wildShapeStats(combatant) : undefined;
+      const needsProne = typeof naturalAttack === "number" && form?.alternateMelee?.[naturalAttack]?.proneTargetOnly;
+      const weapon = characterWeapon(target, combatant, false, false, thrown, false, naturalAttack, mounted);
+     const canRespond = combat && combatant && isOwner && (spellReaction ? (spell && canReleaseReadiedSpell(combat, combatant))
+       : !(weapon.twoHanded && target.supplies?.equipment?.shield));
+     const range = spell ? spellRangeFeet(spell) ?? 0 : combat && combatant ? weaponDistanceLimit(combat, combatant, weapon) : 0;
+     const canTargetSelf = spell?.resolution === "heal" || spell?.resolution === "ward" ||
+       spell?.resolution === "restore" || spell?.key === "invisibility" || spell?.key === "bless";
+     const targets = canRespond ? combat.combatants.filter((candidate) =>
+        (candidate.id !== combatant.id || canTargetSelf) &&
        !combatTargetBlocker(combat, combatant, candidate, spell) &&
+       (!needsProne || combatConditions(candidate).includes("prone")) &&
       (encounterEffectDistance(combat, combatant, candidate) ?? 0) <= range) : [];
-    const selected = targets.find(({ id }) => id === readyTargetId);
+     const selected = targets.find(({ id }) => id === readyTargetId);
+     const restorable = selected && spell?.resolution === "restore"
+       ? spell.restores?.filter(condition => combatConditions(selected).includes(condition)) ?? [] : undefined;
+     const conditionToRestore = restorable?.find(condition => condition === restoreCondition) ??
+       (restorable?.length === 1 ? restorable[0] : undefined);
+     const zoned = spellUsesZones(spell);
+     const zones = canRespond && combat && combatant && spell && zoned ? spellAreaOrigins(combat, combatant, spell) : [];
+     const selectedZone = zones.find(({ id }) => id === readyTargetId);
     const group = spell?.group;
-    const castLevel = holding?.slotLevel ?? 0;
-    const maxTargets = group && spell ? spellTargetCount(spell, target.level, castLevel) : 0;
+     const castLevel = holding?.slotLevel ?? 0;
+     const sculptLimit = spell ? sculptSpellLimit(target, spell, castLevel) : 0;
+     const sculptCandidates = sculptLimit && combat && combatant && spell && selectedZone
+       ? sculptSpellTargets(combat, combatant, spell, selectedZone.id, castLevel) : [];
+     const sculptedIds = sculptedTargets.filter(id => sculptCandidates.some(candidate => candidate.id === id));
+     const maxTargets = group && spell ? spellTargetCount(spell, target.level, castLevel) : 0;
+     const canRepel = Boolean(combat?.layout && spell?.key === "eldritch_blast" && hasRepellingBlast(target));
     const allocations = groupTargets.filter(Boolean);
     const groupProblem = combat && spell && group
       ? validateSpellGroupTargets(combat, target, spell, castLevel, allocations, undefined, true) : undefined;
@@ -275,7 +342,50 @@ export default function AttackReactionPanel({
            onChange={event => { setThrowReadyWeapon(event.target.checked); setReadyTargetId(""); }} />
          Throw the equipped weapon
        </label>}
-      {isOwner && !group && <label className="field"><span>Target for readied {spellReaction ? "spell" : "attack"}</span>
+       {isOwner && restorable && <label className="field"><span>Condition to remove</span>
+         <select value={conditionToRestore ?? ""} disabled={disabled || !restorable.length}
+           onChange={event => setRestoreCondition(restorable.find(condition => condition === event.target.value))}>
+           <option value="">{restorable.length ? "Choose a condition" : "No eligible condition"}</option>
+           {restorable.map(condition => <option key={condition} value={condition}>{condition}</option>)}
+         </select>
+       </label>}
+       {isOwner && spell?.key === "blindness_deafness" && <label className="field"><span>Condition to inflict</span>
+         <select value={readyCondition} disabled={disabled} onChange={event => setReadyCondition(event.target.value === "deafened" ? "deafened" : "blinded")}>
+           <option value="blinded">Blindness</option><option value="deafened">Deafness</option>
+         </select>
+       </label>}
+       {isOwner && form && (form.alternateMelee?.length || form.rangedAttack) && <label className="field">
+         <span>Beast attack</span>
+         <select value={naturalAttack ?? ""} disabled={disabled} onChange={event => {
+           const value = event.target.value;
+           setNaturalAttack(value === "" ? undefined : value === "ranged" ? value : Number(value));
+           setReadyTargetId("");
+         }}>
+           <option value="">{form.meleeName ?? "Natural attack"}</option>
+           {form.alternateMelee?.map((attack, index) => <option key={index} value={index}>{attack.meleeName}</option>)}
+           {form.rangedAttack && <option value="ranged">{form.rangedAttack.name}</option>}
+         </select>
+       </label>}
+       {isOwner && zoned && <label className="field">
+         <span>{spell?.directionalArea ? "Aim zone for readied spell" : "Center zone for readied spell"}</span>
+         <select value={selectedZone?.id ?? ""} onChange={event => {
+           setReadyTargetId(event.target.value);
+           setSculptedTargets([]);
+         }} disabled={disabled}>
+           <option value="">Choose a zone</option>
+           {zones.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+         </select>
+       </label>}
+       {isOwner && sculptCandidates.length > 0 && <fieldset>
+         <legend>Sculpt Spells (up to {sculptLimit})</legend>
+         {sculptCandidates.map(({ id, name }) => <label key={id}>
+           <input type="checkbox" checked={sculptedIds.includes(id)} disabled={disabled ||
+             sculptedIds.length >= sculptLimit && !sculptedIds.includes(id)}
+             onChange={event => setSculptedTargets(event.target.checked ? [...sculptedIds, id] : sculptedIds.filter(targetId => targetId !== id))} />
+           {name}
+         </label>)}
+       </fieldset>}
+       {isOwner && !group && !zoned && <label className="field"><span>Target for readied {spellReaction ? "spell" : "attack"}</span>
         <select value={selected?.id ?? ""} onChange={(event) => setReadyTargetId(event.target.value)} disabled={disabled}>
           <option value="">Choose a target</option>
           {targets.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
@@ -290,21 +400,50 @@ export default function AttackReactionPanel({
           }}>
             <option value="">Choose a target</option>
             {targets.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-          </select>
-        </label>)}
+           </select>
+           {canRepel && <label>
+             <input type="checkbox" checked={Boolean(repellingBeams[index])} disabled={disabled}
+               onChange={event => {
+                 const push = event.target.checked;
+                 setRepellingBeams(previous => Array.from({ length: maxTargets }, (_, beam) => beam === index ? push : Boolean(previous[beam])));
+               }} /> Push on hit
+           </label>}
+         </label>)}
         {allocations.length > 0 && groupProblem && <p className="small">{groupProblem}</p>}
       </>}
-      {isOwner && <button className="primary-button" type="button" disabled={disabled || !canRespond || (group ? Boolean(groupProblem) : !selected)}
-         onClick={() => {
-           if (group) onRespond({ id: reaction.id, response: "ready-spell", targetIds: allocations });
-            else if (selected) onRespond(spellReaction ? { id: reaction.id, response: "ready-spell", targetId: selected.id }
-              : { id: reaction.id, response: "ready-attack", targetId: selected.id, ...(thrown && { thrown: true }) });
+       {isOwner && <button className="primary-button" type="button" disabled={disabled || !canRespond ||
+         (zoned ? !selectedZone : group ? Boolean(groupProblem) : !selected || Boolean(restorable && !conditionToRestore))}
+          onClick={() => {
+             if (selectedZone) onRespond({ id: reaction.id, response: "ready-spell", zoneId: selectedZone.id,
+               sculptedIds: sculptedIds.length ? sculptedIds : undefined });
+             else if (group) onRespond({ id: reaction.id, response: "ready-spell", targetIds: allocations,
+               condition: spell?.key === "blindness_deafness" ? readyCondition : undefined,
+               repellingBeams: canRepel && repellingBeams.some(Boolean) ? repellingBeams : undefined });
+             else if (selected) onRespond(spellReaction ? { id: reaction.id, response: "ready-spell", targetId: selected.id,
+               restoreCondition: conditionToRestore }
+               : { id: reaction.id, response: "ready-attack", targetId: selected.id, naturalAttack, ...(thrown && { thrown: true }) });
          }}>
          {spellReaction ? `Release ${spell?.name ?? "spell"}` : "Make readied attack"}
       </button>}
       <button className="ghost-button" type="button" disabled={disabled} onClick={() => onRespond({ id: reaction.id, response: "pass" })}>
         {isOwner ? "Pass" : `Pass for ${target.name}`}
       </button>
+    </section>;
+  }
+  if (reaction.kind === "hellish-rebuke" && reaction.empowered) {
+    const limit = empoweredDiceLimit(target);
+    return <section className="combat-actions" aria-label="Empowered Hellish Rebuke">
+      <p>Choose up to {limit} Hellish Rebuke damage dice to reroll for 1 sorcery point.</p>
+      {isOwner && reaction.empowered.dice.map((face, index) => <label key={index}>
+        <input type="checkbox" checked={empoweredDice.includes(index)}
+          disabled={disabled || empoweredDice.length >= limit && !empoweredDice.includes(index)}
+          onChange={event => setEmpoweredDice(event.target.checked
+            ? [...empoweredDice, index] : empoweredDice.filter(die => die !== index))} /> {face}
+      </label>)}
+      {isOwner && <button type="button" className="primary-button" disabled={disabled || !empoweredDice.length}
+        onClick={() => onRespond({ id: reaction.id, response: "empower-spell", dice: empoweredDice })}>Reroll damage</button>}
+      <button type="button" className="ghost-button" disabled={disabled}
+        onClick={() => onRespond({ id: reaction.id, response: "pass" })}>Keep damage</button>
     </section>;
   }
   if (reaction.kind === "feather-fall" || reaction.kind === "hellish-rebuke") {
@@ -329,10 +468,10 @@ export default function AttackReactionPanel({
         </label>)}
         <label className="field"><span>Spell slot</span><select value={slot ?? ""} disabled={disabled} onChange={(event) => setChosenSlot(Number(event.target.value))}>
           {slots.length === 0 && <option value="">No slots available</option>}
-          {slots.map((level) => <option key={level} value={level}>Level {level}</option>)}
+          {slots.map((level) => <option key={level} value={level}>{level === 0 ? "Infernal Legacy (level 2, no slot)" : `Level ${level}`}</option>)}
         </select></label>
-        <button type="button" className="primary-button" disabled={disabled || !slot || feather && !selected.length}
-           onClick={() => slot && onRespond({ id: reaction.id, response: "cast", slotLevel: slot, metamagic,
+        <button type="button" className="primary-button" disabled={disabled || slot === undefined || feather && !selected.length}
+           onClick={() => slot !== undefined && onRespond({ id: reaction.id, response: "cast", slotLevel: slot, metamagic,
              protectedIds: feather ? selected : undefined })}>Cast {spell.name}</button>
       </>}
       <button type="button" className="ghost-button" disabled={disabled}
@@ -416,16 +555,32 @@ export default function AttackReactionPanel({
       </section>
     );
   }
-  if (reaction.kind === "opportunity") {
-    const weapon = characterWeapon(target, combatant);
+   if (reaction.kind === "opportunity") {
+     const form = combatant && wildShapeStats(combatant);
+     const weapon = characterWeapon(target, combatant, false, false, false, false, naturalAttack, mounted);
+     const foe = combat?.combatants.find(actor => actor.id === reaction.attackerId);
+     const distance = combat && combatant && foe ? encounterEffectDistance(combat, combatant, foe) : null;
+     const eligible = !weapon.range && !(weapon.twoHanded && target.supplies?.equipment?.shield) &&
+       (distance ?? Infinity) <= (weapon.reach ?? 5);
     return (
       <section className="combat-actions" aria-label="Opportunity attack details">
         <p>{attackerName} is leaving {isOwner ? "your" : `${target.name}’s`} reach.</p>
         {isOwner && <p>Spend your reaction to attack with {weapon.name} ({formatModifier(weapon.attackBonus)} to hit), or pass.</p>}
+        {isOwner && Boolean(form?.alternateMelee?.length) && <label className="field">
+          <span>Beast attack</span>
+          <select value={naturalAttack ?? ""} disabled={disabled} onChange={event =>
+            setNaturalAttack(event.target.value === "" ? undefined : Number(event.target.value))}>
+            <option value="">{form?.meleeName ?? "Natural attack"}</option>
+             {form?.alternateMelee?.map((attack, index) => <option key={index} value={index} disabled={
+               (distance ?? Infinity) > (attack.meleeReach ?? 5) ||
+               Boolean(attack.proneTargetOnly && (!foe || !combatConditions(foe).includes("prone")))
+             }>{attack.meleeName}</option>)}
+          </select>
+        </label>}
         <div className="decision-actions">
           {isOwner && (
-            <button className="primary-button" type="button" disabled={disabled || Boolean(weapon.range)}
-              onClick={() => onRespond({ id: reaction.id, response: "opportunity-attack" })}>Make opportunity attack</button>
+            <button className="primary-button" type="button" disabled={disabled || !eligible}
+              onClick={() => onRespond({ id: reaction.id, response: "opportunity-attack", naturalAttack })}>Make opportunity attack</button>
           )}
           <button className="ghost-button" type="button" disabled={disabled}
             onClick={() => onRespond({ id: reaction.id, response: "pass" })}>

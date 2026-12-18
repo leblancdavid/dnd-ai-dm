@@ -13,7 +13,7 @@ import {
    pushFromArea, spellAreaOrigins, spellAreaTargets, updateGrapples, useLegendaryResistance, type AttackReactionOffer, type DamageEffects,
 } from "./combat";
 import { defaultRng, resolveRolledAttack, rollD20, savingThrow, type D20Result, type Rng, type Roll } from "./dice";
-import { canHearInCombat, encounterCoverBonus, encounterEffectDistance, isSilenced } from "./encounter-layout";
+import { canHearInCombat, encounterCoverBonus, encounterEffectDistance, isSilenced, mountedSteed } from "./encounter-layout";
 import {
   spellAttackBonus, spellcastingModifier, spellDamageExpression, spellDamageRoll, spellDartRolls, spellHealingRoll,
   characterSpells, spellForCaster, spellRangeFeet, spellSaveDC, spellTargetCount, spellUsesAttackSequence, wishCanDuplicate, SPELLS, type Spell,
@@ -29,7 +29,7 @@ import { familiarTouchBlocker, partySide } from "./summoning";
 import { canEmpowerSpell, canUseMetamagic, carefulGroupSave, castMetamagic, empoweredDiceLimit, heightenedSave, METAMAGIC,
   metamagicCost, metamagicSpell, readyMetamagicSpell } from "./sorcery";
 import type { DamageReactionOffer } from "./spell-reactions";
-import { applyAreaHazards } from "./battlefield-hazards";
+import { applyMovementHazards } from "./battlefield-hazards";
 import { hasRepellingBlast } from "./invocations";
 import { mageArmorClass } from "./character";
 
@@ -147,8 +147,7 @@ export function raySpell(state: CombatState, caster: Character, cast: SpellRays)
 }
 
 export function validPendingRays(state: CombatState, cast: SpellRays, casterId: string, caster?: Character) {
-  if (!caster || caster.id !== casterId || !validRepellingBeams(state, caster, cast.spell, cast.targetIds, cast.repellingBeams) ||
-      (cast.repellingBeams && cast.readied)) return false;
+  if (!caster || caster.id !== casterId || !validRepellingBeams(state, caster, cast.spell, cast.targetIds, cast.repellingBeams)) return false;
   const spell = raySpell(state, caster, cast);
   if (!spell || !spellUsesAttackSequence(spell) || (spell.twinned && (cast.wish || new Set(cast.targetIds).size !== cast.targetIds.length))) return false;
   const option = rayMetamagic(state, cast);
@@ -262,13 +261,13 @@ export function resolveSpellRays(
     const exposed = twinnedCantrip ? breakInvisibility(spentSource) : spentSource;
     const retaliation = melee && attack.hit ? retaliateFireShield(next, target, exposed, rng) : undefined;
     if (retaliation) summary += retaliation.summary;
-    next = reconcileSpellConditions({ ...next, combatants: next.combatants.map(actor => actor.id === source.id
-      ? retaliation?.attacker ?? exposed : actor.id === id ? push?.target ?? struck.target : actor) });
+    const hitState = { ...next, combatants: next.combatants.map(actor => actor.id === source.id
+      ? retaliation?.attacker ?? exposed : actor.id === id ? push?.target ?? struck.target : actor) };
     if (push) {
-      const hazards = applyAreaHazards(next, id, "entry", rng, { previousZone: target.zoneId, feet: push.feet, heroSave: saveModifier });
+      const hazards = applyMovementHazards(next, hitState, push.feet, false, rng, saveModifier);
       next = updateHiding(updateGrapples(hazards.state));
       summary += ` Repelling Blast pushes ${target.name} ${push.feet} feet.${hazards.events.map(event => ` ${event.summary}`).join("")}`;
-    }
+    } else next = reconcileSpellConditions(hitState);
     targets.push({ ...result, hp: next.combatants.find(actor => actor.id === id)?.hp ?? hit.target.hp,
       attack, damage: hit.damage, concentration: hit.concentration,
       fortitude: hit.fortitude, absorbed: hit.absorbed, pushedFeet: push?.feet, summary });
@@ -337,7 +336,9 @@ export function resolveSpellGroup(
   }));
   if (!selectedIds.length) return { ok: true as const, state, damageRoll: null, healing: null, targets: stopped };
   const primaryId = targetIds[0];
-  targetIds = selectedIds;
+  const sharedSteed = !readied && state.turn?.shareSteedSpell && selected.length === 1 && selected[0] === source.id &&
+    (spell.key === "aid" || spell.key === "bless" || spell.key === "heroism") ? mountedSteed(state, source) : undefined;
+  targetIds = sharedSteed ? [...selectedIds, sharedSteed.id] : selectedIds;
   const interactive = findHero && state.combatants.some(t => t.kind === "pc" && targetIds.includes(t.id));
   const focusAfter = (next: CombatState, targets: TargetResult[]) => {
     if (!interactive) return next;
@@ -412,7 +413,6 @@ export function resolveSpellGroup(
     return { ok: true as const, state: { ...state, combatants }, damageRoll: null, healing: null, targets: [...stopped, ...targets] };
   }
   if (spell.key === "heroism" && spell.concentration) {
-    const source = currentCombatant(state)!;
     const id = randomId();
     const concentration = {
       id, spell: spell.concentration.spell, targetId: targetIds[0],
@@ -439,7 +439,7 @@ export function resolveSpellGroup(
     const resolved = dc === null ? null : resolveConditionSpell(state, actor, spell, targets, dc, saveModifier,
       saveModifier(actor, "con"), rng, condition, undefined, spell.key === "compulsion"
          ? (target) => canHearInCombat(state, target) && !isSilenced(state, actor) : undefined,
-      findHero, slotLevel);
+       findHero, slotLevel, readied ? { readied, readiedMetamagic } : undefined);
     if (!resolved) return { ok: false as const, error: `${spell.name}'s condition could not be applied.` };
     return { ok: true as const, ...resolved, targets: [...stopped, ...resolved.targets], damageRoll: null, healing: null };
   }

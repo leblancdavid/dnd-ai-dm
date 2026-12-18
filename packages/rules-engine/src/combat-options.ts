@@ -13,7 +13,7 @@ import {
   spendCombatAction,
   spendWeaponAttack,
 } from "./combat";
-import { encounterEffectDistance, underwaterDisadvantage, weaponDistanceLimit } from "./encounter-layout";
+import { encounterEffectDistance, mountedSteed, underwaterDisadvantage, weaponDistanceLimit } from "./encounter-layout";
 import { huntersPrey } from "./martial";
 import { canCastInForm, characterSpells, mysticArcanumStatus, spellRangeFeet, spellSlotCapacity, spellUsesZones, supportsCombatSpell, type Spell } from "./spells";
 
@@ -46,7 +46,7 @@ export function hordeBreakerTargets(state: CombatState, hero: Character, attacke
 /** The same target and turn checks used to submit a weapon attack or single-target spell. */
 export function combatEnemyActions(state: CombatState, character: Character, actor: Combatant, enemy: Combatant) {
   const turn = combatTurn(state);
-  const weapon = characterWeapon(character, actor);
+  const weapon = characterWeapon(character, actor, false, false, false, false, undefined, Boolean(mountedSteed(state, actor)));
   const distance = encounterEffectDistance(state, actor, enemy);
   const normalRange = weapon.range ?? weapon.reach ?? 5;
   const turnBlocker = pendingCombatReaction(state) ? "Finish the pending reaction first."
@@ -65,6 +65,7 @@ export function combatEnemyActions(state: CombatState, character: Character, act
   const grappling = state.combatants.some(({ grapple }) => grapple?.sourceId === actor.id);
   const handsBlocked = weapon.twoHanded && grappling;
   const attackBlocker = turnBlocker ?? ammunitionStatus(character, weapon, grappling)?.error ??
+    (weapon.twoHanded && character.supplies?.equipment?.shield ? "Your shield occupies the other hand." : null) ??
     (handsBlocked ? "Release your grapple before using a two-handed weapon." : null) ??
     (attackBudget.ok ? null : attackBudget.error) ??
     targetBlocker(weaponDistanceLimit(state, actor, weapon));

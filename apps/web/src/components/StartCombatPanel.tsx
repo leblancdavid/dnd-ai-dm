@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import {
   DEFAULT_COMBAT_APPROACH_FEET,
   EncounterPresetSchema,
+  RecurringGhostKeySchema,
   EncounterTaskInputSchema,
   EncounterTaskKindSchema,
   ENCOUNTER_TASK_LABELS,
@@ -13,7 +14,8 @@ import {
   type Character,
   type CombatState,
   type EncounterPreset,
-  type EncounterTaskInput,
+   type EncounterTaskInput,
+   type DivineSenseSite,
   type AmbushSide,
   type PartyScenes,
 } from "@dnd/shared";
@@ -70,11 +72,16 @@ export default function StartCombatPanel({
 }: Props) {
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [names, setNames] = useState<Record<string, string>>({});
+  const [ghostKey, setGhostKey] = useState("");
   const [reason, setReason] = useState("");
   const [approachFeet, setApproachFeet] = useState<Record<string, string>>({});
   const [awareScenes, setAwareScenes] = useState<Record<string, boolean>>({});
   const [layout, setLayout] = useState<EncounterPreset | "">("close-quarters");
-  const [tasks, setTasks] = useState<EncounterTaskInput[]>([]);
+   const [tasks, setTasks] = useState<EncounterTaskInput[]>([]);
+   const [divineSenseSites, setDivineSenseSites] = useState<DivineSenseSite[]>([]);
+   const [siteName, setSiteName] = useState("");
+   const [siteType, setSiteType] = useState<DivineSenseSite["type"]>("consecrated");
+   const [siteZone, setSiteZone] = useState("");
   const [taskKind, setTaskKind] = useState<EncounterTaskInput["kind"]>("lock");
   const [taskName, setTaskName] = useState("");
   const [taskZone, setTaskZone] = useState("");
@@ -89,7 +96,11 @@ export default function StartCombatPanel({
   const [creatureLimit, setCreatureLimit] = useState(CREATURE_PAGE_SIZE);
   const previewId = useId();
 
-  const monsters = MONSTER_KEYS.flatMap((kind) => counts[kind] ? [{ kind, count: counts[kind]!, name: names[kind]?.trim() || undefined }] : []);
+  const recurringGhost = counts.ghost === 1 ? ghostKey.trim() || undefined : undefined;
+  const monsters = MONSTER_KEYS.flatMap((kind) => counts[kind] ? [{
+    kind, count: counts[kind]!, name: names[kind]?.trim() || undefined,
+    ...(kind === "ghost" && recurringGhost && { ghostKey: recurringGhost }),
+  }] : []);
   const creatureQuery = creatureSearch.trim().toLowerCase();
   const matches = creatureCatalog.filter((kind) => !creatureQuery ||
     BESTIARY[kind].name.toLowerCase().includes(creatureQuery));
@@ -109,6 +120,7 @@ export default function StartCombatPanel({
     aware: awareScenes[location] ?? false,
   }));
   const canStart = !starting && !disabled && allowedRoster && budget.heroes > 0 &&
+    (!recurringGhost || RecurringGhostKeySchema.safeParse(recurringGhost).success) &&
     proposed.count > 0 && (!balance || balanced !== null) &&
     approaches.every(({ distanceFeet }) => Number.isInteger(distanceFeet) && distanceFeet > 0 && distanceFeet <= 1_000_000);
   const partySize = party.length;
@@ -136,6 +148,7 @@ export default function StartCombatPanel({
     }
     setCounts(nextCounts);
     setNames({});
+    setGhostKey("");
   };
 
   const setCount = (kind: string, value: number) => {
@@ -148,6 +161,7 @@ export default function StartCombatPanel({
     if (!encounter) return;
     setCounts(Object.fromEntries(encounter.monsters.map(({ kind, count }) => [kind, count])));
     setNames({});
+    setGhostKey("");
     setBalance(true);
   };
 
@@ -165,12 +179,14 @@ export default function StartCombatPanel({
         balance,
         reason: reason.trim() || undefined,
          layout: layout || undefined,
-         ...(tasks.length && { tasks }),
+          ...(tasks.length && { tasks }),
+          ...(divineSenseSites.length && { divineSenseSites }),
         ...(approaches.length && { approaches }),
         ...(ambushBy ? { ambushBy } : heroIds.length || monsterIndices.length ? { surprise: { heroIds, monsterIndices } } : {}),
       });
       setCounts({});
       setNames({});
+      setGhostKey("");
        setReason("");
        setTasks([]);
        setTaskName("");
@@ -273,6 +289,12 @@ export default function StartCombatPanel({
                     <input value={names[kind] ?? ""} maxLength={80} placeholder={monster.name}
                       onChange={(event) => setNames({ ...names, [kind]: event.target.value })} />
                   </label>
+                  {kind === "ghost" && count === 1 && <label className="field">
+                    <span>Recurring ghost key (private, optional)</span>
+                    <input value={ghostKey} maxLength={64} placeholder="e.g. abbey-ghost"
+                      onChange={(event) => setGhostKey(event.target.value)} />
+                    <span className="small">Reuse this key for the same ghost. Use letters, digits, hyphens or underscores, starting with a letter or digit.</span>
+                  </label>}
                 </div>
                 <input
                   className="monster-count"
@@ -287,6 +309,7 @@ export default function StartCombatPanel({
                   onClick={() => {
                     setCount(kind, 0);
                     setNames((previous) => ({ ...previous, [kind]: "" }));
+                    if (kind === "ghost") setGhostKey("");
                   }}>Remove</button>
               </li>
             );
@@ -299,14 +322,17 @@ export default function StartCombatPanel({
         <select value={layout} onChange={(event) => {
           setLayout(event.target.value ? EncounterPresetSchema.parse(event.target.value) : "");
           setTasks([]);
-          setTaskZone("");
+           setTaskZone("");
+           setDivineSenseSites([]);
+           setSiteZone("");
         }}>
           <option value="close-quarters">Close quarters · 10 ft between sides</option>
           <option value="open-approach">Open approach · 40 ft between sides</option>
           <option value="barricaded-approach">Barricaded approach · half cover and difficult terrain</option>
           <option value="shadowed-ruins">Shadowed ruins · fog, rubble, and a blind corner</option>
           <option value="unlit-cavern">Unlit cavern · natural darkness and long sightlines</option>
-          <option value="rocky-escarpment">Rocky escarpment · a climbing shortcut and a switchback</option>
+         <option value="rocky-escarpment">Rocky escarpment · a climbing shortcut and a switchback</option>
+         <option value="raised-landing">Raised landing · a 4-ft high jump or stairs</option>
           <option value="flooded-crossing">Flooded crossing · a swim or a longer footbridge route</option>
           <option value="submerged-grotto">Submerged grotto · underwater routes and a dry exit</option>
           <option value="broken-bridge">Broken bridge · fly across or take the ravine path</option>
@@ -350,7 +376,27 @@ export default function StartCombatPanel({
           </li>)}
         </ul>
       </details>}
-      {distantScenes.length > 0 && <fieldset>
+       {selectedLayout && <details>
+         <summary>Divine Sense sites</summary>
+         <label className="field">Place or object <input maxLength={80} value={siteName} onChange={event => setSiteName(event.target.value)} /></label>
+         <label className="field">Presence <select value={siteType} onChange={event =>
+           setSiteType(event.target.value === "desecrated" ? "desecrated" : "consecrated")}>
+           <option value="consecrated">Consecrated</option><option value="desecrated">Desecrated</option>
+         </select></label>
+         <label className="field">Zone <select value={siteZone || selectedLayout.partyStart} onChange={event => setSiteZone(event.target.value)}>
+           {selectedLayout.zones.map(zone => <option key={zone.id} value={zone.id}>{zone.name}</option>)}
+         </select></label>
+         <button type="button" className="ghost-button" disabled={disabled || starting || !siteName.trim() || divineSenseSites.length >= 12}
+           onClick={() => {
+             setDivineSenseSites([...divineSenseSites, { name: siteName.trim(), zoneId: siteZone || selectedLayout.partyStart, type: siteType }]);
+             setSiteName("");
+           }}>Add site</button>
+         <ul>{divineSenseSites.map((site, index) => <li key={index}>{site.type} {site.name}
+           <button type="button" className="ghost-button" disabled={starting}
+             onClick={() => setDivineSenseSites(divineSenseSites.filter((_, i) => i !== index))}>Remove</button>
+         </li>)}</ul>
+       </details>}
+       {distantScenes.length > 0 && <fieldset>
         <legend>Travel to {scenes?.[0]?.location}</legend>
         <p className="muted small">Estimate the route in feet. Give heroes a travel choice only if they can see or hear the fight, or have received a warning.</p>
         {distantScenes.map(({ location }) => (

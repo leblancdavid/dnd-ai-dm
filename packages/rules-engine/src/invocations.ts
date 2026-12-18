@@ -87,7 +87,8 @@ export function validInvocations(hero: SpellPreparer & Pick<Character, "skills">
       new Set(known).size !== known.length || new Set(grantedSkills).size !== grantedSkills.length) return false;
   if ((known.includes("book_of_ancient_secrets") && !rituals) ||
     (known.includes("voice_of_the_chain_master") && !hasPactChain(hero)) ||
-    (blastInvocationActive(hero) && !characterSpells(hero).some(spell => spell.key === "eldritch_blast"))) return false;
+       (blastInvocationActive(hero) && !hero.supplies?.pactTome?.includes("eldritch_blast") &&
+         !characterSpells(hero).some(spell => spell.key === "eldritch_blast"))) return false;
   return known.includes("beguiling_influence")
     ? socialSkills.every(skill => hero.skills.includes(skill)) &&
       !grantedSkills.some(skill => hero.supplies?.background?.skills.includes(skill))

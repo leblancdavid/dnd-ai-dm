@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { characterSupplies, SKILL_LABELS, ToolProficiencySchema, type Character, type Metamagic } from "@dnd/shared";
 import { atWillInvocationSpells, bookRituals, canCastAsRitual, canCastInForm, characterSpells, characterTraining, characterWeapon, combatSpellSlotLevels, EXPLORATION_CANTRIP_EFFECTS, hasPactChain, mysticArcanumStatus, SCENE_MAGIC_SPELLS,
-    canUseExplorationMetamagic, distantExplorationRange, familiarCanDeliverInExploration, hasEyesOfTheRuneKeeper, hasVoiceOfTheChainMaster, isSubtleCastingUnnoticeable,
+    canUseExplorationMetamagic, distantExplorationRange, familiarCanDeliverInExploration, hasEyesOfTheRuneKeeper, hasGazeOfTwoMinds, hasVoiceOfTheChainMaster, isSubtleCastingUnnoticeable,
     inspirationUses, LINEAGES, METAMAGIC, remainingSlots, spellSlotCapacity, supportsExplorationMetamagic,
     type ExplorationCantripEffect } from "@dnd/rules-engine";
 import { SpellHelp } from "./RuleHelp";
@@ -50,7 +50,9 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
       return { spell, value, slotText, unavailable, slot, slots, ritualEligible, atWill };
     });
   const selected = spellOptions.find(({ value }) => value === action);
-  const readingRunes = action === "eyes_of_the_rune_keeper";
+   const readingRunes = action === "eyes_of_the_rune_keeper";
+   const borrowingGaze = action === "exploration_gaze";
+   const readingSecretSign = action === "secret-sign";
   const inspiring = action === "bardic-inspiration";
   const usingTool = action === "use-tool";
   const toolTraining = characterTraining(character).tools;
@@ -99,8 +101,12 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
              if (tool.success) onChoose(`I use ${tool.data} to ${task}${/[.!?]$/.test(task) ? "" : "."}`);
            } else if (inspiring && canInspire && detail.trim()) {
             onChoose(`I give ${detail.trim()} Bardic Inspiration. They are ${form.get("inspiration-feet")} feet away and can hear me.`);
-          } else if (readingRunes && detail.trim()) {
-           onChoose(`I use Eyes of the Rune Keeper to read the writing on ${detail.trim()}.`);
+           } else if (readingRunes && detail.trim()) {
+            onChoose(`I use Eyes of the Rune Keeper to read the writing on ${detail.trim()}.`);
+          } else if (borrowingGaze && detail.trim()) {
+            onChoose(`I ask ${detail.trim()} for permission to touch them and use Gaze of Two Minds to see and hear through them.`);
+          } else if (readingSecretSign && detail.trim()) {
+            onChoose(`I look for a hidden ${form.get("secret-language")} message at ${detail.trim()}.`);
          } else if (contactingFamiliar) {
            const feet = form.get("familiar-feet");
            const contact = familiarMode === "senses" ? "I use my familiar’s sight and hearing"
@@ -167,7 +173,10 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
             onChoose(`I cast ${selected.spell.name} using a level ${form.get("slot") ?? selected.slot} slot: ${detail.trim()}.${materials ? ` I have ${materials}.` : ""}${contents}${
              newLineage ? ` The DM-selected new ancestry is ${newLineage}.` : ""}`);
         } else if (!explorationDetails && !explorationSpell && !sceneMagic) onChoose(selection);
-        else if (explorationSpell && selectedEffect && detail.trim()) {
+         else if (explorationSpell?.key === "druidcraft" && effectKey === "weather") {
+           onChoose("I cast Druidcraft to learn the local weather for the next 24 hours.");
+         }
+         else if (explorationSpell && selectedEffect && detail.trim()) {
            const option = metamagic ? ` with ${METAMAGIC[metamagic].name}` : "";
             onChoose(`I cast ${explorationSpell.name}${option} to ${selectedEffect.label.toLowerCase()}: ${detail.trim()}.${distance}${familiarDelivery}`);
         }
@@ -190,9 +199,11 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
                {character.hp > 0 && !character.supplies?.carriedWildShape && <option value="use-tool">Use an exploration tool</option>}
               {(character.className === "wizard" || spellOptions.some(({ spell }) => spell.key === "find_familiar")) &&
                 <option value="familiar-contact">Contact my familiar</option>}
-             {hasEyesOfTheRuneKeeper(character) && <option value="eyes_of_the_rune_keeper">
+              {hasEyesOfTheRuneKeeper(character) && <option value="eyes_of_the_rune_keeper">
                Eyes of the Rune Keeper · read writing
-             </option>}
+              </option>}
+              {hasGazeOfTwoMinds(character) && <option value="exploration_gaze">Gaze of Two Minds · borrow senses</option>}
+              <option value="secret-sign">Look for a Druidic or Thieves’ Cant sign</option>
              {character.className === "ranger" && character.level >= 3 && <optgroup label="Primeval Awareness">
                {spellSlotCapacity(character).map((_, index) => remainingSlots(character, index + 1) > 0 &&
                  <option key={index} value={`I use Primeval Awareness with a level ${index + 1} spell slot.`}>
@@ -218,7 +229,7 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
             </optgroup>
           </select>
         </label>
-        {readingRunes && <label className="field">
+         {readingRunes && <label className="field">
           <span>Visible writing to read</span>
           <input disabled={disabled} value={detail} maxLength={160} required onChange={event => setDetail(event.target.value)} />
         </label>}
@@ -262,6 +273,13 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
             <span>Familiar delivery (optional): distance to your familiar while it touches the target</span>
             <input name="delivery-familiar-feet" type="number" min={0} max={100} disabled={disabled}
               placeholder="Leave blank to touch the target yourself" />
+         </label>}
+         {(borrowingGaze || readingSecretSign) && <label className="field">
+           <span>{borrowingGaze ? "Willing humanoid" : "Where do you look?"}</span>
+           <input disabled={disabled} value={detail} maxLength={160} required onChange={event => setDetail(event.target.value)} />
+         </label>}
+         {readingSecretSign && <label className="field">Sign language
+           <select name="secret-language"><option>Druidic</option><option>Thieves’ Cant</option></select>
          </label>}
          {jumping && <>
           <label className="field">Jump type
@@ -428,10 +446,10 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
             </label>
              {selectedEffect && <p className="muted small">{distantRange === undefined
                ? `${explorationSpell.range}. ${selectedEffect.rule}` : `Distant Spell: ${distantRange} feet.`}</p>}
-            <label className="field">
-              <span>Target or effect details</span>
-              <input disabled={disabled} value={detail} maxLength={160} required onChange={(event) => setDetail(event.target.value)} />
-            </label>
+             {effectKey !== "weather" && <label className="field">
+               <span>Target or effect details</span>
+               <input disabled={disabled} value={detail} maxLength={160} required onChange={(event) => setDetail(event.target.value)} />
+             </label>}
           </>
         )}
          {sceneMagic && <>
@@ -460,7 +478,7 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
            </label>}
         </>}
         <button className="ghost-button" type="submit"
-          disabled={disabled || !action || Boolean(explorationSpell && (!selectedEffect || !detail.trim())) ||
+           disabled={disabled || !action || Boolean(explorationSpell && (!selectedEffect || (effectKey !== "weather" && !detail.trim()))) ||
              Boolean((explorationDetails || sceneMagic || readingRunes || usingTool) && !detail.trim())}>Draft action</button>
       </form>
     </details>

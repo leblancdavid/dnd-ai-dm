@@ -29,6 +29,7 @@ export { SPELL_KEYS, type SpellKey };
 export type SpellResolution = "attack" | "save" | "auto" | "heal" | "restore" | "stabilize" | "ward" | "condition" | "teleport" | "kill" | "utility" | "revive" | "dispel";
 
 export const EXPLORATION_CANTRIP_EFFECTS = {
+  weather: { label: "Forecast local weather", rule: "A harmless sensory sign within range reveals the local weather for the next 24 hours. The sign lasts 1 round." },
   bloom: { label: "Open a bud, flower, or seed pod", rule: "Make an existing flower bloom, leaf bud open, or seed pod open. This does not grow or create a plant." },
   sensory: { label: "Create a harmless sensory effect", rule: "Create a harmless, instantaneous sensory effect that fits in a 5-foot cube." },
   ignite: { label: "Light a small flame", rule: "Light an existing candle, torch, or small campfire. This does not ignite creatures or other objects." },
@@ -174,6 +175,7 @@ export function hasPactChain(character: Pick<Character, "className"> & Partial<P
 }
 
 export function canCastAsRitual(character: Parameters<typeof hasPactChain>[0], spell: Spell): boolean {
+  if (character.className === "wizard" && character.supplies?.spellbookLost) return false;
   return Boolean(spell.ritual && (ritualCastingClasses.has(character.className) || (spell.key === "find_familiar" && hasPactChain(character)) ||
     (hasBookOfAncientSecrets(character) && (spell.classes.includes("warlock") || character.supplies?.ancientRituals?.includes(spell.key)))));
 }
@@ -1765,7 +1767,7 @@ export const SPELLS: Record<SpellKey, Spell> = {
     key: "protection_from_evil_and_good", name: "Protection from Evil and Good", level: 1, school: "abjuration",
     classes: ["cleric", "paladin", "warlock", "wizard"], range: "touch", duration: "Concentration, up to 10 minutes",
     castingTime: "action", resolution: "ward", concentration: { spell: "protection_from_evil_and_good", rounds: 100 },
-    description: "Aberrations, celestials, elementals, fey, fiends, and undead have disadvantage on attacks against the protected creature. The host adjudicates its protection from those creatures' charm, fear, and possession.",
+     description: "Aberrations, celestials, elementals, fey, fiends, and undead have disadvantage on attacks against the protected creature and cannot charm, frighten, or possess it. The target has advantage on new saves against such effects already in place.",
   },
   divine_favor: {
     key: "divine_favor", name: "Divine Favor", level: 1, school: "evocation", classes: ["paladin"],
@@ -1805,8 +1807,8 @@ export const SPELLS: Record<SpellKey, Spell> = {
   druidcraft: {
     key: "druidcraft", name: "Druidcraft", level: 0, school: "transmutation",
     classes: ["druid"], castingTime: "action", range: "30 feet", duration: "Instantaneous",
-    resolution: "utility", explorationEffects: ["bloom", "sensory", "ignite", "extinguish"],
-    description: "Open a bud, flower, or seed pod; create a harmless sensory effect; or light or snuff out a small flame.",
+    resolution: "utility", explorationEffects: ["weather", "bloom", "sensory", "ignite", "extinguish"],
+    description: "Forecast the local weather, open a bud, flower, or seed pod, create a harmless sensory effect, or light or snuff out a small flame.",
   },
   prestidigitation: {
     key: "prestidigitation", name: "Prestidigitation", level: 0, school: "transmutation",
@@ -2450,8 +2452,12 @@ export function cantripLimit(className: ClassName, level: number): number {
   return base + Number(level >= 4) + Number(level >= 10);
 }
 
+function lineageCantrip(lineage?: Lineage): SpellKey | undefined {
+  return lineage?.key === "tiefling" ? "thaumaturgy" : highElfCantrip(lineage);
+}
+
 export function cantripOptions(className: ClassName, lineage?: Lineage): Spell[] {
-  const racial = highElfCantrip(lineage);
+  const racial = lineageCantrip(lineage);
   return SPELL_KEYS.map((key) => SPELLS[key])
     .filter((spell) => spell.classes.includes(className) && spell.level === 0 &&
       (!lineage || spell.key !== "toll_the_dead") && spell.key !== racial);
@@ -2629,11 +2635,11 @@ export function spellForCaster(character: SpellPreparer, spell: Spell): Spell {
 }
 
 export function pactTomeCantrips(character: Pick<SpellPreparer, "className" | "level" | "supplies">): readonly SpellKey[] {
-  return character.className === "warlock" && character.level >= 3 ? character.supplies?.pactTome ?? [] : [];
+  return character.className === "warlock" && character.level >= 3 && !character.supplies?.shadowsLost ? character.supplies?.pactTome ?? [] : [];
 }
 
 export function hasBookOfAncientSecrets(character: Parameters<typeof hasPactChain>[0]) {
-  return character.className === "warlock" && (character.level ?? 0) >= 3 && Boolean(character.supplies?.pactTome &&
+  return character.className === "warlock" && (character.level ?? 0) >= 3 && Boolean(character.supplies?.pactTome && !character.supplies.shadowsLost &&
     character.supplies.invocations?.known.includes("book_of_ancient_secrets") && character.supplies.ancientRituals);
 }
 
@@ -2652,14 +2658,14 @@ export function tomeCantripOptions(character: SpellPreparer): Spell[] {
 
 export function validPactTome(character: SpellPreparer): boolean {
   const tome = character.supplies?.pactTome;
-  return !tome || (pactTomeCantrips(character).length === 3 && new Set(tome).size === 3 &&
+  return !tome || (character.className === "warlock" && character.level >= 3 && tome.length === 3 && new Set(tome).size === 3 &&
     tome.every(key => isTomeCantrip(SPELLS[key]) && !character.cantrips?.includes(key)));
 }
 
 /** Cantrips plus the prepared leveled spells, ready to display or cast. */
 export function characterSpells(character: SpellPreparer): Spell[] {
-  const highElf = highElfCantrip(character.lineage);
-  const racial = highElf && !pactTomeCantrips(character).includes(highElf) ? [SPELLS[highElf]] : [];
+  const ancestryCantrip = lineageCantrip(character.lineage);
+  const racial = ancestryCantrip ? [SPELLS[ancestryCantrip]] : [];
   if (castingAbilityFor(character.className) === null) return racial;
   const prepared = new Set(normalizePreparedSpells(character).preparedSpells);
   const leveled = selectableSpellsFor(character).filter((spell) => prepared.has(spell.key));
@@ -2667,14 +2673,15 @@ export function characterSpells(character: SpellPreparer): Spell[] {
   const limit = cantripLimit(character.className, character.level);
   const cantrips = character.cantrips ? options.filter(({ key }) => character.cantrips!.includes(key)).slice(0, limit)
     : options.slice(0, limit);
-  // Older high elves may have selected Light as a class cantrip before it was granted separately.
-  if (highElf && character.cantrips?.includes(highElf) && cantrips.length < limit) {
+  // Older characters may have used a class pick on a cantrip now granted by their lineage.
+  if (ancestryCantrip && character.cantrips?.includes(ancestryCantrip) && cantrips.length < limit) {
     const replacement = options.find(({ key }) => !cantrips.some((cantrip) => cantrip.key === key));
     if (replacement) cantrips.push(replacement);
   }
   const bonus = landCircleFor(character)?.cantrip;
   const granted = bonus ? [bonus] : pactTomeCantrips(character);
-  return [...racial, ...[...cantrips, ...granted.map(key => SPELLS[key])].map(spell => spellForCaster(character, spell)),
+  return [...racial, ...[...cantrips, ...granted.map(key => SPELLS[key])].filter(spell => !racial.some(entry => entry.key === spell.key))
+    .map(spell => spellForCaster(character, spell)),
      ...leveled, ...alwaysPreparedSpells(character), ...(hasPactChain(character) ? [SPELLS.find_familiar] : []),
      ...mysticArcanumSpells(character)];
 }
@@ -2771,15 +2778,16 @@ export function spellbookLimit(level: number) {
 export function validSpellbook(character: SpellPreparer, book: SpellKey[]) {
   const copied = new Set(character.supplies?.copiedSpells);
   const free = book.filter((key) => !copied.has(key));
+  const previous = character.supplies?.lostWizardPicks ?? [];
   if (character.className !== "wizard" || new Set(book).size !== book.length ||
     copied.size !== (character.supplies?.copiedSpells?.length ?? 0) || free.length + copied.size !== book.length ||
-    free.length > spellbookLimit(character.level) || book.some((key) =>
+      free.length + previous.length > spellbookLimit(character.level) || book.some((key) =>
       !SPELLS[key].classes.includes("wizard") || !SPELLS[key].level ||
       SPELLS[key].level > maxSpellLevelFor("wizard", character.level))) return false;
   // A level-up pick cannot be assigned to a spell unavailable at that level.
   for (let rank = 2; rank <= 9; rank++) {
     const picks = 2 * Math.max(0, character.level - (rank * 2 - 2));
-    if (free.filter((key) => SPELLS[key].level >= rank).length > picks) return false;
+    if (free.filter((key) => SPELLS[key].level >= rank).length + previous.filter(level => level >= rank).length > picks) return false;
   }
   return true;
 }
@@ -2793,7 +2801,10 @@ export function bookRituals(character: Character) {
 
 /** First explicit save confirms a new or legacy hero's choices, replacing generated defaults. */
 export function learnSpells(character: Character, spells: SpellKey[], cantrips?: SpellKey[], additions: SpellKey[] = []): PrepareSpellsResult<Character> {
-  const racial = highElfCantrip(character.lineage);
+  if (character.className === "wizard" && character.supplies?.spellbookLost) {
+    return { ok: false, error: "Replace the lost spellbook before preparing spells." };
+  }
+  const racial = lineageCantrip(character.lineage);
   const classCantrips = new Set(classCantripOptions(character).map(spell => spell.key));
   const current = characterSpells(character).filter(({ key }) => classCantrips.has(key)).map(({ key }) => key);
   if (character.cantrips && cantrips && current.some((key) => !cantrips.includes(key))) {
@@ -2808,8 +2819,10 @@ export function learnSpells(character: Character, spells: SpellKey[], cantrips?:
     if (!validSpellbook(character, spellbook)) return { ok: false, error:
       "Choose six 1st-level spells and up to two more per wizard level, available at the level learned." };
     const remaining = supplies.foundSpells?.filter((key) => !spellbook.includes(key));
-    return { ok: true, character: { ...result.character, supplies: { ...supplies, spellbook,
-      foundSpells: remaining?.length ? remaining : undefined, revision: supplies.revision + 1 } } };
+     const scrolls = supplies.foundSpellScrolls?.filter(key => remaining?.includes(key));
+     return { ok: true, character: { ...result.character, supplies: { ...supplies, spellbook,
+       foundSpells: remaining?.length ? remaining : undefined, foundSpellScrolls: scrolls?.length ? scrolls : undefined,
+       revision: supplies.revision + 1 } } };
   }
   if (additions.length) return { ok: false, error: "Only wizards can add spells to a spellbook." };
   if (!learnsSpells(character.className)) return result;
@@ -2824,7 +2837,8 @@ export function learnSpells(character: Character, spells: SpellKey[], cantrips?:
 
 export function validCantripSelection(character: SpellPreparer, cantrips: SpellKey[]): boolean {
   const options = classCantripOptions(character);
-  const legacyRacial = character.lineage?.key === "high_elf" && !character.lineage.cantrip ? highElfCantrip(character.lineage) : undefined;
+  const legacyRacial = character.lineage?.key === "high_elf" && !character.lineage.cantrip ||
+    character.lineage?.key === "tiefling" && character.className === "cleric" ? lineageCantrip(character.lineage) : undefined;
   return cantrips.length > 0 && cantrips.length <= cantripLimit(character.className, character.level) &&
     new Set(cantrips).size === cantrips.length && cantrips.every((key) => key === legacyRacial || options.some((spell) => spell.key === key));
 }

@@ -80,6 +80,7 @@ import LifeDomainChoice from "./LifeDomainChoice";
 import LevelUpPanel from "./LevelUpPanel";
 import PartyPanel from "./PartyPanel";
 import { GrantWrittenSpell } from "./FoundSpells";
+import { GrantPactRelic } from "./WarlockChoices";
 import PreparedSpellsPanel from "./PreparedSpellsPanel";
 import RecoveryPanel from "./RecoveryPanel";
 import RequestCombatSave from "./RequestCombatSave";
@@ -724,7 +725,7 @@ export default function TableView({ session, onLeave }: Props) {
    const reactionTitle = pendingReaction?.kind === "save" ? "Saving throw"
      : choosingInspiration ? "Spend Bardic Inspiration?"
      : pendingReaction?.kind === "cleansing-touch" ? "Cleansing Touch"
-     : pendingReaction?.kind === "cutting-words" ? "Cutting Words"
+      : pendingReaction?.kind === "cutting-words" || pendingReaction?.kind === "cutting-words-area" ? "Cutting Words"
       : pendingReaction?.kind === "protection" ? "Protection"
       : pendingReaction?.kind === "empowered-spell" ? "Empowered Spell"
       : pendingReaction?.kind === "retaliation" && pendingReaction.giantKiller ? "Giant Killer"
@@ -1808,6 +1809,19 @@ export default function TableView({ session, onLeave }: Props) {
                 onRespond={(input) => void runControl(() => api.combatReaction(session.token, input))}
               />
             )}
+            {!resolving && isDm && pendingReaction?.kind === "gaze-consent" && !reactionTarget && (
+              <section className="combat-actions" aria-label="NPC Gaze of Two Minds consent">
+                <p>{combat?.combatants.find(actor => actor.id === pendingReaction.targetId)?.name ?? "The humanoid"} can consent to share their senses.</p>
+                <button type="button" className="primary-button" disabled={paused || busy}
+                  onClick={() => void runControl(() => api.combatReaction(session.token, { id: pendingReaction.id, response: "accept-gaze" }))}>
+                  Accept for NPC
+                </button>
+                <button type="button" className="ghost-button" disabled={paused || busy}
+                  onClick={() => void runControl(() => api.combatReaction(session.token, { id: pendingReaction.id, response: "pass" }))}>
+                  Decline for NPC
+                </button>
+              </section>
+            )}
             {!narrating && combat && isDm && pendingAttack && !pendingAttack.damage && (
               <div className="combat-actions">
                  <p>{currentLabel} rolled {pendingAttack.attack.total} and can spend Bardic Inspiration.</p>
@@ -2276,6 +2290,10 @@ export default function TableView({ session, onLeave }: Props) {
             isDm={isDm} live={connection === "live"} version={lootVersion} />}
           {tab === "Journal" && isDm && state.characters.filter(hero => hero.className === "wizard" || hasBookOfAncientSecrets(hero)).map((hero) =>
             <GrantWrittenSpell key={hero.id} character={hero}
+              disabled={busy || paused || resolving || Boolean(combat) || decisionBlocksHost}
+              onUse={(input) => void runControl(() => api.useSupplies(session.token, hero.id, input))} />)}
+          {tab === "Journal" && isDm && state.characters.filter(hero => hero.supplies?.pactBlade).map(hero =>
+            <GrantPactRelic key={hero.id} character={hero}
               disabled={busy || paused || resolving || Boolean(combat) || decisionBlocksHost}
               onUse={(input) => void runControl(() => api.useSupplies(session.token, hero.id, input))} />)}
           {openingArea && !isDm && (

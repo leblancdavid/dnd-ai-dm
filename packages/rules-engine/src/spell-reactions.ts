@@ -6,7 +6,7 @@ import {
 } from "./combat";
 import { antimagicAt, canSeeCombatant, encounterEffectDistance, isSilenced, prismaticBarrier } from "./encounter-layout";
 import { breakInvisibility, combatConditions, reconcileSpellConditions } from "./spell-conditions";
-import { defaultRng, rollDice, type Rng } from "./dice";
+import { abilityModifier, defaultRng, rollDice, rollDie, type Rng } from "./dice";
 import { characterSpells, shieldSpellSlots, SPELLS, spellSaveDC, spendSpellSlot } from "./spells";
 import { combatSpellSlotLevels } from "./combat-options";
 import { globeBlocks, lifeShellBlocks, sphereAround } from "./defensive-magic";
@@ -14,7 +14,7 @@ import { hasHalflingLuck } from "./lineages";
 import { monsterStats } from "./bestiary";
 import { revealCombatant } from "./stealth";
 import { huntersPrey, isBerserker } from "./martial";
-import { canUseMetamagic, METAMAGIC, metamagicCost } from "./sorcery";
+import { canEmpowerSpell, canUseMetamagic, empoweredDiceLimit, extendedRounds, METAMAGIC, metamagicCost } from "./sorcery";
 
 type MagicReaction = Extract<PendingCombatReaction, { kind: "hellish-rebuke" | "feather-fall" }>;
 const fail = (error: string) => ({ ok: false as const, error });
@@ -32,18 +32,23 @@ export function spellReactionSlots(state: CombatState, actor: Combatant, charact
   if (!canReact(actor) || actor.rage || actor.wildShape || (isSilenced(state, actor) && metamagic !== "subtle") ||
       antimagicAt(state, actor.zoneId) || combatConditions(actor).includes("feebleminded") || state.timeStop ||
       (metamagic && !canUseMetamagic(character, SPELLS[spell], metamagic))) return [];
-  if (spell === "shield") return actor.shielded ? [] : shieldSpellSlots(character);
-  return characterSpells(character).some(({ key }) => key === spell) ? combatSpellSlotLevels(character, SPELLS[spell]) : [];
+   if (spell === "shield") return actor.shielded ? [] : shieldSpellSlots(character);
+   const slots = characterSpells(character).some(({ key }) => key === spell) ? combatSpellSlotLevels(character, SPELLS[spell]) : [];
+   const innate = spell === "hellish_rebuke" && character.lineage?.key === "tiefling" && character.level >= 3 &&
+     !character.supplies?.infernalRebukeSpent;
+   return innate ? [0, ...slots] : slots;
 }
 
 export function spendReactionSpell(state: CombatState, actor: Combatant, caster: Character, spell: ReactionSpell,
   slotLevel: number, metamagic?: ReactionMetamagic) {
   if (!spellReactionSlots(state, actor, caster, spell, metamagic).includes(slotLevel)) return fail("That reaction slot or Metamagic option is unavailable.");
-  const spent = spendSpellSlot(caster, slotLevel);
-  if (!spent.ok || !metamagic) return spent;
+   const innate = slotLevel === 0;
+   const spent = innate ? { ok: true as const, character: caster } : spendSpellSlot(caster, slotLevel);
+   if (!spent.ok || (!metamagic && !innate)) return spent;
   const supplies = characterSupplies(spent.character);
   return { ...spent, character: { ...spent.character, supplies: { ...supplies, revision: supplies.revision + 1,
-    sorceryPointsSpent: (supplies.sorceryPointsSpent ?? 0) + metamagicCost(metamagic, slotLevel),
+     ...(innate && { infernalRebukeSpent: true as const }),
+     ...(metamagic && { sorceryPointsSpent: (supplies.sorceryPointsSpent ?? 0) + metamagicCost(metamagic, innate ? 2 : slotLevel) }),
   } } };
 }
 
@@ -257,20 +262,43 @@ export function prepareMagicReaction(state: CombatState, caster: Character, prom
     return { ok: true as const, actor, key, caster: spent.character, protectedIds };
   }
   const target = state.combatants.find(({ id }) => id === prompt.attackerId);
-  const dc = spellSaveDC(caster, SPELLS.hellish_rebuke);
+   const dc = input.slotLevel === 0 ? 8 + caster.proficiencyBonus + abilityModifier(caster.abilities.cha) : spellSaveDC(caster, SPELLS.hellish_rebuke);
   if (!target || !isCombatTarget(target) || dc === null || !canReachReactionTarget(state, actor, target) || !canSeeCombatant(state, actor, target)) {
     return fail("The attacker is no longer a valid target.");
   }
-  return { ok: true as const, actor, key, caster: spent.character, rebuke: { target, dc, slotLevel: input.slotLevel } };
+   return { ok: true as const, actor, key, caster: spent.character, rebuke: { target, dc, slotLevel: input.slotLevel || 2 } };
+}
+
+export function validEmpoweredRebuke(state: CombatState, caster: Character, prompt: Extract<MagicReaction, { kind: "hellish-rebuke" }>) {
+  const held = prompt.empowered;
+  if (!held || !caster.playerId) return false;
+  const prepared = prepareMagicReaction(state, caster, prompt, { id: prompt.id, response: "cast",
+    slotLevel: held.slot, metamagic: held.metamagic });
+  return prepared.ok && prepared.rebuke && held.dice.length === 1 + prepared.rebuke.slotLevel &&
+    held.dice.every(face => Number.isInteger(face) && face >= 1 && face <= 10) &&
+    !globeBlocks(state, prepared.actor.zoneId, prepared.rebuke.target.zoneId, 1) &&
+    canEmpowerSpell(caster, "hellish_rebuke", held.metamagic, prepared.rebuke.slotLevel);
 }
 
 export function resolveMagicReaction(state: CombatState, caster: Character, prompt: MagicReaction, input: CombatReactionInput,
-  dexteritySave: (target: Combatant) => number, rng: Rng = defaultRng, interrupted = false,
-  find: FindHero = () => undefined,
+   dexteritySave: (target: Combatant) => number, rng: Rng = defaultRng, interrupted = false,
+   find: FindHero = () => undefined,
 ) {
-  const prepared = prepareMagicReaction(state, caster, prompt, input);
-  if (!prepared.ok) return prepared;
-   const { actor, key, caster: updatedCaster, protectedIds, rebuke } = prepared;
+   const held = prompt.kind === "hellish-rebuke" ? prompt.empowered : undefined;
+   let rerolls: number[] = [];
+   if (held && prompt.kind === "hellish-rebuke") {
+     if ((input.response !== "pass" && input.response !== "empower-spell") || !validEmpoweredRebuke(state, caster, prompt)) {
+       return fail("Choose whether to reroll the held Hellish Rebuke damage.");
+     }
+     rerolls = input.response === "empower-spell" ? input.dice : [];
+     if (rerolls.length > empoweredDiceLimit(caster) || new Set(rerolls).size !== rerolls.length ||
+       rerolls.some(index => held.dice[index] === undefined)) return fail("Choose eligible dice to reroll.");
+     input = { id: prompt.id, response: "cast", slotLevel: held.slot, metamagic: held.metamagic };
+   }
+   const prepared = prepareMagicReaction(state, caster, prompt, input);
+   if (!prepared.ok) return prepared;
+    const { actor, key, protectedIds, rebuke } = prepared;
+    let updatedCaster = prepared.caster;
    let next: CombatState = { ...state, pendingReaction: undefined };
    const metamagic = input.response === "cast" ? input.metamagic : undefined;
    const casting = `${SPELLS[key].name}${metamagic ? ` with ${METAMAGIC[metamagic].name}` : ""}`;
@@ -281,13 +309,14 @@ export function resolveMagicReaction(state: CombatState, caster: Character, prom
      next = replace(next, { ...(metamagic === "subtle" ? visible : revealCombatant(visible)),
        reactionSpent: prompt.kind === "feather-fall" || !prompt.refresh });
    }
-  if (prompt.kind === "feather-fall") {
-    const falling = prompt.falling.flatMap(({ targetId, feet }) => {
+   if (prompt.kind === "feather-fall") {
+     const safeDescent = extendedRounds(10, metamagic) * 60;
+     const falling = prompt.falling.flatMap(({ targetId, feet }) => {
       if (interrupted || !protectedIds?.has(targetId)) return [{ targetId, feet }];
       const name = next.combatants.find(({ id }) => id === targetId)?.name;
-      if (feet > 600) {
-        summary.push(`Feather Fall expires with ${feet - 600} feet left for ${name}.`);
-        return [{ targetId, feet: feet - 600 }];
+      if (feet > safeDescent) {
+        summary.push(`Feather Fall expires with ${feet - safeDescent} feet left for ${name}.`);
+        return [{ targetId, feet: feet - safeDescent }];
       }
       summary.push(`${name} lands safely.`);
       return [];
@@ -295,16 +324,29 @@ export function resolveMagicReaction(state: CombatState, caster: Character, prom
     const landed = landGroup(next, falling, find, rng);
     next = landed.state;
     if (landed.summary) summary.push(landed.summary);
-  } else if (rebuke && !interrupted) {
-    const { target, dc, slotLevel } = rebuke;
-    if (globeBlocks(state, actor.zoneId, target.zoneId, 1)) summary.push(`${target.name} is protected by Globe of Invulnerability.`);
-    else {
-      const rolled = automaticallyFailsCombatSave(target, "dex") ? null : combatSavingThrow(state, target, {
+   } else if (rebuke && !interrupted) {
+     const { target, dc, slotLevel } = rebuke;
+     if (globeBlocks(state, actor.zoneId, target.zoneId, 1)) summary.push(`${target.name} is protected by Globe of Invulnerability.`);
+     else {
+       if (!held && prompt.kind === "hellish-rebuke" && input.response === "cast" && canEmpowerSpell(caster, key, metamagic, slotLevel)) {
+         const empowered = { slot: input.slotLevel, metamagic, dice: rollDice(1 + slotLevel, 10, 0, rng).rolls };
+         return { ok: true as const, state: { ...state, pendingReaction: { ...prompt, id: randomId(), empowered } },
+           summary: `${actor.name} rolls Hellish Rebuke damage and can use Empowered Spell.`, waiting: true as const };
+       }
+       const rolled = automaticallyFailsCombatSave(target, "dex") ? null : combatSavingThrow(state, target, {
         ability: "dex", dc, modifier: dexteritySave(target) + auraOfProtectionBonus(state, target),
         mode: damageSaveMode(target, "dex", "fire", true, false, actor, state), rng, lucky: hasHalflingLuck(target.lineage),
       });
       const check = useLegendaryResistance(target, rolled);
-      const damage = damageForSavingThrow(target, "dex", rollDice(1 + slotLevel, 10, 0, rng).total, check.success, true);
+       const total = held ? held.dice.reduce((sum, face, index) => sum + (rerolls.includes(index) ? rollDie(10, rng) : face), 0)
+         : rollDice(1 + slotLevel, 10, 0, rng).total;
+       if (rerolls.length && updatedCaster) {
+         const supplies = characterSupplies(updatedCaster);
+         updatedCaster = { ...updatedCaster, supplies: { ...supplies, revision: supplies.revision + 1,
+           sorceryPointsSpent: (supplies.sorceryPointsSpent ?? 0) + METAMAGIC.empowered.cost } };
+         summary.push(`${actor.name} uses Empowered Spell.`);
+       }
+       const damage = damageForSavingThrow(target, "dex", total, check.success, true);
       const impact = resolveCombatDamage(check.target, damage, false, rng, "fire", next);
       next = replace(next, impact.target);
       summary.push(`${target.name} takes ${impact.damage} fire damage.`);

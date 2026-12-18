@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { characterSupplies, GearKeySchema, MetamagicSchema, TRACKED_ITEMS, versatileDamage, type Character, type UseSuppliesInput } from "@dnd/shared";
-import { canDualWield, canEquipArmor, canEquipShield, channelDivinityRemaining, channelDivinityUses, CLASS_PRESETS, gearName, isGearWeapon, isLightMeleeWeapon, kiRemaining, layOnHandsRemaining, lifeAtZero, slotRecoveryOptions, sorcerousRestorationPoints, weaponForEquipment } from "@dnd/rules-engine";
+import { canDualWield, canEquipArmor, canEquipShield, channelDivinityRemaining, channelDivinityUses, CLASS_PRESETS, gearName, isGearWeapon, isLightMeleeWeapon, kiRemaining, layOnHandsRemaining, lifeAtZero, slotRecoveryOptions, sorcerousRestorationPoints, weaponFitsShield } from "@dnd/rules-engine";
 import WildShapeControls from "./WildShapeControls";
 import FlexibleCastingControls from "./FlexibleCastingControls";
 import LayOnHandsControls from "./LayOnHandsControls";
@@ -139,7 +139,7 @@ export default function SuppliesPanel({ character, party, marketOpen, rest, prog
               {equipment.startingKit ? (
                 slot === "armor" ? <option value="">Unarmored</option> : !equipment.weapon && <option value="">Unarmed</option>
               ) : (
-                <option value="" disabled={slot === "weapon" && Boolean(equipment.shield && weaponForEquipment(character).twoHanded)}>Starting {slot}</option>
+                 <option value="" disabled={slot === "weapon" && Boolean(equipment.shield && !weaponFitsShield(character))}>Starting {slot}</option>
               )}
               {options.map((item) => {
                  const unavailable = item !== "shield" && !isGearWeapon(item) && !canEquipArmor(character, item);
@@ -173,7 +173,7 @@ export default function SuppliesPanel({ character, party, marketOpen, rest, prog
        )}
        {equipment?.items.includes("shield") && canEquipShield(character.className) && (
         <button className="ghost-button" type="button"
-           disabled={disabled || character.hp === 0 || Boolean(equipment.offhand || equipment.twoHandedGrip) || weaponForEquipment(character, equipment.weapon).twoHanded}
+            disabled={disabled || character.hp === 0 || Boolean(equipment.offhand || equipment.twoHandedGrip) || !weaponFitsShield(character, equipment.weapon)}
           onClick={() => onUse({ kind: "equip", revision, slot: "shield", item: equipment.shield ? null : "shield" })}>
           {equipment.shield ? "Remove shield" : "Equip shield (+2 AC)"}
         </button>

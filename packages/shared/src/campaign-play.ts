@@ -1101,7 +1101,8 @@ export const SpellCompanionSchema = z.discriminatedUnion("kind", [
     hp: z.number().int().min(1).max(1000).optional(), shape: AlternateFamiliarShapeSchema.optional(),
     lastScareDay: z.number().int().nonnegative().safe().optional() }),
   z.object({ ...companionFields, kind: z.literal("steed"), form: spellTarget, language: spellTarget,
-    spirit: SpiritTypeSchema, status: z.enum(["present", "dismissed", "lost"]) }),
+    spirit: SpiritTypeSchema, status: z.enum(["present", "dismissed", "lost"]),
+    hp: z.number().int().min(1).max(1000).optional() }),
   z.object({ ...companionFields, kind: z.literal("awakened"), originalKind: z.enum(["beast", "plant"]),
     language: spellTarget, charmedUntilMinute: z.number().int().positive().safe().optional() }),
 ]);
@@ -1275,6 +1276,16 @@ export function isExplorationSpellActive(effect: Pick<ExplorationSpellEffect, "e
   return effect.expiresMinute === null || effect.expiresMinute > minute;
 }
 
+export const RecurringGhostKeySchema = z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);
+export const GHOST_POSSESSION_IMMUNITY_ROUNDS = 14_400;
+const GhostPossessionImmunitySchema = z.object({
+  ghostKey: RecurringGhostKeySchema,
+  heroId: key,
+  minute: z.number().int().nonnegative().safe(),
+  rounds: z.number().int().min(1).max(GHOST_POSSESSION_IMMUNITY_ROUNDS),
+});
+export type GhostPossessionImmunity = z.infer<typeof GhostPossessionImmunitySchema>;
+
 export const CampaignProgressSchema = z.object({
   marketOpen: z.literal(true).optional(),
   revision: progressRevision,
@@ -1304,6 +1315,7 @@ export const CampaignProgressSchema = z.object({
   imprisonmentResists: z.array(z.object({ casterId: key, target: spellTarget })).max(100).optional(),
   scryingBlocks: z.array(z.object({ casterId: key, target: spellTarget, untilMinute: z.number().int().positive().safe() })).max(100).optional(),
   spellCompanions: z.array(SpellCompanionSchema).max(100).optional(),
+  ghostPossessionImmunities: z.array(GhostPossessionImmunitySchema).optional(),
   exploration: z.array(ExplorationEntrySchema).max(68).default([]),
   storyCheckpoints: z.array(StoryCheckpointSchema).max(12).optional(),
 });
