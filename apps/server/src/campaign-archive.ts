@@ -2465,6 +2465,10 @@ export function importCampaign(input: unknown) {
             ? [{ ...action, playerId: playerIds.get(action.playerId)!,
               witnesses: action.witnesses?.flatMap(id => playerIds.has(id) ? [playerIds.get(id)!] : []) }] : []),
           world: archive.play.narrative.world?.map(remapWitnesses),
+          transports: archive.play.narrative.transports?.filter(t=>t.witnesses.every(id=>playerIds.has(id))).map(remapWitnesses),
+          passages: archive.play.narrative.passages?.filter(p=>!p.grant || playerIds.has(p.grant.playerId) &&
+            p.grant.witnesses.every(id=>playerIds.has(id))).map(p=>p.grant ?
+            {...p,grant:{...remapWitnesses(p.grant),playerId:playerIds.get(p.grant.playerId)!}} : p),
           ledger: archive.play.narrative.ledger?.map(remapWitnesses),
           pace: archive.play.narrative.pace?.map(remapWitnesses),
           relationships: archive.play.narrative.relationships?.flatMap((item) =>

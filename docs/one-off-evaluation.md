@@ -137,6 +137,14 @@ For a diagnostic matrix, choose two different adventures prepared for both party
 This runs 120 provider-backed **replays** of two plans. Each starts with fresh memory.
 Save logs outside the working tree so they don't dirty the measured revision.
 
+For matched trials set `STORY_INPUT_MODE` to `suggestions`, `custom` or
+`mixed` (default). Use the same plans, parties and seeds for each mode.
+`suggestions` requires a verbatim local choice when a menu exists. Turns
+without choices still allow free text and are logged as `no-options`.
+`custom` hides choices and never inherits a check from matching text.
+Travel and combat stay available in all three modes. Compare the recorded
+mode with per-seat `choiceSource` and keep failed runs in the denominator.
+
 ```powershell
 $env:STORY_PLAN_INPUTS = 'D:\fixtures\first.json;D:\fixtures\second.json'
 $env:STORY_PARTY_SIZES = '2,3'

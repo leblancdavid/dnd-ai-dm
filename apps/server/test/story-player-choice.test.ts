@@ -1,7 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { z } from "zod";
-import { partyTravelCommand, requestPlayerChoice, requestSimulationDraft } from "../src/story-player-choice";
+import { partyTravelCommand, playerMenu, requestPlayerChoice, requestSimulationDraft } from "../src/story-player-choice";
+
+test("custom players never inherit hidden menu checks, and suggestion trials reject invented options",()=>{
+  const offer="Study the wall";
+  const custom=playerMenu("custom",[offer]);
+  assert.deepEqual(custom.choices,[]);
+  assert.equal(custom.source(offer),"custom");
+  assert.equal(playerMenu("mixed",[offer]).source(offer),"suggestion");
+  const restricted=playerMenu("suggestions",[offer]);
+  assert.equal(restricted.valid({kind:"act",action:"Tear down the wall"}),false);
+  assert.equal(restricted.valid({kind:"act",action:offer}),true);
+  assert.equal(restricted.valid({kind:"travel",action:"Travel to the port"}),true);
+  assert.equal(playerMenu("suggestions",[]).source(offer),"no-options");
+});
 
 test("an oversized warning receives one correction before any narration is published",async()=>{
   const calls:string[]=[];

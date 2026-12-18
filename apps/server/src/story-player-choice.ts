@@ -1,5 +1,19 @@
 import { z } from "zod";
 
+export const inputModeSchema=z.enum(["mixed","custom","suggestions"]);
+export function playerMenu(mode:z.infer<typeof inputModeSchema>,visible:string[]) {
+  const choices=mode==="custom" ? [] : visible;
+  const restricted=mode==="suggestions" && choices.length>0;
+  return {
+    choices,
+    instruction:restricted ? "For kind act select one of the listed choices verbatim. Travel and combat remain separate." :
+      choices.length ? "If choosing an offered action, use its exact wording as you would when clicking it. Put reasons in evidence. You can also propose your own action." : undefined,
+    source:(text:string)=>mode==="custom" ? "custom" as const : !choices.length ? "no-options" as const :
+      choices.includes(text) ? "suggestion" as const : "custom" as const,
+    valid:(choice:{kind:string;action:string})=>!restricted || choice.kind!=="act" || choices.includes(choice.action),
+  };
+}
+
 // The exit button moves the party. A free-form action may have additional
 // subjects or conditions that the button cannot adjudicate.
 export function partyTravelCommand(action:string,destination:string,carry?:string) {

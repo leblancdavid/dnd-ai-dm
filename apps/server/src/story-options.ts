@@ -1,0 +1,84 @@
+import type { CampaignPlan, Character, NarrativeMemory, RequestDecisionInput, SkillCheckRound, StoryOperation } from "@dnd/shared";
+import { canChooseSuggestion } from "@dnd/shared";
+import { authoredCheck } from "./story-benefits";
+import { passageTarget, passageTerms } from "./story-passage";
+import { preparedMove } from "./story-puzzles";
+import { nextBattle, travelObstacle, unavailableStations } from "./story-route";
+import { controlSnapshot, emptyMemory, journeyOptions } from "./story-state";
+
+type Menu=Pick<RequestDecisionInput,"suggestions"|"suggestionAudiences"|"suggestionChecks"> & {
+  operations?:(StoryOperation|null)[];
+};
+type Action=SkillCheckRound["actions"][number];
+type Scene={plan:CampaignPlan; here:string; memory?:NarrativeMemory; party:Character[]; settled:Set<number>};
+
+// Build choices against the world after the preceding turn has committed.
+// No saved prose, answers, puzzle solutions or DCs are projected to clients.
+export function passageOption({plan,here,memory,settled}:Omit<Scene,"party">) {
+  const index=nextBattle(plan,memory,settled);
+  const terms=index===undefined ? undefined : passageTerms(plan,index);
+  if (!terms || terms.from!==here || travelObstacle(plan,here,terms.to,memory,settled)?.encounter!==index) return;
+  return {terms,text:`Ask the ${terms.defenders} for passage`,reason:`Convince the ${terms.defenders} to allow passage.`};
+}
+
+export function compileOptions(scene:Scene,menu:Menu) {
+  const {plan,here,memory,party,settled}=scene;
+  if (plan.length!=="one-off" || !menu.suggestions.length) return;
+  const unavailable=unavailableStations(plan,memory,settled);
+  const passage=passageOption(scene);
+  const invitations=journeyOptions(plan,memory,here,party,settled);
+  const operations=menu.suggestions.map((text,i):StoryOperation|null=>{
+    if (menu.suggestionAudiences?.[i]) return null;
+    const check=menu.suggestionChecks?.[i];
+    if (check) {
+      if (!passage || check.skill!=="persuasion" || authoredCheck(plan,here,text)) return null;
+      const target=passageTarget(plan,here,text,check.reason);
+      return target?.encounter===passage.terms.encounter ? {kind:"passage",...target} : null;
+    }
+    const trip=invitations.find(o=>o.request===text);
+    if (trip) return {kind:"invite",from:here,npc:trip.npc,to:trip.to,preparationId:trip.preparationId};
+    const move=preparedMove(plan,here,text,unavailable,memory?.mechanisms);
+    if (!move?.moves?.length || move.moves.length>16) return null;
+    return {kind:"device",from:here,station:move.index,moves:move.moves,state:controlSnapshot(memory ?? emptyMemory())};
+  });
+  if (operations.some(Boolean)) return operations;
+}
+
+// A saved binding is a constraint, never authority. Reject stale choices
+// instead of silently applying the same words to a different object.
+export function selectedMove({plan,here,memory,settled}:Scene,action:Action) {
+  const op=action.operation;
+  if (op?.kind!=="device" || op.from!==here || action.plannedCheck ||
+      op.state!==controlSnapshot(memory ?? emptyMemory())) return;
+  const move=preparedMove(plan,here,action.text,unavailableStations(plan,memory,settled),memory?.mechanisms,op.station);
+  if (move?.moves?.join(",")===op.moves.join(",")) return move;
+}
+
+export function currentOption(scene:Scene,action:Action) {
+  const op=action.operation;
+  if (!op) return true;
+  if (action.suggestionIndex===undefined || op.from!==scene.here) return false;
+  const {plan,here,memory,party,settled}=scene;
+  switch (op.kind) {
+    case "passage": {
+      const gate=passageOption(scene)?.terms;
+      return gate?.encounter===op.encounter && gate.to===op.to && gate.defenders===op.defenders &&
+        action.plannedCheck?.skill==="persuasion" &&
+        passageTarget(plan,here,action.text,action.plannedCheck.reason)?.encounter===gate.encounter;
+    }
+    case "invite": return !action.plannedCheck && journeyOptions(plan,memory,here,party,settled)
+      .some(o=>o.npc===op.npc && o.to===op.to && o.preparationId===op.preparationId && o.request===action.text);
+    case "device": return !!selectedMove(scene,action);
+  }
+}
+
+// Live clients select an index. Simulated players submit text, so only a
+// unique, visible exact match can stand in for selecting an option.
+export function selectedTerms(decision:Menu|undefined,seat:string,text:string,index?:number) {
+  const visible=decision?.suggestions.flatMap((label,i)=>
+    label===text && (index===undefined || index===i) && canChooseSuggestion(decision,i,seat) ? [i] : []);
+  if (visible?.length!==1) return;
+  const suggestionIndex=visible[0];
+  const operation=decision?.operations?.[suggestionIndex];
+  return {suggestionIndex,plannedCheck:decision?.suggestionChecks?.[suggestionIndex],...(operation && {operation})};
+}

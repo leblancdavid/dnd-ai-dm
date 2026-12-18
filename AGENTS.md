@@ -31,6 +31,20 @@ This is a TypeScript npm workspace. Use Node.js 22.5 or newer for `node:sqlite`.
 
 ## Refactor as you go
 
+### Keep story behavior reusable
+
+- Treat a failed adventure as a regression example. Identify the general
+  rule or missing state before changing runtime behavior. Keep names, plot
+  details, exact dialogue and setting-specific exceptions in plans or tests.
+- Prefer structured actions, capabilities and witnessed state over matching
+  narration. Share validation between suggestions, custom actions, live
+  play and simulation. Keep the rules engine authoritative for mechanics.
+- Test the same behavior in a materially different setting and include a
+  negative case where it must refuse or ask for clarification. Explain any
+  necessary limitation in [story turns](docs/story-turns.md#generic-story-behavior).
+
+### Keep changes focused
+
 When you spot a cleanup in the code you're already working on and it will make
 future development easier, go ahead and make it as part of the change. Remove
 duplication, clarify names, or simplify tangled logic when there's a clear

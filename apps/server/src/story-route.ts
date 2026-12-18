@@ -95,8 +95,9 @@ export function encounterPassage(plan:CampaignPlan,memory:NarrativeMemory|undefi
 }
 
 export function passageGrant(intent:string,quote:string,destination:string) {
-  const directed=directedAppeal(intent,destination) ?? openingRequest(intent)?.slice(0,-1);
-  if (directed && new RegExp(`^[\\p{L} ’'-]+ asks the ${directed}s for passage\\. The ${directed}s agree to let the party through[.!]$`,"iu").test(quote))
+  const plain=intent.trim().match(/^(?:ask|persuade) (?:the )?(\p{L}+)s (?:for passage|to let (?:the party|us) (?:pass|through))[.!]?$/iu);
+  const directed=directedAppeal(intent,destination) ?? openingRequest(intent)?.slice(0,-1) ?? plain?.[1];
+  if (directed && new RegExp(`^[\\p{L} ’'-]+ (?:asks|appeals to) the ${directed}s for passage\\. The ${directed}s agree to let the party through[.!]$`,"iu").test(quote))
     return directed;
   const warning=warningAppeal(intent);
   if (warning && !qualified(quote) && !/[“”"?]|\b(?:but|until|only|except|later|instead|before|after|still|pretends?|imagines?|recalls?|blocked|locked|refuses?|denies)\b/i.test(quote)) {
@@ -165,7 +166,7 @@ export function passageGrant(intent:string,quote:string,destination:string) {
 }
 
 export function recordPassage(plan:CampaignPlan,memory:NarrativeMemory,area:string,round:SkillCheckRound,
-  witnesses:string[],settled:Set<number>) {
+  witnesses:string[],settled:Set<number>,actors?:string[]) {
   const index=nextBattle(plan,memory,settled);
   if (index===undefined) return;
   const guard=plan.encounters[index];
@@ -173,13 +174,20 @@ export function recordPassage(plan:CampaignPlan,memory:NarrativeMemory,area:stri
   const edge=encounterExit(plan,index);
   const dest=edge && plan.areas.find(a=>a.id===edge.to);
   if (!edge || !dest) return;
-  for (const {playerId,text,actionId} of round.actions) {
+  for (const [i,{playerId,text,actionId,operation}] of round.actions.entries()) {
     const action=memory.actions?.find(a=>a.actionId===actionId && a.playerId===playerId && a.intent===text);
     const rolls=round.results.filter(r=>r.playerId===playerId);
     if (!actionId || !action?.evidence || action.status!=="success" || rolls.length!==1 ||
         rolls[0].skill!=="persuasion" || !rolls[0].success || action.check!==rolls[0].summary.slice(0,400) ||
         !witnesses.includes(playerId) || !witnesses.every(id=>action.witnesses?.includes(id)) ||
         action.location!==plan.areas.find(a=>a.id===area)?.name) continue;
+    // A compiled success has an exact action, roll and edge. Do not infer
+    // the authorized effect a second time from creative dialogue.
+    if (operation?.kind==="passage") {
+      if (!actors || passageReceipt(plan,area,memory,settled,round,i,actors[i],witnesses)!==action.evidence) continue;
+      (memory.passages??=[]).push({...edge,grant:{actionId,playerId,quote:action.evidence,witnesses:[...witnesses]}});
+      return;
+    }
     const role=passageGrant(text,action.evidence,dest.name);
     if (rolls[0].challengeId?.startsWith("passage:") &&
         (rolls[0].challengeId!==passageId(index,actionId) || passageTerms(plan,index)?.defenders!==`${role?.toLowerCase()}s`)) continue;
@@ -261,6 +269,21 @@ export function preparedPassageGrant(plan:CampaignPlan,area:string,memory:Narrat
   const terms=passageTerms(plan,index);
   if (!terms || terms.from!==area || travelObstacle(plan,area,terms.to,memory,settled)?.encounter!==index) return;
   return passageDecision(terms,round,actors,witnesses,plan.areas.find(a=>a.id===terms.to)?.name);
+}
+
+// Other seats may be doing unrelated things. Only this speaker's result
+// can establish their concession, even in a mixed round.
+export function passageReceipt(plan:CampaignPlan,area:string,memory:NarrativeMemory|undefined,settled:Set<number>,
+  round:SkillCheckRound,index:number,actor:string,witnesses:string[]) {
+  const action=round.actions[index],op=action?.operation;
+  if (op?.kind!=="passage" || action.suggestionIndex===undefined || op.from!==area ||
+      action.plannedCheck?.skill!=="persuasion" || round.followers?.length) return;
+  const terms=passageTerms(plan,op.encounter);
+  if (!terms || terms.to!==op.to || terms.defenders!==op.defenders || terms.from!==area ||
+      op.encounter!==nextBattle(plan,memory,settled)) return;
+  const results=round.results.filter(r=>r.playerId===action.playerId);
+  if (results.length!==1 || !results[0].success) return;
+  return preparedPassageGrant(plan,area,memory,settled,{party:true,actions:[action],results},[actor],witnesses)?.outcomes[0].quote;
 }
 
 // A summoned group does not exist on site until its trigger fires. Bind

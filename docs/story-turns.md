@@ -26,8 +26,8 @@ brief. The provider's actual tool schemas define what it can call. The
 guide describes the starting state; accepted tool results take precedence.
 `travelObstacle` evaluates each adjacent edge independently of the next
 story beat. `pendingJourney` rechecks the same consent before preview and
-travel. Boarding, capacity and independent passenger lists have no automatic
-simulation. `scenario.ts` gives these limits to both drafting and rehearsal.
+travel. A witnessed group preparation can add companions to a specific
+journey. Avoid plans that depend on simulating capacity or independent trips.
 
 `consult_guide` retrieves rules, shared promises or known NPC positions on
 demand. Neither tool events nor results go to players. A missing record is
@@ -40,7 +40,54 @@ authored consequence. Investigate its check binding before changing prose.
 Tests: `DM lookup` in `story-replay.test.ts`, `an invitation survives` in
 `story-state.test.ts` and `a request for access` in `story-key-bank.test.ts`.
 
+## Generic story behavior
+
+When a replay fails, describe the missing capability without proper names,
+locations or quoted commands. For example, “a group can travel with a
+guide after a witnessed preparation and explicit agreement” applies to
+evacuees on a vessel, pilgrims walking a pass and researchers leaving a
+station. A particular ferrymaster, a fixed list of vehicles or a required
+sentence about boarding would make that rule depend on one adventure.
+
+Use this review checklist for changes to the DM, generator and simulator:
+
+1. **Identify the invariant.** Which actor, object, evidence, permission
+   or state transition matters? Which module owns it? Keep scenario facts
+   in authored data. Never branch on a fixture ID, title, NPC name or seed.
+2. **Separate interpretation from authority.** The DM can interpret free
+   text and propose a narrower action. The server validates the operation,
+   its audience and the current world. A paraphrase, a successful roll or
+   an offered option cannot by itself establish an unrelated world change.
+3. **Reuse the operation.** A menu selection and a custom request reaching
+   the same action should have the same prerequisites and consequences.
+   Explicit server commands may have a stable syntax. Avoid requiring the
+   narrator or a player to reproduce a particular sentence. Keep legacy
+   text recognition isolated and conservative.
+4. **Try to disprove the fix.** Keep the original failure as a test. Change
+   the situation, vocabulary and participants in a second test. Include
+   a near miss, such as missing consent, an unavailable actor, a different
+   destination or a private witness. Check save/load and archive import
+   when adding persistent facts. Never teach the evaluator to overlook
+   a failure or change a historical grade.
+5. **Record limits.** If only one scenario works, leave the case open and
+   document the unsupported capability. Avoid solving it with a growing
+   list of special phrases or a hidden exception in a prompt.
+
 ### Selected options and free text
+
+`story-options.ts` compiles eligible one-off choices against the shared
+scene. A passage binds a guarded edge, a device binds a station, moves
+and control snapshot, and an invitation binds a guide, destination and
+optional group preparation. These fields stay on the server. Revalidate
+them when the player selects an index and when adjudicating the round.
+Stale choices must never silently switch targets. Older saves and
+unrecognized choices use the ordinary adjudication path.
+
+`story-ruling.ts` lets the DM use `explain_limit` on an impossible solo
+custom attempt. The response identifies the obstacle and offers the owner
+a new choice. No roll, permission or cost follows from the proposal.
+Feasibility is still a judgment by the DM. See “an impossible demand” in
+`story-key-bank.test.ts`.
 
 A check reason can omit the destination named in a player's appeal.
 `passageCheckId` must pass the candidate exit to the same `appeal` check
@@ -65,6 +112,20 @@ offer the hearing before rolling. This is DM guidance; authoritative
 checks for travel, puzzle changes and ending evidence still apply.
 
 ### Companion consent
+
+`story-transport.ts` validates `story.groupTravel` for a single witnessed
+preparation. A prior shared local action must establish the group and any
+vehicle. The guide must be present and the adjacent destination previously
+visited by the party. `journeyOptions` keeps invitations for the guide
+alone separate from invitations including a prepared group. Only the
+confirmed preparation ID can move that group in `witnessTravel`. The
+server records the arrival across reloads and remaps witnesses on import.
+
+This does not model vehicle capacity, individual group members, offscreen
+travel or automatic rescue credit. Group and vehicle labels must still
+match prior evidence, so paraphrases can miss a preparation. See both
+“a prepared group” tests in `story-state.test.ts` for travel on foot and
+by vessel, missing shared evidence, stale preparation and reload.
 
 For a shared solo request, `story-local.ts` builds an optional
 `accompaniment` proposal. `journeyOffer` binds the actor, NPC and adjacent

@@ -1520,6 +1520,10 @@ describe("campaign plans and session decisions", () => {
     (memory.actions ??= []).push({actionId:"wharf-inspection",playerId:seat(cal),location:"the wharf",
       witnesses:[seat(cal)],intent:privateTask,status:"interrupted"});
     memory.mechanisms=[{index:0,locked:true,completedSteps:1,progress:"The damper sticks.",witnesses:[seat(cal)]}];
+    memory.transports=[{preparationId:"boarding",npc:0,group:"families",vehicle:"ferry",areaId:"wharf",to:"wharf",
+      status:"arrived",quote:"The families arrive at the wharf.",witnesses:[seat(cal)]}];
+    memory.passages=[{encounter:0,from:"gate",to:"wharf",
+      grant:{actionId:"appeal",playerId:seat(cal),quote:"The guards grant passage.",witnesses:[seat(cal)]}}];
     saveCampaignPlay(host.state.campaign.id,original);
     const backup = await api("GET", "/api/table/export", { token: host.token });
     const restored = (await api("POST", "/api/campaigns/import", { body: backup.body })).body as SessionResponse;
@@ -1536,6 +1540,9 @@ describe("campaign plans and session decisions", () => {
     const other=restored.state.players.find(p=>p.name==="Ada")!.id;
     assert.notEqual(owner,seat(cal));
     assert.deepEqual(imported.narrative?.mechanisms,[{...memory.mechanisms[0],witnesses:[owner]}]);
+    assert.deepEqual(imported.narrative?.transports,[{...memory.transports[0],witnesses:[owner]}]);
+    assert.deepEqual(imported.narrative?.passages?.[0].grant,{...memory.passages[0].grant,playerId:owner,witnesses:[owner]});
+    assert.doesNotMatch(JSON.stringify(restored.state.play),/preparationId|The guards grant passage/);
     const reminder=storyReminder(imported,owner,false,[owner,other]).join(" ");
     assert.ok(reminder.includes(privateTask));
     const cancel=reminder.match(/Withdraw my action: reference [a-f0-9]{10}/)![0];

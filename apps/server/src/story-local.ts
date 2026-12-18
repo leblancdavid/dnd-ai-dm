@@ -7,6 +7,7 @@ import { characterNarrationName } from "./story-narration";
 import { clauses } from "./story-operations";
 import { informationRound, proofFor, type InspectionProof } from "./story-round";
 import { preparedPassageGrant, travelObstacle, travelParty } from "./story-route";
+import { currentOption } from "./story-options";
 import { journeyOffer, journeyOptions, openAction, pendingDecision, preparedRelease, proposedTripText, superseded, withdrawIntent } from "./story-state";
 
 type Action=SkillCheckRound["actions"][number] & {characterId:string};
@@ -40,37 +41,40 @@ export function accompaniment(turn:TravelTurn) {
   const context=invitationActor(turn);
   if (!context) return;
   const {actor,witnesses,a,memory}=context;
+  if (a.operation && (a.operation.kind!=="invite" || !currentOption({plan,here:area.id,memory,party,settled},a))) return;
   const offer=journeyOffer(plan,memory,area.id,actor,a.text,witnesses);
   if (!offer || travelObstacle(plan,area.id,offer.trip.to,memory,settled) || travelParty(party).error ||
       party.some(h=>h.name.split(" ")[0]===offer.person)) return;
   const {quote,person,destination,trip}=offer;
+  const manifest="preparationId" in trip && memory.transports?.find(t=>t.preparationId===trip.preparationId);
+  const companion=manifest ? `${person} and the ${manifest.group}` : person;
   const story:StoryUpdate={outcomes:[{action:0,status:"resolved",quote}]};
   const view={areaId:area.id,location:area.name,witnesses};
   if (checkStoryUpdate(story,quote,plan,memory,view,[...settled],party,[a.text],[a.playerId]) ||
       uncoveredActions(actions,party,quote,story,memory).length) return;
-  return {trip,person,destination,text:quote,prompt:{playerId:null,
-    question:`Do you travel to ${destination} with ${person} now, or stay here?`,
+  return {trip,person:companion,destination,text:quote,prompt:{playerId:null,
+    question:`Do you travel to ${destination} with ${companion} now, or stay here?`,
     suggestions:[`Travel to ${destination}`,"Stay here"],suggestionChecks:[null,null],story}};
 }
 
 // A semantic match proposed by the DM is weaker than a verified invitation.
 // Re-read the current options by identity and ask the owner to confirm.
-export function clarifyJourney(turn:TravelTurn,choice:{npc:number;from:string;to:string}) {
+export function clarifyJourney(turn:TravelTurn,choice:{npc:number;from:string;to:string;preparationId?:string}) {
   const {plan,area,party,actions,settled}=turn;
   const context=invitationActor(turn);
   if (!context || choice.from!==area.id) return;
   const {actor,witnesses,a,memory}=context;
-  const leg=journeyOptions(plan,memory,area.id,party,settled).find(o=>o.npc===choice.npc && o.to===choice.to);
+  const leg=journeyOptions(plan,memory,area.id,party,settled).find(o=>o.npc===choice.npc && o.to===choice.to && o.preparationId===choice.preparationId);
   if (!leg || memory.actions?.some(m=>m.actionId===a.actionId &&
       (m.check || m.pendingCommand || m.steps?.some(s=>s.done) || m.proposedJourney))) return;
-  const {npc,from,to}=leg;
+  const {npc,from,to,preparationId}=leg;
   const text=proposedTripText(actor,leg);
-  const story:StoryUpdate={outcomes:[{action:0,status:"deferred",quote:text,proposedJourney:{npc,from,to}}]};
+  const story:StoryUpdate={outcomes:[{action:0,status:"deferred",quote:text,proposedJourney:{npc,from,to,preparationId}}]};
   const view={areaId:area.id,location:area.name,witnesses};
   if (checkStoryUpdate(story,text,plan,memory,view,[...settled],party,[a.text],[a.playerId]) ||
       uncoveredActions(actions,party,text,story,memory).length) return;
   return {text,prompt:{playerId:a.playerId,
-    question:`${actor}, do you mean to ask ${leg.person} to accompany the party to ${leg.destination}? Confirm just that invitation or clarify your request.`,
+    question:`${actor}, do you mean to ${leg.request[0].toLowerCase()+leg.request.slice(1)}? Confirm just that invitation or clarify your request.`,
     suggestions:[leg.request],suggestionChecks:[null],story}};
 }
 
@@ -143,6 +147,7 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
     return h ? characterNarrationName(h,party) : "";
   });
   if (!names.every(Boolean)) return;
+  if (actions.some(a=>a.operation && !currentOption({plan,here:area.id,memory,party,settled},a))) return;
   const solo=actions.length===1 ? actions[0] : undefined;
   const round={actions,results,party:true};
   const view={areaId:area.id,location:area.name,witnesses};
@@ -180,6 +185,11 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
     }
   }
   if (!battleWon && !conflict) {
+    if (actions.every(a=>a.operation?.kind==="passage")) {
+      const pending=actions.find(a=>!results.some(r=>r.playerId===a.playerId) &&
+        !memory?.actions?.some(m=>m.actionId===a.actionId && (m.check || !openAction(m))));
+      if (pending?.plannedCheck) return {kind:"check",check:{...pending.plannedCheck,characterId:pending.characterId}};
+    }
     if (!solo && !puzzleScene && !danger) {
       const pending=offeredCheck(turn);
       if (pending?.plannedCheck) return {kind:"check",check:{characterId:pending.characterId,...pending.plannedCheck}};

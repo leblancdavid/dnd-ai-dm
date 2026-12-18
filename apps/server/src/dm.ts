@@ -46,6 +46,7 @@ import { sceneCuePrefix, sceneCueStream } from "./scene-cue";
 import { adjacentExits, confrontationGuidance, publicPayoff, revealedExit, revisitedChecks, sceneBlueprint, scenePacket, turnBrief, turnTools, witnessedCast } from "./turn-brief";
 import { authoredCheck, preparedBenefits, heroStatus, inspectionMethod, inspectionSubject, investigationChallenge, accessChallenge, stabilizationTarget } from "./story-benefits";
 import { accompaniment, clarifyJourney, localProposal } from "./story-local";
+import { boundedAttempt, limitSchema } from "./story-ruling";
 import { appealCitation, helpAndAsk, inspectionCitation } from "./story-intent";
 import { canFinishByNote, decisionStorySchema, expandEvidence, outcomesSchema, recallScene, viewpoint, type StoryUpdate } from "./story-memory";
 import { availableRoutes, openAction, pendingDecision, superseded } from "./story-state";
@@ -882,24 +883,38 @@ export async function runDmTurn(args: SkillActions & {
   const options=travelTurn && !escort && guide?.journeys.length ? guide.journeys : undefined;
   if (escort) args.onGuide?.({escort:"offered"});
   if (options) args.onGuide?.({escort:"available"});
-  const stageJourney=async (decision:NonNullable<ReturnType<typeof clarifyJourney | typeof accompaniment>>,consent:boolean)=>{
-    if (text.trim() || toolEvents.length) return {ok:false,error:"Choose the journey operation before narration."};
+  const stageProposal=async (decision:NonNullable<ReturnType<typeof clarifyJourney | typeof accompaniment | typeof boundedAttempt>>,consent?:boolean)=>{
+    if (text.trim() || toolEvents.length) return {ok:false,error:"Choose the operation before narration."};
     const ask=offeredTools.ask_player as {execute(input:unknown):Promise<{ok:boolean;error?:string}>};
     text=decision.text;
     onEvent({type:"text",value:text});
     const result=await ask.execute(decision.prompt);
-    args.onGuide?.({escort:result.ok ? (consent ? "accepted" : "clarified") : "rejected"});
+    if (consent!==undefined) args.onGuide?.({escort:result.ok ? (consent ? "accepted" : "clarified") : "rejected"});
     if (!result.ok && args.resetDraft?.()) text="";
     return result;
   };
+  const custom=travelTurn && solo && solo.suggestionIndex===undefined && solo.plannedCheck===undefined &&
+    !travelTurn.results.length && !escort && !contested && !authoredCheck(travelTurn.plan,travelTurn.area.id,solo.text)
+    ? context.party.find(h=>h.id===solo.characterId && h.playerId===solo.playerId) : undefined;
   const tools = {
+    ...(custom && travelTurn && solo && {
+      explain_limit:tool({
+        description:"Only for an impossible custom demand. Explain the visible obstacle and ask the owner to choose a feasible alternative. No roll or state change. Call alone before prose.",
+        inputSchema:limitSchema,
+        execute:async input=>{
+          const proposal=boundedAttempt({plan:travelTurn.plan,here:travelTurn.area.id,memory:args.memory,settled},
+            custom,context.party,solo,input);
+          return proposal ? stageProposal(proposal) : {ok:false,error:"Name the target and a known limit without changing the scene. Use only available exits."};
+        },
+      }),
+    }),
     ...(options && travelTurn && {
       propose_journey:tool({
-        description:`Ask the submitting player to confirm one possible invitation. No consent or movement. Choices: ${JSON.stringify(options.map(({person,destination},option)=>({option,person,destination})))}`,
+        description:`Ask the submitting player to confirm one possible invitation. No consent or movement. Choices: ${JSON.stringify(options.map(({person,destination,passengers,vehicle},option)=>({option,person,destination,passengers,vehicle})))}`,
         inputSchema:z.object({option:z.number().int().min(0).max(options.length-1)}).strict(),
         execute:async ({option})=>{
           const proposal=clarifyJourney(travelTurn,options[option]);
-          if (proposal) return stageJourney(proposal,false);
+          if (proposal) return stageProposal(proposal,false);
           args.onGuide?.({escort:"invalid"});
           return {ok:false,error:"That journey does not match the current request or state. Resolve the original action without assuming consent or travel."};
         },
@@ -909,7 +924,7 @@ export async function runDmTurn(args: SkillActions & {
       agree_to_accompany:tool({
         description:`Accept this invitation only: ${escort.person} joins the party on its next trip to ${escort.destination}. The server narrates consent and asks about travel. No movement yet.`,
         inputSchema:z.object({}).strict(),
-        execute:async ()=>stageJourney(escort,true),
+        execute:async ()=>stageProposal(escort,true),
       }),
     }),
     ...(guide && {
@@ -1185,6 +1200,7 @@ export async function runDmTurn(args: SkillActions & {
     args.plan && local && !payoff && !args.conclusion && (conversation || solo && transfer(solo.text)) &&
       `Private starting locations for consistency only. Never reveal unseen contents or grant an NPC knowledge from this list. Honor recorded moves. Do not invent local copies. If an item is elsewhere, show the failed search and mark the request blocked before any pickup or inspection: ${JSON.stringify(args.plan.areas.map(a=>[a.name,a.geography?.objects]))}`,
     guide?.instructions,
+    custom && "For free text, weigh means, reach and leverage. Resolve routine or clever feasible acts normally. Roll only for uncertainty. Use explain_limit for impossible demands; clarify ambiguity instead. Never penalize creativity.",
     escort && "For this invitation decide from the NPC's motives. For unconditional consent call agree_to_accompany alone with no prose; it supplies narration and the question. For refusal, conditions or a necessary check use the ordinary tools. Never narrate agreement yourself.",
     options && "If the player wants a local person to join the party on its next journey, call propose_journey alone before prose. It asks the player to confirm. Never assume agreement, independent transport or passenger pickup. Ignore this tool for other requests.",
     !guide && local && args.plan && args.recordedChecks?.length && args.skillActions &&
@@ -1324,7 +1340,7 @@ export async function runDmTurn(args: SkillActions & {
         break;
       }
       case "tool-call": {
-        if (part.toolName==="consult_guide" || part.toolName==="agree_to_accompany" || part.toolName==="propose_journey") break;
+        if (part.toolName==="consult_guide" || part.toolName==="agree_to_accompany" || part.toolName==="propose_journey" || part.toolName==="explain_limit") break;
         if (part.toolName === "record_outcomes" || part.toolName === "consult_scene" || part.toolName === "assess_encounter" || part.toolName === "record_quest_update" ||
           part.toolName === "record_story_checkpoint" || part.toolName === "record_character_knowledge") break;
         // Player prompts are delivered through the viewer's decision state.
@@ -1364,7 +1380,7 @@ export async function runDmTurn(args: SkillActions & {
           if (part.toolCallId) pending.delete(part.toolCallId);
           break;
         }
-        if (part.toolName === "ask_player" || part.toolName === "agree_to_accompany" || part.toolName === "propose_journey" || part.toolName === "request_skill_check" || part.toolName === "request_tool_check" ||
+        if (part.toolName === "ask_player" || part.toolName === "agree_to_accompany" || part.toolName === "propose_journey" || part.toolName === "explain_limit" || part.toolName === "request_skill_check" || part.toolName === "request_tool_check" ||
           (part.toolCallId && promptCalls.delete(part.toolCallId))) {
           if (value && typeof value === "object" && "ok" in value && value.ok === true) {
             promptRejected = false;

@@ -502,12 +502,23 @@ const DecisionFollowSchema = z.object({
   leaderId: key.nullable(),
 });
 
+// Server-only bindings. Never part of RequestDecisionSchema, a client
+// answer or PlayerDecisionView. Older decisions retain their text and DC.
+const storyOperation=z.discriminatedUnion("kind",[
+  z.object({kind:z.literal("passage"),from:key,to:key,encounter:z.number().int().nonnegative(),defenders:key}),
+  z.object({kind:z.literal("device"),from:key,station:z.number().int().nonnegative(),
+    moves:z.array(z.number().int().nonnegative()).min(1).max(16),state:z.string().regex(/^[a-f0-9]{64}$/)}),
+  z.object({kind:z.literal("invite"),from:key,to:key,npc:z.number().int().nonnegative(),preparationId:key.optional()}),
+]);
+export type StoryOperation=z.infer<typeof storyOperation>;
+
 const SkillCheckRoundSchema = z.object({
   actions: z.array(z.object({
     actionId: key.optional(),
     playerId: key,
     text: z.string().min(1).max(2000),
     suggestionIndex: z.number().int().min(0).max(3).optional(),
+    operation:storyOperation.optional(),
     plannedCheck: PlannedSkillCheckSchema.nullable().optional(),
   })).min(1),
   results: z.array(z.object({ playerId: key, skill: SkillSchema.optional(), tool: ToolProficiencySchema.optional(),
@@ -519,6 +530,7 @@ const SkillCheckRoundSchema = z.object({
 export type SkillCheckRound = z.infer<typeof SkillCheckRoundSchema>;
 
 const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: true, timeLimitSeconds: true }).extend({
+  operations:z.array(storyOperation.nullable()).max(4).optional(),
   purpose: key.optional(),
   focus: key.optional(),
   situation: z.string().max(512).optional(),
@@ -554,6 +566,7 @@ const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: tru
   const rotation = decision.rotation;
   const followers = new Set(rotation?.followerIds);
   return (!decision.suggestionChecks?.length || decision.suggestionChecks.length === decision.suggestions.length)
+    && (!decision.operations || decision.operations.length===decision.suggestions.length)
     && validSuggestionAudiences(decision, [...playerIds, ...followers])
     && eligible.size === playerIds.length && eligible.size > 0
     && (eligible.size > decision.answers.length || followers.size > (rotation?.choices.length ?? 0))
@@ -1511,13 +1524,17 @@ const narrativeMemory = z.object({
     actionId: key, playerId: key, intent: z.string().min(1).max(2000), location: memoryLine, witnesses: z.array(key).optional(),
     status: ActionStatusSchema, evidence: memoryLine.optional(), check: memoryLine.optional(),
     release:z.object({areaId:key,actor:memoryLine,target:memoryLine}).optional(),
-    nextJourney:z.object({npc:entryIndex,from:key,to:key,actor:memoryLine}).optional(),
-    proposedJourney:z.object({npc:entryIndex,from:key,to:key}).optional(),
+    nextJourney:z.object({npc:entryIndex,from:key,to:key,actor:memoryLine,preparationId:key.optional()}).optional(),
+    proposedJourney:z.object({npc:entryIndex,from:key,to:key,preparationId:key.optional()}).optional(),
     pendingCommand: detail.optional(), fulfilledBy:key.optional(),
     controlSnapshot:z.string().regex(/^[a-f0-9]{64}$/).optional(),
     repeatedDeferral:z.literal(true).optional(),
     conflict: z.string().max(2000).optional(),
     steps: z.array(z.object({ text: z.string().max(2000), done: z.boolean() })).max(6).optional(),
+  })).optional(),
+  transports:z.array(z.object({
+    preparationId:key,npc:entryIndex,group:key,vehicle:key.optional(),areaId:key,to:key,
+    status:z.enum(["ready","arrived"]),quote:memoryLine,witnesses:z.array(key).min(1),
   })).optional(),
   world: z.array(z.object({
     subject: key, quote: memoryLine, witnesses: z.array(key), history: z.array(memoryLine),

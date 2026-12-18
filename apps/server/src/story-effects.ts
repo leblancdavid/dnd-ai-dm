@@ -40,7 +40,7 @@ export function applyRoundEffects(next: NarrativeMemory, turn: RoundEffects) {
   if (!plan || phase !== "complete") return;
   if (round && view.areaId) {
     if (turn.sharedArea && !turn.battleWon)
-      recordPassage(plan, next, view.areaId, round, view.witnesses, turn.settledBefore);
+      recordPassage(plan, next, view.areaId, round, view.witnesses, turn.settledBefore,actors);
     saveBenefits(plan, next, view.areaId, round, view.witnesses, outcomes ?? []);
     if (turn.allowPreparation && finaleHere(storyProgression(plan,next,settledPuzzles(next,progress),view.areaId,turn.battleWon),view.areaId))
       savePreparation(plan, next, view.areaId, view.witnesses, round, actors, outcomes);

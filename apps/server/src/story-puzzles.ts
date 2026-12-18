@@ -1148,10 +1148,12 @@ export function stationRequest(plan:CampaignPlan,index:number,text:string) {
 }
 
 function candidateMove(plan: CampaignPlan | null, areaId: string | null, request: string,
-  settled: Set<number>, mechanisms: { index: number; completedSteps?: number; setting?:string; locked?:boolean }[] = []) {
+  settled: Set<number>, mechanisms: { index: number; completedSteps?: number; setting?:string; locked?:boolean }[] = [],
+  station?:number) {
   if (!areaId || !plan?.preparation) return;
   const candidates: Event[] = [];
   plan.preparation.puzzles.forEach((puzzle, index) => {
+    if (station!==undefined && station!==index) return;
     if (puzzle.areaId !== areaId || settled.has(index)) return;
     const intent=stationRequest(plan,index,request);
     if (!intent) return;

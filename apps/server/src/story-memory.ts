@@ -14,17 +14,19 @@ import type { InspectionProof } from "./story-round";
 import { accessInspection, permissionFor, permissionRequest, promisedCollection, witnessedOffer } from "./story-operations";
 import { ambiguousCustody, clauses, conflict, custodyLabel, interception, narratedTransfer, nonPossessive, permitsTransfer, receivedFrom, reciprocal, sharedServing, transfer, transferEvidence, witnessedInterception } from "./story-operations";
 
+import { groupEvidence, groupTravelSchema, saveGroup } from "./story-transport";
 const quote = z.string().trim().min(1).max(400);
 const index = z.number().int().min(0).max(15);
 const hints = ["notice", "compare", "fallback"] as const;
 const label = z.string().trim().min(1).max(80);
 export const outcomesSchema = z.array(z.object({
   action: z.number().int().nonnegative(), quote,
-  proposedJourney:z.object({npc:index,from:label,to:label}).optional(),
+  proposedJourney:z.object({npc:index,from:label,to:label,preparationId:label.optional()}).optional(),
   together: z.array(index).min(2).optional().describe("Only for joint work: all cooperating action indices, including this one."),
   status: z.enum(["success", "failure", "resolved", "blocked", "attempted", "deferred", "partial", "denied", "pending-effect", "abandoned"]),
 })).max(32);
 export const storyUpdateSchema = z.object({
+  groupTravel:groupTravelSchema.optional(),
   deduction: quote.optional().describe("A hypothesis voiced by a player, not established truth."),
   world: z.array(z.object({ subject: label, quote })).max(6).optional(),
   npcs: z.array(z.object({ npc: index, facet: NpcFacetSchema, hero: label.optional(), quote })).max(6).optional(),
@@ -590,11 +592,15 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
   actorIds: (string | undefined)[] = [], proof?:InspectionProof) {
   const { callback, puzzle } = update;
   const spoken = storyNarration(text).join(" ");
+  if (update.groupTravel && (plan?.length!=="one-off" || !view.areaId || intents.length!==1 ||
+      !actorIds[0] || !view.witnesses.includes(actorIds[0]) || !party.every(h=>!h.playerId || view.witnesses.includes(h.playerId)) ||
+      !groupEvidence(plan,view.areaId,memory,view.witnesses,intents[0],update)))
+    return "Group travel needs a present guide, prior shared local evidence, a known exit and a completed preparation. Never infer departure.";
   for (const entry of update.outcomes ?? []) {
     const leg=entry.proposedJourney;
     if (!leg) continue;
     const option=plan && leg.from===view.areaId && journeyOptions(plan,memory,leg.from,party,new Set(resolved))
-      .find(o=>o.npc===leg.npc && o.to===leg.to);
+      .find(o=>o.npc===leg.npc && o.to===leg.to && o.preparationId===leg.preparationId);
     const hero=party.find(h=>h.playerId===actorIds[0]);
     if (!option || entry.status!=="deferred" || entry.action!==0 || intents.length!==1 ||
         !hero || entry.quote!==proposedTripText(characterNarrationName(hero,party),option) || spoken!==entry.quote ||
@@ -1111,6 +1117,7 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
       record(next,view,"discovery",view.location,finding);
     }
   }
+  if (plan && view.areaId && update.groupTravel) saveGroup(next,plan,view.areaId,view.witnesses,actions,update);
   for (const { subject, quote } of update.world ?? []) currentFact(next, subject, quote, view.witnesses);
   const changes:NonNullable<StoryUpdate["npcs"]>=[];
   for (const entry of update.npcs ?? []) {

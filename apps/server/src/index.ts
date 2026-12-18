@@ -368,6 +368,7 @@ import { arrivalBrief, roundBrief } from "./turn-brief";
 import { activePlayMs, setPlayClock } from "./one-off";
 import { availableCover, heroStatus, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
 import { actionCheckId, mergeOutcomes, recoverAfterRound, selectedTerms, storyAdjudication, submitStoryRound } from "./story-adjudication";
+import { compileOptions, currentOption } from "./story-options";
 import { blockAfterDeath, liveVictory, pendingRelease, releaseDecision, victoryInstruction, witnessTravel } from "./story-state";
 import { climaxBlock, earlierEncounterHere, storyProgression } from "./story-progression";
 import { bindCustody } from "./story-operations";
@@ -914,6 +915,12 @@ function setPartyScenes(session: CampaignPlay["session"], scenes: PartyScenes | 
   delete session.decisionLeadersServed;
 }
 
+function optionScene(play:CampaignPlay,campaignId:string) {
+  const {plan,progress,narrative:memory}=play;
+  if (plan?.length!=="one-off" || !progress?.currentAreaId || play.session.partyScenes?.length) return;
+  return {plan,here:progress.currentAreaId,memory,party:getCharacters(campaignId),settled:settledPuzzles(memory,progress)};
+}
+
 function openDecision(play: CampaignPlay, input: RequestDecisionInput, players: Player[], automatic = false): boolean {
   const { responders, timed, timeLimitSeconds, suggestionChecks, ...prompt } = input;
   const seconds = timeLimitSeconds ?? (timed ? play.session.decisionTimeSeconds ?? DEFAULT_DECISION_SECONDS : undefined);
@@ -946,8 +953,11 @@ function openDecision(play: CampaignPlay, input: RequestDecisionInput, players: 
     if (followerIds.length) rotation = { followerIds, choices: [] };
     partyPlayerIds = leaders;
   }
+  const world=!rotation && input.suggestions.length && players[0] && optionScene(play,players[0].campaignId);
+  const operations=world && compileOptions(world,input);
   play.session.decision = {
     ...prompt, id: newId(), partyPlayerIds, answers: [],
+    ...(operations && {operations}),
     ...(rotation && { rotation }),
     ...(suggestionChecks?.length && { suggestionChecks }),
     ...(automatic && { automatic: true }),
@@ -2167,6 +2177,8 @@ async function runTurnChain(
       if (!character || character.hp <= 0 || !action) return "Choose a conscious hero with a submitted action in this round.";
       if ("tool" in check && character.supplies?.carriedWildShape) return "Revert from Wild Shape before using tools.";
       if (alreadyDone(action)) return "This action is already complete.";
+      const invalidOperation=adjudication.operationCheck(action,check);
+      if (invalidOperation) return invalidOperation;
       if (action.plannedCheck === null && !changedCircumstances) {
         return "This choice was planned without a skill roll. Resolve it directly unless a specific change makes success uncertain and consequential.";
       }
@@ -3892,6 +3904,13 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
   if (input.kind === "suggestion" && !canChooseSuggestion(decision, input.index, playerId)) {
     return reply.code(400).send({ error: "Choose an offered suggestion." });
   }
+  if (input.kind==="suggestion" && decision.operations?.[input.index]) {
+    const world=optionScene(play,campaignId);
+    const text=decision.suggestions[input.index];
+    const terms=selectedTerms(decision,playerId,text,input.index);
+    if (!world || !terms || !currentOption(world,{...terms,text,playerId}))
+      return reply.code(409).send({error:"The scene has changed. Choose another option or describe a fresh attempt."});
+  }
 
   decision.answers.push({ playerId, input, ...(hostPass ? { passedByHost: true } : {}) });
   return saveDecisionResponse(auth, reply, play, decision);
@@ -3993,8 +4012,8 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
     const names = timedOutPlayerIds.map((id) => players.get(id)?.name).join(", ");
     messages.unshift(dmMessage(campaignId, `**Time’s up.** No response from ${names}.`));
   }
-  const actions = publicResponses.flatMap(({ kind, playerId, text, characterId, plannedCheck, suggestionIndex }) =>
-    characterId && (kind === "custom" || kind === "suggestion") ? [{ playerId, text, plannedCheck, suggestionIndex, actionId: newId() }] : []);
+  const actions = publicResponses.flatMap(({ kind, playerId, text, characterId, plannedCheck, suggestionIndex, operation }) =>
+    characterId && (kind === "custom" || kind === "suggestion") ? [{ playerId, text, plannedCheck, suggestionIndex, operation, actionId: newId() }] : []);
   if (actions.length) {
     const party = getCharacters(campaignId);
     const view = viewpoint(play.plan, campaignProgress(play).currentAreaId, party, play.session.partyScenes?.[0]);

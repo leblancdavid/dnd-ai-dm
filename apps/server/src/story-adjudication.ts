@@ -1,12 +1,13 @@
 import type { CampaignPlan, CampaignProgress, Character, NarrativeMemory, RequestDecisionInput, SkillCheckRound, StoryStage } from "@dnd/shared";
-import { canChooseSuggestion } from "@dnd/shared";
+import { currentOption, selectedMove } from "./story-options";
+export { selectedTerms } from "./story-options";
 import { benefitError, challengeId, heroStatus } from "./story-benefits";
-import { passageCheckId } from "./story-passage";
+import { passageCheckId, passageId } from "./story-passage";
 import { checkStoryUpdate, puzzlePromptError, uncoveredActions, type StoryUpdate, type viewpoint } from "./story-memory";
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { preparedMove, resumeOperation } from "./story-puzzles";
 import { inspectionProof } from "./story-round";
-import { unavailableStations } from "./story-route";
+import { passageReceipt, unavailableStations } from "./story-route";
 import { checkDisposition, decisionKey, objectiveError, openAction, recoveryDecision, resumeInvitation, settledPuzzles, trackActions } from "./story-state";
 import { obstacleDecision, stalledDecision } from "./turn-brief";
 
@@ -22,20 +23,15 @@ type Turn = {
   allowInspection: boolean;
 };
 
-// Live clients select an index. Simulated players submit text, so only a
-// unique, visible exact match can stand in for selecting an option.
-export function selectedTerms(decision:Pick<RequestDecisionInput,"suggestions"|"suggestionAudiences"|"suggestionChecks">|undefined,
-  seat:string,text:string,index?:number) {
-  const visible=decision?.suggestions.flatMap((label,i)=>{
-    return label===text && (index===undefined || index===i) && canChooseSuggestion(decision,i,seat) ? [i] : [];
-  });
-  if (visible?.length!==1) return;
-  const suggestionIndex=visible[0];
-  return {suggestionIndex,plannedCheck:decision?.suggestionChecks?.[suggestionIndex]};
-}
-
 export function actionCheckId(plan: CampaignPlan, area: string, action: SkillCheckRound["actions"][number],
   check: Parameters<typeof challengeId>[3]) {
+  if (action.operation?.kind==="passage") {
+    const {operation,plannedCheck,actionId}=action;
+    const id=actionId && passageId(operation.encounter,actionId);
+    return id && id.length<=80 && operation.from===area && action.suggestionIndex!==undefined &&
+      plannedCheck?.skill==="persuasion" && check.skill===plannedCheck.skill && check.dc===plannedCheck.dc &&
+      check.reason===plannedCheck.reason ? id : null;
+  }
   return challengeId(plan,area,action.text,check) ??
     (check.skill === "persuasion" ? passageCheckId(plan,area,action,check.reason) : undefined) ?? null;
 }
@@ -67,6 +63,8 @@ export function storyAdjudication(turn: Turn) {
   const intents = actions.map(a => a.text);
   const seats = actions.map(a => a.playerId);
   const settled = settledPuzzles(memory, progress);
+  const stale=actions.some(a=>a.operation && (!plan || !view.areaId ||
+    !currentOption({plan,here:view.areaId,memory,party,settled},a)));
   const resolved = [...settled];
   const proof = turn.allowInspection ? inspectionProof(plan, view, memory, round, party) : undefined;
   const alreadyDone = (action: SkillCheckRound["actions"][number]) =>
@@ -74,14 +72,26 @@ export function storyAdjudication(turn: Turn) {
 
   function prepare() {
     const [action] = actions;
-    if (actions.length !== 1 || action.plannedCheck || alreadyDone(action) ||
+    if (stale || actions.length !== 1 || action.plannedCheck || alreadyDone(action) ||
         !view.witnesses.includes(action.playerId) || !actors[0]) return;
+    if (action.operation) return plan && view.areaId ? selectedMove({plan,here:view.areaId,memory,party,settled},action) : undefined;
     return preparedMove(plan, view.areaId, action.text, unavailableStations(plan, memory, settled), memory?.mechanisms);
   }
 
   function disposition(update: StoryUpdate) {
+    if (stale && (update.outcomes?.some(o=>o.status!=="blocked" && o.status!=="deferred") ||
+        Object.entries(update).some(([key,value])=>key!=="outcomes" && value!==undefined)))
+      return "The offered operation has changed. Explain the obstacle and ask again without applying the old effect.";
     if (update.outcomes?.length && !round) return "There are no submitted actions.";
     if (!round) return null;
+    if (plan && view.areaId && actions.some(a=>a.operation?.kind==="passage")) {
+      for (const o of update.outcomes ?? []) {
+        if (actions[o.action]?.operation?.kind!=="passage" || o.status!=="success") continue;
+        const expected=passageReceipt(plan,view.areaId,memory,settled,round,o.action,actors[o.action],view.witnesses);
+        if (!expected) return "No matching passage check for this speaker and exit.";
+        if (expected!==o.quote) return `Cite the earned permission exactly: ${expected}`;
+      }
+    }
     if (update.outcomes && new Set(update.outcomes.map(o => o.action)).size !== update.outcomes.length)
       return "Give each submitted action exactly one outcome.";
     if (update.outcomes?.some(o => actions[o.action] && alreadyDone(actions[o.action])))
@@ -143,7 +153,16 @@ export function storyAdjudication(turn: Turn) {
     }
     return {ok:true as const,input,story,addressed,redirect};
   }
-  return {actors, resolved, proof, alreadyDone, prepare, assess, missing, decision};
+  function operationCheck(action:SkillCheckRound["actions"][number],check:{skill?:string;dc:number;reason:string}) {
+    if (stale) return "The scene changed. Ask for a fresh choice before rolling.";
+    if (action.operation?.kind==="passage") {
+      const terms=action.plannedCheck;
+      if (!terms || check.skill!==terms.skill || check.dc!==terms.dc || check.reason!==terms.reason)
+        return "Use the offered passage check, including its exact reason.";
+    }
+    return null;
+  }
+  return {actors, resolved, proof, alreadyDone, prepare, assess, missing, decision, operationCheck};
 }
 
 // Once the receipts have been committed to the working copy, give the

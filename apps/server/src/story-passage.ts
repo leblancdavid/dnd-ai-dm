@@ -97,6 +97,13 @@ function appeal(text: string, defenders: string, refusal=false,destination?:stri
 // narration or an unrelated Persuasion success cannot create this binding.
 export function passageCheckId(plan: CampaignPlan, area: string, action: Action, reason: string) {
   if (!action.actionId || plan.length !== "one-off") return;
+  const terms=passageTarget(plan,area,action.text,reason);
+  if (!terms) return;
+  const id=passageId(terms.encounter,action.actionId);
+  if (id.length<=80) return id;
+}
+
+export function passageTarget(plan:CampaignPlan,area:string,text:string,reason:string) {
   const goal = command(accessGoal(reason)).match(/^(?:persuade|convince|ask) (\p{L}+) to (?:let (?:you|us|party) (?:pass|through)|allow passage|(?:open|clear) (?:road|gate|path|way|barricade))(?: after (?:reporting )?(?:[\p{L}-]+ ){0,3}(?:warning|alarm|signal|bell))?$/u);
   const directed=command(reason).match(/^(?:persuade|convince|ask) (?:(\p{L}+) )?(\p{L}+?)s? to let (?:party|us|you) (?:pass|through) to (\p{L}+)$/u);
   if ((!goal && !directed) || /[?;"“”]|[.!]\s*\S/.test(reason)) return;
@@ -106,14 +113,12 @@ export function passageCheckId(plan: CampaignPlan, area: string, action: Action,
     const destination=plan.areas.find(a=>a.id===terms.to);
     // A generic check can accompany a more specific request. Validate
     // the player's destination against the same edge used at resolution.
-    if (goal) return terms.defenders === goal[1] && appeal(action.text,terms.defenders,true,destination?.name) ? [terms] : [];
+    if (goal) return terms.defenders === goal[1] && appeal(text,terms.defenders,true,destination?.name) ? [terms] : [];
     if (!directed || !destination || directed[1] && !plan.areas.some(a=>a.id===area && command(a.name).split(" ").includes(directed[1]))) return [];
-    return `${directed[2]}s`===terms.defenders && passageRequest(action.text)?.place===directed[3] &&
-      directedAppeal(action.text,destination.name)===directed[2] ? [terms] : [];
+    return `${directed[2]}s`===terms.defenders && passageRequest(text)?.place===directed[3] &&
+      directedAppeal(text,destination.name)===directed[2] ? [terms] : [];
   });
-  if (options.length !== 1) return;
-  const id = passageId(options[0].encounter,action.actionId);
-  if (id.length <= 80) return id;
+  if (options.length===1) return options[0];
 }
 
 export function passageDecision(terms: Terms, round: SkillCheckRound, actors: string[], witnesses: string[],destination?:string) {
@@ -121,8 +126,11 @@ export function passageDecision(terms: Terms, round: SkillCheckRound, actors: st
   const rolls=new Map(results.map(r=>[r.playerId,r]));
   const winners=results.filter(r=>r.success);
   const refused=!winners.length;
-  if (!round.party || !actions.length || round.followers?.length ||
-      rolls.size!==results.length || winners.length>1 ||
+  const bound=actions.length>0 && actions.every(a=>a.operation?.kind==="passage" && a.suggestionIndex!==undefined &&
+    a.operation.encounter===terms.encounter && a.operation.from===terms.from && a.operation.to===terms.to &&
+    a.operation.defenders===terms.defenders && a.plannedCheck?.skill==="persuasion");
+  if (!round.party && !(bound && actions.length===1) || !actions.length || round.followers?.length ||
+      rolls.size!==results.length || winners.length>1 && !bound ||
       (refused || results.length>1) && results.length!==actions.length ||
       results.some(r=>r.skill!=="persuasion" || typeof r.success!=="boolean" ||
         !actions.some(a=>a.playerId===r.playerId && a.actionId && r.challengeId===passageId(terms.encounter,a.actionId))) ||

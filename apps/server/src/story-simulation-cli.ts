@@ -6,7 +6,7 @@ import { z } from "zod";
 import { generateObject } from "ai";
 import { openai } from "@ai-sdk/openai";
 import { generateWithChatGpt } from "./chatgpt-responses";
-import { partyTravelCommand, requestPlayerChoice, requestSimulationDraft } from "./story-player-choice";
+import { inputModeSchema, partyTravelCommand, playerMenu, requestPlayerChoice, requestSimulationDraft } from "./story-player-choice";
 import { ChatGptSignInRequired, chatGptStatus } from "./chatgpt-auth";
 import { CampaignDifficultySchema, DEFAULT_CAMPAIGN_DIFFICULTY, CampaignPlanSchema, CampaignPlaySchema, campaignConclusion, campaignStoryStages, NewCampaignSchema, RULESET, ScenarioSchema, type CampaignPlay, type ChatMessage, type CombatState,
   STORY_STAGE_PERCENT, encounterMonsters, type Player, type RequestDecisionInput, type SkillCheckRound } from "@dnd/shared";
@@ -15,6 +15,7 @@ import { combatFallback } from "./combat-narration";
 import { runDmTurn, type GuideUsage } from "./dm";
 import { assessTurn, commitTurn, type ReplayTurn } from "./story-replay";
 import { actionCheckId, mergeOutcomes, recoverAfterRound, selectedTerms, storyAdjudication, submitStoryRound } from "./story-adjudication";
+import { compileOptions } from "./story-options";
 import { join } from "node:path";
 import { env } from "./env";
 import { mockScenario } from "./mock-scenario";
@@ -43,6 +44,7 @@ const prepareOnly=process.argv.includes("--prepare-only");
 if (prepareOnly && (matrix || !process.env.STORY_PLAN_OUTPUT || !process.env.STORY_SEED?.trim()))
   throw new Error("Use --prepare-only with STORY_SEED and a new STORY_PLAN_OUTPUT file, separately from the matrix.");
 const autonomous = process.argv.includes("--autonomous") || matrix || prepareOnly;
+const inputMode=inputModeSchema.parse(process.env.STORY_INPUT_MODE ?? "mixed");
 const live = process.argv.includes("--live") || autonomous;
 const grade = process.argv.includes("--grade") || process.argv.includes("--benchmark");
 const combatSeed = z.coerce.number().int().min(0).max(4294967295).parse(process.env.STORY_COMBAT_SEED ?? 42);
@@ -123,7 +125,7 @@ if (matrix) {
   for (const {input,source,count,seed,roster,personality} of schedule) {
     const started = Date.now();
     const status=spawnSync("git",["status","--porcelain"],{encoding:"utf8"});
-    const run = {runId:randomUUID(),profile:personality,seed,composition:roster,partySize:count,difficulty,
+    const run = {runId:randomUUID(),inputMode,profile:personality,seed,composition:roster,partySize:count,difficulty,
       hours:source?.oneOffHours ?? 1,level:source?.levelRange?.min ?? level,
       planHash:source ? createHash("sha256").update(JSON.stringify(source)).digest("hex") : undefined,
       revision:spawnSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).stdout?.trim(),
@@ -163,7 +165,7 @@ let ordinal=0;
 function emit(event:object) {
   console.log(JSON.stringify(autonomous ? {runId,planHash,ordinal:ordinal++,...event} : event));
 }
-if (autonomous) emit({start:{difficulty,scenario:scenario.title,seats:players.map(p=>p.id),heroes:party.map(h=>h.name),hours:plan.oneOffHours,level:playedLevel,
+if (autonomous) emit({start:{inputMode,difficulty,scenario:scenario.title,seats:players.map(p=>p.id),heroes:party.map(h=>h.name),hours:plan.oneOffHours,level:playedLevel,
   encounters:[...earlierBattles(plan),plan.mainStory.climax!.encounterIndex],
   map:{opening:plan.openingAreaId,areas:plan.areas.map(({id,name})=>({id,name})),routes:plan.routes.map(({from,to})=>({from,to})),
     encounters:plan.encounters.map(e=>e.areaId),passageTerms:earlierBattles(plan).flatMap(i=>passageTerms(plan,i) ?? []),
@@ -301,12 +303,16 @@ const closingCommands = { abandoned: "Abandon the quest", failed: "End the quest
 const playerSchema = z.object({ objective: z.string(), action: z.string().trim().min(1).max(250),
   tactic:z.enum(["commit","conserve"]).nullish(),
   evidence: z.string(), kind: z.enum(["act","travel","fight","concede"]), destination: z.string().nullish() });
-async function playerChoice(system:string,prompt:string) {
+async function playerChoice(system:string,prompt:string,menu:ReturnType<typeof playerMenu>) {
   const signal=AbortSignal.timeout(90000);
-  const generate=(instructions:string)=>generateWithChatGpt(instructions,prompt,playerSchema,{
-    model:process.env.STORY_PLAYER_MODEL,schemaName:"player_choice",signal,lowReasoning:true});
-  if (env.dmMode!=="chatgpt") return (await generateObject({
-    model:openai.chat(process.env.STORY_PLAYER_MODEL || env.model),system,prompt,schema:playerSchema})).object;
+  const generate=async (instructions:string)=>{
+    const choice=env.dmMode==="chatgpt" ? await generateWithChatGpt(instructions,prompt,playerSchema,{
+      model:process.env.STORY_PLAYER_MODEL,schemaName:"player_choice",signal,lowReasoning:true}) :
+      (await generateObject({model:openai.chat(process.env.STORY_PLAYER_MODEL || env.model),
+        system:instructions,prompt,schema:playerSchema,abortSignal:signal})).object;
+    if (!menu.valid(choice)) throw new SyntaxError("Simulated local action was not an offered choice.");
+    return choice;
+  };
   return requestPlayerChoice(generate,system,signal);
 }
 const privateRequest=(text:string)=>/\b(?:privately|in private|whisper|in confidence|in secret)\b/i.test(text);
@@ -391,15 +397,17 @@ async function* playtest(): AsyncGenerator<Beat> {
       pendingPrompt=outstanding;
       handoff=outstanding.question;
     }
-    const decision = pendingPrompt;
+    const decision = pendingPrompt && {...pendingPrompt,
+      operations:compileOptions({plan,here:area.id,memory,party,settled:completed},pendingPrompt)};
     pendingPrompt = undefined;
     const eligible = players.flatMap((p,j) => heroStatus(party[j]) === "standing" && (decision?.playerId ? decision.playerId === p.id
       : !decision?.responders || decision.responders.includes(p.id)) ? [j] : []);
     if (!eligible.length) throw new Error("No player can answer the narrator's decision.");
     const seat = eligible.reduce((a,b) => participation[b] < participation[a] ? b : a);
     participation[seat]++;
-    const choices = decision?.suggestions.filter((_, j) => !decision.suggestionAudiences?.[j] ||
-      decision.suggestionAudiences[j]!.includes(players[seat].id)) ?? [];
+    const menu=playerMenu(inputMode,decision?.suggestions.filter((_, j) => !decision.suggestionAudiences?.[j] ||
+      decision.suggestionAudiences[j]!.includes(players[seat].id)) ?? []);
+    const {choices,source:choiceSource}=menu;
     const exits = adjacentExits(plan,area.id);
     const passengers=party.filter(h=>h.playerId && h.hp<=0);
     const carry=passengers.length ? `Carry ${passengers.map(h=>h.name).join(" and ")} to ` : undefined;
@@ -418,7 +426,7 @@ async function* playtest(): AsyncGenerator<Beat> {
     const prompt = JSON.stringify({ hero: party[seat].name, personality: profiles[profile], turnsLeft: limit-i,
       yourUnfinishedAction:journal(seat),
       travel:`Travel moves the heroes together. Use the exact action "${carry ?? "Travel to "}<exit name>" and put your reason in evidence. To guide or escort someone else, first use kind act here to arrange their departure.`,
-      selection:choices.length ? "If choosing an offered action, use its exact wording as you would when clicking it. Put reasons in evidence. You can also propose your own action." : undefined,
+      selection:menu.instruction,
       exploration: goal === "open" && decisionsHere > 5 && unexplored.length && !threat &&
         !unexplored.some(e=>{
           const id=plan.areas.find(a=>a.name===e.name)!.id;
@@ -440,8 +448,7 @@ async function* playtest(): AsyncGenerator<Beat> {
       privateConversation:privateTrial && !firstWarning && !plan.preparation?.puzzles.some(p=>p.areaId===area.id)
         ? "If someone is present, ask one question privately. The group will reunite immediately afterwards." : undefined,
       table:privacyDiagnostic ? undefined : "All actions are shared. Speak openly; there is no private DM channel." });
-    const player = await playerChoice(system,prompt);
-    const choiceSource=(action:string)=>choices.includes(action) ? "suggestion" : choices.length ? "custom" : "no-options";
+    const player = await playerChoice(system,prompt,menu);
     journalSpeech();
     const siteObservations=routeFocus(plan,memory,viewpoint(plan,area.id,party),step)?.observations;
     emit({ turn: i, hero: party[seat].name, seatId:players[seat].id, player,choiceSource:choiceSource(player.action),
@@ -504,7 +511,7 @@ async function* playtest(): AsyncGenerator<Beat> {
       moveCargo(memory,party,area.id,id);
       const crossing=witnessTravel(play,before,players.map(p=>p.id));
       advanceDevelopments(play, before);
-      emit({travel:{from:area.id,to:id,carried:passengers.map(h=>h.name)},passage:memory.passages?.[priorCount]});
+      emit({travel:{from:area.id,to:id,carried:passengers.map(h=>h.name),arrivals:crossing},passage:memory.passages?.[priorCount]});
       const arrivalStart = history.length;
       const firstVisit = !before.visitedAreaIds.includes(id);
       append(`${travelers.walkers} ${travelers.verb} from ${area.name} to ${exit.name}${travelers.carrying}. ${crossing.length ? crossing.join(" ") : exit.description}${firstVisit ? ` ${plan.areas.find(a => a.id === id)!.description}` : ""}`);
@@ -666,7 +673,7 @@ async function* playtest(): AsyncGenerator<Beat> {
         privateConversation:undefined,
         yourUnfinishedAction:journal(partner),yourEarlierGoals:[...objectives[partner]].slice(-4)});
       const localSystem=system+" Another hero is also acting. Choose one public local investigation or conversation (kind act).";
-      const other=await playerChoice(localSystem,secondPrompt);
+      const other=await playerChoice(localSystem,secondPrompt,menu);
       if (other.kind==="act" && (!privacyDiagnostic || !privateRequest(other.action))) {
         emit({turn:++i,hero:party[partner].name,seatId:players[partner].id,player:other,choiceSource:choiceSource(other.action)});
         playerDecisions++;
@@ -679,7 +686,7 @@ async function* playtest(): AsyncGenerator<Beat> {
     for (const [who,action] of acts) append(`${party[who].name} proposes: ${action}`,false,aside ? [players[seat].id] : undefined);
     yield { area: area.id, title: `autonomous ${i}`, acts, question: "", victory: battleWon,privateSeat:aside ? seat : undefined,
       choiceSources:acts.map(([,action])=>choiceSource(action)),
-      selections:acts.map(([who,action])=>selectedTerms(decision,players[who].id,action)) };
+      selections:acts.map(([who,action])=>choiceSource(action)==="suggestion" ? selectedTerms(decision,players[who].id,action) : undefined) };
     if (aside) {
       privateTrial=false;
       pendingPrompt=undefined;
@@ -847,6 +854,8 @@ for await (const beat of playtest()) {
         stageSkillCheck: (id, check) => {
           const submitted=actions.find(a=>a.characterId===id);
           if (autonomous && submitted && !roll && !round.results.some(r=>r.playerId===submitted.playerId)) {
+            const invalidOperation=adjudication.operationCheck(submitted,check);
+            if (invalidOperation) return invalidOperation;
             if (submitted.plannedCheck === null) return "The selected suggestion was offered without a check. Honor the original terms.";
             if (submitted.plannedCheck && (submitted.plannedCheck.skill!==check.skill || submitted.plannedCheck.dc!==check.dc))
               return "Honor the offered skill and difficulty.";
@@ -1066,7 +1075,7 @@ for await (const beat of playtest()) {
     passage:memory.passages?.find(p=>p.grant && actions.some(a=>a.actionId===p.grant!.actionId)),
     startedMs,finishedMs,requestTimes,privateTo,hintIndex:update.puzzle?.hint ? update.puzzle.index : undefined,
     submissions:actions.map((a,j)=>({id:a.actionId,seat:a.playerId,text:beat.acts[j][1],planned:!!a.plannedCheck,
-      choiceSource:beat.choiceSources?.[j]})),
+      choiceSource:beat.choiceSources?.[j],operation:a.operation?.kind})),
     tokens: usageReports ? { inputTokens, outputTokens, usageReports } : null,
     validatedMs, durationMs, ...(packetCharacters.length && {packetCharacters}),
     ...(guideUsage.length && {guideUsage}),
@@ -1306,7 +1315,7 @@ const totalInput = samples.reduce((s,t) => s+t.inputTokens,0);
 if (benchmark && (!durations.length || unresolved || retried >= samples.length/10 || (routineActions && unresolvedRoutine/routineActions >= .01) ||
     (median(durations) ?? Infinity) >= 3000 || (percentile(.95) ?? Infinity) >= 8000)) failures++;
 emit({ turns: sequence, endingBranches: autonomous ? 0 : 4, failures, gradingError, counts, totalRequests,
-  ...(autonomous && { profile, composition, partySize, combatSeed, difficulty, scenario: scenario.title,level:playedLevel,
+  ...(autonomous && { inputMode, profile, composition, partySize, combatSeed, difficulty, scenario: scenario.title,level:playedLevel,
     planHash,
     playerDecisions, decisionsByKind, blockedFights, reachedEnding, ending, battleWon,
     targetMinutes:plan.oneOffHours && plan.oneOffHours*60,

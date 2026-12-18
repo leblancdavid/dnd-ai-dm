@@ -3,6 +3,7 @@ import { campaignConclusion, campaignProgress, type CampaignPlay, type CampaignP
   type NarrativeMemory, type StoryStage, type SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
 import { npcPresence } from "./story-presence";
+import { readyGroups, groupInvitation } from "./story-transport";
 import { publicAftermath } from "./one-off";
 import { recordDetour, travelObstacle, travelParty } from "./story-route";
 import { preparations,readyRoute } from "./story-readiness";
@@ -494,6 +495,17 @@ function sharedCrossing(intent:string) {
 // crossing must have one physical destination, even counting blocked exits.
 export function journeyOffer(plan:CampaignPlan,memory:NarrativeMemory,from:string,actor:string,intent:string,witnesses:string[]) {
   if (plan.length!=="one-off" || !actor || !witnesses.length || qualifiedJourney.test(intent)) return;
+  for (const row of memory.transports ?? []) {
+    const {npc,preparationId,to}=row;
+    if (!readyGroups(memory,from,npc,witnesses).includes(row)) continue;
+    const leg=companionLeg(plan,memory,from,npc,to,witnesses);
+    if (!leg || command(leg.person)===command(actor) ||
+        intent!==groupInvitation(leg.person,leg.destination,row)) continue;
+    const {person,destination}=leg;
+    const quote=`${actor} asks ${intent.slice(4)}. ${person} says, “I will guide you all.”`;
+    if (quote.length<=400 && !superseded(memory,quote))
+      return {trip:{npc,from,to,actor,preparationId},person,destination,quote,unarmed:false,legacy:false};
+  }
   const request=intent.trim().match(/^ask ([\p{L}’-]+) to (?:accompany (?:us|the party) to|(?:come|travel|leave|depart) with (?:us|the party) (?:to|for)) (?:the )?([\p{L} -]+?)(, unarmed)?(?:,? (?:and|to) speak to [\p{L} -]+)?[.!]?$/iu);
   const arrange=intent.trim().match(/^arrange for ([\p{L}’-]+) to (?:depart|travel|come) with (?:us|the party)(?: on the (?:ferry|boat|wagon|cart))? to (?:the )?([\p{L} -]+?)[.!]?$/iu);
   const cross=sharedCrossing(intent);
@@ -547,14 +559,17 @@ export function journeyOptions(plan:CampaignPlan,memory:NarrativeMemory|undefine
     return exits.flatMap(({id})=>{
       const leg=companionLeg(plan,memory,from,npc,id,seats);
       if (!leg || party.some(h=>command(h.name.split(" ")[0])===command(leg.person))) return [];
-      const request=invitationRequest(leg);
-      return request.length<=160 && !qualifiedJourney.test(request) ? [{...leg,request}] : [];
+      return [undefined,...readyGroups(memory,from,npc,seats).filter(t=>t.to===id)].flatMap(group=>{
+        const request=group ? groupInvitation(leg.person,leg.destination,group) : invitationRequest(leg);
+        return request.length<=160 && !qualifiedJourney.test(request) ?
+          [{...leg,request,preparationId:group?.preparationId,passengers:group?.group,vehicle:group?.vehicle}] : [];
+      });
     });
   });
 }
 
-export function proposedTripText(actor:string,leg:{person:string;destination:string}) {
-  return `${actor} pauses. No journey with ${leg.person} to ${leg.destination} has been agreed.`;
+export function proposedTripText(actor:string,leg:{person:string;destination:string;passengers?:string}) {
+  return `${actor} pauses. No journey with ${leg.person}${leg.passengers ? ` and the ${leg.passengers}` : ""} to ${leg.destination} has been agreed.`;
 }
 
 // The clarification replaces one owner's unstarted request. Always require
@@ -568,8 +583,12 @@ export function resumeInvitation(plan:CampaignPlan,memory:NarrativeMemory,from:s
     m.witnesses?.length===witnesses.length && witnesses.every(id=>m.witnesses!.includes(id)));
   if (!pending?.length) return;
   const matches=pending.filter(m=>{
-    const {npc,to}=m.proposedJourney!;
+    const {npc,to,preparationId}=m.proposedJourney!;
     const leg=companionLeg(plan,memory,from,npc,to,witnesses);
+    if (preparationId) {
+      const group=readyGroups(memory,from,npc,witnesses).find(t=>t.to===to && t.preparationId===preparationId);
+      return leg && group && a.text===groupInvitation(leg.person,leg.destination,group);
+    }
     return leg && a.text===invitationRequest(leg);
   });
   if (matches.length===1) a.actionId=matches[0].actionId;
@@ -608,7 +627,8 @@ export function pendingJourney(plan:CampaignPlan,memory:NarrativeMemory|undefine
       !witnesses.includes(a.playerId) || witnesses.length!==a.witnesses?.length ||
       !witnesses.every(id=>a.witnesses!.includes(id)) || a.location!==plan.areas.find(p=>p.id===from)?.name) return;
   const agreement=agreedJourney(plan,memory,from,trip.actor,a.intent,a.evidence,witnesses);
-  if (agreement?.npc===trip.npc && agreement.to===trip.to) return agreement;
+  if (agreement?.npc===trip.npc && agreement.to===trip.to &&
+      ("preparationId" in agreement ? agreement.preparationId : undefined)===trip.preparationId) return agreement;
 }
 
 /** Call only for a successful whole-party travel command. The returned
@@ -631,6 +651,15 @@ export function witnessTravel(play:CampaignPlay,before:CampaignProgress,witnesse
     memory.relationships=[{npc,facet:"location",areaId:to,quote,witnesses},
       ...(memory.relationships ?? []).filter(r=>r.npc!==npc || r.facet!=="location")];
     lines.push(quote);
+    const manifest="preparationId" in trip && readyGroups(memory,from,npc,witnesses)
+      .find(t=>t.to===to && t.preparationId===trip.preparationId);
+    if (manifest) {
+      manifest.areaId=to;
+      manifest.status="arrived";
+      manifest.quote=`The ${manifest.group} arrive at ${plan.areas.find(p=>p.id===to)!.name}${manifest.vehicle ? ` by ${manifest.vehicle}` : ""}.`;
+      currentFact(memory,`${manifest.group} location`,manifest.quote,witnesses);
+      lines.push(manifest.quote);
+    }
   }
   for (const [index,event] of (plan.preparation?.developments ?? []).entries()) {
     const {npc,change,subject}=event;

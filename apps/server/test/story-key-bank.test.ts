@@ -12,6 +12,9 @@ import { checkDisposition, emptyMemory, recoveryDecision, trackActions, withdraw
 import { applyRoundEffects } from "../src/story-effects";
 import { climaxBlock, earlierEncounterHere, finaleHere, progressionQuestion, progressionTrace, remainingControls, storyProgression } from "../src/story-progression";
 import { actionCheckId } from "../src/story-adjudication";
+import { compileOptions, currentOption, selectedMove, selectedTerms } from "../src/story-options";
+import { boundedAttempt } from "../src/story-ruling";
+import { localProposal } from "../src/story-local";
 import { clauses } from "../src/story-operations";
 import { dmGuide } from "../src/dm-guide";
 import { passageDecision, passageTerms } from "../src/story-passage";
@@ -32,6 +35,15 @@ test("numbered instruments use the full local route for selection and evidence",
   plan.oneOffRoute=[{kind:"puzzle",index:1},{kind:"puzzle",index:0}];
   const text="Press the left key on the first instrument.";
   const move=preparedMove(plan,"inn",text,new Set())!;
+  const scene={plan,here:"inn",memory:emptyMemory(),party:[],settled:new Set<number>()};
+  const menu={suggestions:[text],suggestionChecks:[null]};
+  const operations=compileOptions(scene,menu);
+  assert.equal(operations?.[0]?.kind,"device");
+  const selected={...selectedTerms({...menu,operations},"a",text,0),playerId:"a",text};
+  assert.deepEqual(selectedMove(scene,selected),move);
+  assert.equal(currentOption({...scene,settled:new Set([1])},selected),false);
+  assert.equal(currentOption(scene,{...selected,text:text.replace("first","second")}),false);
+  assert.equal(currentOption({...scene,memory:{...scene.memory,mechanisms:[{index:1,locked:true,completedSteps:0,progress:"Locked."}]}},selected),false);
   assert.equal(move.index,1);
   assert.equal(preparedMove(plan,"inn",text,new Set([1])),undefined);
   assert.equal(preparedMove(plan,"inn",text.replace("first","second"),new Set([1]))?.index,0);
@@ -271,6 +283,43 @@ function guardedRoute() {
   const settled=new Set([0,1,2,3]);
   return {plan,index,final,origin,from,to,witnesses,settled};
 }
+
+test("an impossible demand can become a separate guarded passage offer without granting anything",()=>{
+  const {plan,index,from,to,settled,witnesses}=guardedRoute();
+  const party=witnesses.map((playerId,i)=>({playerId,id:playerId,hp:10,name:i?"Ben":"Ada"})) as Character[];
+  const memory=emptyMemory();
+  const scene={plan,here:from,memory,party,settled};
+  const demand={playerId:"a",actionId:"demand",text:"Command the workers to surrender the whole fort."};
+  const input={obstacle:"The workers have no authority over the fort.",passageDC:15};
+  const answer=boundedAttempt(scene,party[0],party,demand,input)!;
+  assert.equal(answer.prompt.story.outcomes?.[0].status,"blocked");
+  assert.equal(answer.prompt.playerId,"a");
+  assert.equal(boundedAttempt(scene,party[1],party,demand,input),undefined);
+  assert.equal(boundedAttempt(scene,party[0],party,{...demand,suggestionIndex:0},input),undefined);
+  assert.equal(boundedAttempt({...scene,here:to},party[0],party,demand,input),undefined);
+  assert.equal(travelObstacle(plan,from,to,memory,settled)?.kind,"guard");
+  const menu={...answer.prompt,operations:compileOptions(scene,answer.prompt)};
+  assert.equal(menu.operations?.[0]?.kind,"passage");
+  const text=menu.suggestions[0];
+  const action={...selectedTerms(menu,"a",text,0)!,text,actionId:"appeal",characterId:"a",playerId:"a"};
+  const turn={...scene,area:plan.areas[0],actions:[action],results:[],battleWon:false,puzzleScene:false};
+  assert.equal(localProposal(turn)?.kind,"check");
+  const check=action.plannedCheck!;
+  const id=actionCheckId(plan,from,action,check);
+  assert.equal(id,`passage:${index}:appeal`);
+  assert.equal(actionCheckId(plan,from,action,{...check,dc:10}),null);
+  for (const success of [false,true]) {
+    const round={party:false,actions:[action],results:[{playerId:"a",skill:check.skill,success,challengeId:id,summary:"Recorded"}]};
+    const proposal=localProposal({...turn,results:round.results});
+    assert.ok(proposal?.kind==="decision");
+    const saved=emptyMemory();
+    trackActions(saved,turn.area.name,round,proposal.prompt.story.outcomes,undefined,false,false,witnesses,["Ada"]);
+    recordPassage(plan,saved,from,round,witnesses,settled,["Ada"]);
+    assert.equal(saved.passages?.[0].grant?.actionId,success ? "appeal" : undefined);
+    assert.equal(currentOption({...scene,memory:saved},action),!success);
+    assert.equal(saved.defeatedEncounters,undefined);
+  }
+});
 
 test("an unresolved encounter survives detours and discoveries without replacing the party's options",()=>{
   const {plan,index,from,to,witnesses,settled}=guardedRoute();

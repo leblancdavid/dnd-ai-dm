@@ -2982,6 +2982,70 @@ test("persistent action follows the roll, rejects contradictions and survives in
   assert.equal(resumed.actions?.[0].check, "Failed climb");
 });
 
+for (const example of [
+  {group:"families",guide:"Mara",destination:"Island Landing",vehicle:"river barge",
+    intent:"Help the families aboard.",quote:"Ada helps the families onto Mara’s river barge."},
+  {group:"lost scouts",guide:"Rin",destination:"Summit Refuge",vehicle:undefined,
+    intent:"Gather the lost scouts for the climb.",quote:"Ada gathers the lost scouts beside Rin at the trailhead."},
+]) test(`a prepared group reaches ${example.destination} only with consent on its agreed leg`,async()=>{
+  const {accompaniment}=await import("../src/story-local");
+  const {journeyOptions,pendingJourney}=await import("../src/story-state");
+  const {compileOptions,selectedTerms,currentOption}=await import("../src/story-options");
+  const {plan,play,progress}=fixture();
+  const {group,guide,destination,vehicle,intent,quote}=example;
+  const area=plan.areas[0],from=area.id,to="refuge",witnesses=["a","b"];
+  const view={areaId:from,location:area.name,witnesses};
+  const party=witnesses.map((playerId,i)=>({playerId,id:playerId,name:i?"Ben":"Ada",hp:10})) as Character[];
+  plan.npcs[0]={...plan.npcs[0],name:guide,areaId:from,role:"Guide"};
+  plan.preparation!.developments=[];
+  plan.areas[1]={...plan.areas[1],id:to,name:destination};
+  plan.routes=[{from,to,description:"A short journey."}];
+  const prior=rememberScene(emptyMemory(),{areaId:to,location:destination,witnesses},"The party explores.");
+  prior.relationships=[{npc:0,facet:"knowledge",witnesses,quote:`${guide} describes the route.`}];
+  const act=(actionId:string,text:string)=>({playerId:"a",characterId:"a",actionId,text});
+  const seen={action:0,status:"resolved" as const,quote:`Ada sees the ${group} near the ${vehicle ?? "trail"}.`};
+  trackActions(prior,area.name,{party:true,actions:[act("look","Look around")],results:[]},[seen],undefined,false,false,witnesses);
+  const update={groupTravel:{npc:0,group,to,vehicle},outcomes:[{action:0,status:"resolved" as const,quote}]};
+  const actions=[act("assemble",intent)];
+  assert.equal(checkStoryUpdate(update,quote,plan,prior,view,[],party,[intent],["a"]),null);
+  const hearsay=structuredClone(prior);
+  hearsay.actions![0].evidence=`Ada says, “I see the ${group}.”`;
+  assert.ok(checkStoryUpdate(update,quote,plan,hearsay,view,[],party,[intent],["a"]));
+  assert.ok(checkStoryUpdate(update,quote,plan,prior,{...view,witnesses:["a"]},[],party,[intent],["a"]));
+  const memory=rememberScene(prior,view,quote,update,[],plan,actions);
+  trackActions(memory,area.name,{party:true,actions,results:[]},update.outcomes,undefined,false,false,witnesses);
+  assert.equal(memory.transports?.[0].status,"ready");
+  assert.equal(pendingJourney(plan,memory,from,witnesses),undefined);
+  const settled=new Set<number>(),scene={plan,here:from,party,memory,settled};
+  const option=journeyOptions(plan,memory,from,party,settled).find(o=>o.passengers===group)!;
+  const menu={suggestions:[option.request],suggestionChecks:[null]};
+  const {playView}=await import("../src/campaign-play-view");
+  play.session.decision={...menu,operations:compileOptions(scene,menu),id:"offer",question:"Who will go?",
+    playerId:"a",partyPlayerIds:[],answers:[]};
+  const saved=CampaignPlaySchema.shape.session.parse(JSON.parse(JSON.stringify(play.session))).decision!;
+  assert.equal(saved.operations?.[0]?.kind,"invite");
+  for (const seat of witnesses) {
+    const decision=playView(play,seat,"player").session.decision!;
+    assert.deepEqual(decision.suggestions,seat==="a" ? menu.suggestions : []);
+    assert.doesNotMatch(JSON.stringify(decision),/operations|preparationId|suggestionChecks/);
+  }
+  play.session.decision=null;
+  const invite={...act("invite",option.request),...selectedTerms(saved,"a",option.request,0)};
+  assert.equal(invite.operation?.kind,"invite");
+  assert.equal(currentOption({...scene,memory:prior},invite),false);
+  const consent=accompaniment({...scene,area,actions:[invite],results:[]})!;
+  trackActions(memory,area.name,{party:true,actions:[invite],results:[]},consent.prompt.story.outcomes,
+    undefined,false,false,witnesses,["Ada"],from,plan);
+  play.narrative=CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(memory)));
+  const before={...progress,currentAreaId:from};
+  progress.currentAreaId=to;
+  progress.travelledPaths=[{from,to}];
+  assert.equal(witnessTravel(play,before,witnesses).length,2);
+  assert.equal(play.narrative?.transports?.[0].areaId,to);
+  assert.equal(play.narrative?.transports?.[0].status,"arrived");
+  assert.deepEqual(witnessTravel(play,before,witnesses),[]);
+});
+
 test("a companion is bound to one eligible leg before consent and rechecked on arrival",async()=>{
   const {accompaniment}=await import("../src/story-local");
   const {plan,play,memory,progress}=fixture();
