@@ -1089,6 +1089,13 @@ export function stationRequest(plan:CampaignPlan,index:number,text:string) {
   if (short && area && puzzles?.[index]?.mechanics?.keyBank &&
       puzzles.filter(p=>p.areaId===area).length===1)
     return `${short[1]} the ${short[2]} key`;
+  const preview=text.trim().match(/^((?:place|put|insert|move|set) (?:the )?)(loose )?(peg (?:in|into|to) (?:the )?(?:left|middle|right) socket) to preview (?:the )?([\p{L}\p{N} -]+) selection[.!]?$/iu);
+  if (preview && puzzles && area) {
+    const targets=puzzles.filter(p=>p.areaId===area && controlNames(p).has(command(preview[4])));
+    if (targets.length!==1 || targets[0]!==puzzles[index] || !targets[0].mechanics?.socketBoard ||
+        preview[2] && !/\bloose peg\b/i.test(`${targets[0].setup} ${targets[0].mechanics.orientation}`)) return;
+    return `${preview[1]}${preview[3]} to preview it`;
+  }
   const qualified=command(text).match(/(?:^| )pull ([\p{L}\p{N} -]+?) handle\b/u);
   if (qualified && puzzles && area) {
     const targets=puzzles.filter(p=>p.areaId===area && controlNames(p).has(qualified[1]) &&

@@ -98,6 +98,20 @@ For socket boards, “place the peg in the left socket to preview it” names
 a position and requests only the reversible preview. `story-puzzles.ts`
 requires a free reset and a matching nonlocking preview. Keep conditions
 and extra operations intact; the handle still needs a separate commitment.
+If a preview names a station, match it against all local titles before
+considering availability. A duplicate title stays ambiguous after a solve.
+
+When a check is already recorded, distinguish the outcome of the attempt
+from what it established. A successful inspection can reveal that a proposed
+repair cannot restore service. `inspectionCitation` can retain that complete
+finding while excluding unrelated narration. A failed inspection or an
+actual request to perform the repair needs its own evidence.
+
+If a correction ends without a decision, `interruptedExchange` in
+`story-round.ts` can preserve two separate paragraphs: one recorded failure
+and one explicitly unanswered question. It resubmits the original evidence
+to the decision validator and leaves the question open for its speaker.
+See `story-replay.test.ts` for swapped paragraphs and mismatched checks.
 
 ### Gateway failures during narration
 

@@ -226,6 +226,24 @@ one solve lacked supporting evidence. Shorter exposure limits what can be
 inferred from lower error counts. This run predates the ending changes in
 `ed49826`. A corrected replay cannot change these grades.
 
+### Standard matched ten on `6cefd43`
+
+All ten matrix configurations matched `4cde266`. One child exited on a
+ChatGPT HTTP 502 before writing a summary. Retain that attempt in the ten:
+four victories, one defeat, four invalid turns ending runs and one provider
+interruption. Three endings were clean. Only nine summaries and reviews
+were available, so the quality averages have less coverage.
+
+The report counted 150/155 valid turns, 145/190 fulfilled submissions,
+3.33% unresolved routine requests, ten open actions, three critical continuity
+errors, one forgotten promise and one unsupported fact. Median response was
+4,718 ms and p95 was 12,983 ms. Narration averaged 3.56, coherence 3.67,
+pacing 2.78, agency 3.33 and payoff 2.78. No private turns were recorded.
+Two invalid turns involved reversible socket previews. The other two
+involved a negative finding on a successful inspection and a failed check
+alongside an unanswered question. These results predate `f98f599` and the
+gateway retry. Recheck live completion before increasing the sample size.
+
 `--restart` saves the
 play state and message history into a disposable SQLite database, exits the
 writer and reconnects each simulated seat in a fresh reader before resuming.

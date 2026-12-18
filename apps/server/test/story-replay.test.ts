@@ -9,7 +9,7 @@ import { preparedPassage } from "../src/story-puzzles";
 import { recallScene, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "../src/story-memory";
 import { assessTurn, commitTurn, verifyReplay, type ReplayCase, type ReplayTurn } from "../src/story-replay";
 import { storyReport } from "../src/story-report";
-import { informationRound, inspectionProof, unansweredRound } from "../src/story-round";
+import { informationRound, inspectionProof, interruptedExchange, unansweredRound } from "../src/story-round";
 import { challengeId, recordedOutcomes } from "../src/story-benefits";
 import { checkDisposition, clarificationDecision, emptyMemory, endingError, openAction, trackActions, withdrawIntent } from "../src/story-state";
 
@@ -51,6 +51,36 @@ test("a failed physical check survives a discarded draft and finishes without co
   assert.equal(after.actions![0].status,"failure");
   assert.equal(after.actions![0].check,roll.summary);
   assert.ok(!after.benefits?.length);
+});
+
+test("a narrated failed check leaves a simultaneous unanswered question with its speaker",()=>{
+  const t=snapshot("opening").before;
+  t.memory=emptyMemory();
+  const [walker,speaker]=t.party;
+  const actions=[{actionId:"walk",playerId:walker.playerId!,characterId:walker.id,text:"Approach the barricade.",
+    plannedCheck:{skill:"stealth" as const,dc:15,reason:"Approach the barricade."}},
+    {actionId:"ask",playerId:speaker.playerId!,characterId:speaker.id,text:"Ask the guards about the road.",plannedCheck:null}];
+  const roll={playerId:walker.playerId!,skill:"stealth" as const,success:false,summary:"Stealth failed."};
+  t.round={actions,party:true,results:[]};
+  submitStoryRound(t.plan,t.memory,t.view,t.party,t.round);
+  t.round.results.push(roll);
+  const first=`${walker.name} cannot approach the barricade unseen.`;
+  const second=`${speaker.name} asks the guards about the road. The question remains unanswered.`;
+  t.text=`${first}\n\n${second}`;
+  const recover=()=>interruptedExchange(t.memory,t.view.location,t.party,actions,[roll],t.text);
+  const decision=recover()!;
+  assert.equal(decision.playerId,speaker.playerId);
+  t.question=decision.question;
+  t.update=decision.story;
+  assert.equal(assessTurn(t).accepted,true);
+  assert.deepEqual(commitTurn(t,true).actions?.filter(openAction).map(a=>a.actionId),["ask"]);
+  roll.success=true;
+  assert.equal(recover(),undefined);
+  roll.success=false;
+  t.text=`${second}\n\n${first}`;
+  assert.equal(recover(),undefined);
+  t.text=`${first}\n\n${second.replace("unanswered","answered")}`;
+  assert.equal(recover(),undefined);
 });
 
 test("a rejected simultaneous draft can ask one owner while preserving both unresolved requests",()=>{

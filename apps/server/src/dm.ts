@@ -52,7 +52,7 @@ import { actorMention, objectivePassage, command, followThrough, introductionQue
 import { bypassDecision, comparisonQuestion, inspectControls, inspectPreview, keyClarification, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, puzzleQuestion, relatedRecollection, selectorTerms, socketClarification, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, sharedServing, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
 import { climaxArea, heardPuzzleFacts, localContacts, preparedObservation, puzzleLead, questionLead, requestedServing, witnessedReplies } from "./story-director";
-import { deferredOutcomes, informationRound, proofFor, unansweredRound } from "./story-round";
+import { deferredOutcomes, informationRound, interruptedExchange, proofFor, unansweredRound } from "./story-round";
 import { rosterView } from "./story-roster";
 import { preparedPassageGrant, unavailableStations } from "./story-route";
 import { inputDecision } from "./story-puzzles";
@@ -1582,8 +1582,10 @@ export async function runDmTurn(args: SkillActions & {
               args.recordedChecks?.length === 1 && ++rejectedRollPrompts >= 2) {
             const roll = args.recordedChecks[0];
             const hero = context.party.find(h => h.id === solo.characterId && h.playerId === roll.playerId);
-            const quote = storyNarration(text).join(" ");
+            const passage = storyNarration(text).join(" ");
             const [earned] = args.plan && local ? preparedBenefits(args.plan,local.id,[solo],args.recordedChecks) : [];
+            const quote = hero && roll.success && !earned && (roll.skill==="investigation" || roll.skill==="perception")
+              ? inspectionCitation(solo.text,passage,characterNarrationName(hero,context.party)) ?? passage : passage;
             if (hero && roll.success !== undefined && quote.length <= 400 && actorMention(quote,characterNarrationName(hero,context.party)) &&
                 (!earned || quote.includes(earned.consequence)) && !/\b(?:DC\s*\d|d20|rolls? (?:is |of )?\d+)\b/i.test(quote)) {
               const ask = offeredTools.ask_player as {execute(input:unknown):Promise<{ok:boolean}>};
@@ -1742,6 +1744,17 @@ export async function runDmTurn(args: SkillActions & {
   }
 
   const result = finish();
+  if (args.plan?.length==="one-off" && local && args.memory && args.localCheck && !args.scene &&
+      !args.aftermath && !args.conclusion && !contested && !context.combat?.active && !toolEvents.length &&
+      !args.preparedTest && args.recordedChecks?.length===1 && args.skillActions?.length===2 &&
+      offeredTools.ask_player && !preparedBenefits(args.plan,local.id,args.skillActions,args.recordedChecks).length) {
+    const prompt=interruptedExchange(args.memory,local.name,context.party,args.skillActions,args.recordedChecks,result.text);
+    if (prompt) {
+      const ask=offeredTools.ask_player as {execute(input:unknown):Promise<{ok:boolean}>};
+      result.promptRejected=!(await ask.execute(prompt)).ok;
+      return result;
+    }
+  }
   // A correction can stop after describing the assistance, before the
   // requested conversation. Only credit a verbatim, witnessed first step.
   if (solo && verb === "help" && args.localCheck && !toolEvents.length && !solo.plannedCheck &&

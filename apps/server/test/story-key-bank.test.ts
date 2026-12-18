@@ -853,6 +853,12 @@ test("cautious source readings and a later named socket keep their actor and phy
   assert.equal(resume("b"),"new");
   assert.equal(resume("a"),"pending");
   const left=preparedMove(plan,"inn","Place the peg in the left socket",new Set())!;
+  const namedPreview=`Place the peg in the left socket to preview ${puzzle.title} selection.`;
+  assert.deepEqual(preparedMove(plan,"inn",namedPreview,new Set()),left);
+  assert.equal(preparedMove(plan,"inn",namedPreview.replace(puzzle.title,"an unknown device"),new Set()),undefined);
+  plan.preparation!.puzzles.push(structuredClone(puzzle));
+  assert.equal(preparedMove(plan,"inn",namedPreview,new Set([plan.preparation!.puzzles.length-1])),undefined);
+  plan.preparation!.puzzles.pop();
   const saved=rememberScene(memory,view,left.quote,{puzzle:left},[],plan);
   for (const side of positions) {
     const place=`Move the peg to the ${side} socket`;

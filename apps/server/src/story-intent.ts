@@ -353,6 +353,11 @@ export const thwarted = (line: string) =>
 /** Keep an inspection's complete first sentence when the only other
  * sentence is a companion describing their own concern. */
 export function inspectionCitation(intent:string,quote:string,actor:string) {
+  const [first,...tail]=quote.split(/(?<=[.!?])\s+/);
+  if (actor && first.startsWith(`${actor} `) && capabilityFinding(intent,first) &&
+      !nonEvent(quote) && !tail.some(line=>actorMention(line,actor) && thwarted(line) ||
+        /\b(?:wrong|mistaken|actually|instead|incorrect|false|fails?|failed|imagined|uncertain)\b/i.test(line) ||
+        /^(?:but|yet|however)\b/i.test(line) || subjectMatch(intent,line) && thwarted(line))) return first;
   const witness=intent.trim().match(/ with (\p{L}+)[.!]?$/iu)?.[1];
   if (!witness || !actor || !quote.startsWith(`${actor} `) || nonEvent(quote)) return;
   const match=quote.match(/^([^.!?“”"]+[.!]) (\p{L}+) (?:says|adds|replies)[,:] [“"]I (?:need|want|have) to [^“”"]+[”"]$/iu);
@@ -361,6 +366,15 @@ export function inspectionCitation(intent:string,quote:string,actor:string) {
       !/^(?:continue )?(?:examin(?:e|ing)|inspect(?:ing)?|study(?:ing)?) /i.test(intent) ||
       /\b(?:wrong|mistaken|failed?|never|refus\w*|denies|lied|impossible|actually|instead|you|your)\b/i.test(quote.slice(match[1].length))) return;
   return match[1];
+}
+
+function capabilityFinding(intent:string,quote:string) {
+  const limit=quote.match(/^([\p{L} ’'-]+ (?:inspects|examines|studies|investigates|checks) [\p{L} ’'-]+ and finds that (?:a|an|the) [\p{L} -]+) cannot ((?:supply|restore|support|hold|carry|reach|power|feed|serve|fit|withstand) [\p{L} ’';,-]+)[.!]$/iu);
+  const request=interpret(intent);
+  return !!limit && /^(?:inspect|examine|study|investigate|check)$/.test(request.verb) && !request.clarify &&
+    !/\b(?:and|then|while|if|unless)\b/i.test(intent) && !nonEvent(quote) &&
+    !thwarted(limit[1]) && !thwarted(limit[2]) &&
+    subjectMatch(intent,limit[1].split(/ and finds that /i)[0]) && inspectionResult(intent,quote);
 }
 
 /** The answer to an information request can include an unrelated refusal.
@@ -409,6 +423,9 @@ export function checkSetback(intent:string, quote:string) {
   }
   // A separate continuing environmental observation is not another attempt.
   if (/^(?:trace|inspect|examine|study|investigate|check)$/.test(interpret(intent).verb)) {
+    // A capability limit discovered by inspection is a finding. Keep a
+    // failed examination, an uncertain finding or a second task a setback.
+    if (capabilityFinding(intent,quote)) return false;
     // A successful observation can rule out an explanation. Do not excuse
     // failure to perform the inspection or a missing requested result.
     const finding=quote.replace(/\bdoes not (?:explain|account for|cause|match|fit) (?:the |this |that )?/giu,"");

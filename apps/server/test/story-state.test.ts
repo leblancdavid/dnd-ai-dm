@@ -168,6 +168,18 @@ test("personal reminders retain a completed prefix and expose only the owner's r
   assert.equal(unfinishedReminder(saved,"a","Bridge",witnesses),undefined);
 });
 
+test("a successful inspection can rule out a proposed repair without performing it",()=>{
+  const intent="Examine the damaged pipe for a possible repair.";
+  const finding="Ada examines the damaged pipe and finds that a quick repair cannot restore water to both farms.";
+  assert.equal(checkSetback(intent,finding),false);
+  assert.equal(inspectionCitation(intent,`${finding} Water churns nearby.`,"Ada"),finding);
+  assert.equal(inspectionCitation(intent,`${finding} But Ada was mistaken.`,"Ada"),undefined);
+  assert.equal(inspectionCitation(intent,finding,"Ben"),undefined);
+  assert.equal(checkSetback("Repair the damaged pipe.",finding),true);
+  assert.equal(checkSetback(intent,finding.replace("examines","cannot examine")),true);
+  assert.equal(checkSetback(intent,finding.replace("restore water","determine the cause")),true);
+});
+
 test("a witnessed inspection can establish a detail without establishing its cause",()=>{
   const intent="Continue examining the tracks and mud with Tess.";
   const finding="Ada examines the tracks and mud with Tess and finds the tracks unusually deep; the mud does not prove whether the cart was loaded.";

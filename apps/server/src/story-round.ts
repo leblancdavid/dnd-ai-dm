@@ -1,7 +1,7 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import { accessChallenge, authoredCheck, challengeId, heroStatus, investigationChallenge, recordedOutcomes } from "./story-benefits";
 import { observationSubject, pairedObservations, preparedObservation } from "./story-director";
-import { command, inspectionKey, interpret, matchesAction, objectiveCommand, surveyRequest } from "./story-intent";
+import { actorMention, command, inspectionKey, interpret, matchesAction, nonEvent, objectiveCommand, subjectMatch, surveyRequest } from "./story-intent";
 import type { StoryUpdate } from "./story-memory";
 import { checkDisposition, clarificationDecision, controlSnapshot, openAction, superseded } from "./story-state";
 import { characterNarrationName } from "./story-narration";
@@ -30,6 +30,45 @@ export function unansweredRound(memory:NarrativeMemory|undefined, location:strin
   if (!owner) return;
   const outcomes=deferredOutcomes(actions,names);
   return {text:outcomes.map(o=>o.quote).join("\n\n"),prompt:{...owner,story:{outcomes}}};
+}
+
+// A correction may end with a narrated setback and an explicitly unanswered
+// question. Keep both paragraphs verbatim. Only the question can be retried.
+export function interruptedExchange(memory:NarrativeMemory,location:string,party:Character[],
+  actions:Parameters<typeof unansweredRound>[3],results:SkillCheckRound["results"],text:string) {
+  const [roll]=results;
+  const quotes=text.trim().split(/\n\s*\n/);
+  if (actions.length!==2 || quotes.length!==2 || results.length!==1 || roll.success!==false ||
+      roll.challengeId || nonEvent(text) || /[“”"]/.test(text)) return;
+  const names=actions.map(a=>{
+    const hero=party.find(h=>h.id===a.characterId && h.playerId===a.playerId && heroStatus(h)==="standing");
+    return hero ? characterNarrationName(hero,party) : "";
+  });
+  const outcomes:Outcome[]=[];
+  let decision;
+  for (const [action,a] of actions.entries()) {
+    const quote=quotes[action].trim();
+    const record=memory.actions?.find(r=>r.actionId===a.actionId);
+    if (!names[action] || !quote.startsWith(`${names[action]} `) || quote.length>400 ||
+        actorMention(quote,names[1-action]) || !subjectMatch(a.text,quote) ||
+        !record || record.playerId!==a.playerId || record.location!==location || record.intent!==a.text ||
+        record.status!=="pending" || record.conflict || record.steps?.length || record.pendingCommand || record.evidence ||
+        record.check && (a.playerId!==roll.playerId || record.check!==roll.summary.slice(0,400)) ||
+        party.some(h=>h.playerId && !record.witnesses?.includes(h.playerId))) return;
+    if (a.playerId===roll.playerId) {
+      if (a.plannedCheck?.skill!==roll.skill || !/\b(?:fails?|cannot|blocked|refuses?|spots?|stops?|slips?)\b/i.test(quote)) return;
+      outcomes.push({action,status:"failure",quote});
+    } else {
+      const [request,remaining,...extra]=quote.split(/(?<=[.!?])\s+/);
+      if (a.plannedCheck!==null || !/^ask /i.test(a.text) || extra.length || !remaining ||
+          command(request)!==`${command(names[action])} ${command(a.text).replace(/^ask /,"asks ")}` ||
+          !/^(?:the (?:request|question) remains? (?:unanswered|unresolved)|whether [\p{L} ’',-]+ remains? uncertain)[.!]$/iu.test(remaining)) return;
+      decision=clarificationDecision(memory,location,party.flatMap(h=>h.playerId?[h.playerId]:[]),[a],[names[action]]);
+      outcomes.push({action,status:"deferred",quote});
+    }
+  }
+  if (!decision || checkDisposition({party:true,actions,results},outcomes,names)) return;
+  return {...decision,story:{outcomes}};
 }
 
 // Only the engine can supply this proof. A narrator's status, action number
