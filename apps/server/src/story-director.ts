@@ -669,15 +669,32 @@ export function puzzleLead(plan:CampaignPlan, index:number, memory:NarrativeMemo
 // An offer isn't a promise, and a promise isn't a receipt for the work.
 // Include the whole exchange so the answer survives into the ending.
 export function witnessedTerms(memory:NarrativeMemory|undefined,seats:string[]) {
-  if (!seats.length) return;
-  const exchanges=memory?.actions?.flatMap(a=>{
+  if (!memory || !seats.length) return;
+  const visible=(entry:{witnesses:string[];quote:string})=>
+    seats.every(id=>entry.witnesses.includes(id)) && !superseded(memory,entry.quote);
+  // NPC notes are often recorded once per hero. Filter BEFORE grouping:
+  // two private copies do not constitute a public conversation.
+  const testimony=memory.relationships?.flatMap(r=>{
+    if (!visible(r)) return [];
+    const kind=r.facet==="attitude" && /\b(?:offered|promised|pledged|swore)\s+(?:me|us)\b/i.test(r.quote)
+      ? "reported offer" : r.facet;
+    if (!["promise","fulfilled","broken","reported offer"].includes(kind)) return [];
+    return [{npc:r.npc,kind,quote:r.quote}];
+  }) ?? [];
+  const accounts=testimony.filter((r,i)=>testimony.findIndex(other=>
+    other.npc===r.npc && other.kind===r.kind && other.quote===r.quote)===i);
+  const commitments=memory.commitments?.filter(visible).map(({phase,quote})=>({phase,quote})) ?? [];
+  const exchanges=memory.actions?.flatMap(a=>{
     if (!a.evidence || !a.witnesses?.includes(a.playerId) || !seats.every(id=>a.witnesses!.includes(id)) ||
         !["resolved","success","partial"].includes(a.status) || superseded(memory,a.evidence) ||
         !/\b(?:promise|pledge|swear|offer|offering|agree|assure|assuring|undertake)\b/i.test(a.intent) ||
         !/\b(?:offers?|promises?|pledges?|swears?|agrees?|assures?|accepts?|gives? (?:his|her|their) word)\b/i.test(a.evidence)) return [];
+    if (accounts.some(r=>r.quote===a.evidence) || commitments.some(c=>c.quote===a.evidence)) return [];
     return [{location:a.location,exchange:a.evidence}];
-  }).slice(0,4);
-  if (exchanges?.length) return {exchanges,direction:"Distinguish the terms offered, the answer and any later action. Address a conflicting choice openly. Keep an unfulfilled promise outstanding."};
+  }) ?? [];
+  if (!accounts.length && !commitments.length && !exchanges.length) return;
+  return {accounts,commitments,exchanges,
+    direction:"Address each public promise in the ending. Say what remains to be done when no matching outcome was witnessed. A reported offer is testimony, not acceptance. Do not reinstate a withdrawn request. Dispatch does not prove arrival. Never infer fulfillment from victory or another promise to the same person."};
 }
 
 /** A distant answer remains testimony; its speaker hasn't followed the party. */

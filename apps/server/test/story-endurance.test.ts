@@ -128,6 +128,19 @@ test("live victory narration sees the earned consequence and shared receipts wit
   assert.match(packet()!,/sentries fall back/);
   assert.deepEqual(JSON.parse(packet()!).custody,[{item:"spare lamp",mode:"possession",holder:"ada"}]);
   assert.doesNotMatch(packet()!,/mason|unbroken|other choice|sealed note/);
+  const quote=`${first} says, “I’ll bring the stranded families across.”`;
+  memory.relationships=[
+    ...["a","b"].map(hero=>({npc:0,hero,facet:"promise" as const,quote,witnesses})),
+    ...["a","b"].map(hero=>({npc:0,hero,facet:"promise" as const,quote:"A private bargain.",witnesses:[hero]})),
+    {npc:0,facet:"attitude",quote:`${first} says, “Ada offered me a hearing.”`,witnesses},
+    {npc:0,facet:"fulfilled",quote:`${first} returns a borrowed spade.`,witnesses}
+  ];
+  memory.commitments=[{subject:"hidden-branch",phase:"dispatched",playerId:"a",witnesses,quote:"The runner leaves."}];
+  const terms=JSON.parse(packet()!).earlierTerms;
+  assert.deepEqual(terms.accounts.map((a:{kind:string})=>a.kind),["promise","reported offer","fulfilled"]);
+  assert.deepEqual(terms.commitments,[{phase:"dispatched",quote:"The runner leaves."}]);
+  assert.equal(packet()!.split("stranded families").length,2);
+  assert.doesNotMatch(packet()!,/private bargain|hidden-branch/);
   memory.actions[0].witnesses=["a"];
   assert.equal(packet(),undefined);
   memory.actions[0].witnesses=witnesses;

@@ -125,6 +125,24 @@ The “simultaneous appeals” test covers reload and a separate puzzle lock.
 The report tests change the check ID and remove the authored terms to
 verify that the evaluator rejects unsupported grants.
 
+## Debugging an omitted promise
+
+Look for `earlierTerms` in the final turn brief and in `publicPayoff`.
+`story-director.ts` builds it from witnessed actions, NPC relationship notes
+and branch commitments. `turn-brief.ts` uses the same accounts for both
+closing paths. An NPC can promise a crossing in response to a request even
+when the heroes never use the word “promise.” A joint request can produce
+one relationship note per hero. Filter by audience before grouping identical
+notes: two private copies never establish a shared exchange.
+
+A reported offer remains testimony. A withdrawn action cannot prove that
+the offer was carried out. Keep dispatch separate from arrival and retain
+the actual quotes for fulfilled or broken promises: returning a tool says
+nothing about whether its owner ferried anyone to safety. The “live victory
+narration” test in `story-endurance.test.ts` checks these distinctions. This
+guides the narrator; independent review still needs to check what the
+players heard. Older relationship records have no per-promise identifier.
+
 ## Remaining boundaries
 
 Some facts still depend on interpreting prose. For example, `locationEvidence`

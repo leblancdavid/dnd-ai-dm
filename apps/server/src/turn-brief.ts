@@ -263,7 +263,20 @@ export function revisitedChecks(plan:CampaignPlan,area:CampaignPlan["areas"][num
 
 function needsLiveAftermath(plan:CampaignPlan,memory?:NarrativeMemory) {
   return plan.length==="one-off" && (memory?.mechanisms?.some(m=>m.outcome==="bypassed") ||
+    !!memory?.commitments?.length || memory?.relationships?.some(r=>r.facet==="promise") ||
     memory?.actions?.some(a=>a.release));
+}
+
+// Both closing paths use the same public evidence. Keep a witnessed offer
+// distinct from a promise even if it was recorded as an attitude change.
+function endingAccounts(plan:CampaignPlan,memory:NarrativeMemory|undefined,seats:string[]) {
+  const earlierTerms=witnessedTerms(memory,seats);
+  const person=(npc:number)=>plan.npcs[npc]?.name;
+  const relationships=memory?.relationships?.filter(r=>seats.length && seats.every(id=>r.witnesses.includes(id)) &&
+    !superseded(memory,r.quote) && !earlierTerms?.accounts.some(a=>a.npc===r.npc && a.quote===r.quote))
+    .map(({npc,facet,quote})=>({person:person(npc),facet,quote}));
+  return {relationships,earlierTerms:earlierTerms && {...earlierTerms,
+    accounts:earlierTerms.accounts.map(({npc,kind,quote})=>({person:person(npc),kind,quote}))}};
 }
 
 type EndingRoute=NonNullable<NonNullable<CampaignPlan["mainStory"]["climax"]>["routes"]>[number];
@@ -340,7 +353,7 @@ export function publicPayoff(plan:CampaignPlan,areaId:string,memory:NarrativeMem
     inspections:publicInspections(memory,seats),
     attribution:"Credit a station operation only to its recorded operator. Reading clues is separate. Preserve what inspections established, even if the motive or wider cause is unknown.",
     route:finale.route,result:objective.result,consequence:route.consequence,decision:proof.quote,
-    earlierTerms:witnessedTerms(memory,seats),
+    ...endingAccounts(plan,memory,seats),
     costs:memory.mechanisms?.flatMap(m=>m.cost && shared(m.witnesses) ? [m.cost] : []),
     custody:memory.custody?.filter(c=>shared(c.witnesses))
       .map(({item,holder,mode,quantity,areaId})=>({item,holder,mode,quantity,areaId})),
@@ -354,10 +367,6 @@ export function publicPayoff(plan:CampaignPlan,areaId:string,memory:NarrativeMem
       return moved ? [{location:a.location,evidence}] : [];
     }).slice(0,6),
     battles:ledger.filter(e=>e.kind==="combat").map(e=>e.quote),
-    commitments:memory.commitments?.filter(c=>shared(c.witnesses) && !superseded(memory,c.quote))
-      .map(({phase,quote})=>({phase,quote})),
-    relationships:memory.relationships?.filter(r=>shared(r.witnesses) && !superseded(memory,r.quote))
-      .map(({npc,facet,quote})=>({person:plan.npcs[npc]?.name,facet,quote})),
     discoveries:ledger.filter(e=>["discovery","deduction"].includes(e.kind)).slice(0,6).map(e=>e.quote),
     choices:ledger.filter(e=>["personal","branch","choice"].includes(e.kind)).slice(0,5).map(e=>e.quote),
     contributions:party.flatMap(h=>{
@@ -374,7 +383,6 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   activePlayMs?:number) {
   const submissions = actions.map(a => a.text).join(" ");
   const restrained=pendingRelease(plan,memory);
-  const liveAftermath=!!restrained || needsLiveAftermath(plan,memory);
   const submitted = new Set(actions.map(a => a.actionId));
   const { storyStages, quests, exploration } = progress;
   const index = storyStages?.findIndex((stage) => stage !== "resolved") ?? -1;
@@ -396,6 +404,9 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
     routes.length > 1 && !routes.some(r => r.objective && objectiveCommand(submissions,r.objective));
   const visible = (witnesses: string[]) => view.witnesses.length > 0 && view.witnesses.every((id) => witnesses.includes(id));
   const direction=oneOffDirection(plan,memory,view.witnesses,activePlayMs,battleWon,!!prerequisite,atClimax);
+  const accounts=direction && !scene && (battleWon || memory?.finale || !actions.length || storyStages?.at(-1)==="climax")
+    ? endingAccounts(plan,memory,view.witnesses) : undefined;
+  const liveAftermath=!!(restrained || needsLiveAftermath(plan,memory) || accounts?.earlierTerms);
   // A private turn can consume a public opportunity. Flag only the index of
   // the current request, never the previous actor, action, roll or dialogue.
   const checkAgain=direction && area ? revisitedChecks(plan,area,memory,actions) : undefined;
@@ -501,9 +512,9 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
       oneOff: direction,
       retry:retry ? {prior:retry.evidence,direction:"The owner has tried again. Resolve the stated operation against current conditions now. If blocked, name the concrete obstacle and offer a different reachable approach. Ask only for a missing choice. Do not repeat the same deferral."} : undefined,
       revisiting:repeated?.length ? {prior:repeated,direction:"Check for a real change first. Otherwise confirm the prior finding briefly and offer one different witnessed lead. Do not repeat a check for the same information."} : undefined,
-      endingEvidence:direction && !scene && (battleWon || memory?.finale || !actions.length || storyStages?.at(-1)==="climax") ? {
+      endingEvidence:accounts ? {
         objective:quest?.title,
-        earlierTerms:witnessedTerms(memory,view.witnesses),
+        earlierTerms:accounts.earlierTerms,
         inspections:(battleWon || memory?.finale) && publicInspections(memory,view.witnesses),
         contributions:party.flatMap(hero=>{
           if (!hero.playerId || !view.witnesses.includes(hero.playerId)) return [];
@@ -515,11 +526,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
           return evidence ? [{hero:hero.name,evidence}] : [];
         }),
         costs:memory?.mechanisms?.flatMap(m=>m.cost && m.witnesses && visible(m.witnesses) ? [m.cost] : []),
-        commitments:memory?.commitments?.filter(c=>visible(c.witnesses) && !superseded(memory,c.quote))
-          .map(({phase,quote})=>({phase,quote})),
-        reactions:memory?.relationships?.filter(r=>visible(r.witnesses) && !superseded(memory,r.quote) &&
-          ["grievance","favor","trade","fulfilled","broken","promise","availability"].includes(r.facet))
-          .map(({npc,facet,quote})=>({person:plan.npcs[npc]?.name,facet,quote})),
+        reactions:accounts.relationships?.filter(r=>["grievance","favor","trade","availability"].includes(r.facet)),
         choices:memory?.ledger?.filter(e=>visible(e.witnesses) && ["choice","branch","personal"].includes(e.kind) &&
           !superseded(memory,e.quote)).slice(0,4).map(e=>e.quote),
         direction:"At closure, name what was achieved and what was lost or left undone. Connect the paid price and an earlier choice to someone's changed routine. Honor the actual status of obligations. End on a concrete image."} : undefined,

@@ -22,3 +22,14 @@ Run `npm test` for the fast suites, or install Playwright's Chromium with
 The browser suite starts its own mock-mode server with `data/playwright.db`.
 GitHub Actions runs the same pipeline on pushes and pull requests and saves a
 Playwright trace when the browser test fails.
+
+### SQLite startup during story tests
+
+If a test file fails before its first assertion with `database is locked`
+at `ensureColumn`, inspect `apps/server/src/db.ts`. Importing the module
+opens SQLite and applies missing columns. On a fresh checkout, concurrent
+test and benchmark processes may race during initialization. Run the
+affected suite alone, then rerun `npm test` before starting the story
+benchmark. Keep separate processes on distinct disposable `DB_PATH` files
+when possible. A successful retry does not establish which process held
+the lock. Never delete an existing campaign database to reset a test.
