@@ -1,6 +1,6 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import { characterNarrationName } from "./story-narration";
-import { encounterExit, passageDecision, passageId, passageTerms, warningAppeal } from "./story-passage";
+import { directedAppeal, encounterExit, openingRequest, passageDecision, passageId, passageTerms, warningAppeal } from "./story-passage";
 
 // Whole-party travel is one edge. A passenger needs explicit authorization
 // on this leg, even if the same group carried them on the previous one.
@@ -95,6 +95,9 @@ export function encounterPassage(plan:CampaignPlan,memory:NarrativeMemory|undefi
 }
 
 export function passageGrant(intent:string,quote:string,destination:string) {
+  const directed=directedAppeal(intent,destination) ?? openingRequest(intent)?.slice(0,-1);
+  if (directed && new RegExp(`^[\\p{L} ’'-]+ asks the ${directed}s for passage\\. The ${directed}s agree to let the party through[.!]$`,"iu").test(quote))
+    return directed;
   const warning=warningAppeal(intent);
   if (warning && !qualified(quote) && !/[“”"?]|\b(?:but|until|only|except|later|instead|before|after|still|pretends?|imagines?|recalls?|blocked|locked|refuses?|denies)\b/i.test(quote)) {
     const grant=quote.match(/(?:^|[.!] )The (\p{L}+s) (?:agree to let the party through|(?:move|push|roll|shift) the (cart|gate|wagon|barricade) aside(?:, (?:its|the) [\p{L} -]+,)? and let (?:you|the party|us) (?:pass|through))[.!]$/iu);
@@ -257,7 +260,7 @@ export function preparedPassageGrant(plan:CampaignPlan,area:string,memory:Narrat
   if (index===undefined) return;
   const terms=passageTerms(plan,index);
   if (!terms || terms.from!==area || travelObstacle(plan,area,terms.to,memory,settled)?.encounter!==index) return;
-  return passageDecision(terms,round,actors,witnesses);
+  return passageDecision(terms,round,actors,witnesses,plan.areas.find(a=>a.id===terms.to)?.name);
 }
 
 // A summoned group does not exist on site until its trigger fires. Bind

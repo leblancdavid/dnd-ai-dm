@@ -469,10 +469,18 @@ function namedControl(text:string,puzzle:Puzzle) {
   return text;
 }
 
+const surveyPrefix=/^(?:inspect|examine|check) (?:the )?(?:mechanism|controls|board|control station) (?:and|then|and then) /i;
+const previewCommand=/^preview (?:the )?(left|middle|right) socket(?: with (?:the )?peg)?[.!]?$/i;
+
 export function inspectionPreview(puzzle:Puzzle,intent:string) {
   if (puzzle.mechanics?.socketBoard?.reset!=="free" ||
       !/\bplace the peg to preview a light on the glass strip\b/i.test(puzzle.mechanics.orientation ?? "")) return;
-  return intent.trim().match(/^(?:inspect|examine|check) (?:the )?(?:mechanism|controls|board) (?:and|then|and then) ((?:place|put|insert) (?:the )?peg (?:in|into) (?:the )?(?:left|middle|right) socket(?: to preview (?:the )?(?:glass strip|light))?)[.!]?$/i)?.[1];
+  const request=intent.trim();
+  if (!surveyPrefix.test(request)) return;
+  const operation=request.replace(surveyPrefix,"");
+  const preview=operation.match(previewCommand);
+  if (preview) return `Place the peg in the ${preview[1].toLowerCase()} socket`;
+  return operation.match(/^((?:place|put|insert) (?:the )?peg (?:in|into) (?:the )?(?:left|middle|right) socket(?: to preview (?:the )?(?:glass strip|light))?)[.!]?$/i)?.[1];
 }
 
 export function inspectionPassage(actor:string) {
@@ -1093,11 +1101,12 @@ export function stationRequest(plan:CampaignPlan,index:number,text:string) {
     return `${short[1]} the ${short[2]} key`;
   // The spoken menu asks which socket to preview. Resolve that answer to
   // an authored reversible placement before excluding settled stations.
-  const socket=text.trim().match(/^preview (?:the )?(left|middle|right) socket(?: with (?:the )?peg)?[.!]?$/i);
+  const socket=text.trim().replace(surveyPrefix,"").match(previewCommand);
   if (socket && puzzles && area) {
     const boards=puzzles.filter(p=>p.areaId===area && p.mechanics?.socketBoard);
     const board=puzzles[index];
     if (boards.length!==1 || boards[0]!==board || board.mechanics?.socketBoard?.reset!=="free") return;
+    if (surveyPrefix.test(text.trim())) return inspectionPreview(board,text) ? text : undefined;
     const side=socket[1].toLowerCase();
     const move=board.mechanics.moves?.find(m=>!m.at && !m.locksUntilBypass &&
       socketPreview(board,m.action)?.position===side);

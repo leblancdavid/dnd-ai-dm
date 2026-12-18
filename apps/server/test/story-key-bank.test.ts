@@ -12,6 +12,7 @@ import { checkDisposition, emptyMemory, recoveryDecision, trackActions, withdraw
 import { applyRoundEffects } from "../src/story-effects";
 import { climaxBlock, earlierEncounterHere, finaleHere, progressionQuestion, progressionTrace, remainingControls, storyProgression } from "../src/story-progression";
 import { actionCheckId } from "../src/story-adjudication";
+import { clauses } from "../src/story-operations";
 import { passageDecision, passageTerms } from "../src/story-passage";
 import { heardPuzzleFacts, preparedObservation, puzzleLead } from "../src/story-director";
 import { arrivalBrief, obstacleDecision, revealedExit, routeFocus, stalledDecision, turnBrief } from "../src/turn-brief";
@@ -404,6 +405,32 @@ test("a persuasion retry separates the concession from an unrelated refusal",()=
   assert.equal(check(concession),null);
 });
 
+test("a request for access binds one destination without completing the party's future rescue",()=>{
+  const {plan,index,from,to,witnesses,settled}=guardedRoute();
+  plan.encounters[index].alternatives="Persuade the workers to open the barricade, use the sheltered doorway, or force a passage. The workers are guarding access.";
+  const text="Ask the worker to let the party pass to the lock so they can investigate the flow and help the stranded crew.";
+  const actions=[{actionId:"request",playerId:"a",text},{actionId:"support",playerId:"b",
+    text:"Ask the worker to let the party pass to investigate the lock and rescue the stranded crews."}];
+  const check={skill:"persuasion" as const,dc:15,reason:"Convince the warehouse worker to let the party pass to the lock."};
+  const challengeId=actionCheckId(plan,from,actions[0],check);
+  assert.equal(challengeId,`passage:${index}:request`);
+  assert.deepEqual(clauses(text),[text]);
+  for (const other of [text.replace("lock","market"),text.replace("worker ","soldier "),text.replace("so they can","then"),
+      text.replace("so they can investigate the flow ",""),text.replace("help","pay")])
+    assert.equal(actionCheckId(plan,from,{...actions[0],text:other},check),null);
+  assert.equal(actionCheckId(plan,from,actions[0],{...check,reason:check.reason.replace("lock","market")}),null);
+  const round={party:true,actions,results:[{playerId:"a",skill:check.skill,challengeId,success:true,summary:"Recorded"}]};
+  const names=["Ada","Ben"];
+  const memory=emptyMemory();
+  const batch=preparedPassageGrant(plan,from,memory,settled,round,names,witnesses)!;
+  assert.doesNotMatch(batch.text,/rescue|crew/);
+  trackActions(memory,"Warehouse Towpath",round,batch.outcomes,undefined,false,false,witnesses,names);
+  recordPassage(plan,memory,from,round,witnesses,settled);
+  assert.equal(memory.passages?.[0].grant?.actionId,"request");
+  assert.equal(travelObstacle(plan,from,to,memory,settled),undefined);
+  assert.equal(memory.defeatedEncounters,undefined);
+});
+
 test("a shared warning binds the actual speaker's persuasion check to the guarded road",()=>{
   const {plan,index,from,to,witnesses,settled}=guardedRoute();
   const actions=["demand they open the road immediately","ask them to clear the cart so we can secure the gate"]
@@ -450,6 +477,10 @@ test("simultaneous appeals bind permission to the successful speaker through rel
   const mixedRolls=mixedActions.map((a,i)=>({...roll,playerId:a.playerId,success:i===0,
     challengeId:actionCheckId(plan,from,a,{...check,reason:"Convince the workers to let you through after reporting the warning."})}));
   const mixed={...round,actions:mixedActions,results:mixedRolls.reverse()};
+  const argued="Persuade the workers to open the road, since they have not seen the crew leave.";
+  assert.equal(actionCheckId(plan,from,{...actions[0],text:argued},check),challengeId);
+  assert.equal(actionCheckId(plan,from,{...actions[0],text:argued.replace(", since",", only if")},check),null);
+  assert.equal(actionCheckId(plan,from,{...actions[0],text:argued.replace("the crew leave","it and pay")},check),null);
   const result=passageDecision(terms,mixed,names,witnesses)!;
   assert.deepEqual(result.outcomes.map(o=>o.status),["success","failure"]);
   assert.equal(checkDisposition(mixed,result.outcomes,names),null);
@@ -962,6 +993,19 @@ test("a spare named in the bypass cost prompts confirmation without authorizing 
   assert.equal(bypassDecision(puzzle,request.replace("spare","other"),"Iris"),undefined);
 });
 
+test("reading another station's logbook cannot produce the local letter's clue",()=>{
+  const {plan,from,to,witnesses}=guardedRoute();
+  plan.preparation!.puzzles=[compileKeyBank({...seed,areaId:from,sources:"correspondence"}),
+    compileKeyBank({...seed,areaId:to,sources:"workshop"})];
+  const view={areaId:from,location:"Warehouse Towpath",witnesses};
+  const check=(source:string)=>{
+    const quote=`Ada opens the ${source} beside the controls and reads about the channels.`;
+    return checkStoryUpdate({puzzle:{kind:"clue",index:0,quote}},quote,plan,emptyMemory(),view,[],[],[`Read the ${source} beside the controls.`]);
+  };
+  assert.match(check("logbook")!,/different station/);
+  assert.equal(check("letter"),null);
+});
+
 test("no deduction family gives away a fixed answer position",()=>{
   for (const reasoning of ["adjacency","elimination","testimony","sequence","matching","experiment","allocation","traces"] as const) {
     for (const device of ["keys","sockets"] as const) {
@@ -1019,6 +1063,9 @@ test("cautious source readings and a later named socket keep their actor and phy
   }
   const inspectFirst="Inspect the mechanism and place the peg in the left socket to preview the glass strip.";
   const inspected=preparedMove(plan,"inn",inspectFirst,new Set())!;
+  const combined="Examine the control station and preview the left socket with the peg.";
+  assert.deepEqual(preparedMove(plan,"inn",combined,new Set()),inspected);
+  assert.equal(preparedMove(plan,"inn",combined.replace("preview","do not preview"),new Set()),undefined);
   assert.equal(inspected.moves?.length,1);
   assert.equal(commitsChoice(puzzle,inspected),false);
   const passage=preparedPassage(puzzle,inspected,"Ada")!;
@@ -1048,6 +1095,7 @@ test("cautious source readings and a later named socket keep their actor and phy
   const duplicate=structuredClone(plan);
   duplicate.preparation!.puzzles.push({...puzzle,title:"Other socket board"});
   assert.equal(preparedMove(duplicate,"inn","Preview the left socket with the peg.",new Set([1])),undefined);
+  assert.equal(preparedMove(duplicate,"inn",combined,new Set([1])),undefined);
   assert.deepEqual(unnamedControl(puzzle,"Place the peg in a socket to preview the glass strip."),unnamedControl(puzzle,vague));
   assert.equal(preparedMove(plan,"inn",vague,new Set()),undefined);
   memory.actions=[{playerId:"a",actionId:"pending",intent:vague,location:view.location,status:"deferred",witnesses:view.witnesses}];

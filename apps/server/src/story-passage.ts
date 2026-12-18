@@ -26,7 +26,7 @@ export function passageTerms(plan: CampaignPlan, encounter: number) {
   const alternatives = plan.encounters[encounter].alternatives;
   // A later sentence can qualify an otherwise unconditional offer.
   if (/\b(?:only|if|unless|until|provided|requires?|must|first|payment|pay|toll|promise|before|after)\b/i.test(alternatives)) return;
-  const alternative = alternatives.split(/,\s+or\s+|[.!;]/i)[0].trim();
+  const alternative = alternatives.split(/,\s+or\s+|,\s+use\b(?=[^.!;]*,\s+or\s+)|[.!;]/i)[0].trim();
   const match = alternative.match(/^(?:persuade|ask) (?:the )?(\p{L}+s) to (?:open (?:the )?(?:barricade|gate|door|path|way|road)|allow passage|let (?:you|the party) (?:pass|through)|grant passage)$/iu);
   if (match) return {...edge, defenders:match[1].toLowerCase()};
 }
@@ -44,16 +44,39 @@ export function warningAppeal(text:string) {
   return {defenders:match[1].toLowerCase(),warning:match[2],barrier:match[3].toLowerCase()};
 }
 
+// A destination in an appeal must identify this exit, never another route.
+// The purpose of passage is not a second action by the speaker.
+export function passageRequest(text:string) {
+  if (/[?;"“”,]|[.!]\s*\S|\b(?:if|unless|not|only|then|or|before|after|until|instead|without)\b/i.test(text)) return;
+  const request=command(text).match(/^(?:ask|persuade) (\p{L}+?)s? to let (?:us|party) (?:pass|through) to (investigate )?(\p{L}+)( so (?:they|we) can investigate(?: (?!and )\p{L}+){1,3})?( and (?:help|rescue) (?:stranded )?(?:crew|crews|workers|families))?$/u);
+  if (!request || request[5] && !request[2] && !request[4]) return;
+  return {role:request[1],place:request[3]};
+}
+
+export function directedAppeal(text:string,destination:string) {
+  const request=passageRequest(text);
+  if (request && command(destination).split(" ").includes(request.place)) return request.role;
+}
+
+// A reason for asking isn't a condition on the grant. Preserve only the
+// request in the receipt: the party's argument is not proof of its premise.
+export function openingRequest(text:string) {
+  if (/\b(?:and|or|then|if|unless|until|only|pay|promise|before|after|instead|without)\b/i.test(text)) return;
+  return text.trim().match(/^(?:ask|persuade) (?:the )?(\p{L}+s) to open (?:the )?(?:road|way|path|barricade), (?:since|because) (?:they|we) (?:have |had )?(?:not |never )?(?:seen|heard) (?:the )?(?:\p{L}+ ){0,2}\p{L}+[.!]?$/iu)?.[1].toLowerCase();
+}
+
 // A supporting appeal is speech only. Never include payment, movement,
 // threats, a second task or a conditional offer in this local decision.
-function appeal(text: string, defenders: string, refusal=false) {
+function appeal(text: string, defenders: string, refusal=false,destination?:string) {
   const request = text.trim().replace(/[.!]$/, "");
+  if (openingRequest(text)===defenders) return `asks the ${defenders} for passage`;
   if (/\b(?:if|unless|until|only|instead|or|then|after|before|will|would|promise|pay|give|never|not|without)\b/i.test(request)) return;
   const direct = request.match(/^(ask|persuade) (?:the )?(\p{L}+) (?:for passage|to let (?:the party|us) (?:pass|through))$/iu);
   if (direct && direct[2].toLowerCase() === defenders)
     return direct[1].toLowerCase() === "ask" ? `asks the ${defenders} for passage` : `appeals to the ${defenders} for passage`;
   const access=warningAppeal(request);
   if (access?.defenders===defenders) return `tells the ${defenders} ${access.warning} and asks for passage`;
+  if (destination && directedAppeal(text,destination)===defenders.slice(0,-1)) return `asks the ${defenders} for passage`;
   // A named destination cannot authorize a grant on an inferred edge.
   // A refusal leaves every exit unchanged.
   const demand=refusal && request.match(/^tell (?:the )?(\p{L}+) (?:the )?(?:[\p{L}’'-]+ ){0,4}(?:warning|alarm|signal|bell) (?:has sounded|has rung|sounded|rang) and (?:ask for|demand) passage to (?:the )?(\p{L}+)$/iu);
@@ -69,17 +92,23 @@ function appeal(text: string, defenders: string, refusal=false) {
 export function passageCheckId(plan: CampaignPlan, area: string, action: Action, reason: string) {
   if (!action.actionId || plan.length !== "one-off") return;
   const goal = command(reason).match(/^(?:persuade|convince|ask) (\p{L}+) to (?:let (?:you|us|party) (?:pass|through)|allow passage|(?:open|clear) (?:road|gate|path|way|barricade))(?: after (?:reporting )?(?:[\p{L}-]+ ){0,3}(?:warning|alarm|signal|bell))?$/u);
-  if (!goal || /[?;"“”]|[.!]\s*\S/.test(reason)) return;
+  const directed=command(reason).match(/^(?:persuade|convince|ask) (?:(\p{L}+) )?(\p{L}+?)s? to let (?:party|us|you) (?:pass|through) to (\p{L}+)$/u);
+  if ((!goal && !directed) || /[?;"“”]|[.!]\s*\S/.test(reason)) return;
   const options = plan.encounters.flatMap((e,i) => {
     const terms = e.areaId === area && passageTerms(plan,i);
-    return terms && terms.defenders === goal[1] && appeal(action.text,terms.defenders,true) ? [terms] : [];
+    if (!terms) return [];
+    if (goal) return terms.defenders === goal[1] && appeal(action.text,terms.defenders,true) ? [terms] : [];
+    const destination=plan.areas.find(a=>a.id===terms.to);
+    if (!directed || !destination || directed[1] && !plan.areas.some(a=>a.id===area && command(a.name).split(" ").includes(directed[1]))) return [];
+    return `${directed[2]}s`===terms.defenders && passageRequest(action.text)?.place===directed[3] &&
+      directedAppeal(action.text,destination.name)===directed[2] ? [terms] : [];
   });
   if (options.length !== 1) return;
   const id = passageId(options[0].encounter,action.actionId);
   if (id.length <= 80) return id;
 }
 
-export function passageDecision(terms: Terms, round: SkillCheckRound, actors: string[], witnesses: string[]) {
+export function passageDecision(terms: Terms, round: SkillCheckRound, actors: string[], witnesses: string[],destination?:string) {
   const {actions,results} = round;
   const rolls=new Map(results.map(r=>[r.playerId,r]));
   const winners=results.filter(r=>r.success);
@@ -93,7 +122,7 @@ export function passageDecision(terms: Terms, round: SkillCheckRound, actors: st
   const outcomes = [];
   for (const [action, entry] of actions.entries()) {
     const roll=rolls.get(entry.playerId);
-    const attempt = appeal(entry.text, terms.defenders,refused);
+    const attempt = appeal(entry.text, terms.defenders,refused,destination);
     if (!entry.actionId || !actors[action] || !witnesses.includes(entry.playerId) || !attempt ||
         entry.plannedCheck && (!roll || entry.plannedCheck.skill !== "persuasion")) return;
     const response = !roll ? "hear the request" : roll.success ? "agree to let the party through" :

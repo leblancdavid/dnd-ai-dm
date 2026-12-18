@@ -562,6 +562,10 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
     "Use as a lookup, not a script. Of the background developments, only due events are new. Show the remaining effects of past events, never replay the original actions. Mention a settled bypass cost again only when it takes effect.",
     JSON.stringify({
       location: scene?.location ?? area?.name,
+      localStations:direction && !scene && area && !battleWon ? plan.preparation?.puzzles.flatMap((p,index)=>
+        p.areaId===area.id && !blocked.has(index) && p.writtenSources?.length ?
+          [{index,sources:p.writtenSources,settled:settled.has(index),
+            device:p.mechanics?.keyBank ? "keys" : p.mechanics?.socketBoard ? "sockets" : undefined}] : []) : undefined,
       completedStations:stations?.length ? {receipts:stations,
         direction:"These results stand. Keep controls and sources at their recorded locations. Do not invent a repair, new control or missing clue. A repeat operation is blocked; explain the existing result."} : undefined,
       priorReadings:priorReadings(plan,memory,view,submissions).slice(0,3).map(r=>r.quote),

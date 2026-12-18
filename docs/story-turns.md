@@ -95,6 +95,20 @@ the correct clue. For musical devices, `story-puzzles.ts` treats “high-note
 bell” and “high bell” alike while preserving the difference between a test
 and a commitment.
 
+Keep the physical context when combining an inspection and a preview.
+`stationRequest` checks board uniqueness before `inspectionPreview` binds
+the selected socket. The receipt needs both the inspection and the placement;
+otherwise a later handle pull has no saved setting. `turnBrief` lists local
+written sources and `checkStoryUpdate` checks a direct reading against the
+station receiving the clue. A logbook at another station cannot stand in for
+the local letter. See the combined preview and logbook cases in
+`story-key-bank.test.ts`.
+
+For a directed passage request, `passageRequest` distinguishes the stated
+purpose from an immediate second act. Permission to pass so the party can
+help a crew leaves the rescue outstanding. The check must match the defenders
+and destination. Test `a request for access` through the saved travel gate.
+
 When a station is solved, `remainingControls` in `story-progression.ts`
 recomputes the next prerequisite with that station settled. If it is the
 only available device in the same room, `dm.ts` can offer inspection before

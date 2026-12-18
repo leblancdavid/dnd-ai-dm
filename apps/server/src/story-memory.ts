@@ -926,6 +926,14 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
         words(prepared.setup+" "+prepared.mechanics?.orientation).includes(w)))))
     return "The control cannot move and remain unmoved. Describe only the recorded transition.";
   if (view.areaId !== undefined && prepared.areaId !== view.areaId) return "This mechanism is not in the current scene.";
+  if (puzzle.kind==="clue" && prepared.writtenSources?.length && intents.length===1) {
+    const request=command(intents[0]);
+    const citation=` ${command(puzzle.quote)} `;
+    const sources=plan.preparation.puzzles.flatMap(p=>p.writtenSources?.map(command) ?? []);
+    const named=sources.filter(s=>s && (` ${request} `).startsWith(` read ${s} `) && citation.includes(` ${s} `));
+    if (named.length && !prepared.writtenSources.some(s=>named.includes(command(s))))
+      return "That written source belongs to a different station. Keep its clues there. If the requested source is absent, explain that and offer a local source without reading it.";
+  }
   const steps = prepared.mechanics?.steps;
   if (puzzle.alternative && (keyOf(puzzle.alternative) === keyOf(puzzle.quote) || !meaningfulOutcome(puzzle.alternative) ||
     !/\b(by|using|because|instead|so|with|through|holds?|matches?|prevents?)\b/i.test(puzzle.alternative)))

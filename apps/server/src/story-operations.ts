@@ -1,5 +1,6 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import { characterNarrationName } from "./story-narration";
+import { passageRequest } from "./story-passage";
 import { carefulAccess, command, directRequest, interpret, words, thwarted, spokenQuestion } from "./story-intent";
 
 // IDs are derived from immutable plan coordinates, never model-generated names.
@@ -67,6 +68,7 @@ export function accessInspection(text:string) {
 }
 
 export function clauses(text:string) {
+  if (passageRequest(text)) return [text];
   const parsed = interpret(text);
   const placement=interception(text);
   if (placement) return placement;
