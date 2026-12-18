@@ -1,6 +1,7 @@
 import type { CampaignPlan, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
-import { controlSnapshot, keyOf } from "./story-state";
+import { controlSnapshot, decisionKey, keyOf } from "./story-state";
+import { accessInspection } from "./story-operations";
 import { missingStationInput } from "./story-route";
 import { command, directRequest, inspectionKey, interpret, words, nonEvent, thwarted, objectiveCommand, surveyRequest } from "./story-intent";
 
@@ -164,6 +165,15 @@ export function puzzleQuestion(puzzle:Puzzle,step=0) {
       "Which bell will you ring for the first call: low, middle or high?";
   if (/\btest the footing safely from here\b/i.test(m?.orientation ?? ""))
     return "Do you test the footing from here or take a path? Choose left, middle or right.";
+}
+
+// A request to compare evidence leaves the controls unchanged. If players
+// just declined the operating question, give them a deduction to discuss.
+export function comparisonQuestion(operation:string|undefined,previousKey?:string) {
+  const deduction="Which options can you rule out using both clues, and what would you try next?";
+  if (operation && decisionKey(operation)!==previousKey) return operation;
+  return decisionKey(deduction)===previousKey ?
+    "Do you inspect the controls for more evidence or ask for a hint?" : deduction;
 }
 
 export function socketClarification(puzzle:Puzzle,intent:string,actor:string) {
@@ -1253,7 +1263,7 @@ export function resumeOperation(plan:CampaignPlan|null, memory:NarrativeMemory|u
     if (matches?.length===1) return matches[0];
   };
   const target=!current && !routes?.length && observation(text);
-  const pair=text.split(/\s+and\s+/i);
+  const pair=accessInspection(text) ?? text.split(/\s+and\s+/i);
   const inspectionRetry=!control && !routes?.length && pair.length===2 &&
     /^(?:open|lift|raise|uncover) [\p{L} ’'-]+$/iu.test(pair[0]) &&
     /^(?:inspect|examine|read|check|look at) [\p{L} ’'-]+[.!]?$/iu.test(pair[1]) &&

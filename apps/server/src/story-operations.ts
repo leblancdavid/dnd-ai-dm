@@ -60,6 +60,12 @@ export function witnessedInterception(text:string,actor:string,quote:string) {
   }
 }
 
+export function accessInspection(text:string) {
+  const match=text.match(/^((?:I )?(?:lift|raise|open|uncover)) and ((?:inspect|examine|check|read) (the [\p{L} ’'-]+))[.!]?$/iu);
+  if (match && !/\b(?:and|or|then|for|with|before|after|while|to|if|unless|without)\b/i.test(match[3]) && !interpret(match[3]).clarify)
+    return [`${match[1]} ${match[3]}`,match[2]];
+}
+
 export function clauses(text:string) {
   const parsed = interpret(text);
   const placement=interception(text);
@@ -86,6 +92,8 @@ export function clauses(text:string) {
   const coordinated=text.match(/^((?:(?:I|we) )?(?:check|inspect|examine|study)) and ((?:steady|repair|secure|lift|brace|hold|move|close|unlock|open) ((?:the|my|our|this|that) [\p{L} -]+))[.!]?$/iu);
   if (coordinated && !interpret(coordinated[3]).clarify)
     return [`${coordinated[1]} ${coordinated[3]}`,coordinated[2]];
+  const access=accessInspection(text);
+  if (access) return access;
   const sharedObject=text.match(/^((?:I )?(?:unfold|unroll|unpack|lift|carry|raise|steady)) and (help (?:hang|attach|tie|secure|mount|fasten) (the [\p{L} -]+?) (?:on|to|across|against) the [\p{L} -]+)[.!]?$/iu);
   if (sharedObject && !/\b(?:and|or|then)\b/i.test(sharedObject[2]))
     return [`${sharedObject[1]} ${sharedObject[3]}`,sharedObject[2]];

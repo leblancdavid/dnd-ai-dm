@@ -49,7 +49,7 @@ import { canFinishByNote, checkStoryUpdate, decisionStorySchema, expandEvidence,
 import { availableRoutes, openAction, pendingBattlePuzzle, pendingDecision, settledPuzzles, superseded, withdrawIntent } from "./story-state";
 import {beforeBattle,preparation,preparationClarification} from "./story-readiness";
 import { actorMention, objectivePassage, command, followThrough, introductionQuestion, introExchange, subjectMatch, thwarted, matchesAction, objectiveCommand, interpret, witnessedResult, spokenQuestion, resemblesObjective, words } from "./story-intent";
-import { bypassDecision, inspectControls, inspectPreview, keyClarification, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, puzzleQuestion, relatedRecollection, selectorTerms, socketClarification, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
+import { bypassDecision, comparisonQuestion, inspectControls, inspectPreview, keyClarification, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, puzzleQuestion, relatedRecollection, selectorTerms, socketClarification, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, sharedServing, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
 import { climaxArea, heardPuzzleFacts, localContacts, preparedObservation, puzzleLead, questionLead, requestedServing, witnessedReplies } from "./story-director";
 import { deferredOutcomes, informationRound, proofFor, unansweredRound } from "./story-round";
@@ -113,6 +113,7 @@ export async function runDmTurn(args: SkillActions & {
   recordOutcomes?: (entries: NonNullable<StoryUpdate["outcomes"]>) => string | null;
   preparedTest?: NonNullable<StoryUpdate["puzzle"]> & {pin?:string};
   localCheck?: boolean;
+  previousDecisionKey?: string;
   recordQuestUpdate?: (questId: string, update: QuestUpdate) => { ok: true } | { ok: false; error: string };
   recordStoryCheckpoint?: (index: number, stage: StoryStage, questStatus: FinalQuestStatus, route?: number, evidence?: string) => { ok: true } | { ok: false; error: string };
   onEvent: (event: DmEvent) => void;
@@ -661,10 +662,10 @@ export async function runDmTurn(args: SkillActions & {
         if (source && (!compareResult || result) && facts.length >= 2 && quote.length <= 400) {
           const lead = leadFor(source.index,quote);
           onEvent({type:"text",value:quote});
-          const result = await ask.execute({playerId:null,question:lead ?
+          const operation=lead ?
             `${lead.lead} Do you check that source or test a setting?` :
-            !device?.locked && puzzleQuestion(args.plan.preparation!.puzzles[source.index],device?.completedSteps) ||
-            "Which settings fit all the clues, and how would you test one?",
+            device?.locked ? undefined : puzzleQuestion(args.plan.preparation!.puzzles[source.index],device?.completedSteps);
+          const result = await ask.execute({playerId:null,question:comparisonQuestion(operation,args.previousDecisionKey),
             suggestions:[lead?.suggestion ?? "Inspect the controls","Ask for a hint"],suggestionChecks:[null,null],
             story:{outcomes:[{action:0,status:"resolved",quote}]}});
           if (result.ok || !args.resetDraft?.()) return {text:quote,toolEvents:[],promptRejected:!result.ok};

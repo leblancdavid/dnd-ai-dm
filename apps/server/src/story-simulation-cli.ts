@@ -916,6 +916,7 @@ for await (const beat of playtest()) {
       const result = await runDmTurn({
         history: visible, earlierStory, context, plan, memory, scene: autonomous && !privateTo ? undefined : scene,
         localCheck: !privateTo, preparedTest: move,
+        previousDecisionKey: previous,
         tools: { ask_player: tools.ask_player, request_skill_check: tools.request_skill_check }, skillActions: actions,
         activePlayMs: performance.now()-sessionStart,
         battleWon: !!beat.victory, progress: { ...play.progress, areas: plan.areas, paths: play.progress.travelledPaths, storyStages: stages },

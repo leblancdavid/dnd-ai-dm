@@ -2197,6 +2197,7 @@ async function runTurnChain(
     const result = initialInstruction && await runDmTurn({
       recordOutcomes,
       localCheck: !currentScene && !secretActions.length && !followers?.length,
+      previousDecisionKey: decisionKey(answeredDecision?.question ?? ""),
       preparedTest: !scheduledHandoff && !followers?.length && !secretActions.length ? move : undefined,
       ...turn,
       aftermath,

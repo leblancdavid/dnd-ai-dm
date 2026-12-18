@@ -11,7 +11,7 @@ import { actorMention, preparedSequence, subjectMatch, command, thwarted, checkS
 import { climaxArea, direct, localContacts, observationSubject, oppositionAt, record, requestedServing } from "./story-director";
 import { helpAndAsk, helpExchange } from "./story-intent";
 import type { InspectionProof } from "./story-round";
-import { permissionFor, permissionRequest, promisedCollection, witnessedOffer } from "./story-operations";
+import { accessInspection, permissionFor, permissionRequest, promisedCollection, witnessedOffer } from "./story-operations";
 import { ambiguousCustody, clauses, conflict, custodyLabel, interception, narratedTransfer, nonPossessive, permitsTransfer, receivedFrom, reciprocal, sharedServing, transfer, transferEvidence, witnessedInterception } from "./story-operations";
 
 const quote = z.string().trim().min(1).max(400);
@@ -754,6 +754,11 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
         return "Show the acting hero catching the free object and securing it at the requested location.";
       continue;
     }
+    if (hero && !puzzle && parts.length===2 && accessInspection(intent) && entry.status!=="partial") {
+      if (!completedAccess(parts,entry.quote,characterNarrationName(hero,party)))
+        return "Name the hero and the same object in each step, then describe what the inspection reveals.";
+      continue;
+    }
     if (parts.length > 1 && !puzzle) {
       if (hero && parts.length===2 && /^ask\b/i.test(command(parts[0])) &&
           /\bwhile (?:catching|steadying|holding|bracing)\b/i.test(intent) && entry.status!=="partial" &&
@@ -804,6 +809,8 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
   })) return "Choose a local, current, unseen development.";
   const finishesRemaining = (a:NonNullable<NarrativeMemory["actions"]>[number],quote:string,actor:string) => {
     const remaining = a.steps?.length ? a.steps.filter(step => !step.done).map(step => step.text) : clauses(a.intent);
+    const access=accessInspection(a.intent);
+    if (access && remaining.length===2) return completedAccess(access,quote,actor);
     const tokens = words(quote);
     let cursor = -1;
     return remaining.every(part => {
@@ -814,6 +821,20 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
       return cursor >= 0;
     });
   };
+  function completedAccess(parts:string[],quote:string,actor:string) {
+    if (nonEvent(quote) || thwarted(quote) || !assertedEvidence(spoken,quote)) return false;
+    const [first,...rest]=quote.split(/(?<=[.!?;])\s+/);
+    // One subject can govern both verbs, but the finding must follow the
+    // exact object in the same clause. Don't borrow another hero's result.
+    const [verb,...target]=command(parts[1]).split(" ");
+    const shared=`${command(actor)} ${interpret(parts[0]).verb}s and ${verb}s ${target.join(" ")} and `;
+    const line=command(first);
+    if (line.startsWith(shared) && /^(?:finds|sees|notices|spots) .+/.test(line.slice(shared.length)))
+      return inspectionResult(parts[1],first);
+    const inspection=rest.join(" ");
+    return confirmsVerb(parts[0],first,actor) && confirmsVerb(parts[1],inspection,actor) &&
+      inspectionResult(parts[1],inspection);
+  }
   if (update.complete?.some(({ actionId, quote }) => !memory?.actions?.some((a) => {
     const hero = party.find(h => h.playerId === a.playerId);
     return a.actionId === actionId && hero && canFinishByNote(a,plan,view,party) &&

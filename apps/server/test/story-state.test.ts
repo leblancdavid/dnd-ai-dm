@@ -8,7 +8,7 @@ import { arrivalBrief, obstacleDecision, sceneBlueprint, scenePacket, witnessedC
 import { activePlayMs, oneOffDirection, restoredClock, setPlayClock } from "../src/one-off";
 import { dependencyPassages, finaleRehearsal, rosterPassages } from "../src/scenario";
 import { CampaignEncounterReviewError } from "../src/campaign-encounter-review";
-import { inspectControls, inspectPreview, witnessClue } from "../src/story-puzzles";
+import { comparisonQuestion, inspectControls, inspectPreview, witnessClue } from "../src/story-puzzles";
 import { causalResult, checkSetback, completedIntent, followThrough, helpExchange, inspectionResult, matchesAction, repeatedState } from "../src/story-intent";
 import { blockAfterDeath, liveVictory, objectiveError, preparedEnding, superseded, victoryDecision, witnessTravel } from "../src/story-state";
 import type { Character, CombatState } from "@dnd/shared";
@@ -2099,6 +2099,45 @@ test("only a witnessed pickup from the requested landmark settles one earlier co
   assert.equal(run("shutter","b"),1);
   assert.equal(run("shutter","a",["a"]),1);
   assert.equal(run("shutter","a",["b","a"],2),2);
+});
+
+test("comparing clues after a control question invites deduction without recommending a setting",()=>{
+  const operation="Which socket do you test: left, middle or right?";
+  const deduction=comparisonQuestion(operation,decisionKey(operation));
+  assert.doesNotMatch(deduction,/left|middle|right/i);
+  assert.match(deduction,/both clues/);
+  assert.equal(comparisonQuestion(operation,decisionKey(deduction)),operation);
+  assert.notEqual(decisionKey(comparisonQuestion(undefined,decisionKey(deduction))),decisionKey(deduction));
+});
+
+test("a shared object belongs to both steps and an untouched retry retains its owner",()=>{
+  const {plan,memory}=fixture();
+  const area=plan.areas[0];
+  const view={areaId:area.id,location:area.name,witnesses:["a","b"]};
+  const text="Lift and inspect the water dish.";
+  assert.deepEqual(clauses(text),["Lift the water dish","inspect the water dish"]);
+  const party=[{name:"Iris",playerId:"a",hp:10}] as Character[];
+  const validate=(quote:string)=>checkStoryUpdate({outcomes:[{action:0,status:"resolved",quote}]},
+    quote,plan,memory,view,[],party,[text],["a"]);
+  const finding="Iris inspects the water dish and finds a crack across its base.";
+  assert.equal(validate(`Iris lifts the water dish. ${finding}`),null);
+  assert.equal(validate("Iris lifts and inspects the water dish and finds a crack across its base."),null);
+  assert.ok(validate(`Iris lifts the box. ${finding}`));
+  assert.ok(validate(`Ben lifts the water dish. ${finding}`));
+  assert.ok(validate("Iris lifts and inspects the water dish."));
+  const action={actionId:"dish",playerId:"a",text};
+  trackActions(memory,area.name,{party:true,actions:[action],results:[]},
+    [{action:0,status:"deferred",quote:"Ada pauses."}],undefined,false,false,view.witnesses,["Ada"]);
+  const retry=(playerId="a",witnesses=view.witnesses)=>{
+    const next={...action,playerId,actionId:"new"};
+    resumeOperation(plan,memory,{...view,witnesses},next);
+    return next.actionId;
+  };
+  assert.equal(retry("b"),"new");
+  assert.equal(retry("a",["a"]),"new");
+  assert.equal(retry(),"dish");
+  memory.actions![0].steps![0].done=true;
+  assert.equal(retry(),"new");
 });
 
 test("an exact collection and inspection retry cannot replay a pickup or cross audiences",()=>{

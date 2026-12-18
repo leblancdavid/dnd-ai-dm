@@ -82,6 +82,18 @@ A narrator can join two sources with a semicolon and follow them with a
 sensory detail. The full reading must match one public message; combining
 private readings across seats would leak evidence. See `story-key-bank.test.ts`.
 
+Check the question as well as the citation. A valid comparison can fail
+when it repeats the operating question the players just answered. Live and
+simulated turns pass the previous decision key to `comparisonQuestion` so
+the DM can invite a deduction without moving a control or naming a solution.
+
+For “Lift and inspect the dish”, `accessInspection` in `story-operations.ts`
+binds both verbs to the dish. `checkStoryUpdate` checks the actor, order,
+object and finding; lifting a different item cannot count. The same parsed
+steps let `resumeOperation` reuse an untouched deferred request with the
+same owner and witnesses. See the shared object and comparison regressions
+in `story-state.test.ts`.
+
 An invalid `ask_player` can be the provider's last tool call. Waiting for a
 second rejection left some rounds without a question. `dm.ts` can use
 `unansweredRound` in `story-round.ts` at stream end or at the retry limit.
