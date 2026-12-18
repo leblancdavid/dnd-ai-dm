@@ -1,12 +1,13 @@
-import type { CampaignPlan, CampaignProgress, Character, NarrativeMemory, SkillCheckRound, StoryStage } from "@dnd/shared";
-import { benefitError, challengeId } from "./story-benefits";
+import type { CampaignPlan, CampaignProgress, Character, NarrativeMemory, RequestDecisionInput, SkillCheckRound, StoryStage } from "@dnd/shared";
+import { benefitError, challengeId, heroStatus } from "./story-benefits";
 import { passageCheckId } from "./story-passage";
-import { checkStoryUpdate, uncoveredActions, type StoryUpdate, type viewpoint } from "./story-memory";
+import { checkStoryUpdate, puzzlePromptError, uncoveredActions, type StoryUpdate, type viewpoint } from "./story-memory";
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { preparedMove, resumeOperation } from "./story-puzzles";
 import { inspectionProof } from "./story-round";
 import { unavailableStations } from "./story-route";
-import { checkDisposition, objectiveError, openAction, settledPuzzles, trackActions } from "./story-state";
+import { checkDisposition, decisionKey, objectiveError, openAction, recoveryDecision, settledPuzzles, trackActions } from "./story-state";
+import { obstacleDecision, stalledDecision } from "./turn-brief";
 
 type Turn = {
   plan: CampaignPlan | null;
@@ -85,7 +86,61 @@ export function storyAdjudication(turn: Turn) {
   function missing(text: string, update?: StoryUpdate) {
     return uncoveredActions(actions, party, text, update, memory, proof);
   }
-  return {actors, resolved, proof, alreadyDone, prepare, assess, missing};
+  // Both adapters bind the same receipts before choosing the next question.
+  // A decision is a proposal only. Publishing it and committing effects belong
+  // to the adapter. Offline replay continues to assess the original proposal.
+  function decision(input:RequestDecisionInput, draft:{
+    text:string; move?:ReturnType<typeof preparedMove>; prior?:StoryUpdate; story?:StoryUpdate;
+    clarify:boolean; guide:boolean; previous:string;
+  }) {
+    const bound=bindDecision(draft.text,draft.move,draft.prior,draft.story);
+    if (!bound.ok) return bound;
+    const {story}=bound;
+    const {error}=assess(draft.text,story ?? {});
+    if (error) return {ok:false as const,error};
+    const outcomes=story?.outcomes ?? draft.prior?.outcomes;
+    const pending=actions.some((action,index)=>!alreadyDone(action) && action.plannedCheck &&
+      !round?.results.some(r=>r.playerId===action.playerId) &&
+      !outcomes?.some(o=>o.action===index && o.status==="blocked"));
+    if (pending) return {ok:false as const,error:"Request the outstanding planned skill check before asking a new question, or quote what blocked that action."};
+
+    if (draft.clarify && actions.length===1 && input.playerId===null && !input.responders &&
+        !input.suggestionAudiences && /\b(?:confirm|did you mean|do you mean|clarify)\b/i.test(input.question))
+      input={...input,playerId:actions[0].playerId,responders:undefined};
+    let redirect:"obstacle"|"stalled"|undefined;
+    if (draft.guide && plan && actions.length===1 && story?.outcomes?.length===1 && !story.puzzle && !story.purpose &&
+        input.playerId===null && !input.responders && !input.timed && !input.suggestionAudiences &&
+        !input.suggestionChecks?.some(Boolean)) {
+      const obstacle=obstacleDecision(plan,memory,view,settled,actions[0].text,story.outcomes[0]);
+      const guide=obstacle ?? stalledDecision(plan,memory,view,settled,{...draft.prior,...story});
+      if (guide && decisionKey(guide.question)!==draft.previous) {
+        input={...input,...guide};
+        redirect=obstacle ? "obstacle" : "stalled";
+      }
+    }
+    const addressed=new Map<string,string>();
+    for (const id of view.witnesses) {
+      if (input.playerId && input.playerId!==id || input.responders && !input.responders.includes(id)) continue;
+      const options=input.suggestions.filter((_,i)=>!input.suggestionAudiences?.[i] || input.suggestionAudiences[i]!.includes(id));
+      const error=puzzlePromptError(plan,view.areaId,memory,resolved,input.question,options,story);
+      if (error) return {ok:false as const,error};
+      addressed.set(id,[input.question,...options].join(" "));
+    }
+    return {ok:true as const,input,story,addressed,redirect};
+  }
+  return {actors, resolved, proof, alreadyDone, prepare, assess, missing, decision};
+}
+
+// Once the receipts have been committed to the working copy, give the
+// original owner a chance to retire a stalled request. Never displace a
+// targeted decision, urgent response, or an offered roll.
+export function recoverAfterRound(plan:CampaignPlan,memory:NarrativeMemory,party:Character[],
+  witnesses:string[],round:SkillCheckRound,story:StoryUpdate|undefined,prompt:RequestDecisionInput) {
+  if (plan.length!=="one-off" || story?.danger || prompt.playerId || prompt.responders || prompt.timed ||
+      prompt.suggestionAudiences || prompt.suggestionChecks?.some(Boolean)) return;
+  const standing=party.flatMap(h=>h.playerId && heroStatus(h)==="standing" ? [h.playerId] : []);
+  return recoveryDecision(memory,witnesses,standing,!!memory.finale,
+    round.actions.flatMap(a=>a.actionId ? [a.actionId] : []),plan,story?.puzzle?.index);
 }
 
 // Corrections replace only the corresponding seat's provisional receipt.

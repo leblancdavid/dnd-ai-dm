@@ -14,7 +14,7 @@ import { benchmarkParty } from "./combat-benchmark-party";
 import { combatFallback } from "./combat-narration";
 import { runDmTurn } from "./dm";
 import { assessTurn, commitTurn, type ReplayTurn } from "./story-replay";
-import { actionCheckId, bindDecision, mergeOutcomes, storyAdjudication, submitStoryRound } from "./story-adjudication";
+import { actionCheckId, mergeOutcomes, recoverAfterRound, storyAdjudication, submitStoryRound } from "./story-adjudication";
 import { join } from "node:path";
 import { env } from "./env";
 import { mockScenario } from "./mock-scenario";
@@ -23,14 +23,14 @@ import { commitsChoice, preparedMove, preparedPassage, writtenClue } from "./sto
 import { branchEffects, climaxArea, combatChallenge, record, retireOpposition } from "./story-director";
 import { resolveSkillCheck } from "./exploration-checks";
 import { buildTools, type ToolContext } from "./tools";
-import { checkStoryUpdate, puzzlePromptError, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "./story-memory";
+import { checkStoryUpdate, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "./story-memory";
 import { advanceDevelopments, blockAfterDeath, currentFact, decisionKey, emptyMemory, endingError, openAction, preparedEnding, recoveryDecision, storyReminder, victoryDecision, victoryInstruction, withdrawIntent, witnessTravel } from "./story-state";
 import { simulateBattle } from "./combat-simulation";
 import { closingTurn, pendingRelease, releaseDecision, unfinishedReminder } from "./story-state";
 import { blockedStations, earlierBattles, localStation, moveCargo, travelObstacle, summonedAfter, travelParty } from "./story-route";
 import { passageTerms } from "./story-passage";
 import { encounterLayout, isMonsterKey } from "@dnd/rules-engine";
-import { adjacentExits, arrivalBrief, confrontationGuidance, obstacleDecision, roundBrief } from "./turn-brief";
+import { adjacentExits, arrivalBrief, confrontationGuidance, roundBrief } from "./turn-brief";
 import { followThrough, objectiveCommand, repeatedState } from "./story-intent";
 import { authoredCheck, availableCover, heroStatus, preparedBenefits, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
 import { earlierEncounterHere, finaleHere, pendingBattlePuzzle, progressionQuestion, progressionTrace, settledPuzzles, storyProgression, waitingFor } from "./story-progression";
@@ -786,6 +786,7 @@ for await (const beat of playtest()) {
   let question = beat.question;
   let publicQuestion = "";
   const addressed = new Map<string,string>();
+  let redirect:string|undefined;
   let text = facts.join(" ");
   let update: StoryUpdate = { ...beat.update, outcomes: facts.map((quote, action) => ({ action, quote, status: round.results.length ? "failure" : beat.title === "conflicting plans" ? "deferred" : "resolved" })) };
   if (live) {
@@ -803,23 +804,16 @@ for await (const beat of playtest()) {
       if (!privateTo && move && !trials.has(move.index))
         trials.set(move.index,{area:beat.area,index:move.index,heard:heardSoFar()});
       const tools = buildTools(context, (input, _, story) => {
+        const proposal=adjudication.decision(input,{text:draft,move,prior:update,story,previous,
+          clarify:autonomous,guide:autonomous && !battleWon && !privateTo});
+        if (!proposal.ok) return proposal.error;
+        ({input,story}=proposal);
         const conscious = players.filter((p,i) => scene.playerIds.includes(p.id) && heroStatus(party[i]) === "standing");
         if (autonomous && (input.playerId && !conscious.some(p => p.id === input.playerId) ||
             input.responders && (!input.responders.length || input.responders.some(id => !conscious.some(p => p.id === id)))))
           return `Address an eligible player ID (${conscious.map(p => `${p.name}: ${p.id}`).join(", ")}), or use playerId null and omit responders for the party.`;
-        if (autonomous && !battleWon && !privateTo && input.playerId === null && !input.responders &&
-            !input.suggestionAudiences && !input.suggestionChecks?.some(Boolean) && !story?.purpose &&
-            actions.length === 1 && story?.outcomes?.length === 1) {
-          const guide = obstacleDecision(plan,memory,view,settledPuzzles(memory,play.progress!),actions[0].text,story.outcomes[0]);
-          if (guide && decisionKey(guide.question) !== previous) input = {...input,...guide};
-        }
         if (previous && decisionKey(input.question) === previous)
           return "The players already answered that question. Ask about the concrete consequence or another approach.";
-        const bound=bindDecision(draft,move,update,story);
-        if (!bound.ok) return bound.error;
-        story=bound.story;
-        const {error}=adjudication.assess(draft,story ?? {});
-        if (error) return error;
         const missing = adjudication.missing(draft,{...update,...story});
         if (missing.length) return `Give an observable result for ${missing.join(", ")} naming the actor and submitted object, then cite it in story.outcomes.`;
         if (autonomous && story?.milestone) {
@@ -829,24 +823,17 @@ for await (const beat of playtest()) {
             return "Use an existing act and advance only to a new stage.";
           if (stage === "resolved" && index === stages.length - 1) return "Use a separate closing checkpoint for the ending.";
         }
+        redirect=proposal.redirect;
         addressed.clear();
-        for (const id of scene.playerIds) {
-          if (input.playerId ? id !== input.playerId : input.responders && !input.responders.includes(id)) continue;
-          const options = input.suggestions.filter((_,j) => !input.suggestionAudiences?.[j] ||
-            input.suggestionAudiences[j]!.includes(id));
-          const spoiler=puzzlePromptError(plan,view.areaId,memory,adjudication.resolved,input.question,options,story);
-          if (spoiler) return spoiler;
-          addressed.set(id,[input.question,...options].join(" "));
-        }
+        for (const [id,line] of proposal.addressed) addressed.set(id,line);
         question = input.question;
         if (!privateTo && input.playerId === null && !input.responders)
           publicQuestion = [question,...input.suggestions.filter((_,i) => !input.suggestionAudiences?.[i])].join(" ");
         if (autonomous) {
           handoff = input.question;
           const named = party.find(h => h.hp > 0 && input.question.startsWith(`${h.name},`));
-          pendingPrompt = named?.playerId ? {...input,playerId:named.playerId,responders:undefined} :
-            actions.length===1 && /\b(?:confirm|did you mean|do you mean|clarify)\b/i.test(input.question)
-              ? { ...input,playerId:actions[0].playerId,responders:undefined } : input;
+          pendingPrompt = named?.playerId && !input.playerId && !input.responders
+            ? {...input,playerId:named.playerId} : input;
         }
         update = { ...update, ...story };
         return null;
@@ -961,10 +948,8 @@ for await (const beat of playtest()) {
   memory=commitTurn(turn,accepted);
   if (capture) writeFileSync(join(capture,`${runId}-${i}.json`),
     JSON.stringify({title:beat.title,before:snapshot,accepted,after:memory}),{flag:"wx",mode:0o600});
-  if (accepted && autonomous && !privateTo && !update.danger && !pendingPrompt?.playerId &&
-      !pendingPrompt?.responders && !pendingPrompt?.suggestionChecks?.some(Boolean)) {
-    const follow=recoveryDecision(memory,view.witnesses,party.flatMap(h=>h.playerId && heroStatus(h)==="standing" ? [h.playerId] : []),
-      !!memory.finale,actions.map(a=>a.actionId),plan,update.puzzle?.index);
+  if (accepted && autonomous && !privateTo && pendingPrompt) {
+    const follow=recoverAfterRound(plan,memory,party,view.witnesses,round,update,pendingPrompt);
     if (follow) {
       pendingPrompt=follow;
       question=handoff=follow.question;
@@ -1070,6 +1055,7 @@ for await (const beat of playtest()) {
   if (autonomous && commitment) emit({freeze:{index:commitment.index,heard:heardSoFar(),hinted:hinted.has(commitment.index),
     seats:scene.playerIds.map(seat=>({seat,heard:heardBy(seat)}))}});
   emit({ beat: beat.title, live, requests, firstProviderTextMs: requests ? first : null,committed:commitment?.index,
+    proposedRedirect:redirect,
     settledStation:accepted && (update.puzzle?.kind==="solved" || update.puzzle?.kind==="bypassed") ? update.puzzle.index : undefined,
     passage:memory.passages?.find(p=>p.grant && actions.some(a=>a.actionId===p.grant!.actionId)),
     startedMs,finishedMs,requestTimes,privateTo,hintIndex:update.puzzle?.hint ? update.puzzle.index : undefined,

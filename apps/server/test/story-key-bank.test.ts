@@ -14,7 +14,7 @@ import { climaxBlock, earlierEncounterHere, finaleHere, progressionQuestion, pro
 import { actionCheckId } from "../src/story-adjudication";
 import { passageDecision, passageTerms } from "../src/story-passage";
 import { heardPuzzleFacts, preparedObservation, puzzleLead } from "../src/story-director";
-import { arrivalBrief, obstacleDecision, revealedExit } from "../src/turn-brief";
+import { arrivalBrief, obstacleDecision, revealedExit, stalledDecision } from "../src/turn-brief";
 import { commitsChoice, inputDecision, inspectControls, keyClarification, lockedDecision, noteClarification, puzzleQuestion, socketClarification } from "../src/story-puzzles";
 
 const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third:"drain",
@@ -260,6 +260,44 @@ function guardedRoute() {
   const settled=new Set([0,1,2,3]);
   return {plan,index,final,origin,from,to,witnesses,settled};
 }
+
+test("a stalled party gets one witnessed approach without moving, exposing a guard or skipping a check",()=>{
+  const {plan,index,from,to,witnesses,settled}=guardedRoute();
+  plan.encounters[index].setup="Armed guards watch the bridge. A concealed archer watches the gate.";
+  const memory=emptyMemory();
+  const view={areaId:from,location:"Warehouse Towpath",witnesses};
+  const pace={witnesses,quietTurns:3,streak:3,beat:"curiosity" as const,trail:[from]};
+  memory.pace=[pace];
+  const prior={actionId:"one",playerId:"a",location:view.location,status:"resolved" as const,
+    intent:"Look at the bridge",evidence:"The armed guards watch the bridge.",witnesses};
+  memory.actions=[prior,{...prior,actionId:"two",playerId:"b",evidence:"The bridge is narrow.",witnesses:["b"]}];
+  const story={outcomes:[{action:0,status:"resolved" as const,quote:"Ada reads the old letter."}]};
+  const redirect=()=>stalledDecision(plan,memory,view,settled,story);
+  assert.equal(redirect(),undefined);
+  memory.actions[1].witnesses=witnesses;
+  const original=structuredClone(memory);
+  const guide=redirect()!;
+  assert.match(guide.question,/bridge/);
+  assert.doesNotMatch(JSON.stringify(guide),/archer|gate/);
+  assert.deepEqual(memory,original);
+  assert.equal(stalledDecision(plan,memory,view,settled,{...story,danger:null}),undefined);
+  assert.equal(stalledDecision(plan,memory,view,settled,{...story,fact:"New evidence."}),undefined);
+  assert.equal(stalledDecision(plan,memory,{...view,witnesses:["a"]},settled,story),undefined);
+  for (const n of [0,2,4,20]) {
+    pace.quietTurns=n;
+    assert.equal(redirect(),undefined);
+  }
+  pace.quietTurns=3;
+  memory.defeatedEncounters=[index];
+  assert.equal(redirect(),undefined);
+  delete memory.defeatedEncounters;
+  pace.trail=[to,from];
+  memory.actions[0].status="blocked";
+  const away={...view,areaId:to,location:"High Lock Chamber"};
+  assert.deepEqual(stalledDecision(plan,memory,away,settled,story)?.suggestions,["Travel to Warehouse Towpath"]);
+  plan.routes=[];
+  assert.equal(stalledDecision(plan,memory,away,settled,story),undefined);
+});
 
 test("progression distinguishes the party, prerequisite and encounter locations through victory",()=>{
   const {plan,index,final,from,to,origin}=guardedRoute();

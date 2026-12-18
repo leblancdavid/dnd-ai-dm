@@ -16,7 +16,7 @@ import { characterNarrationName } from "./story-narration";
 import { blockedStations, encounterPassage, guardedApproach, nextBattle, travelObstacle } from "./story-route";
 import { rosterView } from "./story-roster";
 import { clauses, interactions, transfer } from "./story-operations";
-import { oneOffDirection } from "./one-off";
+import { audiencePace, oneOffDirection } from "./one-off";
 
 type Progress = CampaignPlayView["progress"];
 
@@ -98,6 +98,43 @@ export function revealedExit(plan:CampaignPlan,area:string,index:number,result:s
   return exit;
 }
 
+const landmark=/^(?:stair|stairs|gate|door|doorway|bridge|passage|entrance|controls|crossing|archway|path|threshold)$/;
+
+// Offer a way to act on a shared observation. The encounter selects the
+// relevant place, but cannot introduce a person, grant access or start combat.
+export function stalledDecision(plan:CampaignPlan,memory:NarrativeMemory|undefined,view:ReturnType<typeof viewpoint>,
+  settled:Set<number>,story:StoryUpdate) {
+  const {areaId,witnesses}=view;
+  const outcome=story.outcomes?.[0];
+  if (!memory || !areaId || !witnesses.length || memory.finale || plan.length!=="one-off" ||
+      !outcome || story.outcomes?.length!==1 || !["resolved","blocked","denied"].includes(outcome.status) ||
+      Object.entries(story).some(([key,value])=>key!=="outcomes" && value!==undefined)) return;
+  // Offer once per quiet stretch. New evidence resets the existing counter;
+  // a declined invitation must not become the next loop.
+  const {quietTurns,trail}=audiencePace(memory,witnesses);
+  if (quietTurns!==3 || trail[0]!==areaId) return;
+  const step=storyProgression(plan,memory,settled,areaId);
+  if (step.phase!=="route-battle") return;
+  const site=plan.areas.find(a=>a.id===step.areaId);
+  if (!site || plan.areas.filter(a=>a.name===site.name).length!==1) return;
+  const recent=memory.actions?.filter(a=>a.location===site.name && a.evidence &&
+    witnesses.every(id=>a.witnesses?.includes(id)) && !openAction(a) && !superseded(memory,a.evidence)).slice(0,5) ?? [];
+  if (site.id!==areaId) {
+    if (!recent.some(a=>a.status==="blocked" || a.status==="denied") ||
+        !plan.routes.some(r=>r.from===areaId && r.to===site.id || r.to===areaId && r.from===site.id) ||
+        travelObstacle(plan,areaId,site.id,memory,settled) || site.name.length>120) return;
+    return {question:`Do you return to ${site.name} to try another approach, or stay here?`,
+      suggestions:[`Travel to ${site.name}`],suggestionChecks:[null]};
+  }
+  const encounter=plan.encounters[step.encounter];
+  const sites=command(encounter.setup).split(" ").filter(word=>landmark.test(word));
+  const lines=recent.map(a=>a.evidence!);
+  const target=sites.find(site=>lines.filter(line=>command(line).split(" ").includes(site)).length>=2);
+  if (!target || !lines.some(line=>/\b(?:armed|on guard|blocks?|warn(?:s|ing)?)\b/i.test(line))) return;
+  return {question:`How do you approach the ${target}? You could move closer, look for cover or step back.`,
+    suggestions:[`Approach the ${target}`,"Look for cover","Step back"],suggestionChecks:[null,null,null]};
+}
+
 // Some encounters guard access within a room rather than a map exit.
 // Only use a visible, contested landmark from the active encounter.
 function localStandoff(plan:CampaignPlan,memory:NarrativeMemory|undefined,view:ReturnType<typeof viewpoint>,
@@ -108,8 +145,7 @@ function localStandoff(plan:CampaignPlan,memory:NarrativeMemory|undefined,view:R
       plan.areas.filter(a=>a.name===view.location).length!==1 ||
       !/\b(?:pass|cross|enter|approach|reach|through|past)\b/i.test(encounter.prep?.trigger ?? "") ||
       /\b(?:if|unless|lets? you|you (?:may|can) pass|steps? aside|stands? down|unguarded|no longer)\b/i.test(quote)) return;
-  const sites=command(`${encounter.setup} ${encounter.prep?.trigger}`).split(" ").filter(word=>
-    /^(?:stair|stairs|gate|door|bridge|passage|entrance|controls|crossing|archway|path|threshold)$/.test(word));
+  const sites=command(`${encounter.setup} ${encounter.prep?.trigger}`).split(" ").filter(word=>landmark.test(word));
   // Defenders can permit a conversation at a boundary without yielding
   // the controls beyond it. Require the encounter to guard station access.
   if (/\b(?:stations|controls) (?:are|become) accessible\b/i.test(encounter.prep?.aftermath ?? ""))

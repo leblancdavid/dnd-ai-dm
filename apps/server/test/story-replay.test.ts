@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { CampaignPlaySchema, type SkillCheckRound } from "@dnd/shared";
 import { inspectionResult } from "../src/story-intent";
-import { bindDecision, mergeOutcomes, storyAdjudication, submitStoryRound } from "../src/story-adjudication";
+import { bindDecision, mergeOutcomes, recoverAfterRound, storyAdjudication, submitStoryRound } from "../src/story-adjudication";
+import { localProposal } from "../src/story-local";
 import { compileKeyBank } from "../src/story-key-bank";
 import { preparedPassage } from "../src/story-puzzles";
 import { recallScene, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "../src/story-memory";
@@ -23,6 +24,67 @@ function snapshot(title:string) {
 test("13 frozen adjudications preserve the entire saved narrative",()=>{
   assert.equal(new Set(fixed.turns.map(t=>t.title)).size,13);
   for (const {title} of fixed.turns) verifyReplay(snapshot(title));
+});
+
+test("local planning stages only the missing hero's roll and never writes to the saved round",()=>{
+  const t=snapshot("opening").before;
+  const check={skill:"investigation" as const,dc:13,reason:"Inspect the door"};
+  const actions=t.party.map((h,i)=>({actionId:`inspect-${i}`,characterId:h.id,playerId:h.playerId!,
+    text:"Inspect the door",plannedCheck:check}));
+  const results=[{playerId:actions[0].playerId,skill:check.skill,success:true,summary:"Recorded"}];
+  const turn={plan:t.plan,area:t.plan.areas.find(a=>a.id===t.view.areaId)!,party:t.party,memory:emptyMemory(),
+    actions,results,settled:new Set<number>(),puzzleScene:false,battleWon:false};
+  const original=structuredClone(turn);
+  assert.deepEqual(localProposal(turn),{kind:"check",check:{characterId:actions[1].characterId,...check}});
+  assert.deepEqual(turn,original);
+  const invalid=structuredClone(turn);
+  invalid.actions[1].characterId=actions[0].characterId;
+  assert.equal(localProposal(invalid),undefined);
+  const adjudication=storyAdjudication({...t,round:{actions,results,party:true},memory:turn.memory,allowInspection:true});
+  const next=adjudication.decision({question:"Where do you go?",suggestions:[],playerId:null},
+    {text:"",previous:"",clarify:true,guide:true});
+  assert.ok(!next.ok && /outstanding planned skill check/.test(next.error));
+});
+
+test("one decision boundary binds the owner and checks each recipient's suggestions",()=>{
+  const t=snapshot("opening").before;
+  const [a,b]=t.view.witnesses;
+  const round={...t.round,actions:[t.round.actions[0]]};
+  const turn=storyAdjudication({...t,round,allowInspection:true});
+  const draft={text:"",previous:"",clarify:true,guide:true};
+  const shared={playerId:null,question:"Did you mean the ferry?",suggestions:["Inspect the ferry"]};
+  const owner=turn.decision(shared,draft);
+  assert.ok(owner.ok);
+  assert.equal(owner.input.playerId,a);
+  assert.equal(shared.playerId,null);
+  assert.deepEqual([...owner.addressed.keys()],[a]);
+  const scoped=turn.decision({...shared,question:"Where do you look?",suggestions:["Read the note","Search the yard"],
+    suggestionAudiences:[[b],null]},draft);
+  assert.ok(scoped.ok);
+  assert.doesNotMatch(scoped.addressed.get(a)!,/note/);
+  assert.match(scoped.addressed.get(b)!,/note/);
+});
+
+test("repeated deferrals preserve the player's choice without suggesting a puzzle setting",()=>{
+  const t=snapshot("opening").before;
+  const [owner,other]=t.view.witnesses;
+  const intent="Press the middle key";
+  const memory=emptyMemory();
+  memory.actions=[{actionId:"key",playerId:owner,intent,location:t.view.location,status:"deferred",
+    repeatedDeferral:true,witnesses:t.view.witnesses}];
+  const round={actions:[{actionId:"key",playerId:owner,text:intent}],results:[],party:true};
+  const prompt={question:"What next?",playerId:null,suggestions:[]};
+  const recover=(options={})=>recoverAfterRound(t.plan,memory,t.party,t.view.witnesses,round,undefined,{...prompt,...options});
+  const follow=recover()!;
+  assert.equal(follow.playerId,owner);
+  assert.doesNotMatch(JSON.stringify(follow),/middle/i);
+  assert.equal(recover({timed:true}),undefined);
+  assert.equal(recover({playerId:other}),undefined);
+  assert.equal(recover({responders:[other]}),undefined);
+  assert.equal(recover({suggestionAudiences:[[other]]}),undefined);
+  assert.equal(withdrawIntent(memory,other,follow.suggestions[0]),undefined);
+  assert.equal(withdrawIntent(memory,owner,follow.suggestions[0]),"key");
+  assert.equal(recover(),undefined);
 });
 
 test("a failed physical check survives a discarded draft and finishes without cover or another roll",()=>{

@@ -364,14 +364,14 @@ import { combatDamageOffer, heroAttackReaction } from "./combat-reactions";
 import { magicJarEffect } from "./planar-spells";
 import { resolveCombatRuling, suggestCombatRuling } from "./combat-ruling";
 import { runDmTurn, type CombatAftermath, type PartyDecisionResponse } from "./dm";
-import { arrivalBrief, obstacleDecision, roundBrief } from "./turn-brief";
+import { arrivalBrief, roundBrief } from "./turn-brief";
 import { activePlayMs, setPlayClock } from "./one-off";
 import { availableCover, heroStatus, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
-import { actionCheckId, bindDecision, mergeOutcomes, storyAdjudication, submitStoryRound } from "./story-adjudication";
+import { actionCheckId, mergeOutcomes, recoverAfterRound, storyAdjudication, submitStoryRound } from "./story-adjudication";
 import { blockAfterDeath, liveVictory, pendingRelease, releaseDecision, victoryInstruction, witnessTravel } from "./story-state";
 import { climaxBlock, earlierEncounterHere, storyProgression } from "./story-progression";
 import { bindCustody } from "./story-operations";
-import { consistencyError, puzzlePromptError, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "./story-memory";
+import { consistencyError, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "./story-memory";
 import { closingTurn, endingError, decisionKey, emptyMemory, openAction, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, victoryDecision, withdrawCheck } from "./story-state";
 import { preparedMove, preparedPassage, writtenClue } from "./story-puzzles";
 import { achieved, combatChallenge, linkEffects, preparedObservation, record, retireOpposition } from "./story-director";
@@ -2210,17 +2210,14 @@ async function runTurnChain(
             play.plan && storyStages && input.playerId === null && !input.responders && !input.suggestionAudiences) {
           input = victoryDecision(play.plan,play.narrative,storyStages,progress,battleWon,view.witnesses) ?? input;
         }
-        const bound = bindDecision(draftText, move, storyUpdate, story);
-        if (!bound.ok) return bound.error;
-        story = bound.story;
         if (stagedDecision || stagedSkillCheck) return "A prompt is already queued.";
-        if (!handoff && !handoffDue && skillRound?.actions.length === 1 &&
-            /\b(?:confirm|did you mean|do you mean|clarify)\b/i.test(input.question)) {
-          input.playerId = skillRound.actions[0].playerId;
-          delete input.responders;
-        }
-        const targeted = input.playerId !== null || input.responders;
         const scenes = stagedScenes ?? play.session.partyScenes;
+        const proposal=adjudication.decision(input,{text:draftText,move,prior:storyUpdate,story,
+          clarify:!handoff && !handoffDue,previous:decisionKey(answeredDecision?.question ?? ""),
+          guide:!battleWon && !handoff && !scenes?.length && !aftermath && !secretActions.length});
+        if (!proposal.ok) return proposal.error;
+        ({input,story}=proposal);
+        const targeted = input.playerId !== null || input.responders;
         if (targeted && scenes?.length && handoffDue) {
           return "The next group is due. Ask the whole incoming scene with sceneHandoff if the recorded groups still match the scheduled cut.";
         }
@@ -2228,21 +2225,7 @@ async function runTurnChain(
           return "Ask one shared question for the heroes in the current scene.";
         }
         const check = { ...play, session: { ...play.session } };
-        if (!battleWon && !targeted && !handoff && !scenes?.length && !aftermath && !secretActions.length &&
-            !input.suggestionAudiences && !input.suggestionChecks?.some(Boolean) && !story?.purpose &&
-            play.plan && skillRound?.actions.length === 1 && story?.outcomes?.length === 1) {
-          const guide = obstacleDecision(play.plan,play.narrative,view,settledPuzzles(play.narrative,progress),
-            skillRound.actions[0].text,story.outcomes[0]);
-          if (guide && decisionKey(guide.question) !== decisionKey(answeredDecision?.question ?? ""))
-            input = {...input,...guide};
-        }
         if (stagedScenes) setPartyScenes(check.session, scenes, players);
-        for (const id of view.witnesses) {
-          if (input.playerId && input.playerId!==id || input.responders && !input.responders.includes(id)) continue;
-          const error=puzzlePromptError(play.plan,view.areaId,play.narrative,resolvedPuzzles,input.question,
-            input.suggestions.filter((_,i)=>!input.suggestionAudiences?.[i] || input.suggestionAudiences[i]!.includes(id)),story);
-          if (error) return error;
-        }
         if (!openDecision(check, input, players)) {
           return "Choose eligible players from one recorded scene. Each suggestion audience must use distinct seat IDs from this prompt, with one entry per suggestion.";
         }
@@ -2261,15 +2244,7 @@ async function runTurnChain(
         if (repeatsAnsweredDecision(answeredDecision, next)) {
           return "These players already answered this prompt. Update the question or choices to reflect what changed.";
         }
-        if (story) {
-          if (stagedScenes && story.knowledge?.length) return "Record discoveries separately before or after subgroup movement.";
-          const {error} = adjudication.assess(draftText, story);
-          if (error) return error;
-        }
-        const pending = skillRound?.actions.find((action, index) => !alreadyDone(action) && action.plannedCheck &&
-          !skillRound.results.some(({ playerId }) => playerId === action.playerId) &&
-          !(story?.outcomes ?? storyUpdate?.outcomes)?.some((entry) => entry.action === index && entry.status === "blocked"));
-        if (pending) return "Request the outstanding planned skill check before asking a new question, or quote what blocked that action.";
+        if (stagedScenes && story?.knowledge?.length) return "Record discoveries separately before or after subgroup movement.";
         if (story?.milestone?.stage === "resolved" && story.milestone.index === (storyStages?.length ?? 0) - 1) {
           return "Use record_story_checkpoint with an epilogue for the ending.";
         }
@@ -2561,12 +2536,8 @@ async function runTurnChain(
         record(nextMemory, view, "objective", condition.condition, play.plan.mainStory.climax!.routes![condition.route].objective!.result);
       }
       linkEffects(play.plan,nextMemory,skillRound,storyUpdate);
-      if (play.plan.length==="one-off" && !restricted && !currentScene && !stagedScenes && !secretActions.length &&
-          !conclusion && !storyUpdate?.danger && skillRound && stagedDecision && !stagedDecision.playerId &&
-          !stagedDecision.responders && !stagedDecision.suggestionChecks?.some(Boolean)) {
-        const follow=recoveryDecision(nextMemory,view.witnesses,
-          party.flatMap(h=>h.playerId && heroStatus(h)==="standing" ? [h.playerId] : []),
-          !!nextMemory.finale,skillRound.actions.flatMap(a=>a.actionId ? [a.actionId] : []),play.plan,storyUpdate?.puzzle?.index);
+      if (!restricted && !currentScene && !stagedScenes && !secretActions.length && !conclusion && skillRound && stagedDecision) {
+        const follow=recoverAfterRound(play.plan,nextMemory,party,view.witnesses,skillRound,storyUpdate,stagedDecision);
         const copy={...play,session:{...play.session}};
         if (follow && openDecision(copy,follow,players)) stagedDecision=follow;
       }

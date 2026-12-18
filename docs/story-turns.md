@@ -11,6 +11,7 @@ submitted actions and applying their consequences. Files below are in
 | --- | --- |
 | What prevents the next encounter, and where can the party address it? | `story-progression.ts` reads the current area, settled puzzles, narrative and recorded battle result. `story-route.ts` owns physical access and earlier encounter triggers. `story-readiness.ts` verifies a preparation against its original action. |
 | Who submitted the action, who witnessed it, and which checks have already happened? | The adapter supplies the round, party, viewpoint and progress. `story-adjudication.ts` derives actor names, eligible inspections and settled puzzles. |
+| Can this shared round be handled locally? | `story-local.ts` returns one proposed check or decision for eligible rounds. `dm.ts` controls tool availability and executes the proposal. `story-round.ts` supplies the evidence for simultaneous inspections. |
 | Which control did the player choose? | `story-puzzles.ts` resolves the target and prepares a move. `story-route.ts` checks access and material prerequisites. |
 | Is an NPC here, and who witnessed their last move? | `story-presence.ts` reads the latest physical record and prepared starting location. `story-director.ts` applies additional scene and disclosure restrictions. |
 | Can the proposed outcome become a fact? | `story-adjudication.ts` checks action ownership, checks, benefits, objective requirements, narrative citations and coverage. `story-memory.ts` validates individual story notes. |
@@ -47,8 +48,9 @@ See `progression distinguishes` in `story-key-bank.test.ts` and the
    Resolve a device name across the room before considering its setting.
    Two devices with the same short name still need clarification when only
    one is ready. A missing prepared move grants no permission to narrate success.
-3. `bindDecision` joins a prepared result to the spoken response and merges
-   staged receipts by action index. `assess` checks the proposal. `missing`
+3. `storyAdjudication().decision` binds the prepared result to the spoken
+   response, merges receipts by action index, checks the proposal and pending
+   rolls, then validates the options each recipient can see. `missing`
    reports uncovered submissions separately so the host can retain completed
    work during recovery. Replay assesses exactly what was logged and never
    inserts a missing result.
@@ -56,9 +58,26 @@ See `progression distinguishes` in `story-key-bank.test.ts` and the
    combat interruption or incomplete turn can retain receipts. Only a complete
    round can grant passage or advance a branch. Passage uses the obstacles
    settled before the action; preparation uses the resulting mechanism state.
-5. Evaluate the ending and any outstanding commitments before publishing.
+5. `recoverAfterRound` reads the resulting ledger. It can return an unfinished
+   task to its owner, preserving targeted, timed and checked questions.
+   A puzzle setting in the task uses an opaque withdrawal reference so the
+   prompt can't suggest a position. Evaluate the ending before publishing.
    The live adapter also handles host commands, scene handoffs, combat events
    and closing narration. These remain separate from the replay harness.
+
+## When conversation stalls
+
+`audiencePace` reads the quiet turns and recent travel for the exact group.
+The narration can shorten optional exchanges as pressure builds. After three
+quiet turns, `stalledDecision` has one opportunity to replace an ordinary
+follow-up with an approach to a landmark mentioned twice in shared evidence,
+or a return to an adjacent, accessible place where the group was blocked.
+The current action must already have an outcome. New facts, device changes
+and targeted decisions take priority. No movement or combat is applied.
+
+The invitation is deliberately narrow: declining it must leave the players
+free to keep exploring. Test `a stalled party` in `story-key-bank.test.ts`
+and the local planning, audience and deferral cases in `story-replay.test.ts`.
 
 ## Testing a failure
 

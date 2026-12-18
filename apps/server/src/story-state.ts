@@ -625,10 +625,13 @@ export function controlSnapshot(memory:NarrativeMemory) {
 const actionRef=(entry:Action)=>createHash("sha256").update(entry.actionId).digest("hex").slice(0,10);
 const canWithdraw=(entry:Action)=>openAction(entry) && !entry.pendingCommand &&
   entry.status!=="awaiting-roll" && entry.status!=="pending-effect";
+// Repeating a submitted setting in a recovery prompt can recommend it.
+const explicitSetting=(entry:Action)=>/\b(?:left|middle|right|low|high)\b/i.test(entry.intent) &&
+  /\b(?:socket|key|pin|path|station|selector|peg|bell|gong|note)s?\b/i.test(entry.intent);
 function withdrawal(entry:Action,records:Action[],privateReference=false) {
   const intent=entry.intent.replace(/[.!]$/,"");
   const unique=records.filter(a=>a.playerId===entry.playerId && canWithdraw(a) && command(a.intent)===command(intent)).length===1;
-  const target=!privateReference && unique && intent.length<=130 && !/[?;"“”]/.test(intent) ? intent : `reference ${actionRef(entry)}`;
+  const target=!privateReference && !explicitSetting(entry) && unique && intent.length<=130 && !/[?;"“”]/.test(intent) ? intent : `reference ${actionRef(entry)}`;
   return `Withdraw my action: ${target}`;
 }
 /** Personal journal, never public narration. A completed prefix is evidence,
@@ -667,7 +670,7 @@ export function clarificationDecision(memory:NarrativeMemory|undefined,location:
   const task=entry.steps?.[0]?.text ?? entry.intent;
   // Quoting a player's selection in either field can turn a clarification
   // into a recommendation. The opaque reference still targets this request.
-  if (/\b(?:left|middle|right|low|high)\b/i.test(entry.intent) && /\b(?:socket|key|pin|path|station|selector|peg|bell|gong|note)s?\b/i.test(entry.intent))
+  if (explicitSetting(entry))
     return {playerId:entry.playerId,question:`${name}, which single operation do you want to try first, or do you withdraw that request?`,
       suggestions:[withdrawal(entry,records,true)],suggestionChecks:[null]};
   const label=task.length>150 ? `${task.slice(0,147)}…` : task.replace(/[.!?]$/,"");
@@ -682,7 +685,8 @@ export function pendingDecision(memory:NarrativeMemory|undefined,witnesses:strin
     a.witnesses?.length===witnesses.length && witnesses.every(id=>a.witnesses!.includes(id)));
   if (!entry) return;
   const remaining=entry.steps?.filter(s=>!s.done).map(s=>s.text).join(", then ") || entry.intent;
-  const intent=remaining.length>190 ? `${remaining.slice(0,186)}…` : remaining.replace(/[.!?]$/,"");
+  const intent=explicitSetting(entry) ? "Operate the mechanism" :
+    remaining.length>190 ? `${remaining.slice(0,186)}…` : remaining.replace(/[.!?]$/,"");
   return {playerId:entry.playerId,question:`Your earlier action at ${entry.location} is unfinished: “${intent}.” How do you want to finish it, or do you withdraw it?`,
     suggestions:[withdrawal(entry,memory!.actions!)],suggestionChecks:[null]};
 }
@@ -694,10 +698,10 @@ export function recoveryDecision(memory:NarrativeMemory|undefined,witnesses:stri
   if (!memory?.actions || !witnesses.length) return;
   const shared=(a:Action)=>a.witnesses?.length===witnesses.length && witnesses.every(id=>a.witnesses!.includes(id));
   const records=memory.actions;
-  const stalled=records.find(a=>recentIds.includes(a.actionId) && shared(a) && a.repeatedDeferral &&
+  const stalled=records.find(a=>recentIds.includes(a.actionId) && shared(a) && a.repeatedDeferral && canWithdraw(a) &&
     a.status==="deferred" && !a.conflict && !a.check && eligible.includes(a.playerId) && witnesses.includes(a.playerId));
   if (stalled && !closing) {
-    const step=stalled.steps?.find(s=>!s.done)?.text ?? stalled.intent;
+    const step=explicitSetting(stalled) ? "Operate the mechanism" : stalled.steps?.find(s=>!s.done)?.text ?? stalled.intent;
     return {playerId:stalled.playerId,question:`“${step.slice(0,155)}” is still unfinished. What would you change about the approach, or do you withdraw that request?`,
       suggestions:[withdrawal(stalled,records)],suggestionChecks:[null]};
   }
@@ -709,6 +713,7 @@ export function recoveryDecision(memory:NarrativeMemory|undefined,witnesses:stri
     const privateTask=!shared(entry);
     if (privateTask && (!closing || !entry.witnesses?.includes(entry.playerId))) continue;
     const remaining=entry.steps?.find(s=>!s.done)?.text ?? entry.intent;
+    const label=explicitSetting(entry) ? "Operate the mechanism" : remaining;
     if (!privateTask && plan && (closing || changedPuzzle!==undefined)) {
       const areas=plan.areas.filter(a=>a.name===entry.location);
       const matches=areas.length===1 && plan.preparation?.puzzles.flatMap((p,index)=>
@@ -719,7 +724,7 @@ export function recoveryDecision(memory:NarrativeMemory|undefined,witnesses:stri
         if (saved) {
           const state=saved.outcome==="bypassed" ? "bypassed" : "solved";
           return {playerId:entry.playerId,
-            question:`The mechanism at ${entry.location} was already ${state}. Your request “${remaining.slice(0,140)}” is still open. Do you withdraw it, or is there something else you meant to do?`,
+            question:`The mechanism at ${entry.location} was already ${state}. Your request “${label.slice(0,140)}” is still open. Do you withdraw it, or is there something else you meant to do?`,
             suggestions:[withdrawal(entry,records)],suggestionChecks:[null]};
         }
       }
@@ -738,8 +743,8 @@ export function recoveryDecision(memory:NarrativeMemory|undefined,witnesses:stri
         ` ${target}`.endsWith(` ${shorter}`) && ` ${match[2]}`.endsWith(` ${shorter}`) && wordsIn(a.evidence!,shorter);
     });
     if (!closing && !related) continue;
-    const context=related && related.evidence!.length<=180 ? `${related.evidence} ` : "";
-    const task=privateTask ? "an earlier private action" : `“${remaining.slice(0,155)}”`;
+    const context=related && !explicitSetting(entry) && !explicitSetting(related) && related.evidence!.length<=180 ? `${related.evidence} ` : "";
+    const task=privateTask ? "an earlier private action" : `“${label.slice(0,155)}”`;
     return {playerId:entry.playerId,question:`${context}You still have ${task} open. Is anything left to do, or do you withdraw the unfinished request?`,
       suggestions:[withdrawal(entry,records,privateTask)],suggestionChecks:[null]};
   }

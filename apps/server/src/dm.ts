@@ -43,19 +43,20 @@ import { npcNameCandidates } from "./npc-names";
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { sceneCuePrefix, sceneCueStream } from "./scene-cue";
 import { adjacentExits, confrontationGuidance, publicPayoff, revealedExit, revisitedChecks, sceneBlueprint, scenePacket, turnBrief, turnTools, witnessedCast } from "./turn-brief";
-import { authoredCheck, compoundInspection, preparedBenefits, heroStatus, inspectionMethod, inspectionSubject, investigationChallenge, recordedOutcomes, accessChallenge, stabilizationTarget } from "./story-benefits";
+import { authoredCheck, preparedBenefits, heroStatus, inspectionMethod, inspectionSubject, investigationChallenge, accessChallenge, stabilizationTarget } from "./story-benefits";
+import { localProposal } from "./story-local";
 import { appealCitation, helpAndAsk, inspectionCitation } from "./story-intent";
-import { canFinishByNote, checkStoryUpdate, decisionStorySchema, expandEvidence, outcomesSchema, recallScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
-import { availableRoutes, openAction, pendingDecision, preparedRelease, superseded, withdrawIntent } from "./story-state";
+import { canFinishByNote, decisionStorySchema, expandEvidence, outcomesSchema, recallScene, viewpoint, type StoryUpdate } from "./story-memory";
+import { availableRoutes, openAction, pendingDecision, superseded } from "./story-state";
 import { preparation, preparationClarification } from "./story-readiness";
 import { finaleHere, settledPuzzles, storyProgression } from "./story-progression";
 import { actorMention, objectivePassage, command, followThrough, introductionQuestion, introExchange, subjectMatch, thwarted, matchesAction, objectiveCommand, interpret, witnessedResult, spokenQuestion, resemblesObjective, words } from "./story-intent";
 import { bypassDecision, comparisonQuestion, inspectControls, inspectPreview, keyClarification, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, puzzleQuestion, relatedRecollection, selectorTerms, socketClarification, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, sharedServing, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
 import { climaxArea, heardPuzzleFacts, localContacts, preparedObservation, puzzleLead, questionLead, requestedServing, witnessedReplies } from "./story-director";
-import { deferredOutcomes, informationRound, interruptedExchange, proofFor, unansweredRound } from "./story-round";
+import { deferredOutcomes, interruptedExchange, unansweredRound } from "./story-round";
 import { rosterView } from "./story-roster";
-import { preparedPassageGrant, unavailableStations } from "./story-route";
+import { unavailableStations } from "./story-route";
 import { inputDecision } from "./story-puzzles";
 
 export interface DmTurnResult {
@@ -230,134 +231,16 @@ export async function runDmTurn(args: SkillActions & {
   if (args.plan?.length==="one-off" && local && args.localCheck && !args.scene && !args.aftermath && !args.conclusion &&
       !args.preparedTest && !args.progress?.explorationSpells?.length && !context.combat?.active && !contested &&
       offeredTools.ask_player && args.skillActions?.length && !objective && !access) {
-    const ask=offeredTools.ask_player as {execute(input:unknown):Promise<{ok:boolean}>};
-    const cast=context.party.filter(h=>h.playerId && heroStatus(h)==="standing");
-    const audience=context.party.flatMap(h=>h.playerId ? [h.playerId] : []);
-    const names=args.skillActions.map(a=>{
-      const h=cast.find(c=>c.id===a.characterId && c.playerId===a.playerId);
-      return h ? characterNarrationName(h,context.party) : "";
-    });
-    if (solo && args.battleWon && args.memory && !solo.plannedCheck && !args.recordedChecks?.length &&
-        !args.plan.mainStory.milestones.some(m=>m.skillChallenges?.some(c=>
-          matchesAction(solo.text,[c.trigger,c.check.reason,...c.commands ?? []])))) {
-      const quote=preparedRelease(args.plan,args.memory,local.id,true,audience,solo.text,names[0]);
-      if (quote) {
-        onEvent({type:"text",value:quote});
-        const answer=await ask.execute({playerId:null,question:"With the restraints off, whose safety do you check first?",
-          suggestions:["Check on the rescued party","Check on the others"],suggestionChecks:[null,null],
-          story:{outcomes:[{action:0,status:"resolved",quote}]}});
-        if (answer.ok || !args.resetDraft?.()) return {text:quote,toolEvents:[],promptRejected:!answer.ok};
-      }
-    }
-    // An offered check already specifies the actor, stakes and difficulty.
-    // Stage one at a time through the table, preserving earlier rolls.
-    if (!solo && !puzzleScene && !args.battleWon && names.every(Boolean) &&
-        !args.memory?.scenes.some(s=>s.location===local.name && s.danger) &&
-        !args.memory?.actions?.some(a=>a.conflict && openAction(a))) {
-      const pending=args.skillActions.find(a=>{
-        if (!a.plannedCheck || args.recordedChecks?.some(r=>r.playerId===a.playerId) ||
-            args.memory?.actions?.some(r=>r.actionId===a.actionId && (r.check || !openAction(r)))) return false;
-        const {verb,clarify}=interpret(a.text);
-        // Both players selected the same offered task. Once the table has
-        // authorized one roll, stage the other seat's matching check rather
-        // than asking the narrator to decide again. Never reuse the result.
-        if (args.skillActions?.length===2 && args.recordedChecks?.length===1 && !interpret(a.text).condition &&
-            !/[?;"“”]|[.!]\s*\S/.test(a.text) && args.skillActions.some(other=>
-              other.playerId!==a.playerId && other.text===a.text && other.plannedCheck &&
-              other.plannedCheck.skill===a.plannedCheck!.skill && other.plannedCheck.dc===a.plannedCheck!.dc &&
-              other.plannedCheck.reason===a.plannedCheck!.reason && args.recordedChecks?.some(r=>
-                r.playerId===other.playerId && r.skill===other.plannedCheck!.skill && r.success!==undefined))) return true;
-        // The offered check covers the appeal, not the listener's answer.
-        // Never stage a second operation (payment, movement, etc.) with it.
-        if (a.plannedCheck.skill==="persuasion" && /^(reassure|calm|persuade|convince|encourage|appeal)$/.test(verb)) {
-          const parts=clauses(a.text);
-          return parts.length<=2 && parts.every(part=>!interpret(part).clarify && !!interpret(part).object) &&
-            (parts.length===1 || interpret(parts[1]).verb==="ask") && !/[.!]\s*\S/.test(a.text);
-        }
-        if (!clarify) return /^(inspect|look|examine|study|read|trace|help|assist|check|search|steady|brace)$/.test(verb);
-        const inspection=compoundInspection(args.plan!,local.id,a.text) ?? investigationChallenge(args.plan!,local.id,a.text);
-        if (inspection) return inspection.check.skill===a.plannedCheck.skill && inspection.check.dc===a.plannedCheck.dc;
-        // An imminent mishap is the deadline of the offered check, not a
-        // second action or permission to roll on a hypothetical condition.
-        const rescue=a.text.match(/^((?:steady|brace) [\p{L} ’'-]+) before it (?:tips|falls|slips|collapses|breaks|spills)[.!]?$/iu);
-        if (rescue && !interpret(rescue[1]).clarify && clauses(rescue[1]).length===1) return true;
-        // A single offered inspection can name two landmarks. Stage only
-        // its recorded check; this does not authorize any further operation.
-        const pair=a.text.match(/^((?:I )?(?:inspect|examine|study|check|search) [\p{L} -]+) and (?:the )?[\p{L}-]+[.!]?$/iu);
-        return !!pair && !interpret(pair[1]).clarify && clauses(a.text).length===1;
-      });
+    const proposal=localProposal({plan:args.plan,area:local,memory:args.memory,party:context.party,
+      actions:args.skillActions,results:args.recordedChecks ?? [],settled,puzzleScene:!!puzzleScene,battleWon:!!args.battleWon});
+    if (proposal?.kind==="check") {
       const check=offeredTools.request_skill_check as {execute(input:unknown):Promise<{ok:boolean}>}|undefined;
-      if (pending?.plannedCheck && check && (await check.execute({characterId:pending.characterId,
-          skill:pending.plannedCheck.skill,dc:pending.plannedCheck.dc,reason:pending.plannedCheck.reason})).ok)
-        return {text:"",toolEvents:[]};
-    }
-    if (args.recordedChecks?.some(r=>r.challengeId?.startsWith("passage:")) && !args.battleWon &&
-        !args.memory?.actions?.some(a=>a.conflict && openAction(a))) {
-      const round={actions:args.skillActions,results:args.recordedChecks,party:true};
-      const batch=preparedPassageGrant(args.plan,local.id,args.memory,settled,round,names,audience);
-      if (batch && !checkStoryUpdate(batch,batch.text,args.plan,args.memory,
-          {areaId:local.id,location:local.name,witnesses:audience},[...settled],context.party,
-          args.skillActions.map(a=>a.text),args.skillActions.map(a=>a.playerId)) &&
-          !uncoveredActions(args.skillActions,context.party,batch.text,batch,args.memory).length) {
-        onEvent({type:"text",value:batch.text});
-        const answer=await ask.execute({playerId:null,question:batch.refused ?
-          "The way is still blocked. Do you confront the defenders or step back?" :
-          "Do you take the open route or stay here a little longer?",
-          suggestions:batch.refused ? ["Confront the opposition","Step back for now"] : ["Check the way ahead","Look around"],
-          suggestionChecks:[null,null],story:{outcomes:batch.outcomes}});
-        if (answer.ok || !args.resetDraft?.()) return {text:batch.text,toolEvents:[],promptRejected:!answer.ok};
-      }
-    }
-    if (!solo && args.memory && !args.battleWon && (args.recordedChecks?.length ?? 0)<args.skillActions.length) {
-      const round={actions:args.skillActions,results:args.recordedChecks ?? [],party:true};
-      const batch=informationRound(args.plan,local.id,args.memory,round,names,audience);
-      const proof=proofFor(batch,round);
-      if (batch && !checkStoryUpdate(batch.prompt.story,batch.text,args.plan,args.memory,
-          {areaId:local.id,location:local.name,witnesses:audience},[...settled],context.party,
-          args.skillActions.map(a=>a.text),args.skillActions.map(a=>a.playerId),proof) &&
-          !uncoveredActions(args.skillActions,context.party,batch.text,batch.prompt.story,args.memory,proof).length) {
-        onEvent({type:"text",value:batch.text});
-        const result=await ask.execute(batch.prompt);
-        if (result.ok || !args.resetDraft?.()) return {text:batch.text,toolEvents:[],promptRejected:!result.ok};
-      }
-    }
-    if (solo && names[0] && args.memory && !solo.plannedCheck && !args.recordedChecks?.length &&
-        /^withdraw my action: /i.test(solo.text) && solo.text.length<180) {
-      const copy=structuredClone(args.memory);
-      const id=withdrawIntent(copy,solo.playerId,solo.text);
-      const previous=args.memory.actions?.find(a=>a.actionId===id);
-      const reference=/^withdraw my action: reference [a-f0-9]{10}[.!]?$/i.test(solo.text);
-      if (previous && (reference || audience.every(p=>previous.witnesses?.includes(p)))) {
-        const quote=reference ? `${names[0]} withdraws an unfinished action.` :
-          `${names[0]} withdraws the unfinished request: “${previous.intent}”`;
-        const follow=pendingDecision({...copy,actions:copy.actions?.filter(a=>a.actionId!==solo.actionId)},
-          audience,cast.map(h=>h.playerId!));
-        const next=cast.find(h=>h.playerId===follow?.playerId);
-        if (follow && next && follow.playerId!==solo.playerId)
-          follow.question=`${characterNarrationName(next,context.party)}, ${follow.question.replace(/^Your /,"your ")}`;
-        onEvent({type:"text",value:quote});
-        const result=await ask.execute({...(follow ?? {playerId:null,question:"What do you do about the remaining consequences?",
-          suggestions:["Review the outcome","Check on the people affected"],suggestionChecks:[null,null]}),
-          story:{outcomes:[{action:0,status:"abandoned",quote}]}});
-        if (result.ok || !args.resetDraft?.()) return {text:quote,toolEvents:[],promptRejected:!result.ok};
-      }
-    }
-    if (args.recordedChecks?.length && (!solo || !investigationChallenge(args.plan,local.id,solo.text))) {
-      const compiled=recordedOutcomes(args.plan,local.id,{actions:args.skillActions,results:args.recordedChecks},names);
-      if (compiled && !compiled.effects.some(e=>superseded(args.memory,e.consequence)) &&
-          args.skillActions.every(a=>interpret(a.text).verb!=="help" ||
-            localContacts(args.plan!,args.memory,{areaId:local.id,location:local.name,witnesses:audience},a.text).length===1 &&
-            !args.memory?.scenes.some(s=>s.location===local.name && s.danger))) {
-        const passage=compiled.outcomes.filter(o=>!o.together || o.together[0]===o.action).map(o=>o.quote).join("\n\n");
-        const cover=compiled.effects.some(e=>e.cover);
-        onEvent({type:"text",value:passage});
-        const answer=await ask.execute({playerId:null,
-          question:cover ? "Do you use the sheltered approach or keep exploring here?" :
-            `What do you do next at ${local.name} in light of that result?`,
-          suggestions:[cover ? "Examine the sheltered approach" : "Examine the result","Discuss the next step"],
-          suggestionChecks:[null,null],story:{outcomes:compiled.outcomes}});
-        if (answer.ok || !args.resetDraft?.()) return {text:passage,toolEvents:[],promptRejected:!answer.ok};
-      }
+      if (check && (await check.execute(proposal.check)).ok) return {text:"",toolEvents:[]};
+    } else if (proposal) {
+      const ask=offeredTools.ask_player as {execute(input:unknown):Promise<{ok:boolean}>};
+      onEvent({type:"text",value:proposal.text});
+      const answer=await ask.execute(proposal.prompt);
+      if (answer.ok || !args.resetDraft?.()) return {text:proposal.text,toolEvents:[],promptRejected:!answer.ok};
     }
   }
   if (solo && local && args.plan && args.localCheck && !access && !args.scene && !args.aftermath &&

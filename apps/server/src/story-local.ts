@@ -1,0 +1,132 @@
+import type { CampaignPlan, Character, NarrativeMemory, RequestDecisionInput, SkillCheckRound } from "@dnd/shared";
+import { compoundInspection, heroStatus, investigationChallenge, recordedOutcomes } from "./story-benefits";
+import { localContacts } from "./story-director";
+import { interpret, matchesAction } from "./story-intent";
+import { checkStoryUpdate, uncoveredActions, type StoryUpdate } from "./story-memory";
+import { characterNarrationName } from "./story-narration";
+import { clauses } from "./story-operations";
+import { informationRound, proofFor, type InspectionProof } from "./story-round";
+import { preparedPassageGrant } from "./story-route";
+import { openAction, pendingDecision, preparedRelease, superseded, withdrawIntent } from "./story-state";
+
+type Action=SkillCheckRound["actions"][number] & {characterId:string};
+type LocalRound={
+  plan:CampaignPlan; area:CampaignPlan["areas"][number]; memory?:NarrativeMemory;
+  party:Character[]; actions:Action[]; results:SkillCheckRound["results"];
+  settled:Set<number>; puzzleScene:boolean; battleWon:boolean;
+};
+type Proposal=
+  | {kind:"check"; check:NonNullable<Action["plannedCheck"]> & {characterId:string}}
+  | {kind:"decision"; text:string; prompt:RequestDecisionInput & {story:StoryUpdate}};
+
+// A matching roll for a partner confirms the offer, never its result for
+// this hero. A second operation still needs independent adjudication.
+function offeredCheck({plan,area,memory,actions,results}:LocalRound) {
+  for (const a of actions) {
+    const check=a.plannedCheck;
+    if (!check || results.some(r=>r.playerId===a.playerId) ||
+        memory?.actions?.some(r=>r.actionId===a.actionId && (r.check || !openAction(r)))) continue;
+    const {verb,clarify,condition}=interpret(a.text);
+    const partner=actions.length===2 && results.length===1 && actions.find(other=>
+      other.playerId!==a.playerId && other.text===a.text && other.plannedCheck?.skill===check.skill &&
+      other.plannedCheck.dc===check.dc && other.plannedCheck.reason===check.reason &&
+      results[0].playerId===other.playerId && results[0].skill===check.skill && results[0].success!==undefined);
+    if (partner && !condition && !/[?;"“”]|[.!]\s*\S/.test(a.text)) return a;
+    if (check.skill==="persuasion" && /^(reassure|calm|persuade|convince|encourage|appeal)$/.test(verb)) {
+      const parts=clauses(a.text);
+      if (parts.length<=2 && parts.every(part=>!interpret(part).clarify && !!interpret(part).object) &&
+          (parts.length===1 || interpret(parts[1]).verb==="ask") && !/[.!]\s*\S/.test(a.text)) return a;
+      continue;
+    }
+    if (!clarify) {
+      if (/^(inspect|look|examine|study|read|trace|help|assist|check|search|steady|brace)$/.test(verb)) return a;
+      continue;
+    }
+    const inspection=compoundInspection(plan,area.id,a.text) ?? investigationChallenge(plan,area.id,a.text);
+    if (inspection) {
+      if (inspection.check.skill===check.skill && inspection.check.dc===check.dc) return a;
+      continue;
+    }
+    // A deadline or two landmarks can still describe a single task.
+    const rescue=a.text.match(/^((?:steady|brace) [\p{L} ’'-]+) before it (?:tips|falls|slips|collapses|breaks|spills)[.!]?$/iu);
+    if (rescue && !interpret(rescue[1]).clarify && clauses(rescue[1]).length===1) return a;
+    const pair=a.text.match(/^((?:I )?(?:inspect|examine|study|check|search) [\p{L} -]+) and (?:the )?[\p{L}-]+[.!]?$/iu);
+    if (pair && !interpret(pair[1]).clarify && clauses(a.text).length===1) return a;
+  }
+}
+
+// Read-only planning for an eligible shared round. No provider, roll, text
+// stream or save writes. Execution still goes through the table's tools.
+export function localProposal(turn:LocalRound):Proposal|undefined {
+  const {plan,area,memory,party,actions,results,settled,puzzleScene,battleWon}=turn;
+  if (!actions.length || plan.length!=="one-off") return;
+  const cast=party.filter(h=>h.playerId && heroStatus(h)==="standing");
+  const witnesses=party.flatMap(h=>h.playerId ? [h.playerId] : []);
+  const names=actions.map(a=>{
+    const h=cast.find(c=>c.id===a.characterId && c.playerId===a.playerId);
+    return h ? characterNarrationName(h,party) : "";
+  });
+  if (!names.every(Boolean)) return;
+  const solo=actions.length===1 ? actions[0] : undefined;
+  const round={actions,results,party:true};
+  const view={areaId:area.id,location:area.name,witnesses};
+  const danger=memory?.scenes.some(s=>s.location===area.name && s.danger);
+  const conflict=memory?.actions?.some(a=>a.conflict && openAction(a));
+  const valid=(text:string,story:StoryUpdate,proof?:InspectionProof)=>
+    !checkStoryUpdate(story,text,plan,memory,view,[...settled],party,actions.map(a=>a.text),actions.map(a=>a.playerId),proof) &&
+    !uncoveredActions(actions,party,text,story,memory,proof).length;
+  const shared=(text:string,question:string,suggestions:string[],outcomes:StoryUpdate["outcomes"]):Proposal=>
+    ({kind:"decision",text,prompt:{playerId:null,question,suggestions,suggestionChecks:suggestions.map(()=>null),story:{outcomes}}});
+
+  if (solo && memory && !solo.plannedCheck && !results.length) {
+    if (battleWon && !plan.mainStory.milestones.some(m=>m.skillChallenges?.some(c=>
+        matchesAction(solo.text,[c.trigger,c.check.reason,...c.commands ?? []])))) {
+      const quote=preparedRelease(plan,memory,area.id,true,witnesses,solo.text,names[0]);
+      if (quote) return shared(quote,"With the restraints off, whose safety do you check first?",
+        ["Check on the rescued party","Check on the others"],[{action:0,status:"resolved",quote}]);
+    }
+    if (/^withdraw my action: /i.test(solo.text) && solo.text.length<180) {
+      const copy=structuredClone(memory);
+      const id=withdrawIntent(copy,solo.playerId,solo.text);
+      const previous=memory.actions?.find(a=>a.actionId===id);
+      const reference=/^withdraw my action: reference [a-f0-9]{10}[.!]?$/i.test(solo.text);
+      if (!previous || !reference && !witnesses.every(p=>previous.witnesses?.includes(p))) return;
+      const quote=reference ? `${names[0]} withdraws an unfinished action.` :
+        `${names[0]} withdraws the unfinished request: “${previous.intent}”`;
+      const follow=pendingDecision({...copy,actions:copy.actions?.filter(a=>a.actionId!==solo.actionId)},
+        witnesses,cast.map(h=>h.playerId!));
+      const next=cast.find(h=>h.playerId===follow?.playerId);
+      if (follow && next && follow.playerId!==solo.playerId)
+        follow.question=`${characterNarrationName(next,party)}, ${follow.question.replace(/^Your /,"your ")}`;
+      return {kind:"decision",text:quote,prompt:{...(follow ?? {playerId:null,question:"What do you do about the remaining consequences?",
+        suggestions:["Review the outcome","Check on the people affected"],suggestionChecks:[null,null]}),
+        story:{outcomes:[{action:0,status:"abandoned",quote}]}}};
+    }
+  }
+  if (!battleWon && !conflict) {
+    if (!solo && !puzzleScene && !danger) {
+      const pending=offeredCheck(turn);
+      if (pending?.plannedCheck) return {kind:"check",check:{characterId:pending.characterId,...pending.plannedCheck}};
+    }
+    if (results.some(r=>r.challengeId?.startsWith("passage:"))) {
+      const batch=preparedPassageGrant(plan,area.id,memory,settled,round,names,witnesses);
+      if (batch && valid(batch.text,{outcomes:batch.outcomes})) return shared(batch.text,
+        batch.refused ? "The way is still blocked. Do you confront the defenders or step back?" :
+          "Do you take the open route or stay here a little longer?",
+        batch.refused ? ["Confront the opposition","Step back for now"] : ["Check the way ahead","Look around"],batch.outcomes);
+    }
+    if (!solo && memory && results.length<actions.length) {
+      const batch=informationRound(plan,area.id,memory,round,names,witnesses);
+      if (batch && valid(batch.text,batch.prompt.story,proofFor(batch,round))) return {kind:"decision",...batch};
+    }
+  }
+  if (!results.length || solo && investigationChallenge(plan,area.id,solo.text)) return;
+  const compiled=recordedOutcomes(plan,area.id,round,names);
+  if (!compiled || compiled.effects.some(e=>superseded(memory,e.consequence)) ||
+      actions.some(a=>interpret(a.text).verb==="help" && (danger || localContacts(plan,memory,view,a.text).length!==1))) return;
+  const text=compiled.outcomes.filter(o=>!o.together || o.together[0]===o.action).map(o=>o.quote).join("\n\n");
+  const cover=compiled.effects.some(e=>e.cover);
+  return shared(text,cover ? "Do you use the sheltered approach or keep exploring here?" :
+    `What do you do next at ${area.name} in light of that result?`,
+    [cover ? "Examine the sheltered approach" : "Examine the result","Discuss the next step"],compiled.outcomes);
+}

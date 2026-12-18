@@ -55,8 +55,11 @@ earlier encounter still depends on puzzle 0 at the square. Check the encounter
 trigger and recorded outcomes before changing the finale. Route order alone
 doesn't establish a puzzle requirement.
 
-The simulator logs the same `progression` fields on the first player choice
-of each round. Group by run and order by event ordinal. A repeated phase is
+Replay also shows `quietTurns` and `looping` for the witnesses in that
+snapshot. The simulator logs `progression` on the first player choice
+of each round. `proposedRedirect` on the beat distinguishes an immediate
+obstacle from an invitation after a stall. Recovery or closure may supersede
+that proposal; check the actual question. Group by run and order by event ordinal. A repeated phase is
 a lead: check the actions and receipts for actual progress within that phase.
 These diagnostics stay out of player prompts and grading. Replay still checks
 both the verdict and saved state and exits unsuccessfully on either mismatch.
