@@ -48,13 +48,20 @@ test("campaign experience sets the combat view without restricting a fighter's a
   await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
   await json(await request.post("/api/table/combat/start", {
     headers: hostHeaders, data: {
-      monsters: [{ kind: "ogre", count: 1 }], surprise: { heroIds: [], monsterIndices: [0] },
+      monsters: [{ kind: "ogre", count: 2 }], surprise: { heroIds: [], monsterIndices: [0, 1] },
     },
   }));
   await openTable(page, player);
   const actions = page.getByRole("form", { name: "Combat actions" });
   const more = actions.getByRole("button", { name: "More actions", exact: true });
   await expect(more).toBeVisible();
+  const foes = actions.getByRole("button", { name: /Target Ogre.*enemy/i });
+  await expect(foes).toHaveCount(2);
+  await expect(foes.first()).toHaveAttribute("aria-pressed", "true");
+  await foes.last().click();
+  await expect(foes.last()).toHaveAttribute("aria-pressed", "true");
+  await expect(foes.first()).toHaveAttribute("aria-pressed", "false");
+  await expect(actions.getByRole("group", { name: "Turn controls" })).toContainText(/Target: Ogre.*2.*enemy/i);
   await expect(actions.getByText("Ready a weapon attack", { exact: true })).toHaveCount(0);
   await expect(actions.getByRole("combobox", { name: "Action", exact: true })).toHaveCount(0);
   await more.click();
@@ -109,6 +116,7 @@ test("a sorcerer can use Metamagic from Focused combat", async ({ page, request 
   const spell = actions.getByRole("combobox", { name: "Spell", exact: true });
   await expect(spell).toHaveValue("");
   await spell.selectOption("magic_missile");
+  await expect(actions.locator('.roll-preview [data-icon="force"]')).toBeVisible();
   await expect(actions.getByText(/Level 1 slot \(/)).toBeVisible();
   const metamagic = actions.getByRole("combobox", { name: "Metamagic", exact: true });
   await expect(metamagic).toBeHidden();
@@ -3283,7 +3291,8 @@ test("open character sheets follow live progression, spell slots, and temporary 
   const bonusPick = actions.getByRole("combobox", { name: "Bonus spell or strike" });
   await expect(bonusPick.locator("option")).toHaveCount(2);
   await bonusPick.selectOption("shield_of_faith");
-  await actions.getByRole("combobox", { name: "Target", exact: true }).selectOption(guard.hero.id);
+  await actions.getByRole("button", { name: `Target ${guard.hero.name} (ally)` }).click();
+  await expect(actions.getByRole("combobox", { name: "Target", exact: true })).toHaveValue(guard.hero.id);
   await actions.getByRole("button", { name: "Cast spell", exact: true }).click();
   await expect(guardStatus).toContainText("Shield of Faith");
   await expect(priestStatus).toContainText("Concentrating: Shield of Faith");

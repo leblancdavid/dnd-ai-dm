@@ -7,7 +7,6 @@ import {
   DEFAULT_DECISION_LEADER_LIMIT,
   DEFAULT_ONE_OFF_HOURS,
   DEFAULT_PARTY_RANGE,
-  DEFAULT_PLAYER_EXPERIENCE,
   DEFAULT_STORY_LANGUAGE,
   MAX_CAMPAIGN_PLAYERS,
   MAX_CHARACTER_LEVEL,
@@ -128,7 +127,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
   const [startingLevel, setStartingLevel] = useState(String(DEFAULT_CAMPAIGN_LEVEL_RANGE.min));
   const [finalLevel, setFinalLevel] = useState<string | null>(null);
   const [storyLanguage, setStoryLanguage] = useState(DEFAULT_STORY_LANGUAGE);
-  const [playerExperience, setPlayerExperience] = useState(DEFAULT_PLAYER_EXPERIENCE);
+  const [playerExperience, setPlayerExperience] = useState(() => PlayerExperienceSchema.parse("beginner"));
   const [minPlayers, setMinPlayers] = useState(String(DEFAULT_PARTY_RANGE.min));
   const [maxPlayers, setMaxPlayers] = useState(String(DEFAULT_PARTY_RANGE.max));
   const [decisionLeaderLimit, setDecisionLeaderLimit] = useState(String(DEFAULT_DECISION_LEADER_LIMIT));
@@ -253,8 +252,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
           <p className="eyebrow">New campaign</p>
           <h1>Forge a world</h1>
           <p className="lede small">
-            Prepare the whole campaign before play. If you’re also playing, you can leave the hook hidden
-            and skip the private plan in the host console.
+            Choose an adventure, then share the table code with your players. You can keep the suggested settings.
           </p>
 
           <div className="campaign-template-picker">
@@ -289,10 +287,8 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
               <small>Leave blank to load immediately. If available, AI picks matching details for the opening. The clues and outcomes stay the same.</small>
             </label>
           </> : <>
-          <p className="muted small">
-            {isCustom ? "Describe your campaign. Leave setting or atmosphere blank to let the DM infer it."
-              : "Use this springboard as written, or change the setting, atmosphere, and opening hook."}
-          </p>
+          <details className="setup-options" key={scenarioId} open={isCustom || undefined}>
+          <summary>{isCustom ? "Describe your adventure" : "Customize the setting and story"}</summary>
 
           <BriefField
             key={`${scenarioId}-setting`}
@@ -333,6 +329,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
             </label>
           )}
 
+          </details>
           <label className="field">
             <span>Campaign length</span>
             <select value={length} onChange={(event) => setLength(CampaignLengthSchema.parse(event.target.value))}>
@@ -360,6 +357,8 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
           )}
 
           </>}
+          <details className="setup-options">
+          <summary>Character levels · {startingLevel}{length !== "one-off" && finalLevel && `–${finalLevel}`}</summary>
           <div className="campaign-party-range">
             <label className="field">
               <span>{length === "one-off" ? "Character level" : "Starting level"}</span>
@@ -382,6 +381,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
               : "New characters begin at the starting level. Their entry level rises as the party completes story acts, reaching the final level for the finale."}
           </p>
 
+          </details>
           <label className="field">
             <span>Player experience</span>
             <select value={playerExperience} disabled={creating} aria-describedby="player-experience-help"
@@ -392,7 +392,8 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
             </select>
           </label>
           <p id="player-experience-help" className="muted small">
-            Beginner starts players in Focused combat view. Intermediate starts them in Full view. Players can switch views at any time.
+            {playerExperience === "beginner" ? "Quick build sets up each hero. Focused combat shows the main actions first."
+              : "Guided build lets players customize their heroes. Full combat shows more options."} Players can switch views.
           </p>
 
           {!prepared && <>
@@ -427,6 +428,8 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
             </label>
           </div>
           <p className="muted small">Use the same number for a fixed-size party. The host is excluded.</p>
+          <details className="setup-options">
+          <summary>Names and shared decisions</summary>
           <label className="field">
             <span>Players who can answer each shared prompt</span>
             <input type="number" min={1} step={1} placeholder="All players" value={decisionLeaderLimit}
@@ -454,6 +457,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
             />
           </label>
 
+          </details>
           {error && <p className="form-error" role="alert">{error}</p>}
 
           <button type="submit" className="primary-button" disabled={creating}>

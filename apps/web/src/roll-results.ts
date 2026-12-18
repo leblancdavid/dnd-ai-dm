@@ -1,5 +1,5 @@
 import { formatModifier, parseDice } from "@dnd/rules-engine";
-import { SKILL_LABELS, type Skill, type ToolEvent } from "@dnd/shared";
+import { DamageTypeSchema, SKILL_LABELS, type DamageType, type Skill, type ToolEvent } from "@dnd/shared";
 
 export interface DiceResult {
   label: string;
@@ -9,6 +9,7 @@ export interface DiceResult {
   modifier: number;
   total: number;
   outcome?: string;
+  damageType?: DamageType;
   discarded?: number;
   effectiveFace?: number;
   rolledTotal?: number;
@@ -86,9 +87,11 @@ export function toolDice({ name, input, result }: ToolEvent): DiceResult[] {
   if (!data || data.ok === false || typeof data.error === "string") return [];
 
   const dice: DiceResult[] = [];
-  const add = (label: string, value: unknown, outcome?: string) => {
+  const add = (label: string, value: unknown, outcome?: string, type?: unknown) => {
     const roll = diceResult(label, value);
-    if (roll?.faces.length) dice.push({ ...roll, outcome });
+    if (!roll?.faces.length) return;
+    const damageType = typeof type === "string" ? DamageTypeSchema.safeParse(type).data : undefined;
+    dice.push({ ...roll, outcome, damageType });
   };
 
   const attackOutcome = (attack: Record<string, unknown> | undefined) =>
@@ -108,7 +111,7 @@ export function toolDice({ name, input, result }: ToolEvent): DiceResult[] {
 
   const attack = record(data.attack);
   if (!data.attackAlreadyRolled) add("Attack", attack?.attack ?? attack, attackOutcome(attack));
-  add("Damage", attack?.damage);
+  add("Damage", attack?.damage, undefined, data.damageType ?? attack?.damageType);
   const skill = record(input)?.skill;
   const tool = name === "tool_check" ? record(input)?.tool : undefined;
   const checkLabel = typeof tool === "string" ? `${tool} check` :
@@ -125,36 +128,36 @@ export function toolDice({ name, input, result }: ToolEvent): DiceResult[] {
   add("Poison save", poison?.save);
   if (!venom?.sharedSave) add("Venom save", venom?.save);
   add("Condition save", record(data.ailment)?.save);
-  add("Poison damage", poison?.roll);
+  add("Poison damage", poison?.roll, undefined, "poison");
   const extra = record(data.extraDamage);
-  if (typeof extra?.type === "string") add(`${extra.type} damage`, extra.roll);
+  if (typeof extra?.type === "string") add(`${extra.type} damage`, extra.roll, undefined, extra.type);
   add("Inspiration", data.inspiration);
   if (Array.isArray(data.dartRolls)) {
     for (const [index, value] of data.dartRolls.entries()) {
       const dart = record(value);
       if (typeof dart?.name === "string") {
-        add(`Dart ${index + 1} → ${dart.name}`, dart.roll, dart.blocked ? "Blocked by Shield" : "Force damage");
+        add(`Dart ${index + 1} → ${dart.name}`, dart.roll, dart.blocked ? "Blocked by Shield" : "Force damage", "force");
       }
     }
   } else if (Array.isArray(data.damageParts) && data.damageParts.length > 1) {
     for (const part of data.damageParts) {
       const damage = record(part);
-      if (typeof damage?.type === "string") add(`${damage.type} damage`, damage.roll);
+      if (typeof damage?.type === "string") add(`${damage.type} damage`, damage.roll, undefined, damage.type);
     }
   } else if (!attack?.damage) {
-    add("Damage", data.damageRoll ?? data.damage);
+    add("Damage", data.damageRoll ?? data.damage, undefined, data.damageType);
   }
   add("Sneak Attack", data.sneakAttack);
   add("Brutal Critical", data.brutalCritical);
   add("Savage Attacks", data.savageAttacks);
-  add("Divine Smite (radiant)", data.divineSmite);
-  add("Improved Divine Smite (radiant)", data.improvedDivineSmite);
-  add("Divine Favor (radiant)", data.divineFavor);
-  add("Divine Strike (radiant)", data.lifeDivineStrike);
+  add("Divine Smite (radiant)", data.divineSmite, undefined, "radiant");
+  add("Improved Divine Smite (radiant)", data.improvedDivineSmite, undefined, "radiant");
+  add("Divine Favor (radiant)", data.divineFavor, undefined, "radiant");
+  add("Divine Strike (radiant)", data.lifeDivineStrike, undefined, "radiant");
   add("Hit point pool", data.hpPool);
-  add("Acid Arrow splash", data.splash);
+  add("Acid Arrow splash", data.splash, undefined, "acid");
   if (name === "acid_arrow_damage" && Array.isArray(data.rolls)) {
-    for (const roll of data.rolls) add("Acid Arrow lingering damage", roll);
+    for (const roll of data.rolls) add("Acid Arrow lingering damage", roll, undefined, "acid");
   }
   const stunning = record(data.stunningStrike);
   add("Stunning Strike save", stunning?.save, stunning?.stunned ? "Stunned" : "Resisted");

@@ -1290,6 +1290,12 @@ export default function TableView({ session, onLeave }: Props) {
 
   const narrationStatus = narrationError ?? (waitingForAudio ? "Click or press a key to start narration."
     : preparingNarration ? "Preparing audio on the host…" : null);
+  const syncControl = readAloud && !streamMode && !sharedAudio && <label className="small"><input type="checkbox" checked={syncReading}
+    onChange={event => {
+      const sync = event.target.checked;
+      setSyncReading(sync);
+      try { localStorage.setItem("lorekeeper.syncReading", sync ? "on" : "off"); } catch { /* Session only */ }
+    }} /> Sync first line to speech</label>;
   const narrationControls = sharedAudio ? (
     <div className="story-narration"><p role="status">Narration plays from the DM’s screen.</p></div>
   ) : narrationSupported() && (
@@ -1308,12 +1314,7 @@ export default function TableView({ session, onLeave }: Props) {
             : <path d="m16 9 6 6m0-6-6 6" />}
         </svg>
       </button>
-      {readAloud && !streamMode && <label className="small"><input type="checkbox" checked={syncReading}
-        onChange={event => {
-          const sync = event.target.checked;
-          setSyncReading(sync);
-          try { localStorage.setItem("lorekeeper.syncReading", sync ? "on" : "off"); } catch { /* Session only */ }
-        }} /> Sync first line to speech</label>}
+      {isDm && syncControl}
       <p role="status">{streamMode && narrationError
         ? "Audio couldn’t play. Select the speaker to try again."
         : narrationStatus}</p>
@@ -2088,6 +2089,10 @@ export default function TableView({ session, onLeave }: Props) {
 
         <section id="view-Settings" role="tabpanel" aria-labelledby="tab-Settings" hidden={tab !== "Settings"} className="table-panels">
           <AppearanceSettings canStream={isDm} />
+          {!isDm && syncControl && <section className="panel">
+            <header className="panel-head"><h2>Narration</h2></header>
+            {syncControl}
+          </section>}
           <section className="panel">
             <header className="panel-head"><h2>Combat display</h2></header>
             {isDm && <label className="field">
@@ -2101,7 +2106,7 @@ export default function TableView({ session, onLeave }: Props) {
                   <option key={level} value={level}>{PLAYER_EXPERIENCE_LABELS[level]}</option>
                 ))}
               </select>
-              <small>Sets the starting combat view for players who follow the campaign default.</small>
+              <small>Beginner starts new heroes in Quick build and defaults to Focused combat. Intermediate starts with Guided build and Full combat.</small>
             </label>}
             <label className="field">
               <span>My combat view</span>
@@ -2590,6 +2595,7 @@ export default function TableView({ session, onLeave }: Props) {
           {!isDm && !myCharacter && !combat && (
             <section className="panel creator-panel">
               <CharacterCreator
+                beginner={playerExperience === "beginner"}
                 token={session.token}
                 playerName={state.me.name}
                 entryLevel={state.play.entryLevel}

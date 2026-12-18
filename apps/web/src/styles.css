@@ -168,6 +168,24 @@
   --blue: #315b66;
 }
 
+:root[data-theme^="christmas"] .brand-mark {
+  background: url("./assets/ui/holly.svg") center / contain no-repeat;
+}
+:root[data-theme^="christmas"] .brand-mark > * { display: none; }
+:root[data-theme^="christmas"] :is(.topbar, .app-header) {
+  border-bottom: 3px solid #a23448;
+}
+:root[data-theme^="christmas"] .hero::after {
+  background:
+    radial-gradient(circle, #fff9 1px, transparent 1.6px) 0 0 / 81px 91px,
+    radial-gradient(circle, #fff9 1.4px, transparent 2px) 17px 12px / 127px 115px;
+  mask-image: linear-gradient(90deg, transparent 38%, #000 65%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-theme^="christmas"] .hero::after { animation: snowfall 4s ease-out; }
+  @keyframes snowfall { from { transform: translateY(-55px); opacity: 0; } }
+}
+
 :root[data-heading-font="cinzel"] {
   --text-font: "Cinzel", var(--serif);
 }
@@ -817,53 +835,68 @@ button:disabled {
 .landing-main {
   max-width: 1216px;
   margin: 0 auto;
-  padding: 42px 32px 64px;
+  padding: 32px 32px 48px;
 }
+.setup-options {
+  padding: 10px 0;
+  margin: 12px 0;
+  border-block: 1px solid var(--line);
+}
+.setup-options summary {
+  cursor: pointer;
+  padding-block: 6px;
+  color: var(--gold-bright);
+}
+.setup-options[open] summary { margin-bottom: 10px; }
+
+.landing .topbar {
+  padding-inline: max(32px, (100% - 1152px) / 2);
+}
+.rules-link { display: inline-flex; align-items: center; gap: 8px; }
+.landing .brand-name { font: 500 1.6rem "Cinzel", var(--serif); letter-spacing: .06em; }
+.landing .brand-tag { margin: 0; letter-spacing: .28em; }
+.landing .brand-mark { width: 45px; height: 50px; }
+.landing .theme-picker select { field-sizing: content; padding: 10px 8px 10px 0; }
+.landing .theme-picker { padding-left: 12px; }
 
 .hero {
   --frame-inset: 8px;
+  --cover-edge: #f0c68170;
   display: grid;
-  grid-template-columns: minmax(0, 0.94fr) minmax(0, 1.06fr);
+  min-height: clamp(340px, 34vw, 410px);
   border: 1px solid var(--gold-line);
   border-radius: 6px;
-  background: var(--bound-page);
+  background: url("./assets/ui/valley.webp") center / 100% 100% no-repeat #0d1723;
   box-shadow: var(--shadow);
   overflow: hidden;
+  color: #fff4df;
 }
 
 .hero-copy {
-  position: relative;
-  isolation: isolate;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  padding: clamp(1.75rem, 4.25vw, 3.25rem);
-  overflow: hidden;
+  padding: 2.3rem 0 2.3rem clamp(2rem, 5vw, 4rem);
+  width: 48%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-shadow: 0 2px 8px #09111c;
 }
 
-.hero-copy::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  background: var(--gold);
-  opacity: 0.12;
-  mask: var(--compass-rose) right -3.75rem bottom -5.5rem / 17rem no-repeat;
-  pointer-events: none;
+.hero-copy .eyebrow {
+  color: #f3ce8a;
+  letter-spacing: .24em;
+  font-size: .75rem;
 }
-
-.hero-copy::after {
+.hero-copy .eyebrow::after {
   content: "";
-  width: 8rem;
-  height: 1.125rem;
-  margin-top: clamp(0.875rem, 2vw, 1.5rem);
-  background: var(--gold);
-  mask: var(--printers-flourish) left center / contain no-repeat;
-  pointer-events: none;
+  height: 1px;
+  width: 4rem;
+  background: linear-gradient(90deg, currentColor, transparent);
 }
 
 .hero h1 {
-  font-size: clamp(2.25rem, calc(5vw * var(--text-scale)), 3.875rem);
+  font-size: clamp(2.25rem, calc(5.35vw * var(--text-scale)), 4.25rem);
   line-height: 1.02;
   margin: 12px 0 18px;
   text-wrap: balance;
@@ -872,45 +905,50 @@ button:disabled {
 
 .hero h1 em {
   display: block;
-  color: var(--gold-bright);
+  color: #f7ce84;
   font-weight: inherit;
 }
 
 .hero-copy .lede {
-  max-width: 38ch;
+  color: #eee8df;
+  max-width: 36ch;
+  line-height: 1.5;
 }
 
-.hero-art {
-  display: grid;
-  position: relative;
-  min-height: 0;
-  background: #17171c;
-  border-inline-start: 3px double var(--gold-line);
+.path-title {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  margin: 28px 0 18px;
+  color: var(--gold-bright);
+  font: 500 .975rem "Cinzel", var(--serif);
+  letter-spacing: .17em;
+  text-align: center;
 }
-
-.hero-illustration {
-  display: block;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  object-fit: cover;
+.path-title::before, .path-title::after {
+  content: "";
+  flex: 1;
+  height: 10px;
+  background: linear-gradient(90deg, transparent, var(--gold-line)) left center / calc(100% - 8px) 1px no-repeat,
+    conic-gradient(from 45deg, var(--gold) 25%, transparent 0 75%, var(--gold) 0) right center / 8px 8px no-repeat;
 }
+.path-title::after { transform: scaleX(-1); }
 
 .role-cards {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
-  margin-top: 22px;
 }
 
 .role-card {
   --role-ink: var(--gold);
   --cover-edge: color-mix(in srgb, var(--role-ink) 36%, transparent);
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: clamp(14px, 2vw, 22px);
-  padding: 24px clamp(18px, 2.75vw, 32px);
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: clamp(12px, 1.5vw, 20px);
+  padding: 26px clamp(18px, 2vw, 28px);
   text-align: left;
   background:
     var(--material-grain),
@@ -936,21 +974,11 @@ button:disabled {
 }
 
 .role-icon {
-  width: 3.625rem;
-  height: 3.625rem;
-  padding: 0.875rem;
-  border: 1px solid color-mix(in srgb, var(--role-ink) 45%, var(--line));
-  border-radius: 50% 50% 46% 46%;
-  background:
-    var(--material-grain),
-    radial-gradient(ellipse at 35% 20%, var(--cover-edge), transparent 78%),
-    var(--panel-2);
-  box-shadow: inset 0 0 0 3px var(--panel), inset 0 0 0 4px var(--cover-edge), 0 3px 7px var(--gold-dim);
-  color: var(--role-ink);
-  stroke-width: 1.4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  width: clamp(68px, 8vw, 100px);
+  filter: drop-shadow(0 5px 4px #140d0938);
+  transition: transform .25s ease;
 }
+.role-card:hover .role-icon { transform: rotate(-6deg) scale(1.05); }
 
 .role-copy {
   display: flex;
@@ -966,11 +994,11 @@ button:disabled {
   font-weight: 600;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--role-ink);
 }
 
 .role-title {
-  font-size: 1.75rem;
+  font-size: 1.95rem;
   line-height: 1.15;
 }
 
@@ -982,14 +1010,15 @@ button:disabled {
 }
 
 .role-action {
-  align-self: flex-start;
-  margin-top: auto;
-  padding: 7px 0 2px;
-  border-bottom: 1px solid var(--cover-edge);
-  font-family: var(--ui-font);
-  font-size: 0.75rem;
-  font-weight: 700;
+  font: 1.65rem var(--serif);
   color: var(--role-ink);
+}
+.how-to { margin-top: 20px; }
+.how-to summary { width: fit-content; margin: auto; padding: 10px; color: var(--gold-bright); cursor: pointer; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .hero-copy, .decision-card:not([hidden]) { animation: unveil .36s ease-out; }
+  @keyframes unveil { from { opacity: .35; transform: translateY(6px); } }
 }
 
 .role-action span {
@@ -1797,7 +1826,7 @@ button:disabled {
 }
 
 .combatant-token[data-enemy] {
-  color: var(--gold-bright);
+  color: var(--blood);
 }
 
 .initiative-tokens .combatant-token {
@@ -1931,6 +1960,7 @@ button:disabled {
 .player-story-actions:has(.player-action-controls > div:not([hidden]) > .combat-turn-panel) {
   justify-content: flex-start;
   container-type: size;
+  padding: 9px;
 }
 
 .turn-plan-toggle {
@@ -2241,13 +2271,59 @@ button:disabled {
   margin: 0;
 }
 
+.action-icon {
+  flex: none;
+  display: inline-block;
+  width: 1.25em;
+  height: 1.25em;
+  vertical-align: -.25em;
+  margin-right: .35em;
+}
+.combat-choices { min-width: 0; }
+@container story-column (min-width: 42rem) {
+  .combat-turn-content {
+    display: grid;
+    grid-template-columns: minmax(12rem, 30%) minmax(0, 1fr);
+    column-gap: 16px;
+    align-items: start;
+  }
+  .combat-action-status { grid-column: 1 / -1; margin: 0; }
+  .combat-choices { grid-column: 2; margin-top: 9px; }
+}
+.action-icon[data-icon="fire"] { color: light-dark(#ae3616, #ff9963); }
+.action-icon:is([data-icon="cold"], [data-icon="thunder"]) { color: light-dark(#126086, #96deff); }
+.action-icon:is([data-icon="poison"], [data-icon="acid"], [data-icon="heal"]) { color: var(--green); }
+.action-icon:is([data-icon="lightning"], [data-icon="radiant"]) { color: var(--gold-bright); }
+.action-icon:is([data-icon="magic"], [data-icon="necrotic"], [data-icon="psychic"], [data-icon="force"]) {
+  color: light-dark(#764289, #ddacf8);
+}
+.side-label, .combat-party-status h3 {
+  font: 700 .7rem var(--ui-font);
+  color: var(--blue);
+  text-transform: uppercase;
+  letter-spacing: .09em;
+}
+.combat-party-status h3 {
+  display: flex;
+  align-items: center;
+  margin: 9px 0 5px;
+}
+.combat-party-status h3::after {
+  content: "";
+  flex: 1;
+  margin-left: 8px;
+  height: 1px;
+  background: linear-gradient(90deg, currentColor, transparent);
+  opacity: .5;
+}
+.side-label[data-enemy], .combat-party-status h3[data-enemy] { color: var(--blood); }
 .combat-party-status {
   margin-bottom: 10px;
 }
 
 .combat-party-status ul {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
   gap: 6px;
   list-style: none;
   margin: 0;
@@ -2255,15 +2331,20 @@ button:disabled {
 }
 
 .combat-party-status li {
+  --side: var(--blue);
   min-width: 0;
-  padding: 6px 8px;
-  border: 1px solid var(--line);
+  border: 1px solid color-mix(in srgb, var(--side) 40%, var(--line));
+  border-left: 3px solid var(--side);
   border-radius: 5px;
-  background: var(--recess);
+  background: linear-gradient(110deg, color-mix(in srgb, var(--side) 10%, transparent), transparent), var(--recess);
 }
 
-.combat-party-status li:first-child {
-  border-color: var(--gold-line);
+.combat-party-status li[data-enemy] { --side: var(--blood); }
+.combat-party-status li:has(button:is(:hover, [aria-pressed="true"])) {
+  background-color: var(--panel);
+  border-color: var(--gold);
+  border-left-color: var(--side);
+  box-shadow: inset 0 0 0 1px var(--gold);
 }
 
 .combat-party-vitals,
@@ -2275,25 +2356,36 @@ button:disabled {
 }
 
 .combat-party-vitals {
+  width: 100%;
+  padding: 6px 8px;
+  font-size: .94rem;
+  line-height: 1.3;
+  text-align: left;
+  border: none;
+  background: transparent;
   justify-content: space-between;
+  align-items: center;
 }
-
-.combat-party-vitals strong:last-child {
-  color: var(--gold-bright);
-  white-space: nowrap;
+.combat-party-vitals .hp-track { flex: 1 0 100%; height: 4px; margin: 3px 0; }
+button.combat-party-vitals { min-height: 48px; }
+.battle-health, .battle-reach {
+  color: var(--text-soft);
+  font: 600 .75rem var(--ui-font);
 }
-
+.battle-reach { color: var(--muted); }
+button .battle-reach { color: var(--gold-bright); }
+.combat-party-vitals[aria-pressed="true"] .battle-reach { font-weight: 750; }
 .combat-party-effects {
-  margin-top: 3px;
+  padding: 0 8px 5px;
 }
 
 .combat-party-status p {
-  margin: 3px 0 0;
+  margin: 3px 8px 6px;
 }
 
 .combat-turn-budget {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 5rem), 1fr));
   gap: 1px;
   margin: 0 0 12px;
   border: 1px solid var(--line);
@@ -2483,6 +2575,8 @@ button:disabled {
   flex-basis: 100%;
   color: var(--text-soft);
   overflow-wrap: anywhere;
+  max-height: max(4.5rem, 22cqh);
+  overflow-y: auto;
 }
 
 .combat-condition-note {
@@ -3687,6 +3781,7 @@ button.encounter-token[aria-pressed="true"] {
 }
 
 .dice-stage {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
@@ -3785,6 +3880,7 @@ button.encounter-token[aria-pressed="true"] {
 }
 
 .dice-piece {
+  z-index: 1;
   --die-delay: 0ms;
   width: 64px;
   overflow: visible;
@@ -3884,12 +3980,37 @@ button.encounter-token[aria-pressed="true"] {
 .dice-modifier { color: var(--text-soft); }
 
 @media (prefers-reduced-motion: no-preference) {
+.battle-health, .combat-selection .action-icon, .initiative-tokens [aria-current] .combatant-token {
+    animation: reveal-result .38s ease-out;
+  }
+  .dice-overlay-settled .dice-stage::before {
+    content: "";
+    position: absolute;
+    width: 72px;
+    height: 72px;
+    border-radius: 50%;
+    border: 2px solid var(--gold);
+    box-shadow: 0 0 0 5px var(--gold-dim), inset 0 0 14px var(--gold-dim);
+    animation: landing-ring 450ms ease-out forwards;
+  }
+  .dice-overlay-settled .dice-equation strong {
+    display: inline-block;
+    animation: reveal-result .45s ease-out;
+  }
+  @keyframes landing-ring {
+    from { opacity: .85; transform: scale(.6); }
+    to { opacity: 0; transform: scale(1.55); }
+  }
+  @keyframes reveal-result {
+    from { opacity: .45; transform: translateY(4px) scale(.92); }
+    50% { transform: translateY(-2px) scale(1.08); }
+  }
   .dice-piece {
     animation: dice-tumble calc(var(--dice-tumble-duration) - var(--die-delay)) linear var(--die-delay) both;
   }
 
   .dice-overlay-settled .dice-piece {
-    animation: dice-settle 180ms ease-out;
+    animation: dice-settle 320ms ease-out;
   }
 
   .dice-overlay-settled {
@@ -3918,8 +4039,13 @@ button.encounter-token[aria-pressed="true"] {
 }
 
 @keyframes dice-settle {
-  35% { transform: translateY(2px) scale(1.04, 0.96); }
+  18% { transform: translateY(3px) scale(1.06, .93); }
+  50% { transform: translateY(-5px) rotate(-5deg) scale(1.04); }
+  78% { transform: translateY(1px) rotate(2deg); }
 }
+.combat-selection strong { color: var(--text); font-size: 1rem; }
+.combat-selection .friendly-warning { display: block; color: var(--blood); }
+.combat-selection .action-icon { font-size: 1rem; }
 
 @keyframes dice-overlay-out {
   to { opacity: 0; transform: translateY(-6px); }
@@ -5639,31 +5765,42 @@ button.encounter-token[aria-pressed="true"] {
   }
 
   .hero {
-    grid-template-columns: minmax(0, 1fr);
+    background: linear-gradient(0deg, #0d1723 calc(100% - 49vw), transparent calc(100% - 32vw)),
+      url("./assets/ui/valley-small.webp") center top / 100% auto no-repeat #0d1723;
+    padding-top: 43vw;
+    min-height: 0;
   }
 
   .hero-copy {
-    padding: 1.5rem clamp(1.375rem, 6vw, 2.5rem);
+    padding: 0 1.375rem 1.5rem;
+    align-items: center;
+    width: 100%;
+    text-align: center;
+  }
+  .landing .hero-copy .eyebrow:first-child { display: none; }
+  .hero h1 { margin: 0 0 10px; font-size: 2rem; }
+  .hero h1 em { display: inline; }
+  .path-title { font-size: .82rem; gap: 6px; margin: 20px 0 12px; }
+  .landing .topbar { padding-inline: 14px; }
+  .landing .brand-name { font-size: 1.1rem; }
+  .landing .brand { gap: 6px; }
+  .landing .brand-mark { width: 31px; height: 36px; }
+  .landing .brand-tag { font-size: .5rem; letter-spacing: .14em; }
+  .landing .theme-picker { position: relative; width: 44px; height: 44px; justify-content: center; padding: 0; }
+  .landing .theme-picker select { position: absolute; inset: 0; width: 100%; opacity: 0; }
+  .landing .theme-picker svg { width: 22px; height: 22px; }
+  .role-title { font-size: 1.5rem; }
+  .role-description { font-size: .94rem; }
+  @media (max-width: 360px) {
+    .role-action { display: none; }
+    .role-card { grid-template-columns: auto minmax(0, 1fr); }
   }
 
   .hero-copy .lede {
     font-size: 1.0625rem;
   }
 
-  .hero-art {
-    border-inline-start: 0;
-    border-top: 3px double var(--gold-line);
-    aspect-ratio: 2.25;
-  }
-
-  .hero-illustration {
-    position: absolute;
-    inset: 0;
-    object-position: center 45%;
-  }
-
   .role-cards {
-    margin-top: 14px;
     gap: 12px;
   }
 
@@ -5673,9 +5810,7 @@ button.encounter-token[aria-pressed="true"] {
   }
 
   .role-icon {
-    width: 2.875rem;
-    height: 2.875rem;
-    padding: 0.625rem;
+    width: clamp(48px, 16vw, 80px);
   }
 
   .role-cards,
@@ -5785,6 +5920,20 @@ button.encounter-token[aria-pressed="true"] {
   .app-header,
   .header-actions {
     gap: 6px;
+  }
+  .table-page-player-story .app-header { flex-wrap: nowrap; padding: 5px 10px; }
+  .table-page-player-story .header-actions { width: auto; flex: none; }
+  .table-page-player-story .header-actions .role-badge { display: none; }
+  .table-page-player-story .header-actions .ghost-button { padding-inline: 8px; }
+  .table-page-player-story .campaign-heading h1 { font-size: .94rem; }
+  .table-page-player-story .player-transcript-toolbar { padding-block: 3px; }
+  .table-page-player-story .combat-categories { grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.5rem), 1fr)); }
+  .table-page-player-story .combat-party-status ul { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); }
+  .table-page-player-story .combat-submit { padding: 7px 9px; gap: 5px; }
+  .table-page-player-story .turn-banner { padding-block: 4px; }
+
+  .player-story-layout.table-layout:has(.combat-turn-panel) {
+    grid-template-rows: max(100%, 23rem);
   }
 
   .table-page:not(.table-page-stream) .header-actions .theme-picker {

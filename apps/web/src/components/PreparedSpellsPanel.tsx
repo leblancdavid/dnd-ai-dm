@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import ActionIcon, { spellSymbol } from "./ActionIcon";
 import { type Character, type SpellKey } from "@dnd/shared";
 import {
   SPELLS,
@@ -166,7 +167,7 @@ export default function PreparedSpellsPanel({
                       || (!checked && selectedCantrips.length >= cantripCap)}
                       onChange={() => setSelectedCantrips((current) => checked
                         ? current.filter((key) => key !== spell.key) : [...current, spell.key])} />
-                    <span className="prepared-name">{spell.name}</span>
+                    <span className="prepared-name"><ActionIcon kind={spellSymbol(spell)} />{spell.name}</span>
                   </label>
                   <SpellHelp spell={spell} />
                 </div>
@@ -190,7 +191,7 @@ export default function PreparedSpellsPanel({
                     onChange={() => toggle(spell.key)}
                     disabled={locked || (!checked && selected.length >= cap)}
                   />
-                  <span className="prepared-name">{spell.name}</span>
+                  <span className="prepared-name"><ActionIcon kind={spellSymbol(spell)} />{spell.name}</span>
                   <span className="prepared-level">L{spell.level}</span>
                 </label>
                 <SpellHelp spell={spell} />

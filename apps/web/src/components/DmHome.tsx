@@ -150,8 +150,7 @@ export default function DmHome({ onNew, onOpen, onBack }: Props) {
             <p className="eyebrow">Host console</p>
             <h1>Your campaigns</h1>
             <p className="lede small">
-              The server runs on this device. Open a campaign to gather your players
-              before you start or resume the session.
+              Open a campaign to invite players or pick up where you left off.
             </p>
           </div>
           <div className="topbar-actions">
@@ -175,9 +174,9 @@ export default function DmHome({ onNew, onOpen, onBack }: Props) {
                 if (file) void importBackup(file);
               }}
             />
-            <button type="button" className="primary-button" onClick={onNew}>
+            {sessions.length > 0 && <button type="button" className="primary-button" onClick={onNew}>
               + New campaign
-            </button>
+            </button>}
           </div>
         </section>
         {health?.mode === "chatgpt" && <ChatGptConnection />}

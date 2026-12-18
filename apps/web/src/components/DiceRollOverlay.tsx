@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import type { DiceResult } from "../roll-results";
 import DieIcon from "./DieIcon";
+import ActionIcon from "./ActionIcon";
 
 const tumbleMs = 780;
 const resultMs = 3600;
@@ -64,7 +65,7 @@ export default function DiceRollOverlay({ id, rolls, characterName, inline, onSe
           return (
             <div className="dice-group" key={index}>
               <div className="dice-group-heading" aria-hidden="true">
-                <span className="dice-type">d{roll.sides}</span>
+                <span className="dice-type">{roll.damageType && <ActionIcon kind={roll.damageType} />}d{roll.sides}</span>
               </div>
               <div className="dice-stage" aria-hidden="true">
                 {faces.map((face, die) => (

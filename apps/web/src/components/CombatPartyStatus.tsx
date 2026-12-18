@@ -1,5 +1,7 @@
-import type { Combatant, CombatState } from "@dnd/shared";
-import { SPELLS, combatConditions, hasAuraOfCourage, hasConcentrationWard, hasMindlessRage, healingBlocked, isSilenced, lifeAtZero, wildShapeStats } from "@dnd/rules-engine";
+import { combatantReadiness, type Combatant, type CombatState } from "@dnd/shared";
+import { combatEnemyLabels } from "./CombatEnemyOptions";
+import ActionIcon from "./ActionIcon";
+import { SPELLS, canLocateCombatant, combatConditions, hasAuraOfCourage, hasConcentrationWard, hasMindlessRage, healingBlocked, isCombatTarget, isSilenced, lifeAtZero, partySide, wildShapeStats } from "@dnd/rules-engine";
 import { lifeLabel } from "../format";
 
 export function combatEffectLabels(combat: CombatState, actor: Combatant): string[] {
@@ -51,27 +53,59 @@ export function combatEffectLabels(combat: CombatState, actor: Combatant): strin
   ].filter((label): label is string => typeof label === "string" && label.length > 0))];
 }
 
-export default function CombatPartyStatus({ combat, hero, characterLabel = ({ name }) => name }: {
+interface Targeting {
+  options: { candidate: Combatant; inRange: boolean; distance: number | null }[];
+  selectedId?: string;
+  choose: (id: string) => void;
+}
+
+export default function CombatPartyStatus({ combat, hero, targeting, characterLabel = ({ name }) => name }: {
   combat: CombatState;
   hero: Combatant;
+  targeting?: Targeting;
   characterLabel?: (actor: Combatant) => string;
 }) {
-  const allies = combat.combatants.filter(({ kind, id }) => kind === "pc" && id !== hero.id);
+  const allies = combat.combatants.filter(actor => actor.id !== hero.id && partySide(actor) &&
+    (actor.kind === "pc" || (isCombatTarget(actor) && canLocateCombatant(combat, hero, actor))));
+  const enemies = combat.combatants.filter(actor => !partySide(actor) && isCombatTarget(actor) && canLocateCombatant(combat, hero, actor));
+  const labels = combatEnemyLabels(combat);
+  function vitals(actor: Combatant) {
+    const option = targeting?.options.find(({ candidate }) => candidate.id === actor.id);
+    const selected = targeting?.selectedId === actor.id;
+    const name = labels.get(actor.id) ?? characterLabel(actor);
+    const distance = option?.distance;
+    const health = actor.kind === "pc" ? `${actor.hp}/${actor.maxHp} HP` : combatantReadiness(actor);
+    const content = <>
+      <strong>{name}{actor.id === hero.id && " (you)"}</strong>
+      <span key={health} className="battle-health">{health}</span>
+      {actor.kind === "pc" && <span className="hp-track" aria-hidden="true">
+        <span style={{ width: `${Math.min(100, 100 * actor.hp / Math.max(1, actor.maxHp))}%` }} />
+      </span>}
+      {option && <span className="battle-reach">
+        {selected && <ActionIcon kind="target" />}
+        {selected ? "Selected" : option.inRange ? "Select" : "Out of range"}
+        {distance != null && Number.isFinite(distance) && ` · ${distance} ft`}
+      </span>}
+    </>;
+    return option?.inRange && targeting
+      ? <button type="button" className="combat-party-vitals" aria-pressed={selected}
+          aria-label={`Target ${name} (${partySide(actor) ? "ally" : "enemy"})`}
+          onClick={() => targeting.choose(actor.id)}>{content}</button>
+      : <div className="combat-party-vitals">{content}</div>;
+  }
   return (
     <section className="combat-party-status" aria-label="Party status">
+      <h3><ActionIcon kind="shield" />Your party</h3>
       <ul role="list">
         {[hero, ...allies].map((actor) => {
           const mine = actor.id === hero.id;
-          const effects = combatEffectLabels(combat, actor);
+          const effects = actor.kind === "pc" ? combatEffectLabels(combat, actor) : combatConditions(actor, combat);
           return (
             <li key={actor.id}>
-              <div className="combat-party-vitals">
-                <strong>{characterLabel(actor)}{mine && " (you)"}</strong>
-                <strong>{actor.hp}/{actor.maxHp} HP</strong>
-              </div>
-              <div className="combat-party-effects small">
-                {effects.length ? effects.map((effect) => <span key={effect}>{effect}</span>) : <span className="muted">No active effects</span>}
-              </div>
+              {vitals(actor)}
+              {effects.length > 0 && <div className="combat-party-effects small">
+                {effects.map((effect) => <span key={effect}>{effect}</span>)}
+              </div>}
               {mine && combat.divineSenseReadings && <p className="small" role="status">
                  Divine Sense: {combat.divineSenseReadings.map(({ type, zoneId, name }) => {
                   const zone = combat.layout?.zones.find(entry => entry.id === zoneId);
@@ -86,6 +120,18 @@ export default function CombatPartyStatus({ combat, hero, characterLabel = ({ na
           );
         })}
       </ul>
+      {enemies.length > 0 && <>
+        <h3 data-enemy><ActionIcon kind="slashing" />Enemies</h3>
+        <ul role="list" aria-label="Enemies">
+          {enemies.map(enemy => {
+            const conditions = combatConditions(enemy, combat);
+            return <li key={enemy.id} data-enemy>
+              {vitals(enemy)}
+              {conditions.length > 0 && <div className="combat-party-effects small">{conditions.join(", ")}</div>}
+            </li>;
+          })}
+        </ul>
+      </>}
     </section>
   );
 }

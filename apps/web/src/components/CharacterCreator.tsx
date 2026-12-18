@@ -54,16 +54,17 @@ import { mod, signed } from "../format";
 import { CharacterProfileDetails, CharacterProfileFields } from "./CharacterProfile";
 import { CharacterGenderField } from "./CharacterGenderField";
 import { SpellHelp } from "./RuleHelp";
+import ActionIcon, { spellSymbol, weaponSymbol } from "./ActionIcon";
 import { DraconicBloodlineField } from "./DraconicBloodlineChoices";
 import { characterClassAbilityHelp } from "../class-ability-help";
 
 const HALF_ELF_ABILITIES = ["str", "dex", "con", "int", "wis"] as const;
 const STEPS = ["Basics", "Ability scores", "Skills & story", "Review"] as const;
 const PLAY_STYLES = [
-  { className: "fighter", label: "Protect the party", description: "Stand up front and hold your ground." },
-  { className: "rogue", label: "Sneak and scout", description: "Slip past danger and strike from cover." },
-  { className: "wizard", label: "Cast spells", description: "Use magic to solve problems and control the fight." },
-  { className: "cleric", label: "Heal and support", description: "Keep allies standing and shield them from harm." },
+  { className: "fighter", icon: "shield", label: "Protect the party", description: "Stand up front and hold your ground." },
+  { className: "rogue", icon: "piercing", label: "Sneak and scout", description: "Slip past danger and strike from cover." },
+  { className: "wizard", icon: "magic", label: "Cast spells", description: "Use magic to solve problems and control the fight." },
+  { className: "cleric", icon: "heal", label: "Heal and support", description: "Keep allies standing and shield them from harm." },
 ] as const;
 const STARTER_ABILITIES: Partial<Record<ClassName, string>> = {
   barbarian: "Rage", bard: "Bardic Inspiration", druid: "Wild Shape", fighter: "Second Wind",
@@ -81,6 +82,7 @@ const PATHS: Partial<Record<ClassName, { key: NonNullable<NewCharacterInput["sta
 };
 
 interface Props {
+  beginner: boolean;
   token: string;
   playerName: string;
   entryLevel?: number;
@@ -90,8 +92,8 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export default function CharacterCreator({ token, playerName, entryLevel }: Props) {
-  const [quick, setQuick] = useState(false);
+export default function CharacterCreator({ token, playerName, entryLevel, beginner }: Props) {
+  const [quick, setQuick] = useState(beginner);
   const [step, setStep] = useState(0);
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const [name, setName] = useState<string>();
@@ -294,33 +296,33 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
       <div className="creator-intro">
         <p className="eyebrow">Welcome, {playerName}</p>
         <h2>Build your hero</h2>
-        <p className="muted">Build step by step or start playing with a ready-to-use character.</p>
+        <p className="muted">{quick ? "Pick a play style. We’ll handle your skills, gear and spells." : "Customize your hero step by step, or use Quick build for ready-made choices."}</p>
         {entryLevel !== undefined && <p className="muted small">New characters in this campaign start at level {entryLevel}.</p>}
       </div>
 
       <div className="stat-method-actions" role="group" aria-label="Build type">
-        <button type="button" className={`chip${!quick ? " chip-active" : ""}`} aria-pressed={!quick}
-          disabled={submitting} onClick={() => changeMode(false)}>Guided build</button>
         <button type="button" className={`chip${quick ? " chip-active" : ""}`} aria-pressed={quick}
           disabled={submitting} onClick={() => changeMode(true)}>Quick build</button>
+        <button type="button" className={`chip${!quick ? " chip-active" : ""}`} aria-pressed={!quick}
+          disabled={submitting} onClick={() => changeMode(false)}>Guided build</button>
       </div>
 
       <h3 className="creator-step" tabIndex={-1} ref={stepHeading}>
-        {quick ? "Quick build" : `Step ${step + 1} of ${STEPS.length}: ${STEPS[step]}`}
+        {quick ? "How do you want to play?" : `Step ${step + 1} of ${STEPS.length}: ${STEPS[step]}`}
       </h3>
-      {quick && <p className="muted small">Choose a gender and ancestry to get a suggested name. You can keep it, roll a new one, or enter your own. We’ll set up your scores, skills, starting gear, and any spells.</p>}
 
       {(quick || step === 0) && <>
         <div className="creator-play-styles" role="group" aria-label="How do you want to play?">
-          <h4>How do you want to play?</h4>
-          {PLAY_STYLES.map(({ className: suggestedClass, label, description }) => (
+          {!quick && <h4>How do you want to play?</h4>}
+          {PLAY_STYLES.map(({ className: suggestedClass, label, description, icon }) => (
             <button key={suggestedClass} type="button" className="ghost-button" disabled={submitting}
               aria-pressed={className === suggestedClass} onClick={() => chooseClass(suggestedClass)}>
-              <strong>{label}</strong>
+              <strong><ActionIcon kind={icon} />{label}</strong>
               <span className="small">{CLASS_PRESETS[suggestedClass].label} · {description}</span>
             </button>
           ))}
         </div>
+        {quick && <p className="muted small">Choose a gender and ancestry to get a name. You can change it.</p>}
         <fieldset className="class-fieldset field-grid" disabled={submitting} aria-label="Character basics">
           <CharacterGenderField gender={gender} onChange={(next) => {
             setGender(next);
@@ -586,6 +588,8 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
             <option value="uncanny_dodge">Uncanny Dodge — react to halve a visible attacker’s hit</option>
           </select>
         </label>}
+        <details className="creator-options" open={!quick || undefined}>
+        <summary>Stats and starting gear</summary>
         <dl className="preview-stats">
           <div><dt>Hit points</dt><dd>{preview.maxHp}</dd></div>
           <div><dt>Armor class</dt><dd>{preview.ac}</dd></div>
@@ -594,14 +598,15 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
           <div><dt>Walking speed</dt><dd>{walkingSpeedFor(preview)} ft.</dd></div>
         </dl>
         <p className="muted small"><strong>Starting gear:</strong> {[...startingGear, ...startingItems].join(", ")}.</p>
+        </details>
         <div className="creator-first-actions">
           <h4>Actions to try</h4>
           <ul>
-            <li><strong>Attack with {weapon.name}</strong> · {signed(weapon.attackBonus)} to hit</li>
+            <li><ActionIcon kind={weaponSymbol(weapon)} /><strong>Attack with {weapon.name}</strong> · {signed(weapon.attackBonus)} to hit</li>
             {equipment?.offhand && <li>After attacking, use a bonus action to attack with your offhand {gearName(equipment.offhand)}.</li>}
             {equipment?.shield && <li>Your equipped shield adds 2 to the armor class shown above.</li>}
             {starterAbility && <li><strong>{starterAbility.name}</strong> · {starterAbility.description}</li>}
-            {starterSpells.map((spell) => <li key={spell.key}><strong>{spell.name}</strong> · {spell.level === 0 ? "Cantrip" : "Prepared spell"} <SpellHelp spell={spell} /></li>)}
+            {starterSpells.map((spell) => <li key={spell.key}><ActionIcon kind={spellSymbol(spell)} /><strong>{spell.name}</strong> · {spell.level === 0 ? "Cantrip" : "Prepared spell"} <SpellHelp spell={spell} /></li>)}
           </ul>
         </div>
         {!quick && <details className="creator-options">

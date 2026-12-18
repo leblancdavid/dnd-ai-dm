@@ -41,6 +41,7 @@ import { characterClassAbilityHelp } from "../class-ability-help";
 import CharacterAtTable from "./CharacterAtTable";
 import { CharacterProfileDetails } from "./CharacterProfile";
 import RuleHelp, { SpellHelp } from "./RuleHelp";
+import ActionIcon, { spellSymbol, weaponSymbol } from "./ActionIcon";
 
 interface Props {
   character: Character;
@@ -69,7 +70,8 @@ export default function CharacterSheet({
     0,
     Math.min(100, Math.round((activeHealth.hp / Math.max(1, activeHealth.maxHp)) * 100)),
   );
-  const { name: weaponName, damage: weaponDamage, attackBonus, modifier: weaponMod, fixedDamage, net } = characterWeapon(character, combatant ?? wildShape);
+  const weapon = characterWeapon(character, combatant ?? wildShape);
+  const { name: weaponName, damage: weaponDamage, attackBonus, modifier: weaponMod, fixedDamage, net } = weapon;
 
   const spells = characterSpells(character);
   const training = characterTraining(character);
@@ -208,7 +210,7 @@ export default function CharacterSheet({
       <div className="sheet-quick-reference">
         <div className="sheet-quick-card">
           <h3>Basic attack</h3>
-          <p className="sheet-weapon-name">{weaponName}</p>
+          <p className="sheet-weapon-name"><ActionIcon kind={weaponSymbol(weapon)} />{weaponName}</p>
           <p><strong>{signed(attackBonus)}</strong> to hit <span aria-hidden="true">·</span>{" "}
             {net ? "Restrains · 5/15 ft." : <><strong>{fixedDamage === undefined ? `${weaponDamage}${signed(weaponMod)}` :
               Math.max(0, fixedDamage + weaponMod)}</strong> damage</>}</p>
@@ -239,7 +241,7 @@ export default function CharacterSheet({
               const arcanum = mysticArcanumStatus(character, spell);
               return (
                 <span key={spell.key} className={`spell-chip spell-level-${spell.level}`}>
-                  {spell.name}{arcanum && ` · Mystic Arcanum (${arcanum})`} <SpellHelp spell={spell} />
+                  <ActionIcon kind={spellSymbol(spell)} />{spell.name}{arcanum && ` · Mystic Arcanum (${arcanum})`} <SpellHelp spell={spell} />
                   {spell.key === highElfCantrip(character.lineage) && " · High Elf (INT)"}
                 </span>
               );

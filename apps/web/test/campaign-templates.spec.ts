@@ -12,10 +12,11 @@ test("every built-in story brief fits the campaign creation API", () => {
 test("a prepared one-off opens a fresh table at the selected level without sending the private plan",async({page})=>{
   await page.goto(`http://127.0.0.1:${process.env.LOREKEEPER_TEST_PORT}/#/dm/new`);
   await page.getByLabel("Scenario template").selectOption("remembered-glass");
+  await page.getByText(/^Character levels ·/).click();
   await expect(page.getByLabel("Target session duration")).toHaveCount(0);
   await page.getByLabel("Character level").selectOption("4");
   await page.getByLabel("Minimum players").fill("3");
-  await page.getByLabel("Player experience").selectOption("beginner");
+  await expect(page.getByLabel("Player experience")).toHaveValue("beginner");
   const creating=page.waitForRequest(req=>new URL(req.url()).pathname==="/api/campaigns" && req.method()==="POST");
   await page.getByRole("button",{name:"Load adventure"}).click();
   const payload=(await creating).postDataJSON();
@@ -33,13 +34,16 @@ test("campaign setup keeps template spoilers hidden while sending the full brief
   const scenario = page.getByLabel("Scenario template");
   const reveal = page.getByRole("checkbox", { name: /Show campaign hook/ });
   const brief = page.getByLabel("Story brief (optional)");
-  await expect(reveal).not.toBeChecked();
+  await expect(reveal).toBeHidden();
   await expect(brief).toHaveCount(0);
 
   await scenario.selectOption("missing-christmas-star");
+  await page.getByText("Customize the setting and story").click();
+  await expect(reveal).not.toBeChecked();
   await reveal.check();
   await expect(brief).toHaveValue(CAMPAIGN_TEMPLATES.find(({ id }) => id === "missing-christmas-star")!.premise);
   await scenario.selectOption("gingerbread-uprising");
+  await page.getByText("Customize the setting and story").click();
   await expect(reveal).not.toBeChecked();
   await expect(brief).toHaveCount(0);
 

@@ -1,6 +1,7 @@
 import { combatantReadiness, type Combatant, type CombatState, type EndConcentrationInput, type Player } from "@dnd/shared";
-import { BESTIARY, combatArmorClass, combatConditions, formatMonsterSaves, hasInitiative, isDying, isMonsterKey, pendingCombatReaction, pendingCombatTravel } from "@dnd/rules-engine";
+import { BESTIARY, combatArmorClass, combatConditions, formatMonsterSaves, hasInitiative, isDying, isMonsterKey, partySide, pendingCombatReaction, pendingCombatTravel } from "@dnd/rules-engine";
 import CombatantToken from "./CombatantToken";
+import { combatEnemyLabels } from "./CombatEnemyOptions";
 import { combatEffectLabels } from "./CombatPartyStatus";
 
 interface Props {
@@ -17,13 +18,14 @@ interface Props {
 
 export function InitiativeHeading({ combat, characterLabel = ({ name }) => name }: Pick<Props, "combat" | "characterLabel">) {
   const current = combat.combatants[combat.turnIndex];
+  const labels = combatEnemyLabels(combat);
 
   return (
     <header className="initiative-heading">
       <div>
         <h2>Initiative</h2>
         <p className="combat-current">{pendingCombatTravel(combat).length ? "Separated heroes’ travel turns"
-          : current ? `${characterLabel(current)}’s turn` : "No active turn"}</p>
+          : current ? `${labels.get(current.id) ?? characterLabel(current)}’s turn` : "No active turn"}</p>
       </div>
       <span className="combat-round">Round <strong>{combat.round}</strong></span>
     </header>
@@ -42,6 +44,7 @@ export default function CombatTracker({
   onEndConcentration,
 }: Props) {
   const current = combat.combatants[combat.turnIndex] ?? null;
+  const labels = combatEnemyLabels(combat);
   const traveling = pendingCombatTravel(combat).length > 0;
   const waiting = Boolean(pendingCombatReaction(combat) || combat.turn?.pendingAttack);
   const order = [...combat.combatants.slice(combat.turnIndex), ...combat.combatants.slice(0, combat.turnIndex)]
@@ -58,7 +61,8 @@ export default function CombatTracker({
           return (
             <li key={combatant.id} aria-current={(!traveling && index === 0) || undefined}>
               <CombatantToken combatant={combatant} />
-              <strong>{characterLabel?.(combatant) ?? combatant.name}</strong>
+              <span className="side-label" data-enemy={!partySide(combatant) || undefined}>{partySide(combatant) ? mine ? "You" : "Ally" : "Enemy"}</span>
+              <strong>{labels.get(combatant.id) ?? characterLabel?.(combatant) ?? combatant.name}</strong>
               {status && <span className="turn-tag">{status}</span>}
               {!mine && combatant.kind === "monster" && <span className="initiative-conditions">{combatantReadiness(combatant)}</span>}
               {conditions.length > 0 && <span className="initiative-conditions">{conditions.join(", ")}</span>}
@@ -107,7 +111,8 @@ export default function CombatTracker({
               </span>
               <div className="combatant-main">
                 <div className="combatant-line">
-                  <strong>{characterLabel?.(combatant) ?? combatant.name}</strong>
+                  <strong>{labels.get(combatant.id) ?? characterLabel?.(combatant) ?? combatant.name}</strong>
+                  <span className="side-label" data-enemy={!partySide(combatant) || undefined}>{partySide(combatant) ? "Party" : "Enemy"}</span>
                   {owner && <span className="combatant-owner">{owner}</span>}
                 </div>
                 {showStats && <div className="hp-track" aria-hidden="true">

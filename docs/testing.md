@@ -23,6 +23,22 @@ The browser suite starts its own mock-mode server with `data/playwright.db`.
 GitHub Actions runs the same pipeline on pushes and pull requests and saves a
 Playwright trace when the browser test fails.
 
+### Checking the player interface
+
+Build the web client before running Playwright. Rebuilding while the suite
+is running can remove files the test server is serving and cause a 404.
+`character-builder.spec.ts` checks the beginner defaults and saved theme.
+The phone and campaign experience tests in `live-character.spec.ts` check
+touch navigation, selecting between two similar enemies without a map,
+and reaching advanced actions. The live character sheets test selects an
+ally for a protective spell.
+
+`CombatActionsPanel` owns the selection for the roster, form and map. Use
+the engine's `partySide` for labels and automatic enemy selection: friendly
+summons can also be monsters. Show only readiness for monsters on the
+player roster and use `canLocateCombatant` before listing enemies. The
+roster selects a target; only the confirmation button submits the action.
+
 ### SQLite startup during story tests
 
 If a test file fails before its first assertion with `database is locked`

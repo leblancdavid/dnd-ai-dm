@@ -21,6 +21,29 @@ async function joinBuilder(page: Page, request: APIRequestContext, level = 1) {
   return host;
 }
 
+test("new players can join a beginner table and switch build modes on a phone", async ({ page, request }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const response = await request.post("/api/campaigns", {
+    data: { setting: "A snowy forest", tone: "festive", playerExperience: "beginner" },
+  });
+  const host: SessionResponse = await response.json();
+  await page.goto("/");
+  await page.getByLabel("Theme").selectOption("christmas-light");
+  await page.reload();
+  await expect(page.getByLabel("Theme")).toHaveValue("christmas-light");
+  await expect(page.locator(".hero-copy")).toHaveCSS("animation-name", "none");
+  await page.getByRole("button", { name: "Join a table" }).click();
+  await page.getByLabel("Table code", { exact: true }).fill(host.state.campaign.joinCode);
+  await page.getByLabel("Your name").fill("Robin");
+  await page.getByRole("button", { name: "Join the table" }).click();
+  await page.getByRole("tab", { name: "Character" }).click();
+  await expect(page.getByRole("button", { name: "Quick build" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Guided build" }).click();
+  await expect(page.getByRole("heading", { name: "Step 1 of 4: Basics" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+});
+
 test("guided build preserves choices when going back and saves the reviewed character", async ({ page, request }) => {
   await joinBuilder(page, request);
   const next = page.getByRole("button", { name: "Next", exact: true });
@@ -142,6 +165,7 @@ test("quick build saves a higher-level caster without manual choices", async ({ 
   await expect(level).toHaveValue("5");
   await expect(level).not.toBeEditable();
   await expect(name).toHaveValue(halfElfName);
+  await page.getByText("Stats and starting gear").click();
   await expect(page.getByText(/^Starting gear: Quarterstaff.*Spellbook.*Potion of Healing/)).toBeVisible();
   const created = page.waitForResponse((response) =>
     response.url().endsWith("/api/table/characters") && response.request().method() === "POST");

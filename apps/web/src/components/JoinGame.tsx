@@ -84,7 +84,7 @@ export default function JoinGame({ onJoined, onBack }: Props) {
         </div>
       </header>
 
-      <main className="form-main split-main">
+      <main className={`form-main${sessions.length ? " split-main" : ""}`}>
         <form className="form-card" onSubmit={(event) => void submit(event)}>
           <p className="eyebrow">Player device</p>
           <h1>Join a table</h1>
@@ -148,17 +148,11 @@ export default function JoinGame({ onJoined, onBack }: Props) {
           </button>
         </form>
 
-        <section className="form-card resume-card">
+        {sessions.length > 0 && <section className="form-card resume-card">
           <div className="resume-card-heading">
             <p className="eyebrow">On this device</p>
             <h2>Saved seats</h2>
           </div>
-          {sessions.length === 0 ? (
-            <p className="muted">
-              No saved seats yet. After joining, you can resume your seat here
-              without entering a code.
-            </p>
-          ) : (
             <ul className="session-list">
               {sessions.map((session) => (
                 <li key={session.token} className="session-item">
@@ -191,8 +185,7 @@ export default function JoinGame({ onJoined, onBack }: Props) {
                 </li>
               ))}
             </ul>
-          )}
-        </section>
+        </section>}
       </main>
     </div>
   );

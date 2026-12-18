@@ -7,13 +7,13 @@ import {
   type StoredSession,
 } from "./session";
 import Brand from "./components/Brand";
-import DmHome from "./components/DmHome";
-import JoinGame from "./components/JoinGame";
 import Landing from "./components/Landing";
-import NewCampaign from "./components/NewCampaign";
-import TableView from "./components/TableView";
 import ThemeSelect from "./components/ThemeSelect";
 
+const DmHome = lazy(() => import("./components/DmHome"));
+const JoinGame = lazy(() => import("./components/JoinGame"));
+const NewCampaign = lazy(() => import("./components/NewCampaign"));
+const TableView = lazy(() => import("./components/TableView"));
 const RulesReference = lazy(() => import("./components/RulesReference"));
 
 type Route = "landing" | "dm" | "dm-new" | "play" | "table" | "rules";

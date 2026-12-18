@@ -329,10 +329,15 @@ device, `npm start` serves the built app at `http://127.0.0.1:8787`.
    submit an action. Enemy turns resolve automatically; the host can still
    advance turns or end the fight.
    **Player experience** in campaign setup or **Settings → Combat display**
-   sets the default: Beginner opens Focused combat, Intermediate opens Full.
+   sets the defaults for new heroes and combat. New campaigns created in the
+   web app start on Beginner (Quick build and Focused combat). Intermediate
+   opens Guided build and Full combat. Existing campaigns keep their settings.
    Focused puts common actions first; **More actions** reveals the complete
    picker. Pending rolls and reactions still appear when needed. Players can
    override the display under **My combat view** in their own browser.
+   For a single target, select a party member or enemy in the combat panel.
+   Check the action and target beside the roll button before confirming.
+   The encounter map is optional for selecting individual creatures.
 6. If a player changes devices, they join with the table code plus their recovery
    code. The old device is disconnected and a fresh token/code pair is issued.
 7. Sessions are remembered per browser tab, so one device can hold both a host

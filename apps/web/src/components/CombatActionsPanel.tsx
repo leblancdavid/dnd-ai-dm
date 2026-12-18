@@ -157,6 +157,7 @@ import { activeArcaneHand } from "@dnd/rules-engine";
 import { defensiveCastConfirmation } from "@dnd/rules-engine";
 import { ReadiedSpellKeySchema, readyTriggerDescription, SustainedSpellKeySchema, versatileDamage } from "@dnd/shared";
 import CombatPartyStatus from "./CombatPartyStatus";
+import ActionIcon, { spellSymbol, weaponSymbol, type ActionSymbol } from "./ActionIcon";
 import { ownedHealingPotions, remainingKitUses } from "@dnd/shared";
 
 const categories = ["Attacks", "Spells", "Defense & movement", "Bonus actions", "Class abilities", "Support & items"] as const;
@@ -594,7 +595,7 @@ export default function CombatActionsPanel({
      range, shove, spell, spellOrigin, stabilize, volleyZoneId, whirlwind, whirlwindTargets]);
   const blockedTargets = usesTargetForm && actor && !areaSpell && !selfSpell && !stabilize && !help && !shove && !grapple
     ? combat.combatants.flatMap((candidate) => {
-      if (candidate.id === actor.id || (!spell && candidate.kind === actor.kind) || !isCombatTarget(candidate)) return [];
+      if (candidate.id === actor.id || (!spell && partySide(candidate) === partySide(actor)) || !isCombatTarget(candidate)) return [];
        const reason = combatTargetBlocker(combat, familiar ?? actor, candidate, spell);
       return reason && reason !== "Hidden from you." ? [{ candidate, reason }] : [];
     })
@@ -608,7 +609,7 @@ export default function CombatActionsPanel({
     : !stabilize;
   // A mapless encounter has no distances, so ties keep encounter order.
   const nearestEnemy = defaultsToEnemy && actor
-    ? targetOptions.filter(({ candidate, inRange }) => inRange && candidate.kind !== actor.kind)
+    ? targetOptions.filter(({ candidate, inRange }) => inRange && partySide(candidate) !== partySide(actor))
       .sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0))[0]?.candidate
     : undefined;
    const defaultTarget = eligibleTarget(selectionId) ?? (planning || (hasPlan && selectionId) ? undefined : nearestEnemy);
@@ -725,8 +726,11 @@ export default function CombatActionsPanel({
   const groupedTarget = Boolean(groupSpell && (!repeatedHits || splitTargets));
   const selectedId = category === "Defense & movement" ? path?.zoneId
     : areaSpell ? originId : groupedTarget ? groupSelectionIds[0] : target?.id;
-  const selectedName = category === "Defense & movement" ? path?.name : usesTargetForm && (selectionId || groupSelections[0])
-    ? areaSpell ? origin?.name : combat.combatants.find(({ id }) => id === selectedId)?.name : undefined;
+  const targetName = (candidate: Combatant) => enemyLabels.get(candidate.id) ?? candidate.name;
+  const allegiance = (candidate: Combatant) => candidate.id === character.id ? "self" : partySide(candidate) ? "ally" : "enemy";
+  const selectedCreature = usesTargetForm && !areaSpell ? combat.combatants.find(({ id }) => id === selectedId) : undefined;
+  const selectedName = category === "Defense & movement" ? path?.name : usesTargetForm && areaSpell ? origin?.name
+    : selectedCreature && targetName(selectedCreature);
   useEffect(() => {
      if (setupDisabled || incapacitatingCondition || rageThroughSurprise) {
       onTargetPreview(null);
@@ -859,7 +863,9 @@ export default function CombatActionsPanel({
          reckless: reckless && canBeReckless && !turn.weaponAttacks && !turn.frenzyAttacked });
   };
 
-  const partyStatus = actor && <CombatPartyStatus combat={liveCombat} hero={actor} characterLabel={characterLabel} />;
+  const partyStatus = actor && <CombatPartyStatus combat={liveCombat} hero={actor} characterLabel={characterLabel}
+    targeting={usesTargetForm && !areaSpell && !groupedTarget && !selfSpell && !setupDisabled && !incapacitatingCondition && !rageThroughSurprise
+      ? { options: targetOptions, selectedId, choose: chooseTarget } : undefined} />;
 
   const guidanceChoice = guidanceId && (
     <label>
@@ -950,7 +956,7 @@ export default function CombatActionsPanel({
 
   const secondWind = <DescribedAction helpName="Second Wind" description={classAbilityHelp.secondWind(character.level)}
     disabled={disabled || bonusUsed || !injured || supplies.secondWindSpent} onClick={() => onAction({ kind: "second-wind", turnId: turn.id })}>
-    {supplies.secondWindSpent ? "Second Wind (rest to restore)" : "Second Wind (bonus action)"}
+    <ActionIcon kind="heal" />{supplies.secondWindSpent ? "Second Wind (rest to restore)" : "Second Wind (bonus action)"}
   </DescribedAction>;
   const rageAction = <DescribedAction helpName={actor?.rage ? "End Rage" : "Rage"}
     description={actor?.rage ? "End your rage and its bonuses early as a bonus action." : classAbilityHelp.rage(character.level)}
@@ -965,6 +971,21 @@ export default function CombatActionsPanel({
   };
   const showEscape = category === "Defense & movement" || !showAdvanced;
   const showActionPicker = showAdvanced || category !== "Attacks" || martialArts || choice !== "attack";
+  const rosterAttack = !showActionPicker && actor && !blockedTargets.length && hasTargetInRange &&
+    targetOptions.every(({ candidate }) => canLocateCombatant(combat, actor, candidate));
+  const weaponIcon = weaponSymbol(weapon);
+  const icons: Record<(typeof categories)[number], ActionSymbol> = {
+    Attacks: weaponIcon, Spells: "magic", "Defense & movement": "shield", "Bonus actions": "lightning",
+    "Class abilities": "radiant", "Support & items": "heal",
+  };
+  const spellIcon = spell ? spellSymbol(spell) : "magic";
+  const actionName = spell?.name ?? (stabilize ? "Stabilize" : help ? "Help" : shove ? "Shove" : grapple ? "Grapple" : weapon.name);
+  const actionIcon = spell ? spellIcon : stabilize || help ? "heal" : shove || grapple ? "target" : weaponIcon;
+  const alliesInArea = actor && areaSpell && origin && !groupSpell && !showAreaZones &&
+    (areaSpell.damage || areaSpell.damageType || areaSpell.resolution === "save")
+    ? areaTargets.filter(candidate => partySide(candidate) && !sculptedIds.includes(candidate.id) &&
+        (candidate.id === actor.id || canLocateCombatant(combat, actor, candidate)))
+    : [];
   const usesSpellSlot = Boolean(spell && spell.level > 0 && !arcanum && !atWill);
   const slotInCastingOptions = !showAdvanced && usesSpellSlot && (slots.length > 1 || (noSlot && slots.length > 0));
   const hasCastingModifiers = metamagicOptions.length > 0 || familiars.length > 0;
@@ -1012,12 +1033,13 @@ export default function CombatActionsPanel({
         <div>
            <p className="eyebrow">{planning ? "Draft · Only you can see this" : `Round ${combat.round}`}</p>
            <h2 tabIndex={-1}>{planning ? "Plan your turn" : "Combat actions"}</h2>
-           {planning && <p className="muted small">Pick an action using the current map. You can confirm it on your turn.</p>}
+           {planning && <p className="muted small">Choose an action and target. Confirm on your turn.</p>}
            {!planning && hasPlan && <p className="muted small">Your draft carried over. Review it before confirming an action.</p>}
           {character.className === "monk" && character.level >= 2 && <p className="muted small">Ki {ki}/{character.level}</p>}
         </div>
       </header>
       {partyStatus}
+      <div className="combat-choices">
       {turn.control?.kind === "curse" && <p className="small">Bestow Curse: you lose your action this turn. You can still move.</p>}
       <SummonCombatPanel character={character} combat={combat} disabled={disabled || Boolean(turn.control?.kind === "curse")} onAction={onAction} />
       <dl className="combat-turn-budget" aria-label="Turn budget" aria-live="polite" aria-atomic="true">
@@ -1049,7 +1071,7 @@ export default function CombatActionsPanel({
           <button key={item} type="button" className="ghost-button"
             id={item === "Defense & movement" ? movementCategoryId : undefined}
             aria-pressed={category === item} onClick={() => selectCategory(item)}>
-            {(!showAdvanced && focusedLabels[item]) || item}
+            <ActionIcon kind={icons[item]} />{(!showAdvanced && focusedLabels[item]) || item}
           </button>
         ))}
           {(!planning || focused) && <button type="button" className="ghost-button" aria-expanded={allActions}
@@ -1826,9 +1848,9 @@ export default function CombatActionsPanel({
         {(showTargetPicker || (category === "Spells" && (blockedSpells.length > 0 || (focused && spells.length > 0)))) &&
           <section className="combat-action-setup" aria-label="Action setup">
         <div className="combat-action-fields combat-action-picker">
-         {!showActionPicker && <p className="small"><strong>{weapon.name}</strong></p>}
+         {!showActionPicker && <p><ActionIcon kind={weaponIcon} /><strong>{weapon.name}</strong></p>}
          {showActionPicker && <label className="field">
-           <span>{bonusCategory ? "Bonus spell or strike" : category === "Spells" ? "Spell" : "Action"}</span>
+           <span><ActionIcon kind={spell ? spellIcon : icons[category]} />{bonusCategory ? "Bonus spell or strike" : category === "Spells" ? "Spell" : "Action"}</span>
             <select disabled={setupDisabled} value={choice} onChange={(event) => chooseAction(event.target.value)}>
              {category === "Spells" && !spell && !blockedSpells.some(({ key }) => key === choice) && <option value={choice}>Choose a spell</option>}
               {bonusCategory && <option value="">Choose a bonus spell or strike</option>}
@@ -2085,7 +2107,7 @@ export default function CombatActionsPanel({
                    </option>
                   {(chain && index > 0 ? jumpOptions : targetOptions).map(({ candidate, distance, inRange }) => (
                    <option key={candidate.id} value={candidate.id} disabled={!inRange}>
-                      {enemyLabels.get(candidate.id) ?? candidate.name}{candidate.id === character.id ? " (self)" : ""} · {targetHealth(candidate)}
+                      {targetName(candidate)} ({allegiance(candidate)}) · {targetHealth(candidate)}
                      {distance !== null && Number.isFinite(distance) ? ` · ${distance} ft` : ""}
                      {!inRange ? " (out of range)" : ""}
                    </option>
@@ -2093,7 +2115,7 @@ export default function CombatActionsPanel({
                </select>
              </label>
            ))
-          ) : !areaSpell && (
+          ) : !areaSpell && !rosterAttack && (
           <label className="field">
             <span>Target</span>
               <select disabled={setupDisabled || (!targetOptions.length && !blockedTargets.length)} value={target?.id ?? ""}
@@ -2104,13 +2126,13 @@ export default function CombatActionsPanel({
                {targetOptions.map(({ candidate, distance, inRange }) => (
                 <option key={candidate.id} value={candidate.id} disabled={!inRange}>
                      {spell?.key === "produce_flame" && candidate.id === character.id ? "Hold flame (self)"
-                        : `${enemyLabels.get(candidate.id) ?? candidate.name}${candidate.id === character.id ? " (self)" : candidate.kind === "pc" ? " (ally)" : ""} · ${targetHealth(candidate)}`}
+                        : `${targetName(candidate)} (${allegiance(candidate)}) · ${targetHealth(candidate)}`}
                   {distance !== null && Number.isFinite(distance) ? ` · ${distance} ft` : ""}
                   {!inRange ? " (out of range)" : ""}
                 </option>
                ))}
                {blockedTargets.map(({ candidate, reason }) => (
-                 <option key={candidate.id} value={candidate.id} disabled>{candidate.name} · {reason}</option>
+                 <option key={candidate.id} value={candidate.id} disabled>{targetName(candidate)} ({allegiance(candidate)}) · {reason}</option>
                ))}
              </select>
              {blockedTargets.length > 0 && (
@@ -2253,7 +2275,8 @@ export default function CombatActionsPanel({
             {showAreaZones
               ? areaZones.map((id) => combat.layout?.zones.find((zone) => zone.id === id)?.name ?? id).join(", ")
               : groupSpell ? "Choose the creatures to affect." : areaTargets.length
-            ? areaTargets.map(({ name, id, kind }) => `${name}${id === character.id ? " (self)" : kind === "pc" ? " (ally)" : ""}`).join(", ")
+            ? areaTargets.map(candidate => actor && candidate.id !== actor.id && !canLocateCombatant(combat, actor, candidate)
+                ? "Unknown creature" : `${targetName(candidate)} (${allegiance(candidate)})`).join(", ")
             : "No creatures in the area."}
         </p>
       )}
@@ -2277,7 +2300,14 @@ export default function CombatActionsPanel({
             }}>Open movement</button>
           </div>
         )}
-        {dice && <p className="roll-preview small" id={dicePreviewId}><strong>Dice:</strong> {dice}</p>}
+        {rosterAttack && <p className="small muted">{planning ? "Select an enemy to plan your attack."
+          : !budget.ok ? "Choose another action or end your turn."
+          : "Check your target, then roll to see if you hit."}</p>}
+        {dice && <p className="roll-preview small" id={dicePreviewId}>
+          <ActionIcon kind={actionIcon} />
+          {spell?.secondaryAreaDamage && <ActionIcon kind={spell.secondaryAreaDamage.type} />}
+          <strong>Dice:</strong> {dice}
+        </p>}
         </>}
       </section>}
         {showAdvanced && !planning && actor && <details className="combat-enemies">
@@ -2289,15 +2319,21 @@ export default function CombatActionsPanel({
             chooseAction(action, enemyId);
           }}
           onMove={moveTo} />
-      </details>}
+        </details>}
+      </div>
       </div>
       {rollResult}
       <footer className="combat-submit" role="group" aria-label="Turn controls">
-        {selectedName && <p className="combat-selection small">
+        {selectedName && <p className="combat-selection small" aria-live="polite">
+          {usesTargetForm && <><ActionIcon key={`${actionIcon}-${selectedId}`} kind={actionIcon} /><strong>{actionName}</strong> · </>}
           {category === "Defense & movement" ? "Destination" : areaSpell ? "Spell aim" : groupedTarget ? "First target" : "Target"}: <strong>{selectedName}</strong>
+          {selectedCreature && <span className="side-label" data-enemy={!partySide(selectedCreature) || undefined}> · {allegiance(selectedCreature)}</span>}
+          {alliesInArea.length > 0 && <strong className="friendly-warning">
+            <ActionIcon kind="shield" />Party in the area: {alliesInArea.map(targetName).join(", ")}
+          </strong>}
         </p>}
-        <button className="ghost-button encounter-jump combat-map-jump" type="button" aria-label="View encounter"
-          aria-controls="table-encounter" onClick={(event) => onViewEncounter(event.currentTarget)}>Map</button>
+        {combat.layout && <button className="ghost-button encounter-jump combat-map-jump" type="button" aria-label="View encounter"
+          aria-controls="table-encounter" onClick={(event) => onViewEncounter(event.currentTarget)}>Map</button>}
          {!planning && usesTargetForm && (
           <button className="primary-button" type="submit" aria-describedby={dice ? dicePreviewId : undefined}
               disabled={disabled || Boolean(planIssue || spellBlocker) || !budget.ok ||
