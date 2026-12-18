@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import type { ChatGptModelSettings } from "@dnd/shared";
 import { EventSourceParserStream } from "eventsource-parser/stream";
 import { z } from "zod";
@@ -116,8 +117,9 @@ function jsonSchema(schema: z.ZodTypeAny) {
   return parameters;
 }
 
-async function* responseEvents(connection: { token: string; model: string }, body: Item, signal = AbortSignal.timeout(180_000)) {
-  const response = await fetch(`${chatGptResource}/responses`, {
+async function* responseEvents(connection: { token: string; model: string }, body: Item, signal = AbortSignal.timeout(180_000),
+  retryGateway?: () => boolean) {
+  const request:RequestInit = {
     method: "POST",
     redirect: "error",
     headers: {
@@ -127,7 +129,16 @@ async function* responseEvents(connection: { token: string; model: string }, bod
     },
     body: JSON.stringify({ ...body, model: connection.model, store: false, stream: true }),
     signal,
-  });
+  };
+  const send=()=>fetch(`${chatGptResource}/responses`,request);
+  let response=await send();
+  // Only retry before opening the event stream. The same packet carries
+  // prior tool outputs and the same deadline; no tool is executed again.
+  if ((response.status===502 || response.status===504) && retryGateway?.()) {
+    await response.body?.cancel().catch(()=>{});
+    await delay(300,undefined,{signal});
+    response=await send();
+  }
   if (!response.ok) throw await requestFailure(response);
   if (!response.body) throw new Error("ChatGPT returned an empty response.");
   const requestId = response.headers.get("x-request-id");
@@ -208,6 +219,7 @@ export async function* streamWithChatGpt(
     })),
   }, ...history];
   const completedCalls = new Set<string>();
+  let retriedGateway=false;
 
   for (let step = 0; step < 6; step++) {
     const repair = step && correction?.();
@@ -217,13 +229,21 @@ export async function* streamWithChatGpt(
         {type:"function",name:"ask_player",description:ask.description,parameters:jsonSchema(ask.inputSchema),strict:false},
       ]},{role:"user",content:repair});
     }
-    onRequest?.();
-    if (onPacket) onPacket({system:(repair ? correctionInstructions : instructions).length,
-      tools:JSON.stringify(input[0]).length,messages:JSON.stringify(input.slice(1)).length});
+    const countRequest=()=>{
+      onRequest?.();
+      onPacket?.({system:(repair ? correctionInstructions : instructions).length,
+        tools:JSON.stringify(input[0]).length,messages:JSON.stringify(input.slice(1)).length});
+    };
+    countRequest();
     let output: Item[] = [];
     for await (const event of responseEvents(connection, {
       instructions: repair ? correctionInstructions : instructions, input, include: ["reasoning.encrypted_content"],
       ...lowReasoning(connection.model),
+    },undefined,()=>{
+      if (retriedGateway) return false;
+      retriedGateway=true;
+      countRequest();
+      return true;
     })) {
       if (event.type !== "completed") yield event;
       else {

@@ -2407,6 +2407,7 @@ test("spoken selector positions match prepared moves without committing another 
   assert.deepEqual(move(request)?.steps,[0,1]);
   assert.equal(move("Move the peg to the middle socket to preview its channel.")?.kind,"progress");
   assert.equal(move("Place the peg in the left socket to preview its channel.")?.kind,"test");
+  assert.equal(move("Place the peg in the left socket to preview it."),undefined);
   assert.equal(move("Place the peg in the left socket to preview its channel on the glass strip.")?.kind,"test");
   assert.equal(move("Place the peg in the left socket to preview its channel on the second shutter."),undefined);
   assert.equal(move("Move the peg to the middle socket and observe its preview.")?.kind,"progress");

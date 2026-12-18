@@ -94,6 +94,21 @@ steps let `resumeOperation` reuse an untouched deferred request with the
 same owner and witnesses. See the shared object and comparison regressions
 in `story-state.test.ts`.
 
+For socket boards, “place the peg in the left socket to preview it” names
+a position and requests only the reversible preview. `story-puzzles.ts`
+requires a free reset and a matching nonlocking preview. Keep conditions
+and extra operations intact; the handle still needs a separate commitment.
+
+### Gateway failures during narration
+
+A 502 or 504 before a ChatGPT response stream opens can interrupt an
+adventure after a tool has already run. `streamWithChatGpt` allows one
+additional HTTP attempt per turn, with the same request body, prior tool
+outputs and deadline. Both attempts count toward request metrics. Never
+restart the turn or retry an opened stream through this path. Preparation
+has its own retry budget. The gateway regression in `chatgpt.integration.test.ts`
+checks one roll across a failed continuation and a bounded persistent outage.
+
 An invalid `ask_player` can be the provider's last tool call. Waiting for a
 second rejection left some rounds without a question. `dm.ts` can use
 `unansweredRound` in `story-round.ts` at stream end or at the retry limit.

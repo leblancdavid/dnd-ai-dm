@@ -6,6 +6,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { EventSourceParserStream } from "eventsource-parser/stream";
+import { z } from "zod";
 import { CAMPAIGN_CREATION_STREAM, CampaignPlanSchema, RULESET, ScenarioSchema, type CampaignCreationEvent, type Character, type SessionResponse, type TableEvent, type TableState } from "@dnd/shared";
 import { mockScenario } from "../src/mock-scenario";
 import { sceneBlueprint, turnBrief } from "../src/turn-brief";
@@ -674,6 +675,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   const scarfDiscovery = "Lookout finds a ferry token sewn into the scarf.";
   let revoked = false;
   let expectedModel = "gpt-6.1-terra";
+  const gatewayPackets:string[]=[];
   let heroId: string;
   let lookoutId: string;
   let questId: string;
@@ -742,6 +744,13 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         assert.equal(body.store, false);
         assert.equal(body.stream, true);
         assert.equal(body.temperature, undefined);
+        if (body.instructions==="gateway regression") {
+          gatewayPackets.push(String(init?.body));
+          if (gatewayPackets.length===1) return events({type:"response.completed",response:{output:[
+            {type:"function_call",name:"check",call_id:"once",arguments:"{}"}]}});
+          if (gatewayPackets.length===3) return events({type:"response.completed",response:{output:[]}});
+          return new Response(null,{status:502});
+        }
         if (body.text?.format.name === "scene_visual_brief") {
           const { passage, earlierNarration } = JSON.parse(body.input[0].content);
           assert.ok(passage.length > 340 && passage.endsWith(ferryReveal));
@@ -1366,6 +1375,24 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     { slug: "gpt-6.1-terra", name: "GPT-6.1 Terra" },
   ]);
   assert.equal(options.json().recommendedModel, expectedModel);
+  await t.test("a gateway failure retries only the current packet once and preserves the roll",async()=>{
+    const {streamWithChatGpt}=await import("../src/chatgpt-responses");
+    let rolls=0,requests=0;
+    const turn=async()=>{
+      const stream=streamWithChatGpt("gateway regression",[],{
+        check:{inputSchema:z.object({}),execute:async()=>({roll:++rolls})}
+      },()=>requests++);
+      for await (const _ of stream) { /* consume through completion */ }
+    };
+    await turn();
+    assert.equal(requests,3);
+    assert.equal(rolls,1);
+    assert.equal(gatewayPackets[1],gatewayPackets[2]);
+    assert.equal(JSON.parse(gatewayPackets[2]).input.at(-1).output,'{"roll":1}');
+    await assert.rejects(turn,/HTTP 502/);
+    assert.equal(requests,5);
+    assert.equal(gatewayPackets.length,5);
+  });
   assert.equal((await chooseModel("hidden-model")).statusCode, 400);
   assert.equal((await chooseModel(null, "different-account")).statusCode, 409);
   assert.equal((await app.inject({

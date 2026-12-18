@@ -344,9 +344,9 @@ function operation(intent: string, puzzle: Puzzle) {
         intent=`${chain[1]} then pull the handle`;
     }
     // A named hypothesis never selects the socket or confirms its service.
-    const trial=intent.match(/^((?:place|put|move|insert|set) (?:the )?peg (?:in|into|to) (?:the )?(left|middle|right) socket) to test (?:the )?(\p{L}+) setting[.!]?$/iu);
+    const trial=intent.match(/^((?:place|put|move|insert|set) (?:the )?peg (?:in|into|to) (?:the )?(left|middle|right) socket) to (?:preview it|test (?:the )?(\p{L}+) setting)[.!]?$/iu);
     if (trial && puzzle.mechanics.socketBoard.reset==="free" &&
-        circuits(puzzle)?.some(label=>label.toLowerCase()===trial[3].toLowerCase()) &&
+        (!trial[3] || circuits(puzzle)?.some(label=>label.toLowerCase()===trial[3].toLowerCase())) &&
         puzzle.mechanics.moves?.some(m=>!m.at && !m.locksUntilBypass &&
           socketPreview(puzzle,m.action)?.position===trial[2].toLowerCase())) intent=trial[1];
     if (puzzle.mechanics.socketBoard.reset==="free" && puzzle.mechanics.moves?.some(m=>

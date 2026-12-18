@@ -858,6 +858,10 @@ test("cautious source readings and a later named socket keep their actor and phy
     const place=`Move the peg to the ${side} socket`;
     const staged=`${place}, inspect the glass strip, and pull the handle`;
     const run=(s:string)=>preparedMove(plan,"inn",s,new Set());
+    const preview=run(`${place} to preview it.`)!;
+    assert.deepEqual(preview,run(place));
+    assert.equal(commitsChoice(puzzle,preview),false);
+    assert.equal(run(`${place} to preview it if safe.`),undefined);
     const chain=run(staged)!;
     assert.deepEqual(chain,run(`${place} then pull the handle`));
     assert.equal(chain.moves?.length,2);
