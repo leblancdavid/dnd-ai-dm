@@ -367,6 +367,14 @@ See the covered feature and tent flap tests in `prepared-adventure.test.ts`
 and `story-replay.test.ts`. The socket reset test separately checks that
 inspecting the preview after repositioning never commits a choice.
 
+For example, “Lift the peg, place it in the middle socket, and observe
+the glass strip without pulling the handle” must record the new position
+on a free-reset board with a selected peg. `story-puzzles.ts` resolves
+that request as a preview. An observation alone cannot change the saved
+position. `story-memory.ts` checks direct position claims and each named
+light: a matching first color can mask a contradictory second one.
+See the saved socket regression in `prepared-adventure.test.ts`.
+
 `story-round.ts` recognizes an alternate landmark name only when a single
 unconditional local observation supplies it. An unrelated partial inspection
 stays open on its owner's ledger. The server may shorten an unsupported

@@ -338,6 +338,12 @@ function operation(intent: string, puzzle: Puzzle) {
     // Reading the automatic light between two unconditional commands is
     // already covered by the placement response. Keep the explicit pull.
     if (puzzle.mechanics.socketBoard.reset==="free" && /\bglass strip\b/i.test(puzzle.mechanics.orientation ?? "")) {
+      // Keep the explicit exclusion for the reset-and-place validator. It
+      // still requires a selected peg and an available free lift.
+      if (puzzle.mechanics.moves?.some(m=>m.at===1 && command(m.action)==="pull handle"))
+        intent=intent.replace(/^((?:lift|remove) (?:the )?peg, (?:place|put|insert|set) (?:it|the peg) (?:in|into) (?:the )?(?:left|middle|right) socket),? and (?:observe|read|inspect|watch) the glass[ -]strip,? (without pulling (?:the )?handle)[.!]?$/i,"$1 $2");
+      if (/\bpreview light on glass strip\b/.test(command(puzzle.mechanics.orientation ?? "")))
+        intent=intent.replace(/^((?:place|put|insert|set) (?:the )?peg (?:in|into) (?:the )?(?:left|middle|right) socket) and (?:read|inspect|observe) the preview light on the glass[ -]strip[.!]?$/i,"$1");
       const chain=intent.match(/^((?:place|put|move|insert|set) (?:the )?peg (?:in|into|to) (?:the )?(left|middle|right) socket), (?:inspect|read|watch|check) the glass strip, (?:and|then) pull the handle[.!]?$/i);
       if (chain && puzzle.mechanics.moves?.some(m=>!m.at && !m.locksUntilBypass &&
           socketPreview(puzzle,m.action)?.position===chain[2].toLowerCase()))

@@ -178,6 +178,7 @@ test("a free reset and new preview remain one reversible operation, with no impl
   assert.equal(expected?.reposition,"lift");
   assert.equal(expected?.kind,"progress");
   for(const text of ["Lift the peg, place it in the middle socket, and inspect the preview light.",
+    "Lift the peg, place it in the middle socket, and observe the glass strip without pulling the handle.",
     "Lift the peg, place it in the middle socket, and inspect the glass-strip preview.",
     "Lift the peg, then place it in the middle socket to preview its light on the glass strip."]) {
     assert.deepEqual(move(text),expected);
@@ -187,7 +188,27 @@ test("a free reset and new preview remain one reversible operation, with no impl
   }
   assert.equal(move("Lift the peg, place it in the middle socket, and inspect the furnace."),undefined);
   assert.equal(move("Pull the handle and inspect the glass-strip preview."),undefined);
+  assert.equal(move("Place the peg in the left socket and read the preview light on the glass strip.")?.reposition,"keep");
   assert.equal(preparedMove(plan,p.areaId,"Examine the control station and place the peg in the left socket to preview its light.",new Set())?.inspected,true);
+});
+
+test("observations cannot overwrite a saved socket or hide a contradictory second light",async()=>{
+  const generated=await generateScenario(brief);
+  const {plan}=generated;
+  const areaId=plan.preparation!.puzzles[0].areaId;
+  const party=benchmarkParty(2,3,BENCHMARK_PARTY);
+  const witnesses=party.map(h=>h.playerId!);
+  const view={areaId,location:plan.areas.find(a=>a.id===areaId)!.name,witnesses};
+  const progress=campaignLobby(brief,generated).play.progress!;
+  progress.currentAreaId=areaId;
+  const memory=emptyMemory();
+  memory.mechanisms=[{index:0,completedSteps:0,setting:"Test the left socket",progress:"A blue line appears while the peg rests there.",witnesses}];
+  const check=(text:string)=>storyAdjudication({plan,memory,party,progress,view,stages:[],victory:false,allowInspection:true}).assess(text,{}).error;
+  assert.match(check("The peg rests in the middle socket.")!,/peg position/);
+  assert.match(check("The glass strip shows a blue line and an amber line.")!,/readout/);
+  assert.match(check("On the glass strip a blue line is absent, and an amber line is visible.")!,/readout/);
+  assert.equal(check("The glass strip shows a blue line, not an amber line."),null);
+  assert.equal(check("What if the peg rests in the middle socket?"),null);
 });
 
 test("every socket can be reset; a wrong commitment locks the board but leaves a priced exit",async()=>{

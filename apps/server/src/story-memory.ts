@@ -925,10 +925,17 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
     const preview = socketPreview(apparatus,saved.setting);
     if (!preview || !/\bglass strip\b/i.test(apparatus.mechanics?.orientation ?? "")) continue;
     for (const line of spoken.toLowerCase().split(/[.!?;]+/)) {
-      const color = line.match(/\b([a-z]+-colou?red|green|red|blue|white|yellow|amber|violet|gold|orange) (?:line|preview)\b|\b(?:strip|line|preview) (?:glows|is|remains|shows) (?:a )?([a-z]+-colou?red|green|red|blue|white|yellow|amber|violet|gold|orange)\b/);
-      if (color && (color[1] ?? color[2]) !== preview.color && !/\b(?:previously|earlier|was|remember|had|would|if)\b/.test(line) &&
-          /\b(?:glass strip|peg|socket|preview)\b/i.test(line+" "+intents.join(" ")))
-        return "The readout contradicts the saved setting. Use only the current socket’s prepared preview.";
+      if (/\b(?:previously|earlier|was|remember|had|would|if)\b/.test(line) ||
+          !/\b(?:glass strip|peg|socket|preview)\b/i.test(line+" "+intents.join(" "))) continue;
+      const position=line.match(/\bpeg (?:rests|sits|remains|is seated|is) in the (left|middle|right) socket\b/);
+      if (position && position[1]!==preview.position && !/\b(?:could|might|unless)\b/.test(line))
+        return "The peg position contradicts the saved setting. An observation cannot move the peg.";
+      for (const color of line.matchAll(/\b([a-z]+-colou?red|green|red|blue|white|yellow|amber|violet|gold|orange) (?:line|preview)\b|\b(?:strip|line|preview) (?:glows|is|remains|shows) (?:a )?([a-z]+-colou?red|green|red|blue|white|yellow|amber|violet|gold|orange)\b/g)) {
+        const absent=/\b(?:no|not|without) (?:an? )?$/.test(line.slice(0,color.index)) ||
+          /^ is (?:absent|not visible|gone)\b/.test(line.slice(color.index+color[0].length));
+        if (((color[1] ?? color[2])===preview.color)===absent)
+          return "The readout contradicts the saved setting. Use only the current socket’s prepared preview.";
+      }
     }
   }
   if (!puzzle) return null;

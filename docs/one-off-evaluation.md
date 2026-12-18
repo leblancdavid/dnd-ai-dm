@@ -19,6 +19,32 @@ reported separately. Resource use alone can earn a pressured rating. These
 are indicators of danger; check fairness, engagement and payoff separately
 for victories and defeats in `endingQuality`.
 
+## Matched repeat on `01fcd99`
+
+Repeat the `52a1d4d` protocol below with the same two frozen inputs.
+The first launch stopped at provider preflight (four exits 75, no turns).
+After reconnection, retain all eight children including two invalid turns.
+
+| Metric | Prepared `ee0dce03` | Generated `a1d1e6d4` |
+| --- | ---: | ---: |
+| Valid turns | 58/59 | 63/64 |
+| Actions fulfilled / suggestions fulfilled | 62/76 · 42/48 | 78/86 · 55/59 |
+| Session mean / population SD (percentage points) | 80.7% / 7.4 | 91.8% / 8.6 |
+| Session range | 69–88% | 80–100% |
+| Unresolved routine | 3/33 | 1/51 |
+| Narration / coherence / pacing | 3.75 / 4.25 / 3 | 3.75 / 4.25 / 3.25 |
+| Agency / intent / payoff | 4 / 3.25 / 3.75 | 3.75 / 4 / 3.5 |
+| Severe sessions / clean endings | 1/4 · 2/4 | 1/4 · 3/4 |
+| Median / p95 response (ms) | 22 / 9289 | 70 / 8726 |
+
+All three caster defeats qualified as clean endings. Mixed parties won
+three pressured fights. Each version stopped once during hazard resolution:
+a custody rejection on a failed check and an incomplete compound result
+on a success. The generated cautious caster run also described a different
+socket from the saved selection. The player later requested the left socket
+explicitly, so the contradiction alone cannot explain the wrong pull.
+One story with fixed seeds per party cannot establish a general advantage.
+
 ## Matched follow-up on `52a1d4d`
 
 Using the one-hour level-4 comparison below, copy the generated plan's
