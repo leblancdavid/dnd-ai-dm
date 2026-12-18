@@ -48,6 +48,12 @@ See `progression distinguishes` in `story-key-bank.test.ts` and the
    Resolve a device name across the room before considering its setting.
    Two devices with the same short name still need clarification when only
    one is ready. A missing prepared move grants no permission to narrate success.
+   `stationRequest` also accepts a direct answer to the spoken preview menu,
+   such as “Preview the left socket with the peg.” It requires a unique local
+   board with a free reset and an authored reversible move. The handle still
+   needs a separate commitment. Check all three sides and the duplicate-board
+   case in `story-key-bank.test.ts`. A valid preview can record `progress`;
+   verify `commitsChoice` and the saved outcome before treating it as a solve.
 3. `storyAdjudication().decision` binds the prepared result to the spoken
    response, merges receipts by action index, checks the proposal and pending
    rolls, then validates the options each recipient can see. `missing`

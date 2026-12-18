@@ -1089,6 +1089,20 @@ export function stationRequest(plan:CampaignPlan,index:number,text:string) {
   if (short && area && puzzles?.[index]?.mechanics?.keyBank &&
       puzzles.filter(p=>p.areaId===area).length===1)
     return `${short[1]} the ${short[2]} key`;
+  // The spoken menu asks which socket to preview. Resolve that answer to
+  // an authored reversible placement before excluding settled stations.
+  const socket=text.trim().match(/^preview (?:the )?(left|middle|right) socket(?: with (?:the )?peg)?[.!]?$/i);
+  if (socket && puzzles && area) {
+    const boards=puzzles.filter(p=>p.areaId===area && p.mechanics?.socketBoard);
+    const board=puzzles[index];
+    if (boards.length!==1 || boards[0]!==board || board.mechanics?.socketBoard?.reset!=="free") return;
+    const side=socket[1].toLowerCase();
+    const move=board.mechanics.moves?.find(m=>!m.at && !m.locksUntilBypass &&
+      socketPreview(board,m.action)?.position===side);
+    if (move && (move.effect==="test" || move.effect==="advance" && (board.mechanics.steps?.length ?? 0)>1))
+      return move.action;
+    return;
+  }
   const preview=text.trim().match(/^((?:place|put|insert|move|set) (?:the )?)(loose )?(peg (?:in|into|to) (?:the )?(?:left|middle|right) socket) to preview (?:the )?([\p{L}\p{N} -]+) selection[.!]?$/iu);
   if (preview && puzzles && area) {
     const targets=puzzles.filter(p=>p.areaId===area && controlNames(p).has(command(preview[4])));

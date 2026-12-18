@@ -926,6 +926,22 @@ test("cautious source readings and a later named socket keep their actor and phy
   assert.deepEqual(unnamedControl(puzzle,"Choose a socket and place the peg to preview its setting."),unnamedControl(puzzle,vague));
   assert.deepEqual(preparedMove(plan,"inn","Choose the left socket to preview.",new Set()),
     preparedMove(plan,"inn","Place the peg in the left socket",new Set()));
+  for (const side of positions) {
+    const expected=preparedMove(plan,"inn",`Place the peg in the ${side} socket`,new Set())!;
+    assert.equal(commitsChoice(puzzle,expected),false);
+    for (const intent of [`Preview the ${side} socket with the peg.`,`Preview ${side} socket`]) {
+      assert.deepEqual(preparedMove(plan,"inn",intent,new Set()),expected);
+      const quote=preparedPassage(puzzle,expected,"Ada")!;
+      assert.equal(checkStoryUpdate({puzzle:expected,outcomes:[{action:0,status:"resolved",quote}]},
+        quote,plan,memory,view,[],party,[intent],["a"]),null);
+    }
+  }
+  for (const intent of ["Preview a socket.","Preview the left socket if safe.","Preview the left socket and pull the handle.",
+    "Preview the left socket with the peg?","Preview the left or right socket."])
+    assert.equal(preparedMove(plan,"inn",intent,new Set()),undefined,intent);
+  const duplicate=structuredClone(plan);
+  duplicate.preparation!.puzzles.push({...puzzle,title:"Other socket board"});
+  assert.equal(preparedMove(duplicate,"inn","Preview the left socket with the peg.",new Set([1])),undefined);
   assert.deepEqual(unnamedControl(puzzle,"Place the peg in a socket to preview the glass strip."),unnamedControl(puzzle,vague));
   assert.equal(preparedMove(plan,"inn",vague,new Set()),undefined);
   memory.actions=[{playerId:"a",actionId:"pending",intent:vague,location:view.location,status:"deferred",witnesses:view.witnesses}];
