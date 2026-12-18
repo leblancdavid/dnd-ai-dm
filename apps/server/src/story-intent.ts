@@ -426,7 +426,8 @@ export function checkSetback(intent:string, quote:string) {
     const [result,hazard,...extra]=quote.split(/(?<=[.!?])\s+/);
     if (!extra.length && hazard && /\b(?:secures|braces|steadies)\b/i.test(result) &&
         subjectMatch(intent,result) && !thwarted(result) && !nonEvent(result) &&
-        /\bno longer threatens? to [\p{L} -]+ if (?:the )?[\p{L} -]+ (?:is|are) (?:struck|hit|shaken|disturbed)[.!]$/iu.test(hazard) &&
+        (/\bno longer threatens? to [\p{L} -]+ if (?:the )?[\p{L} -]+ (?:is|are) (?:struck|hit|shaken|disturbed)[.!]$/iu.test(hazard) ||
+         /\beven if (?:the )?[\p{L} -]+ (?:takes? a (?:heavy )?blow|(?:is|are) (?:struck|hit|shaken|disturbed)), (?:the )?[\p{L} -]+ can no longer (?:fall|collapse|shed|shower|drop|scatter|spill|break free)\b[\p{L} -]*[.!]$/iu.test(hazard)) &&
         !thwarted(hazard.replace(/ if /i," "))) return false;
   }
   // A two-target inspection may establish a feature of one and a limit on
@@ -682,6 +683,15 @@ export function completedIntent(intent: string, quote: string, actor: string) {
   if (/^(rescue|free|open|unlock|repair|pull|return|deliver|save|release|close|destroy|cut|brace|secure|attach|tie|place|press)$/.test(interpret(actionKey(intent)).verb))
     return confirmsVerb(intent,quote,actor);
   return inspectionResult(intent,quote);
+}
+
+/** Simulation audit only. A prerequisite isn't a claim that it happened.
+ * Inspect each occurrence so a later assertion still triggers the audit. */
+export function prematureEndingClaim(text:string) {
+  for (const match of text.matchAll(/\b(town is saved|guardians (?:are )?defeated|quest (?:is )?complete|heroes win)\b/gi)) {
+    if (!/\buntil (?:the )?$/i.test(text.slice(0,match.index))) return true;
+  }
+  return false;
 }
 
 /** Nearby sentences describing the same state, not comparisons or changed values. */

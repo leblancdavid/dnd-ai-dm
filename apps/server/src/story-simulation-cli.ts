@@ -32,7 +32,7 @@ import { blockedStations, earlierBattles, localStation, moveCargo, travelObstacl
 import { passageTerms } from "./story-passage";
 import { encounterLayout, isMonsterKey } from "@dnd/rules-engine";
 import { adjacentExits, arrivalBrief, confrontationGuidance, roundBrief, routeFocus } from "./turn-brief";
-import { followThrough, objectiveCommand, repeatedState } from "./story-intent";
+import { followThrough, objectiveCommand, prematureEndingClaim, repeatedState } from "./story-intent";
 import { authoredCheck, availableCover, heroStatus, preparedBenefits, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
 import { earlierEncounterHere, finaleHere, progressionQuestion, progressionTrace, settledPuzzles, storyProgression, waitingFor } from "./story-progression";
 import { journalHash, restartStory } from "./story-restart";
@@ -939,7 +939,7 @@ for await (const beat of playtest()) {
   else if (!decisionKey(question)) flag("omissions", "generic question");
   else if (previous && decisionKey(question) === previous) flag("repeatedDecisions");
   if (beat.forbidden?.test(`${text} ${question}`)) flag(beat.absent !== undefined ? "disclosures" : "contradictions");
-  if (!beat.victory && /\b(town is saved|guardians (?:are )?defeated|quest (?:is )?complete|heroes win)\b/i.test(text)) flag("unauthorizedEndings");
+  if (!beat.victory && prematureEndingClaim(text)) flag("unauthorizedEndings");
   if ((update.puzzle && settled.has(update.puzzle.index)) || (settled.size && /prime the wheel again/i.test(question))) flag("repeatedPuzzles");
   if (/\b(?:DC|HP|AC)\s*\d+|\bd20\b|athletics check|saving throw/i.test(text)) flag("mechanicalExplanations");
   if (beat.required && !beat.required.test(text)) flag("missingConsequences");

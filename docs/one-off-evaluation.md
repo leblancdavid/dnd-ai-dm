@@ -53,6 +53,34 @@ the strongest pairs untouched and increased the caster pair's death rate
 (battles with any death) from 14% to 27%. Keep the shipped roster pending
 a candidate with better pacing and safety across parties.
 
+## Matched repeat on `927ef22`
+
+Repeat the `01fcd99` protocol, retaining all eight children including
+both nonzero exits. These scores precede the audit correction below.
+
+| Metric | Prepared `ee0dce03` | Generated `a1d1e6d4` |
+| --- | ---: | ---: |
+| Valid turns | 46/46 | 56/58 |
+| Actions fulfilled / suggestions fulfilled | 56/61 · 38/40 | 74/80 · 54/57 |
+| Session mean / population SD (percentage points) | 90.7% / 12.7 | 92.6% / 7.5 |
+| Session range | 69–100% | 80–100% |
+| Unresolved routine | 2/33 | 0/46 |
+| Narration / coherence / pacing | 3.75 / 4.25 / 3.75 | 4 / 4.75 / 3.5 |
+| Agency / intent / payoff | 5 / 4.5 / 4.25 | 4.75 / 4.5 / 3.5 |
+| Severe sessions / clean endings | 0/4 · 2/4 | 1/4 · 2/4 |
+| Median / p95 response (ms) | 25.5 / 7861 | 45.5 / 11747 |
+
+All four caster fights ended in four-round victories. The other three
+fights lasted two or three rounds. The fixed seeds and one underlying
+story limit what the seven wins tell us about difficulty. The prepared
+reviews questioned the location of a broken object and conflicting
+witness accounts. A generated run stopped after a successful check
+was rejected for describing a prevented future risk. A second completed
+but the audit flagged “until the guardians are defeated” as victory.
+`prematureEndingClaim` now skips that prerequisite while checking later
+claims independently. This only changes the simulation audit. The real
+ending still requires `endingError` validation.
+
 ## Matched repeat on `01fcd99`
 
 Repeat the `52a1d4d` protocol below with the same two frozen inputs.

@@ -338,6 +338,13 @@ The roll and both completed steps survive reload. This grants no combat
 benefit or custody and cannot clear an active danger. See the mast and
 rail tests in `story-replay.test.ts`.
 
+After a successful fastening, distinguish “Ada braces the beam if the
+wall is struck” from “Ada braces the beam. Even if the wall is struck,
+the roof can no longer collapse.” `checkSetback` in `story-intent.ts`
+allows the second description when the impact qualifies a removed risk.
+The first statement remains conditional. A later slip or break still
+contradicts success. See the prevented risk test in `story-state.test.ts`.
+
 For “Compare the clues”, check both the saved puzzle notes and the public
 assistant messages. `heardPuzzleFacts` in `story-director.ts` requires both.
 A narrator can join two sources with a semicolon and follow them with a

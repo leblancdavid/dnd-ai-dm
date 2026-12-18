@@ -9,7 +9,7 @@ import { activePlayMs, oneOffDirection, restoredClock, setPlayClock } from "../s
 import { dependencyPassages, finaleRehearsal, rosterPassages } from "../src/scenario";
 import { CampaignEncounterReviewError } from "../src/campaign-encounter-review";
 import { comparisonQuestion, inspectControls, inspectPreview, witnessClue } from "../src/story-puzzles";
-import { causalResult, checkSetback, completedIntent, followThrough, helpExchange, inspectionResult, matchesAction, repeatedState } from "../src/story-intent";
+import { causalResult, checkSetback, completedIntent, followThrough, helpExchange, inspectionResult, matchesAction, prematureEndingClaim, repeatedState } from "../src/story-intent";
 import { blockAfterDeath, liveVictory, objectiveError, preparedEnding, preparedRelease, superseded, victoryDecision, witnessTravel } from "../src/story-state";
 import type { Character, CombatState } from "@dnd/shared";
 import { advanceDevelopments, availableRoutes, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, pendingBattlePuzzle, unverifiedEnding,
@@ -35,6 +35,14 @@ test("checkpoint citations retain narrated punctuation and never invent an outco
   assert.equal(checkpointExcerpt(line,"The ice has closed the bridge."),"");
 });
 
+test("the simulation distinguishes a prerequisite from a premature victory",()=>{
+  const gate="The controls cannot be safely operated until the guardians are defeated.";
+  assert.equal(prematureEndingClaim(gate),false);
+  assert.equal(prematureEndingClaim("The ferry stays closed until the town is saved."),false);
+  assert.equal(prematureEndingClaim(gate+" The guardians are defeated."),true);
+  assert.equal(prematureEndingClaim("The heroes win. "+gate),true);
+});
+
 test("a prevented risk does not reverse an earned fastening or imply possession",()=>{
   const intent="Secure the cracked baffle from the side before approaching.";
   const text="Ben secures the cracked baffle from the side, steadying the loose glass above the furnace. The glass settles with a faint creak and no longer threatens to shed fragments if the furnace platform is struck.";
@@ -43,6 +51,10 @@ test("a prevented risk does not reverse an earned fastening or imply possession"
   assert.equal(checkSetback(intent,text.replace("no longer threatens","threatens")),true);
   assert.equal(checkSetback("Brace the beam.","Ada braces the beam. The roof no longer threatens to collapse if the walls are shaken."),false);
   assert.equal(checkSetback("Brace the beam.","Ada braces the beam if the walls are shaken."),true);
+  const impact="Ada braces the beam. The wood settles; even if the wall takes a heavy blow, the roof can no longer collapse.";
+  assert.equal(checkSetback("Brace the beam.",impact),false);
+  assert.equal(checkSetback("Brace the beam.",impact.replace("no longer ","")),true);
+  assert.equal(checkSetback("Brace the beam.",impact+" The beam comes loose."),true);
   assert.equal(transfer("Keep the apprentice clear of the spill."),undefined);
   assert.equal(transfer("Keep the apprentice's bag.")?.mode,"possession");
 });
