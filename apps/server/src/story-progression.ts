@@ -1,7 +1,7 @@
 import type { CampaignPlan, CampaignProgress, NarrativeMemory } from "@dnd/shared";
 import { keyOf } from "./story-intent";
 import { beforeBattle } from "./story-readiness";
-import { battleHandoff } from "./story-route";
+import { battleHandoff, unavailableStations } from "./story-route";
 
 export function settledPuzzles(memory: NarrativeMemory | undefined, progress: Pick<CampaignProgress, "exploration">) {
   return new Set([
@@ -68,6 +68,22 @@ export function finaleHere(step:Progression, areaId:string|null|undefined) {
 
 export function waitingFor(plan:CampaignPlan,step:Progression) {
   return "puzzle" in step ? plan.preparation?.puzzles[step.puzzle] : undefined;
+}
+
+// Solving a device can leave another required device in this room. The
+// generic inspection must resolve unambiguously on the resulting board.
+export function remainingControls(plan:CampaignPlan,memory:NarrativeMemory|undefined,
+  settled:Set<number>,here:string,completed:number) {
+  const puzzles=plan.preparation?.puzzles;
+  if (puzzles?.[completed]?.areaId!==here) return;
+  const after=new Set([...settled,completed]);
+  const step=storyProgression(plan,memory,after,here);
+  if (!("puzzle" in step) || step.areaId!==here) return;
+  const unavailable=unavailableStations(plan,memory,after);
+  const available=puzzles.filter((p,i)=>p.areaId===here && !unavailable.has(i));
+  if (available.length!==1 || available[0]!==puzzles[step.puzzle] || !available[0].mechanics?.orientation) return;
+  return {question:"Do you inspect the remaining controls here or follow up on what just changed?",
+    suggestions:["Inspect the controls","Look around"]};
 }
 
 export function earlierEncounterHere(step:Progression,areaId:string|null|undefined) {

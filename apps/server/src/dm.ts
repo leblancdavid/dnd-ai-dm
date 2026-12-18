@@ -49,7 +49,7 @@ import { appealCitation, helpAndAsk, inspectionCitation } from "./story-intent";
 import { canFinishByNote, decisionStorySchema, expandEvidence, outcomesSchema, recallScene, viewpoint, type StoryUpdate } from "./story-memory";
 import { availableRoutes, openAction, pendingDecision, superseded } from "./story-state";
 import { preparation, preparationClarification } from "./story-readiness";
-import { finaleHere, settledPuzzles, storyProgression } from "./story-progression";
+import { finaleHere, remainingControls, settledPuzzles, storyProgression } from "./story-progression";
 import { actorMention, objectivePassage, command, followThrough, introductionQuestion, introExchange, subjectMatch, thwarted, matchesAction, objectiveCommand, interpret, witnessedResult, spokenQuestion, resemblesObjective, words } from "./story-intent";
 import { bypassDecision, comparisonQuestion, inspectControls, inspectPreview, keyClarification, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, puzzleQuestion, relatedRecollection, selectorTerms, socketClarification, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, sharedServing, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
@@ -745,6 +745,8 @@ export async function runDmTurn(args: SkillActions & {
             step?.phase==="final-puzzle" && step.puzzle===test.index &&
             args.plan.areas.find(a => a.id === climaxArea(args.plan!) && a.id !== local.id && a.name.length <= 120 &&
               adjacentExits(args.plan!,local.id).some(exit => exit.name === a.name)));
+        const remaining=solved && !onward && !args.scene && args.plan && local && args.battleWon===false &&
+          remainingControls(args.plan,args.memory,settled,local.id,test.index);
         const lock=locksBoard(puzzle,test);
         const backup=lock && finalMove && lockedDecision(puzzle,finalMove.action,actor,finalMove.action,true);
         const socket = !solved && !lock && /^(?:place peg in|test) \w+ socket$/.test(command(boundMove.action)) &&
@@ -759,6 +761,7 @@ export async function runDmTurn(args: SkillActions & {
           puzzle.hints?.notice;
         const result = await ask.execute({playerId:null,question:backup ? backup.question : onward ?
           `Do you take the route to ${onward.name} or stay here to prepare?` :
+          remaining ? remaining.question :
           test.kind==="bypassed" ? `How do you proceed after using the backup at ${puzzle.title}?` :
           solved ? `What do you do next at ${local?.name ?? puzzle.title}?` :
           music ? music : next ? `${next.lead} ${selector ? "Do you check the route first or pull the signal lever now?" : socket ?
@@ -769,6 +772,7 @@ export async function runDmTurn(args: SkillActions & {
           test.reset ? "Which setting do you want to try next?" :
           "How does that result compare with the clues?",
           suggestions:backup ? backup.suggestions : onward ? [`Travel to ${onward.name}`,"Look around"] :
+            remaining ? remaining.suggestions :
             solved ? ["Look around","Discuss the next step"] :
             music ? ["Compare the clues","Ask for a hint"] :
             next ? [next.suggestion,selector ? "Pull the signal lever" : socket ? "Pull the handle" : "Inspect the controls"] :

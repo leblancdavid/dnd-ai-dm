@@ -10,7 +10,7 @@ import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions } 
 import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, unnamedControl, writtenClue } from "../src/story-puzzles";
 import { emptyMemory, recoveryDecision, trackActions, withdrawIntent } from "../src/story-state";
 import { applyRoundEffects } from "../src/story-effects";
-import { climaxBlock, earlierEncounterHere, finaleHere, progressionQuestion, progressionTrace, storyProgression } from "../src/story-progression";
+import { climaxBlock, earlierEncounterHere, finaleHere, progressionQuestion, progressionTrace, remainingControls, storyProgression } from "../src/story-progression";
 import { actionCheckId } from "../src/story-adjudication";
 import { passageDecision, passageTerms } from "../src/story-passage";
 import { heardPuzzleFacts, preparedObservation, puzzleLead } from "../src/story-director";
@@ -377,6 +377,47 @@ test("progression distinguishes the party, prerequisite and encounter locations 
   assert.equal(climaxBlock(current()),undefined);
   assert.deepEqual(storyProgression(plan,memory,done,to,true),{phase:"aftermath"});
   assert.equal(blocked.phase,"route-puzzle");
+});
+
+test("a solved local device can lead to a single remaining prerequisite without revealing its setting",()=>{
+  const {plan,index,from,to}=guardedRoute();
+  const memory=emptyMemory();
+  memory.defeatedEncounters=[index];
+  const puzzles=plan.preparation!.puzzles;
+  plan.mainStory.climax!.requiredBattle!.afterPuzzle=1;
+  puzzles[1].mechanics=puzzles.find(p=>p.mechanics?.orientation)!.mechanics;
+  const settled=new Set(puzzles.flatMap((_,i)=>i>1 ? [i] : []));
+  assert.deepEqual(remainingControls(plan,memory,settled,to,0)?.suggestions,["Inspect the controls","Look around"]);
+  assert.equal(settled.has(0),false);
+  assert.equal(remainingControls(plan,memory,settled,from,0),undefined);
+  assert.equal(remainingControls(plan,memory,settled,to,1),undefined);
+  puzzles.push({...puzzles[1]});
+  assert.equal(remainingControls(plan,memory,settled,to,0),undefined);
+});
+
+test("a shared warning binds the actual speaker's persuasion check to the guarded road",()=>{
+  const {plan,index,from,to,witnesses,settled}=guardedRoute();
+  const actions=["demand they open the road immediately","ask them to clear the cart so we can secure the gate"]
+    .map((request,i)=>({actionId:`ask-${i}`,playerId:witnesses[i],text:`Tell the workers the closing warning has sounded and ${request}.`}));
+  const check={skill:"persuasion" as const,dc:15,reason:"Convince the workers to clear the road after the closing warning."};
+  const challengeId=actionCheckId(plan,from,actions[1],check);
+  assert.equal(challengeId,`passage:${index}:ask-1`);
+  const round={party:true,actions,results:[{playerId:"b",challengeId,skill:check.skill,success:true,summary:"Recorded"}]};
+  const names=["Ada","Ben"];
+  const batch=preparedPassageGrant(plan,from,emptyMemory(),settled,round,names,witnesses)!;
+  const crossing=(quote:string)=>{
+    const memory=emptyMemory();
+    trackActions(memory,"Warehouse Towpath",round,[batch.outcomes[0],{...batch.outcomes[1],quote}],undefined,false,false,witnesses,names);
+    recordPassage(plan,memory,from,round,witnesses,settled);
+    return travelObstacle(plan,from,to,memory,settled);
+  };
+  const grant="Ben asks the workers to clear the cart. The workers move the cart aside, its wheels rattling over stone, and let you pass.";
+  assert.equal(crossing(batch.outcomes[1].quote),undefined);
+  assert.equal(crossing(grant),undefined);
+  for (const line of [grant.replace("workers move","guards move"),grant.replace("cart aside","gate aside"),
+    grant.replace("let you pass","let you pass if you pay"),grant+" They immediately block the way."])
+    assert.equal(crossing(line)?.kind,"guard");
+  assert.equal(actionCheckId(plan,from,{...actions[1],text:actions[1].text+" Pay the toll."},check),null);
 });
 
 test("simultaneous appeals bind permission to the successful speaker through reload",()=>{

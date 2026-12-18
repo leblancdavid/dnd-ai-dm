@@ -36,6 +36,14 @@ type Action = SkillCheckRound["actions"][number];
 
 export const passageId = (encounter:number, actionId:string) => `passage:${encounter}:${actionId}`;
 
+// The warning supports a single request for access. Keep the recipient and
+// barrier together from check selection through verification of the grant.
+export function warningAppeal(text:string) {
+  const match=text.trim().match(/^tell (?:the )?(\p{L}+s) ((?:the )?(?:[\p{L}-]+ ){0,4}(?:warning|alarm|signal|bell) (?:has sounded|has rung|sounded|rang)) and (?:ask them to|demand they) (?:open|clear) (?:the )?(road|path|way|barricade|cart|wagon|gate)(?: immediately| so (?:we|the party) can (?:secure|reach|inspect) the (?:gate|controls|entrance))?[.!]?$/iu);
+  if (!match || /\b(?:if|unless|until|only|instead|or|and|then|after|before|will|would|promise|pay|give|never|not|without)\b/i.test(match[2])) return;
+  return {defenders:match[1].toLowerCase(),warning:match[2],barrier:match[3].toLowerCase()};
+}
+
 // A supporting appeal is speech only. Never include payment, movement,
 // threats, a second task or a conditional offer in this local decision.
 function appeal(text: string, defenders: string, refusal=false) {
@@ -44,6 +52,8 @@ function appeal(text: string, defenders: string, refusal=false) {
   const direct = request.match(/^(ask|persuade) (?:the )?(\p{L}+) (?:for passage|to let (?:the party|us) (?:pass|through))$/iu);
   if (direct && direct[2].toLowerCase() === defenders)
     return direct[1].toLowerCase() === "ask" ? `asks the ${defenders} for passage` : `appeals to the ${defenders} for passage`;
+  const access=warningAppeal(request);
+  if (access?.defenders===defenders) return `tells the ${defenders} ${access.warning} and asks for passage`;
   // A named destination cannot authorize a grant on an inferred edge.
   // A refusal leaves every exit unchanged.
   const demand=refusal && request.match(/^tell (?:the )?(\p{L}+) (?:the )?(?:[\p{L}’'-]+ ){0,4}(?:warning|alarm|signal|bell) (?:has sounded|has rung|sounded|rang) and (?:ask for|demand) passage to (?:the )?(\p{L}+)$/iu);
@@ -58,7 +68,7 @@ function appeal(text: string, defenders: string, refusal=false) {
 // narration or an unrelated Persuasion success cannot create this binding.
 export function passageCheckId(plan: CampaignPlan, area: string, action: Action, reason: string) {
   if (!action.actionId || plan.length !== "one-off") return;
-  const goal = command(reason).match(/^(?:persuade|convince|ask) (\p{L}+) to (?:let (?:you|us|party) (?:pass|through)|allow passage|open (?:road|gate|path|way|barricade))(?: after (?:[\p{L}-]+ ){0,3}(?:warning|alarm|signal|bell))?$/u);
+  const goal = command(reason).match(/^(?:persuade|convince|ask) (\p{L}+) to (?:let (?:you|us|party) (?:pass|through)|allow passage|(?:open|clear) (?:road|gate|path|way|barricade))(?: after (?:[\p{L}-]+ ){0,3}(?:warning|alarm|signal|bell))?$/u);
   if (!goal || /[?;"“”]|[.!]\s*\S/.test(reason)) return;
   const options = plan.encounters.flatMap((e,i) => {
     const terms = e.areaId === area && passageTerms(plan,i);

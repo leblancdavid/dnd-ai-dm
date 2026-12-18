@@ -71,6 +71,22 @@ See `progression distinguishes` in `story-key-bank.test.ts` and the
    The live adapter also handles host commands, scene handoffs, combat events
    and closing narration. These remain separate from the replay harness.
 
+## Carrying progress into the next choice
+
+Two heroes can report the same warning and request access in different
+words. `warningAppeal` in `story-passage.ts` identifies the defenders and
+barrier for the check and the grant. `recordPassage` verifies the acting
+seat, roll, audience, exit and successful citation. A worker hearing the
+warning alone gives no permission. Recheck `travelObstacle` after committing
+the round. See `a shared warning` in `story-key-bank.test.ts`.
+
+When a station is solved, `remainingControls` in `story-progression.ts`
+recomputes the next prerequisite with that station settled. If it is the
+only available device in the same room, `dm.ts` can offer inspection before
+the party tries to confront opponents whose trigger has yet to occur. The
+inspection is optional and leaves the board unchanged. See `a solved local
+device` in `story-key-bank.test.ts`.
+
 ## When conversation stalls
 
 `audiencePace` reads the quiet turns and recent travel for the exact group.

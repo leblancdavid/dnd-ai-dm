@@ -1,6 +1,6 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import { characterNarrationName } from "./story-narration";
-import { encounterExit, passageDecision, passageId, passageTerms } from "./story-passage";
+import { encounterExit, passageDecision, passageId, passageTerms, warningAppeal } from "./story-passage";
 
 // Whole-party travel is one edge. A passenger needs explicit authorization
 // on this leg, even if the same group carried them on the previous one.
@@ -95,6 +95,12 @@ export function encounterPassage(plan:CampaignPlan,memory:NarrativeMemory|undefi
 }
 
 export function passageGrant(intent:string,quote:string,destination:string) {
+  const warning=warningAppeal(intent);
+  if (warning && !qualified(quote) && !/[“”"?]|\b(?:but|until|only|except|later|instead|before|after|still|pretends?|imagines?|recalls?|blocked|locked|refuses?|denies)\b/i.test(quote)) {
+    const grant=quote.match(/(?:^|[.!] )The (\p{L}+s) (?:agree to let the party through|(?:move|push|roll|shift) the (cart|gate|wagon|barricade) aside(?:, (?:its|the) [\p{L} -]+,)? and let (?:you|the party|us) (?:pass|through))[.!]$/iu);
+    if (grant?.[1].toLowerCase()===warning.defenders && (!grant[2] || grant[2].toLowerCase()===warning.barrier))
+      return warning.defenders.slice(0,-1);
+  }
   const access=intent.trim().match(/^(?:ask|persuade) (?:the )?(\p{L}+) to open (?:the )?(?:road|path|way|gate) so (?:we|the party) can (?:check on|reach|help|investigate) (?:the )?([\p{L} -]+?)(?: after the [\p{L} -]+ warning)?[.!]?$/iu);
   if (access && !qualified(intent) && ` ${destination.toLowerCase()} `.includes(` ${access[2].toLowerCase()} `)) {
     // Attribute the final, unquoted act to the requested defenders. Prior
