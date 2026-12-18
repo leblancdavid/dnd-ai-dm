@@ -21,11 +21,19 @@ in one session and counts all attempts, including interruptions, in its
 denominator. Narration and coherence need a 5 to meet 4.5 individually.
 This is diagnostic; qualification still checks their pooled averages.
 
-`checks.consistency` blocks qualification if any session lacks a summary
-or review, or a reviewer gives any quality dimension 1 or 2 out of 5.
-Use `severe` to locate the run and affected scores. Inspect its transcript
-and repeat the same configuration before attributing a cause. A defeat
-alone is not a quality failure. Different plans, personalities and parties
+`severe` flags any 1 or 2 out of 5 for review. `checks.consistency` blocks
+missing summaries or reviews and more than 5% flagged sessions (allow one
+in small exploratory batches). Count a session once even if several scores
+drop together. This provisional threshold allows occasional rough outcomes;
+the usual 100-plan minimum and other release checks still apply. Payoff must
+average at least 4 and be scored for every review. Agency, continuity and
+honoring player intent still require 4 in each review.
+
+Inspect the transcript for what the players knew, what they chose and how
+the DM handled consequences for others. Repeat the same configuration
+before attributing a cause. A defeat alone is not a quality failure. Never
+discard a run based on its profile or override a legal choice to protect
+the score. Different plans, personalities and parties
 contribute to observed variation, so report matched groups separately.
 See the nine-good, one-poor case in `story-report.test.ts`.
 

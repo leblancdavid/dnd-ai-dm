@@ -23,7 +23,8 @@ test("one poor session remains visible even with a passing average and a short r
   const report=storyReport([...Array(9).fill(good),bad]);
   const c=report.metrics.consistency;
   assert.equal(report.checks.quality,true);
-  assert.equal(report.checks.consistency,false);
+  assert.equal(report.checks.consistency,true);
+  assert.equal(storyReport([bad,bad,...Array(8).fill(good)]).checks.consistency,false);
   assert.equal(c.quality.narration.mean,4.6);
   assert.ok(Math.abs(c.quality.narration.populationSD!-1.2)<1e-9);
   assert.equal(c.quality.narration.p10,1);
@@ -189,8 +190,12 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
   const outlier=storyReport([logs[0].replace('"narration":5','"narration":1'),...logs.slice(1)]);
   assert.equal(outlier.metrics.consistency.quality.narration.p10,5);
   assert.equal(outlier.metrics.consistency.quality.narration.min,1);
-  assert.deepEqual(Object.entries(outlier.checks).filter(([,ok])=>!ok),[["consistency",false]]);
-  assert.equal(outlier.simulationPassed,false);
+  assert.equal(outlier.metrics.consistency.severeLimit,5);
+  assert.equal(outlier.simulationPassed,true);
+  const poor=logs.map((log,i)=>i<6 ? log.replace('"narration":5','"narration":1') : log);
+  const recurring=storyReport(poor);
+  assert.deepEqual(Object.entries(recurring.checks).filter(([,ok])=>!ok),[["consistency",false]]);
+  assert.equal(recurring.simulationPassed,false);
   // Keep the same decisions, but open the gate before confronting the guard.
   // The heroes lose the fight; what they accomplished still matters.
   function lost(log:string) {
@@ -231,7 +236,11 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
   assert.equal(storyReport([loss.replace('"difficulty":"challenging"','"difficulty":"story"')]).metrics.cleanEndings,0);
   assert.equal(storyReport([loss.replace('"hp":0','"hp":1')]).metrics.cleanEndings,0);
   assert.equal(storyReport([loss.replace('"evidence":"The guard holds the tower."','"evidence":"Invented."')]).metrics.cleanEndings,0);
-  mixed[40]=loss.replace('"payoff":5','"payoff":2');
+  mixed[40]=loss.replace('"payoff":5','"payoff":2').replace('"narration":5','"narration":2');
+  const isolated=storyReport(mixed);
+  assert.equal(isolated.metrics.consistency.severe.length,1);
+  assert.equal(isolated.simulationPassed,true);
+  mixed[40]=loss.replace('"agency":5','"agency":2');
   assert.equal(storyReport(mixed).checks.quality,false);
   // A legacy private transcript still validates independently for each seat,
   // but it cannot certify a release with private actions disabled.

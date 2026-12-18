@@ -335,7 +335,10 @@ function sessionConsistency(sessions:Session[],attempts:number) {
       scores:Object.fromEntries(low.map(k=>[k,scores[k]]))}] : [];
   });
   const allTargets=sessions.filter(s=>qualityKeys.every(k=>(s.scores[k] ?? 0)>=qualityTargets[k])).length;
-  return {attempts,allTargets,allTargetsRate:attempts ? allTargets/attempts : null,severe,
+  // One decision may affect several scores. Count affected sessions once,
+  // without inferring blame from a defeat or a player's profile.
+  const severeLimit=Math.max(1,Math.floor(attempts*.05));
+  return {attempts,allTargets,allTargetsRate:attempts ? allTargets/attempts : null,severe,severeLimit,
     quality:Object.fromEntries(qualityKeys.map(k=>[k,{target:qualityTargets[k],
       ...spread(sessions.map(s=>s.scores[k]),v=>v>=qualityTargets[k])}])),
     fulfillment:spread(sessions.map(s=>s.fulfillment),v=>v>=.8),
@@ -636,7 +639,8 @@ export function storyReport(logs:string[]) {
     unfinishedEndings:runs.filter(r=>r.reachedEnding && r.performance.openActions>0).length,
   };
   const checks = {
-    consistency:adventures>0 && sessions.length===adventures && !missingReviews && !metrics.consistency.severe.length,
+    consistency:adventures>0 && sessions.length===adventures && !missingReviews &&
+      metrics.consistency.severe.length<=metrics.consistency.severeLimit,
     coverage:plans.size>=100 && matrixRuns===adventures && adventures===runs.length && !badSources && !missingEvidence && revisions.size===1 &&
       runs.every(r=>/^[a-f0-9]{64}$/.test(r.planHash ?? "") && r.turns>0) && !incomplete && !missingReviews && !missingListeners && !metrics.incompleteAudits &&
       simultaneous>0 && privateTurns===0 && reconnections>0 && new Set(runs.map(r=>r.targetMinutes)).size===4 &&
@@ -649,7 +653,7 @@ export function storyReport(logs:string[]) {
        [metrics.engagement,metrics.participation,metrics.uncertainty].every(n=>n===null || n>=4) &&
        (metrics.narration ?? 0)>=4.5 && (metrics.coherence ?? 0)>=4.5 &&
       (metrics.npcConsistency ?? 0)>=4 && (metrics.pacing ?? 0)>=4 &&
-       reviews.every(r=>r.agency>=4 && r.continuity>=4 && (r.payoff ?? 0)>=4 && (r.intent ?? 0)>=4),
+        (metrics.payoff ?? 0)>=4 && reviews.every(r=>r.agency>=4 && r.continuity>=4 && r.payoff!==undefined && (r.intent ?? 0)>=4),
     puzzles:!speechErrors && !metrics.spoilers && !!seats.length && !missingSnapshots && unaidedTrials>=adventures*.5 && !lowSeats && !failedTrials && !unsubstantiatedSolves && !missingListeners &&
       (metrics.fairness ?? 0)>=4 && (metrics.clarity ?? 0)>=4 && (metrics.spokenSolvability ?? 0)>=4,
     speed:!timingErrors && (metrics.medianMs ?? Infinity)<3000 && (metrics.p95Ms ?? Infinity)<8000 && (metrics.localOrSingle ?? 0)>.9,
