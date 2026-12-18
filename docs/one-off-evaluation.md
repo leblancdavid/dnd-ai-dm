@@ -3,6 +3,22 @@
 See [How the server resolves a story turn](story-turns.md) for the runtime
 boundaries and how to turn a live failure into a regression test.
 
+## Difficulty and close victories
+
+Compare `metrics.byDifficulty[].victoryShareOfDecided` with `victoryTarget`
+over representative parties and independent seeds. The initial adventure
+victory ranges are Story 95–100%, Standard 80–90%, Challenging 65–80%.
+Only completed victories and confirmed defeats enter this ratio. Inspect
+`otherOrIncomplete` and `missingSummaries` alongside it. The ranges guide
+balancing; they never change a session grade or force a combat outcome.
+
+`closeShareOfWins` counts close fights among rated battle wins, including
+intermediate encounters. `combat-simulation.ts` rates a win close when a
+hero fell or reached 25% HP or less without a death. Wins with deaths are
+reported separately. Resource use alone can earn a pressured rating. These
+are indicators of danger; check fairness, engagement and payoff separately
+for victories and defeats in `endingQuality`.
+
 ## Session consistency
 
 Read `metrics.consistency` alongside the pooled metrics. A session with one

@@ -302,6 +302,10 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
     return {id:data[0].runId,revision:start.revision};
 }
 
+// Descriptive only: a single loss says nothing about the quality of a game.
+const victoryTargets:Record<z.infer<typeof CampaignDifficultySchema>,readonly [number,number]>={
+  story:[.95,1],standard:[.8,.9],challenging:[.65,.8],
+};
 const qualityTargets = {
   narration:4.5, coherence:4.5, npcConsistency:4, pacing:4, participation:4,
   engagement:4, uncertainty:4, fairness:4, clarity:4, continuity:4, agency:4,
@@ -353,7 +357,7 @@ export function storyReport(logs:string[]) {
   const runs:z.infer<typeof summary>[] = [];
   const reviews:z.infer<typeof review>[] = [];
   const endingReviews=new Map<string,z.infer<typeof review>[]>();
-  const battles:{difficulty:string;rating:string;firstRoundWin:boolean}[]=[];
+  const battles:{difficulty:string;rating:string;won:boolean;firstRoundWin:boolean}[]=[];
   const samples:z.infer<typeof beat>[] = [];
   const seats:z.infer<typeof listener>[] = [];
   let incomplete = 0, missingReviews = 0, missingListeners = 0, failedTrials = 0;
@@ -397,7 +401,8 @@ export function storyReport(logs:string[]) {
       }
       if (!row.matrixRun && !row.profiles) rows.push(row);
       if (row.battle && ["easy","pressured","close","deadly","unresolved"].includes(row.rating))
-        battles.push({difficulty:row.difficulty ?? "unrecorded",rating:row.rating,firstRoundWin:row.battle==="victory" && row.rounds===1});
+        battles.push({difficulty:row.difficulty ?? "unrecorded",rating:row.rating,won:row.battle==="victory",
+          firstRoundWin:row.battle==="victory" && row.rounds===1});
       if (row.beat) {
         const sample=beat.parse(row);
         const size=Array.isArray(row.submissions) ? row.submissions.length : 0;
@@ -607,12 +612,19 @@ export function storyReport(logs:string[]) {
       reviewed:group.length,agency:average("agency",group),payoff:average("payoff",group),
       fairness:average("fairness",group),engagement:average("engagement",group),pacing:average("pacing",group),
     }])),
-    byDifficulty:[...CampaignDifficultySchema.options,"unrecorded"].flatMap(difficulty=>{
+    byDifficulty:([...CampaignDifficultySchema.options,"unrecorded"] as const).flatMap(difficulty=>{
       const group=runs.filter(r=>(r.difficulty ?? "unrecorded")===difficulty);
       const defeats=group.filter(r=>r.reachedEnding && r.termination==="defeat").length;
       const victories=group.filter(r=>r.reachedEnding && r.termination==="completed").length;
       const fights=battles.filter(b=>b.difficulty===difficulty);
+      const wins=fights.filter(f=>f.won);
+      const closeWins=wins.filter(f=>f.rating==="close").length;
+      const victoryTarget=difficulty==="unrecorded" ? null : victoryTargets[difficulty];
+      const victoryShareOfDecided=ratio(victories,victories+defeats);
       return group.length ? [{difficulty,summaries:group.length,victories,defeats,
+        victoryTarget,victoryShareOfDecided,
+        ratedBattleWins:wins.length,closeWins,closeShareOfWins:ratio(closeWins,wins.length),
+        winsWithDeaths:wins.filter(f=>f.rating==="deadly").length,
         ratedFights:fights.length,firstRoundWins:fights.filter(f=>f.firstRoundWin).length,
         ratings:Object.fromEntries(["easy","pressured","close","deadly","unresolved"].map(key=>[key,fights.filter(f=>f.rating===key).length])),
         otherOrIncomplete:group.length-victories-defeats,defeatShareOfDecided:ratio(defeats,victories+defeats)}] : [];

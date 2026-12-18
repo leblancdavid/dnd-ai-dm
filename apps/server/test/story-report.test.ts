@@ -17,6 +17,30 @@ function adventure(durations:number[],unresolved:number) {
   ].map(row=>JSON.stringify(row)).join("\n");
 }
 
+test("difficulty targets separate adventure outcomes from close battle wins",()=>{
+  const session=(difficulty:string,termination:string,rating:string,battle:string)=>{
+    const run=JSON.parse(adventure([100],0).split("\n").at(-1)!);
+    return [JSON.stringify({difficulty,battle,rating,rounds:3}),
+      JSON.stringify({...run,difficulty,termination,reachedEnding:termination!=="checkpoint-rejected"})].join("\n");
+  };
+  const {metrics}=storyReport([
+    session("story","completed","easy","victory"),
+    session("standard","completed","close","victory"),
+    session("standard","completed","pressured","victory"),
+    session("standard","completed","deadly","victory"),
+    session("standard","defeat","deadly","defeat"),
+    session("standard","checkpoint-rejected","deadly","defeat"),
+    session("challenging","defeat","deadly","defeat"),
+  ]);
+  const [,standard,challenging]=metrics.byDifficulty;
+  assert.deepEqual(metrics.byDifficulty.map(g=>g.victoryTarget),[[.95,1],[.8,.9],[.65,.8]]);
+  assert.equal(standard.victoryShareOfDecided,.75);
+  assert.equal(standard.otherOrIncomplete,1);
+  assert.equal(standard.closeShareOfWins,1/3);
+  assert.equal(standard.winsWithDeaths,1);
+  assert.equal(challenging.closeShareOfWins,null);
+});
+
 test("one poor session remains visible even with a passing average and a short run",()=>{
   const good=adventure([100,200,300],0);
   const bad=adventure([9000],0).replace('"narration":5','"narration":1');
