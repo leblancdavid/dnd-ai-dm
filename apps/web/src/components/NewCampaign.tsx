@@ -13,6 +13,7 @@ import {
   MAX_SCENARIO_PROMPT_LENGTH,
   MIN_CAMPAIGN_PLAYERS,
   ONE_OFF_HOURS,
+  PREPARED_ADVENTURES,
   OneOffHoursSchema,
   STORY_LANGUAGE_LABELS,
   StoryLanguageSchema,
@@ -113,6 +114,8 @@ function BriefField({ label, value, ideas, templateValue, onChange }: BriefField
 export default function NewCampaign({ onCreated, onCancel }: Props) {
   const [name, setName] = useState("");
   const [template, setTemplate] = useState(randomTemplate);
+  const [prepared,setPrepared]=useState<(typeof PREPARED_ADVENTURES)[number]>();
+  const [flavor,setFlavor]=useState("");
   const [isCustom, setIsCustom] = useState(false);
   const [customBrief, setCustomBrief] = useState({ setting: "", tone: "", premise: "" });
   const [showHook, setShowHook] = useState(false);
@@ -134,7 +137,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
     ? Math.min(75, CREATION_PROGRESS.drafting.percent + draftTime)
     : progress?.percent;
   const brief = isCustom ? customBrief : template;
-  const scenarioId = isCustom ? CUSTOM_SCENARIO : template.id;
+  const scenarioId = prepared?.id ?? (isCustom ? CUSTOM_SCENARIO : template.id);
   const templateDefaults = isCustom ? undefined : CAMPAIGN_TEMPLATES.find(({ id }) => id === template.id);
 
   const updateBrief = (field: "setting" | "tone" | "premise", value: string) => {
@@ -147,6 +150,18 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
 
   const selectTemplate = (id: string) => {
     setShowHook(false);
+    const entry=PREPARED_ADVENTURES.find(item=>item.id===id);
+    setPrepared(entry);
+    setError(null);
+    if (entry) {
+      setLength("one-off");
+      setOneOffHours(entry.hours);
+      setStartingLevel(String(entry.levels[Math.floor(entry.levels.length/2)]));
+      setMinPlayers(String(entry.minPlayers));
+      setMaxPlayers(String(entry.maxPlayers));
+      setIsCustom(false);
+      return;
+    }
     if (id === CUSTOM_SCENARIO) {
       setIsCustom(true);
       return;
@@ -172,7 +187,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
     const setting = brief.setting.trim();
     const tone = brief.tone.trim();
     const prompt = brief.premise.trim();
-    if (isCustom ? !prompt : !setting || !tone) {
+    if (!prepared && (isCustom ? !prompt : !setting || !tone)) {
       setError(isCustom ? "Enter a custom scenario prompt." : "Enter a setting and atmosphere.");
       return;
     }
@@ -195,14 +210,16 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
     try {
       const { token, seatCode, state } = await api.createCampaign({
         name: name.trim() || undefined,
-        setting: setting || undefined,
-        tone: tone || undefined,
-        premise: isCustom ? undefined : prompt || undefined,
-        scenarioPrompt: isCustom ? prompt : undefined,
+        ...(prepared ? {preparedAdventure:prepared.id,flavor:flavor.trim() || undefined} : {
+          setting: setting || undefined,
+          tone: tone || undefined,
+          premise: isCustom ? undefined : prompt || undefined,
+          scenarioPrompt: isCustom ? prompt : undefined,
+        }),
         dmName: dmName.trim() || undefined,
         length,
         oneOffHours: length === "one-off" ? oneOffHours : undefined,
-        storyLanguage,
+        storyLanguage:prepared ? "adult" : storyLanguage,
         decisionLeaderLimit: decisionLeaderLimit === "" ? "all" : Number(decisionLeaderLimit),
         partyRange,
         levelRange,
@@ -240,6 +257,9 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
               <span>Scenario template</span>
               <select value={scenarioId} onChange={(event) => selectTemplate(event.target.value)}>
                 <option value={CUSTOM_SCENARIO}>Custom scenario</option>
+                <optgroup label="Ready to play">
+                  {PREPARED_ADVENTURES.map(item=><option key={item.id} value={item.id}>{item.title}</option>)}
+                </optgroup>
                 {CAMPAIGN_TEMPLATE_GROUPS.map((group) => (
                   <optgroup key={group.name} label={group.name}>
                     {group.templates.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
@@ -255,6 +275,15 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
               Surprise me
             </button>
           </div>
+          {prepared ? <>
+            <p className="muted small">{prepared.description} About {prepared.hours} hour · {prepared.minPlayers}–{prepared.maxPlayers} players · Adult story language.</p>
+            <label className="field">
+              <span>Mood and setting (optional)</span>
+              <input value={flavor} maxLength={240} placeholder="A quiet winter morning with an eerie mood"
+                onChange={event=>setFlavor(event.target.value)} />
+              <small>Leave blank to load immediately. If available, AI picks matching details for the opening. The clues and outcomes stay the same.</small>
+            </label>
+          </> : <>
           <p className="muted small">
             {isCustom ? "Describe your campaign. Leave setting or atmosphere blank to let the DM infer it."
               : "Use this springboard as written, or change the setting, atmosphere, and opening hook."}
@@ -325,11 +354,14 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
             </>
           )}
 
+          </>}
           <div className="campaign-party-range">
             <label className="field">
               <span>{length === "one-off" ? "Character level" : "Starting level"}</span>
-              <input type="number" min={1} max={MAX_CHARACTER_LEVEL} required disabled={creating}
-                value={startingLevel} onChange={(event) => setStartingLevel(event.target.value)} />
+              {prepared ? <select value={startingLevel} onChange={event=>setStartingLevel(event.target.value)}>
+                {prepared.levels.map(level=><option key={level} value={level}>{level}</option>)}
+              </select> : <input type="number" min={1} max={MAX_CHARACTER_LEVEL} required disabled={creating}
+                value={startingLevel} onChange={(event) => setStartingLevel(event.target.value)} />}
             </label>
             {length !== "one-off" && (
               <label className="field">
@@ -345,6 +377,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
               : "New characters begin at the starting level. Their entry level rises as the party completes story acts, reaching the final level for the finale."}
           </p>
 
+          {!prepared && <>
           <label className="field">
             <span>Story language</span>
             <select
@@ -361,16 +394,17 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
           <p id="new-story-language-help" className="muted small">
             Youth uses familiar words and shorter sentences. Children uses everyday words and very short sentences.
           </p>
+          </>}
 
           <div className="campaign-party-range">
             <label className="field">
               <span>Minimum players</span>
-              <input type="number" min={MIN_CAMPAIGN_PLAYERS} max={MAX_CAMPAIGN_PLAYERS} required
+              <input type="number" min={prepared?.minPlayers ?? MIN_CAMPAIGN_PLAYERS} max={prepared?.maxPlayers ?? MAX_CAMPAIGN_PLAYERS} required
                 value={minPlayers} onChange={(event) => setMinPlayers(event.target.value)} />
             </label>
             <label className="field">
               <span>Maximum players</span>
-              <input type="number" min={MIN_CAMPAIGN_PLAYERS} max={MAX_CAMPAIGN_PLAYERS} required
+              <input type="number" min={prepared?.minPlayers ?? MIN_CAMPAIGN_PLAYERS} max={prepared?.maxPlayers ?? MAX_CAMPAIGN_PLAYERS} required
                 value={maxPlayers} onChange={(event) => setMaxPlayers(event.target.value)} />
             </label>
           </div>
@@ -405,7 +439,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
           {error && <p className="form-error" role="alert">{error}</p>}
 
           <button type="submit" className="primary-button" disabled={creating}>
-            {creating ? "Preparing campaign…" : "Generate campaign"}
+            {creating ? "Preparing campaign…" : prepared ? "Load adventure" : "Generate campaign"}
           </button>
           {progress && (
             <div className="campaign-creation-progress">
@@ -414,7 +448,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
                 <span aria-hidden="true">~{percent}%</span>
               </div>
               <progress max={100} value={percent} aria-label="Estimated campaign creation progress" />
-              <p className="muted small">Longer campaigns can take a few minutes.</p>
+              {!prepared && <p className="muted small">Longer campaigns can take a few minutes.</p>}
             </div>
           )}
         </form>

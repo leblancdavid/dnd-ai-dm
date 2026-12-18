@@ -15,7 +15,7 @@ import { combatFallback } from "./combat-narration";
 import { runDmTurn, type GuideUsage } from "./dm";
 import { assessTurn, commitTurn, type ReplayTurn } from "./story-replay";
 import { actionCheckId, mergeOutcomes, recoverAfterRound, selectedTerms, storyAdjudication, submitStoryRound } from "./story-adjudication";
-import { compileOptions } from "./story-options";
+import { prepareMenu } from "./story-options";
 import { join } from "node:path";
 import { env } from "./env";
 import { mockScenario } from "./mock-scenario";
@@ -41,11 +41,15 @@ import { contradictsRoster, rosterView } from "./story-roster";
 // Only synthetic fixtures are sent to the optional live narrator and independent reviewer.
 const matrix = process.argv.includes("--matrix");
 const prepareOnly=process.argv.includes("--prepare-only");
-if (prepareOnly && (matrix || !process.env.STORY_PLAN_OUTPUT || !process.env.STORY_SEED?.trim()))
-  throw new Error("Use --prepare-only with STORY_SEED and a new STORY_PLAN_OUTPUT file, separately from the matrix.");
+const preparedAdventure=process.argv.includes("--matrix-input") ? undefined : process.env.STORY_ADVENTURE?.trim() || undefined;
+if (preparedAdventure && (process.env.STORY_PLAN_INPUT || process.env.STORY_PLAN_INPUTS ||
+    process.env.STORY_SEED || process.argv.includes("--generated") || !(prepareOnly || matrix || process.argv.includes("--autonomous"))))
+  throw new Error("Choose a single story source. STORY_ADVENTURE needs --prepare-only, --matrix or --autonomous.");
+if (prepareOnly && (matrix || !process.env.STORY_PLAN_OUTPUT || !(preparedAdventure || process.env.STORY_SEED?.trim())))
+  throw new Error("Use --prepare-only with STORY_SEED or STORY_ADVENTURE and a new STORY_PLAN_OUTPUT file, separately from the matrix.");
 const autonomous = process.argv.includes("--autonomous") || matrix || prepareOnly;
 const inputMode=inputModeSchema.parse(process.env.STORY_INPUT_MODE ?? "mixed");
-const live = process.argv.includes("--live") || autonomous;
+const live = !(prepareOnly && preparedAdventure) && (process.argv.includes("--live") || autonomous);
 const grade = process.argv.includes("--grade") || process.argv.includes("--benchmark");
 const combatSeed = z.coerce.number().int().min(0).max(4294967295).parse(process.env.STORY_COMBAT_SEED ?? 42);
 const difficulty=CampaignDifficultySchema.parse(process.env.STORY_DIFFICULTY ?? DEFAULT_CAMPAIGN_DIFFICULTY);
@@ -80,12 +84,13 @@ const parties = { martial:["fighter","rogue"], mixed:["fighter","wizard"], caste
 const partyChoice = z.enum(["martial","mixed","casters"]);
 const composition = partyChoice.parse(process.env.STORY_PARTY ?? "martial");
 const goal = z.enum(["open","abandoned","failed","partial"]).parse(process.env.STORY_ENDING ?? "open");
-const generate=prepareOnly || process.argv.includes("--generated");
+const generate=prepareOnly || !!preparedAdventure || process.argv.includes("--generated");
 const replay = process.argv.includes("--matrix-input") ? 0 : autonomous && !generate ? process.env.STORY_PLAN_INPUT : undefined;
 const generated = replay !== undefined ? z.object({scenario:ScenarioSchema,plan:CampaignPlanSchema})
   .parse(JSON.parse(readFileSync(replay,"utf8"))) :
   autonomous && generate ? await generateScenario(NewCampaignSchema.parse({
-  scenarioPrompt: process.env.STORY_SEED ?? "A village under a glass mountain must negotiate the cost of restoring daylight.",
+   ...(preparedAdventure ? {preparedAdventure} : {
+     scenarioPrompt: process.env.STORY_SEED ?? "A village under a glass mountain must negotiate the cost of restoring daylight."}),
   length: "one-off", oneOffHours: hours, partyRange, levelRange: { min:level, max:level },
 })).catch(error=>{
   if (error instanceof ChatGptSignInRequired) disconnected();
@@ -398,7 +403,7 @@ async function* playtest(): AsyncGenerator<Beat> {
       handoff=outstanding.question;
     }
     const decision = pendingPrompt && {...pendingPrompt,
-      operations:compileOptions({plan,here:area.id,memory,party,settled:completed},pendingPrompt)};
+      ...prepareMenu({plan,here:area.id,memory,party,settled:completed},pendingPrompt)};
     pendingPrompt = undefined;
     const eligible = players.flatMap((p,j) => heroStatus(party[j]) === "standing" && (decision?.playerId ? decision.playerId === p.id
       : !decision?.responders || decision.responders.includes(p.id)) ? [j] : []);

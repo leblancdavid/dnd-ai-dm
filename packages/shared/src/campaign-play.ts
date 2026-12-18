@@ -115,6 +115,13 @@ const encounter = z.object({
   alternatives: detail,
 });
 const encounterPrep = z.object({
+  passage:z.object({
+    to:key.describe("Adjacent area ID guarded on the onward route."),
+    defenders:z.string().trim().regex(/^[a-z]{2,30}s$/).describe("One lowercase plural role used in the scene."),
+    motive:z.string().trim().min(1).max(180).describe("Why these defenders might allow passage."),
+    boundary:z.string().trim().min(1).max(180).describe("What they still refuse even on success."),
+    dc:z.number().int().min(5).max(30),
+  }).optional().describe("One-off only: an earlier combat guarding one exit, negotiable with Persuasion alone. Omit for tolls, bargains, conditional access or the climax."),
   layout: EncounterPresetSchema.optional(),
   challenge: z.object({
     kind: z.enum(["hold", "escape", "protect"]),

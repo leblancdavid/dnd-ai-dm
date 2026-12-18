@@ -420,6 +420,42 @@ it("validates and restores ancestry and class choices for a new SRD character", 
   assert.deepEqual(copied.abilities, hero.abilities);
 });
 
+it("imports the same prepared one-off twice into independent fresh lobbies",async()=>{
+  const {NewCampaignSchema}=await import("@dnd/shared");
+  const {campaignLobby}=await import("../src/campaign-lobby");
+  const {preparedArchive}=await import("../src/campaign-archive");
+  const {getCampaignPlay,listCampaigns}=await import("../src/db");
+  const {generateScenario,preparationModels}=await import("../src/scenario");
+  const input=NewCampaignSchema.parse({scenarioPrompt:"A missing observatory",storyLanguage:"youth",
+    levelRange:{min:3,max:3},partyRange:{min:2,max:2},oneOffHours:1});
+  const settings={STORY_PREP_MODEL:"writer",STORY_PREP_REVIEW_MODEL:"reviewer"};
+  assert.deepEqual(preparationModels("one-off",settings),{author:"writer",reviewer:"reviewer"});
+  assert.equal(preparationModels("one-off",{STORY_PREP_MODEL:"writer"}).reviewer,"writer");
+  assert.deepEqual(preparationModels("long",settings),{author:undefined,reviewer:undefined});
+  const count=listCampaigns().length;
+  const generated=await generateScenario(input);
+  const backup=preparedArchive(campaignLobby(input,generated));
+  assert.equal(listCampaigns().length,count);
+  assert.doesNotMatch(JSON.stringify(backup),/"(?:token|seatCode|joinCode)":/);
+  const open=async()=>{
+    const result=await api("POST","/api/campaigns/import",{body:backup});
+    assert.equal(result.status,201,JSON.stringify(result.body).slice(0,200));
+    const {state}=result.body as SessionResponse;
+    assert.equal(state.play.session.status,"lobby");
+    assert.equal(state.play.session.storyLanguage,"youth");
+    assert.equal(state.players.length,1);
+    assert.deepEqual(state.messages,[]);
+    const saved=getCampaignPlay(state.campaign.id);
+    assert.equal(saved.pendingOpening,backup.play!.pendingOpening);
+    assert.deepEqual(saved.plan,JSON.parse(JSON.stringify(generated.plan)));
+    return state;
+  };
+  const a=await open(),b=await open();
+  assert.notEqual(a.campaign.id,b.campaign.id);
+  assert.notEqual(a.campaign.joinCode,b.campaign.joinCode);
+  assert.notEqual(a.me.id,b.me.id);
+});
+
 describe("multiplayer turn loop", () => {
   let hostToken = "";
   let hostSeatCode = "";

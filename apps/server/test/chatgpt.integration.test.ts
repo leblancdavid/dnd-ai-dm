@@ -678,6 +678,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   let challenge = "";
   let refreshes = 0;
   let draftRequests = 0;
+  let flavorRequests=0;
   let repairs = 0, attemptsAfterRepair = 0, malformedRevision = true, imageAttempts = 0;
   let interruptedAudit=false;
   let dependencyReviewed=false;
@@ -763,6 +764,13 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         assert.equal(body.store, false);
         assert.equal(body.stream, true);
         assert.equal(body.temperature, undefined);
+        if (body.text?.format.name==="adventure_flavor") {
+          flavorRequests++;
+          const input=JSON.parse(body.input[0].content);
+          assert.deepEqual(Object.keys(input).sort(),["moods","preference","settings"]);
+          return events({type:"response.output_text.delta",delta:JSON.stringify({setting:1,mood:2})},
+            {type:"response.completed",response:{output:[]}});
+        }
         if (body.input[0]?.tools?.some((tool:{name:string})=>tool.name==="propose_journey")) {
           assert.match(body.instructions,/propose_journey alone/);
           return events({type:"response.completed",response:{output:[
@@ -1406,6 +1414,20 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     { slug: "gpt-6.1-terra", name: "GPT-6.1 Terra" },
   ]);
   assert.equal(options.json().recommendedModel, expectedModel);
+  await t.test("a prepared story skips drafting and confines optional flavor to one request",async()=>{
+    const {NewCampaignSchema}=await import("@dnd/shared");
+    const {generateScenario}=await import("../src/scenario");
+    const input=NewCampaignSchema.parse({preparedAdventure:"remembered-glass",oneOffHours:1,
+      levelRange:{min:3,max:3},partyRange:{min:2,max:4}});
+    const original=await generateScenario(input);
+    assert.equal(flavorRequests,0);
+    const flavored=await generateScenario({...input,flavor:"A playful winter morning"});
+    assert.equal(flavorRequests,1);
+    assert.equal(draftRequests,0);
+    assert.match(flavored.scenario.openingScene,/sparrow/);
+    assert.match(flavored.scenario.worldIntroduction,/snow/);
+    assert.deepEqual(flavored.plan,original.plan);
+  });
   await t.test("consent tool stages a witnessed invitation without moving anyone or publishing tool events",async()=>{
     const {runDmTurn}=await import("../src/dm");
     const {buildTools}=await import("../src/tools");

@@ -2366,7 +2366,16 @@ export type Scenario = z.infer<typeof ScenarioSchema>;
 
 export const MAX_SCENARIO_PROMPT_LENGTH = 2_000;
 
+// Only spoiler-free catalog data belongs in the client bundle.
+export const PREPARED_ADVENTURES = [{
+  id:"remembered-glass", title:"The Glass That Remembered Stone",hours:1,
+  levels:[2,3,4],minPlayers:2,maxPlayers:4,
+  description:"A market morning in a river town of glassmakers. A mystery, a hands-on puzzle and a fight over the town’s future.",
+}] as const;
+
 export const NewCampaignSchema = z.object({
+  preparedAdventure:z.enum(PREPARED_ADVENTURES.map(a=>a.id)).optional(),
+  flavor:z.string().trim().min(1).max(240).optional(),
   name: z.string().trim().min(1).max(80).optional(),
   setting: z.string().trim().min(1).max(80).optional(),
   tone: z.string().trim().min(1).max(80).optional(),
@@ -2379,7 +2388,16 @@ export const NewCampaignSchema = z.object({
   decisionLeaderLimit: DecisionLeaderLimitSchema.default(DEFAULT_DECISION_LEADER_LIMIT),
   partyRange: PartyRangeSchema.default(DEFAULT_PARTY_RANGE),
   levelRange: CampaignLevelRangeSchema.default(DEFAULT_CAMPAIGN_LEVEL_RANGE),
-}).superRefine(({ scenarioPrompt, setting, tone, length, levelRange, oneOffHours }, ctx) => {
+}).superRefine(({ scenarioPrompt, setting, tone, premise, length, levelRange, oneOffHours, preparedAdventure, flavor, partyRange, storyLanguage }, ctx) => {
+  if (preparedAdventure) {
+    const entry=PREPARED_ADVENTURES.find(a=>a.id===preparedAdventure)!;
+    if (length!=="one-off" || oneOffHours!==entry.hours || levelRange.min!==levelRange.max ||
+        !entry.levels.some(l=>l===levelRange.min) || partyRange.min<entry.minPlayers || partyRange.max>entry.maxPlayers ||
+        storyLanguage!=="adult" || scenarioPrompt || setting || tone || premise)
+      ctx.addIssue({code:"custom",path:["preparedAdventure"],message:"Use the prepared adventure’s duration, language, party sizes and levels. For minor changes use flavor."});
+    return;
+  }
+  if (flavor) ctx.addIssue({code:"custom",path:["flavor"],message:"Choose a prepared adventure first."});
   if (length === "one-off" && levelRange.min !== levelRange.max) {
     ctx.addIssue({ code: "custom", path: ["levelRange"], message: "One-off campaigns require a single character level." });
   }

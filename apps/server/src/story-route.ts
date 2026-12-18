@@ -191,7 +191,10 @@ export function recordPassage(plan:CampaignPlan,memory:NarrativeMemory,area:stri
     const role=passageGrant(text,action.evidence,dest.name);
     if (rolls[0].challengeId?.startsWith("passage:") &&
         (rolls[0].challengeId!==passageId(index,actionId) || passageTerms(plan,index)?.defenders!==`${role?.toLowerCase()}s`)) continue;
-    if (!role || !guard.alternatives.split(/[.!?;,]/).some(line=>!qualified(line) &&
+    if (guard.prep?.passage) {
+      if (!role || rolls[0].challengeId!==passageId(index,actionId) ||
+          travelObstacle(plan,area,edge.to,memory,settled)?.encounter!==index) continue;
+    } else if (!role || !guard.alternatives.split(/[.!?;,]/).some(line=>!qualified(line) &&
         new RegExp(`^(?:persuade|ask) (?:the )?${role}s? to (?:open (?:the )?(?:barricade|gate|door|path|way|road)|allow passage|let (?:you|the party) (?:pass|through)|grant passage)\\b`,"iu").test(line.trim()))) continue;
     (memory.passages??=[]).push({...edge,grant:{actionId,playerId,quote:action.evidence,witnesses:[...witnesses]}});
     return;
@@ -227,6 +230,11 @@ function exitGuard(plan:CampaignPlan,from:string,to:string,memory?:NarrativeMemo
     // A summoned patrol can intercept departure even when the aftermath
     // describes a lane rather than a door. Preserve the way back.
     const station=summonedAfter(plan,beat.index);
+    if (encounter.prep?.passage) {
+      if (passageTerms(plan,beat.index)?.to===to && (station===undefined || settled?.has(station) ||
+          memory?.mechanisms?.some(m=>m.index===station && m.outcome))) return beat.index;
+      continue;
+    }
     if (station!==undefined) {
       if (!(settled?.has(station) ?? memory?.mechanisms?.some(m=>m.index===station && m.outcome))) continue;
       const departure=encounter.prep?.trigger.match(/[.;]\s*(?:it|they|the [\p{L} -]+) attacks? when the (?:party leaves|heroes leave)(?: (?:the )?([\p{L} -]+?))?(?: or threatens? (?:its|their) position)?[.!]?$/iu);

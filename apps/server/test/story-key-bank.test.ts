@@ -12,7 +12,7 @@ import { checkDisposition, emptyMemory, recoveryDecision, trackActions, withdraw
 import { applyRoundEffects } from "../src/story-effects";
 import { climaxBlock, earlierEncounterHere, finaleHere, progressionQuestion, progressionTrace, remainingControls, storyProgression } from "../src/story-progression";
 import { actionCheckId } from "../src/story-adjudication";
-import { compileOptions, currentOption, selectedMove, selectedTerms } from "../src/story-options";
+import { compileOptions, currentOption, prepareMenu, selectedMove, selectedTerms } from "../src/story-options";
 import { boundedAttempt } from "../src/story-ruling";
 import { localProposal } from "../src/story-local";
 import { clauses } from "../src/story-operations";
@@ -283,6 +283,41 @@ function guardedRoute() {
   const settled=new Set([0,1,2,3]);
   return {plan,index,final,origin,from,to,witnesses,settled};
 }
+
+test("prepared negotiations bind the same route and DC without interpreting encounter prose",()=>{
+  const {plan,index,final,from,to,settled,witnesses}=guardedRoute();
+  const guard=plan.encounters[index];
+  guard.alternatives="The archivists value the preservation of lost knowledge.";
+  guard.prep!.trigger="The archivists fight to protect the collection.";
+  guard.prep!.aftermath="The silent stacks stretch into the dark.";
+  const passage={to,defenders:"archivists",dc:14,motive:"They want the records saved.",boundary:"The seals remain in their custody."};
+  guard.prep!.passage=passage;
+  const party=witnesses.map((playerId,i)=>({playerId,id:playerId,name:i?"Ben":"Ada",hp:10})) as Character[];
+  const memory=emptyMemory(),scene={plan,here:from,party,memory,settled};
+  const text="Ask the archivists for passage";
+  const menu={suggestions:[text],suggestionChecks:[{skill:"persuasion" as const,dc:7,reason:"Make a case."}]};
+  const compiled=prepareMenu(scene,menu);
+  assert.deepEqual(prepareMenu(scene,{...menu,suggestionChecks:[null]}).suggestionChecks,[null]);
+  assert.equal(prepareMenu(scene,{suggestions:[text]}).suggestionChecks,undefined);
+  const action={text,actionId:"ask",playerId:"a",characterId:"a"};
+  const choice={...action,...selectedTerms({...menu,...compiled},"a",text,0)};
+  assert.equal(choice.operation?.kind,"passage");
+  assert.equal(choice.plannedCheck?.dc,14);
+  const turn={...scene,area:plan.areas[0],results:[],puzzleScene:false,battleWon:false};
+  const proposal=localProposal({...turn,actions:[action]});
+  assert.equal(proposal?.kind,"check");
+  assert.deepEqual(localProposal({...turn,actions:[choice]}),proposal);
+  assert.equal(travelObstacle(plan,from,to,memory,settled)?.kind,"guard");
+  assert.equal(travelObstacle(plan,to,from,memory,settled),undefined);
+  guard.prep!.passage={...passage,dc:19};
+  assert.equal(currentOption(scene,choice),false);
+  guard.prep!.passage={...passage,to:from};
+  assert.equal(prepareMenu(scene,menu).operations,undefined);
+  guard.prep!.passage=passage;
+  plan.mainStory.climax!.encounterIndex=index;
+  assert.notEqual(index,final);
+  assert.equal(prepareMenu(scene,menu).operations,undefined);
+});
 
 test("an impossible demand can become a separate guarded passage offer without granting anything",()=>{
   const {plan,index,from,to,settled,witnesses}=guardedRoute();

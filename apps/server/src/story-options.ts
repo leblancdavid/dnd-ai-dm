@@ -18,7 +18,24 @@ export function passageOption({plan,here,memory,settled}:Omit<Scene,"party">) {
   const index=nextBattle(plan,memory,settled);
   const terms=index===undefined ? undefined : passageTerms(plan,index);
   if (!terms || terms.from!==here || travelObstacle(plan,here,terms.to,memory,settled)?.encounter!==index) return;
-  return {terms,text:`Ask the ${terms.defenders} for passage`,reason:`Convince the ${terms.defenders} to allow passage.`};
+  return {terms,prepared:plan.encounters[terms.encounter].prep?.passage,
+    text:`Ask the ${terms.defenders} for passage`,reason:`Convince the ${terms.defenders} to allow passage.`};
+}
+
+// Prepare the standard appeal before anyone sees a choice. A deal with
+// different stakes or leverage stays with the DM for adjudication.
+export function preparedAppeal(scene:Omit<Scene,"party">,text:string) {
+  const option=passageOption(scene);
+  if (!option?.prepared || text!==option.text || authoredCheck(scene.plan,scene.here,text)) return;
+  return {skill:"persuasion" as const,dc:option.prepared.dc,reason:option.reason};
+}
+
+export function prepareMenu(scene:Scene,menu:Menu) {
+  const suggestionChecks=menu.suggestionChecks?.map((check,i)=>{
+    if (menu.suggestionAudiences?.[i] || check?.skill!=="persuasion") return check;
+    return preparedAppeal(scene,menu.suggestions[i]) ?? check;
+  });
+  return {suggestionChecks,operations:compileOptions(scene,{...menu,suggestionChecks})};
 }
 
 export function compileOptions(scene:Scene,menu:Menu) {
@@ -64,6 +81,7 @@ export function currentOption(scene:Scene,action:Action) {
       const gate=passageOption(scene)?.terms;
       return gate?.encounter===op.encounter && gate.to===op.to && gate.defenders===op.defenders &&
         action.plannedCheck?.skill==="persuasion" &&
+        (preparedAppeal(scene,action.text)?.dc ?? action.plannedCheck.dc)===action.plannedCheck.dc &&
         passageTarget(plan,here,action.text,action.plannedCheck.reason)?.encounter===gate.encounter;
     }
     case "invite": return !action.plannedCheck && journeyOptions(plan,memory,here,party,settled)

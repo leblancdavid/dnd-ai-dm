@@ -23,6 +23,11 @@ export function passageTerms(plan: CampaignPlan, encounter: number) {
   if (plan.length !== "one-off" || encounter === plan.mainStory.climax?.encounterIndex) return;
   const edge = encounterExit(plan, encounter);
   if (!edge) return;
+  const prepared=plan.encounters[encounter].prep?.passage;
+  if (prepared) {
+    if (prepared.to!==edge.to || plan.encounters[encounter].kind!=="combat") return;
+    return {...edge,defenders:prepared.defenders};
+  }
   const alternatives = plan.encounters[encounter].alternatives;
   // A later sentence can qualify an otherwise unconditional offer.
   if (/\b(?:only|if|unless|until|provided|requires?|must|first|payment|pay|toll|promise|before|after)\b/i.test(alternatives)) return;

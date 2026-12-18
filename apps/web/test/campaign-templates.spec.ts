@@ -9,6 +9,21 @@ test("every built-in story brief fits the campaign creation API", () => {
   }
 });
 
+test("a prepared one-off opens a fresh table at the selected level without sending the private plan",async({page})=>{
+  await page.goto(`http://127.0.0.1:${process.env.LOREKEEPER_TEST_PORT}/#/dm/new`);
+  await page.getByLabel("Scenario template").selectOption("remembered-glass");
+  await expect(page.getByLabel("Target session duration")).toHaveCount(0);
+  await page.getByLabel("Character level").selectOption("4");
+  await page.getByLabel("Minimum players").fill("3");
+  const creating=page.waitForRequest(req=>new URL(req.url()).pathname==="/api/campaigns" && req.method()==="POST");
+  await page.getByRole("button",{name:"Load adventure"}).click();
+  const payload=(await creating).postDataJSON();
+  expect(payload).toMatchObject({preparedAdventure:"remembered-glass",levelRange:{min:4,max:4},partyRange:{min:3,max:4}});
+  expect(payload).not.toHaveProperty("premise");
+  expect(payload).not.toHaveProperty("blueprint");
+  await expect(page.getByRole("heading",{name:"Waiting room"})).toBeVisible();
+});
+
 test("campaign setup keeps template spoilers hidden while sending the full brief", async ({ page }) => {
   await page.goto(`http://127.0.0.1:${process.env.LOREKEEPER_TEST_PORT}/#/dm/new`);
 

@@ -1,6 +1,40 @@
 # New campaign prompts and seeds
 
-**Status:** Scenario templates and custom prompts are available. The structured creative seed below is proposed. It should change what players do at the table: where they start, what is going wrong, and what tradeoff they face.
+**Status:** Prepared adventures, editable scenario templates and custom prompts are available. The structured creative seed below is proposed.
+
+## Ready to play
+
+In **New campaign → Scenario template → Ready to play**, choose **The Glass That Remembered Stone**. Allow about an hour for 2–4 characters at a single level from 2 through 4. The opening uses adult story language. Leave mood and setting blank for local preparation. Live narration still uses the table's normal provider.
+
+With a preference such as “a playful winter morning”, the [loader](../apps/server/src/prepared-adventure.ts) sends only that preference and two lists of public labels to the configured model. It accepts nullable indices into authored details. Missing or invalid selections keep the corresponding original text. Mock mode, provider failure and timeout (12 seconds) leave the original intact. Only the setting, tone, world introduction and opening scene can change. The lobby saves the resulting opening and full plan, so a resume or import needs no new selection.
+
+### Preparing another definition
+
+Keep public metadata in `PREPARED_ADVENTURES` in shared code. Register the private [scenario](../apps/server/src/adventures/remembered-glass.json) and [variants](../apps/server/src/adventures/remembered-glass.ts) in the server library. Author the discoveries, negotiation limits, branch commands, follow-ups, puzzle moves and costs, battle prerequisites, objective evidence and ending images together. Avoid fixed enemy counts in narration. Supply a roster for each combat index, level and player count; the requested minimum becomes the base roster. Run `node --import tsx --test test/prepared-adventure.test.ts` from `apps/server` to check encounter simulations and the example's branch outcomes, reversible attempts, priced exit and ending gates. These checks cover prepared actions. Novel approaches still require live adjudication.
+
+For generated one-offs, `STORY_PREP_MODEL` selects the author and `STORY_PREP_REVIEW_MODEL` selects the reviewer (defaults to the author). Unset both to retain provider defaults. These overrides leave live play, optional flavor, simulated players and independent grading unchanged. Earlier combat encounters can declare `prep.passage` for a single onward exit negotiable by persuasion alone. Describe the defenders, motive, boundary and DC; conditional bargains stay with the DM. The required finale cannot grant passage.
+
+### Prepare a private backup
+
+Save this as `brief.json` at the repository root:
+
+```json
+{"preparedAdventure":"remembered-glass","oneOffHours":1,"levelRange":{"min":3,"max":3},"partyRange":{"min":2,"max":4}}
+```
+
+From the root in PowerShell, run `npm run prepare:one-off -w apps/server -- "$PWD/brief.json" "$PWD/lobby.json"`. Choose a new output filename. For a generated one-off replace `preparedAdventure` with a `scenarioPrompt` and configure a provider. Explicit `DM_MODE=mock` allows a sample. Keep the backup private: it contains solutions. **Import backup** creates an independent waiting room with fresh credentials each time.
+
+For [evaluation](one-off-evaluation.md), use a separate frozen `{scenario,plan}` file. From `apps/server` in PowerShell:
+
+```powershell
+$env:STORY_ADVENTURE="remembered-glass"
+$env:STORY_PARTY_SIZES="2,3,4"
+$env:STORY_PLAN_OUTPUT="glass-frozen.json"
+node --import tsx src/story-simulation-cli.ts --prepare-only
+Remove-Item Env:STORY_ADVENTURE, Env:STORY_PLAN_OUTPUT, Env:STORY_PARTY_SIZES
+```
+
+This uses level 3 by default. Set `STORY_LEVEL` to freeze another level. Use one source at a time; clear seed and plan inputs before selecting an adventure.
 
 ## How generation works today
 

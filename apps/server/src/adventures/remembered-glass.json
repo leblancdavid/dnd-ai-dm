@@ -1,0 +1,874 @@
+{
+  "title": "The Glass That Remembered Stone",
+  "premise": "In the glassmaking town of Reedcross, the guild opens its courtyard to visitors while artisans prepare their wares for market.",
+  "setting": "Reedcross, a river town in the temperate country of Vale, in an age of guilds, river trade, and practical magic.",
+  "tone": "A humane mystery with creeping bodily dread, practical ingenuity, and a hard-won hopeful ending.",
+  "worldIntroduction": "Along the rivers of Vale, towns mark the seasons in glass. Green bottles carry the first spring cider, blue lamps hang in windows through the long autumn evenings, and in winter even modest households prize a clear pane that lets in a little more light. On market mornings, boat crews sound a single note on a glass whistle before tying up, a courtesy that tells the quay workers another load is coming ashore.\n\nReedcross grew where two shallow rivers meet. Its glassmakers buy sand from the barges and fire their furnaces close enough to the water that finished work can leave by boat. The guild courtyard stands just above the quay, among workshops, storerooms, and houses whose windows catch the morning sun.",
+  "openingScene": "You stand in the guild courtyard. A glassworker at a long table wraps cups in straw. Across the yard, a dwarf in a soot-dark apron rubs another name off the market chalkboard. She has worn the chalk down to a nub.\n\nThrough the open guildhall door you hear a cup shatter. The glassworker stops wrapping. Nobody inside calls for a broom.",
+  "openingHook": "The dwarf turns to you. “Frigg Amberkiln, guild forewoman. That’s the third cup Alden’s dropped this morning. Yesterday he could spin a thread of glass finer than a hair. Will you help me find out what’s happening?”",
+  "openingDecision": {
+    "question": "Where do you start looking for answers?",
+    "suggestions": [
+      "Ask Frigg about the workers",
+      "Wrap the glasses",
+      "Read the chalkboard",
+      "Travel to Guildhall"
+    ],
+    "suggestionChecks": [
+      null,
+      {
+        "skill": "sleightOfHand",
+        "dc": 10,
+        "reason": "Wrap the delicate glasses quickly and safely."
+      },
+      null,
+      null
+    ]
+  },
+  "quest": "Find out what is happening to the glassworkers and stop it.",
+  "hooks": [
+    "Several guild stalls have been left unstaffed.",
+    "The founder's old workshop has been shuttered for years.",
+    "A strange pale film has appeared on some recently made glass."
+  ],
+  "npcs": [
+    {
+      "name": "Frigg Amberkiln",
+      "role": "Guild forewoman",
+      "description": "A soot-aproned dwarf balancing market duties against a growing fear for her fellow artisans."
+    },
+    {
+      "name": "Kizzi Bellcrank",
+      "role": "Guild instrument maker",
+      "description": "A quick-speaking gnome who maintains the guild's tempering apparatus."
+    },
+    {
+      "name": "Alden Hollis",
+      "role": "Glassworker",
+      "description": "A careful artisan whose stiffening hand has made ordinary work difficult."
+    }
+  ],
+  "blueprint": {
+    "environment": "A riverfront glassmaking district. The courtyard, guildhall, and abandoned workshop connect by short public passages. Allow roughly 10 minutes for the opening, 15 each for investigation, puzzle, and combat, and 5 for the payoff.",
+    "openingAreaId": "courtyard",
+    "areas": [
+      {
+        "id": "courtyard",
+        "name": "Guild Courtyard",
+        "description": "A working courtyard with a wrapping table, chalkboard, open quay arch, and guildhall doorway.",
+        "arrivals": {
+          "first": "Straw rustles around the table while market crews call from the quay.",
+          "peaceful": "The wrapping table has filled with neatly packed glasses.",
+          "urgent": "The market calls carry over hurried footsteps at the guildhall door.",
+          "setback": "A cracked glass lies beside the wrapping straw.",
+          "changed": "The morning's work has given way to neighbors waiting for news."
+        },
+        "observations": [
+          {
+            "kind": "ask",
+            "publicIntroduction": true,
+            "commands": [
+              "Ask Frigg what needs attention",
+              "Ask Frigg about the guild",
+              "Ask Frigg about the workers"
+            ],
+            "subjects": [
+              "Frigg",
+              "forewoman"
+            ],
+            "finding": "Frigg rubs her thumb against her apron. \"Our glassworkers need help; Alden can tell you more inside the guildhall.\"",
+            "question": "What would you like to ask or examine?",
+            "suggestions": [
+              "Ask where to find Alden.",
+              "Look at the chalkboard."
+            ]
+          },
+          {
+            "kind": "read",
+            "commands": [
+              "Read the chalkboard",
+              "Inspect the chalkboard"
+            ],
+            "subjects": [
+              "chalkboard",
+              "stall list"
+            ],
+            "finding": "Several names on the chalkboard have been rubbed out, leaving empty stalls on the market list.",
+            "question": "What interests you about the market preparations?",
+            "suggestions": [
+              "Ask Frigg about the empty stalls.",
+              "Offer to wrap glasses."
+            ]
+          },
+          {
+            "kind": "ask",
+            "commands": [
+              "Ask Frigg about the empty stalls",
+              "Ask Frigg about the erased names"
+            ],
+            "requires": "Several names on the chalkboard have been rubbed out, leaving empty stalls on the market list.",
+            "subjects": [
+              "empty stalls",
+              "erased names"
+            ],
+            "finding": "Frigg says, \"Two workers stayed home with stiff hands. Now it’s Alden too. He’s just inside the guildhall.\"",
+            "question": "What would you like to do next?",
+            "suggestions": [
+              "Travel to Guildhall",
+              "Wrap the glasses"
+            ]
+          }
+        ],
+        "geography": {
+          "entry": "The quay arch opens onto the south side.",
+          "distances": "The table is 10 feet from the arch; the guildhall doorway is 25 feet beyond it.",
+          "elevation": "Level cobbles, with one shallow step into the hall.",
+          "sight": "The table, chalkboard, and doorway are visible from the arch.",
+          "concealed": "Nothing essential is concealed.",
+          "objects": "Wrapping table, straw, glasses, chalkboard, and trays.",
+          "hazards": "Loose straw makes the cobbles untidy but does not impede movement."
+        },
+        "discovery": "On arrival, Frigg watches the table and the chalkboard has vacant stalls. Ask Frigg: artisans have become rigid, and Alden is inside. Read the board: vacancies appeared over several days. Help wrap: the artisan mentions Alden's stiff hand and directs the party indoors. Either lead works first.",
+        "atmosphere": "Straw rasps around glass; a boat whistle rings brightly from the quay.",
+        "scene": {
+          "goal": "Meet guild members and find out why stalls are empty.",
+          "obstacle": "Market preparations keep everyone busy.",
+          "pressure": "Frigg must decide whether to close the remaining stalls.",
+          "evidence": "Vacant stall names and a worker's account of Alden's stiff hand.",
+          "choice": "Help with packing or seek Alden immediately.",
+          "departure": "Frigg points through the guildhall doorway.",
+          "complete": "The party chooses a lead or enters the hall.",
+          "consequence": "Frigg keeps the courtyard clear for any workers who need assistance."
+        }
+      },
+      {
+        "id": "guildhall",
+        "name": "Guildhall",
+        "description": "A long workroom with a cooling rack, a washbasin, and a seated artisan cradling one hand.",
+        "arrivals": {
+          "first": "Alden sits beside the cooling rack, turning his rigid fingers toward the light.",
+          "peaceful": "The washbasin has been refilled and the workroom smells of soap.",
+          "urgent": "Alden calls out as another worker's cup slips from stiff fingers.",
+          "setback": "A wet cloth lies abandoned beside the cooling rack.",
+          "changed": "The workers gather around the cooling rack to hear what happened."
+        },
+        "observations": [
+          {
+            "kind": "test",
+            "commands": [
+              "Examine the cooling rack",
+              "Tap the cooling rack"
+            ],
+            "subjects": [
+              "cooling rack",
+              "rack"
+            ],
+            "finding": "The rack's iron bars ring softly when touched; pale residue has settled into the grain of the nearest shelf.",
+            "question": "What would you like to investigate here?",
+            "suggestions": [
+              "Ask Alden about his work.",
+              "Look at the washbasin."
+            ]
+          },
+          {
+            "kind": "read",
+            "commands": [
+              "Read the work tags",
+              "Inspect the work tags"
+            ],
+            "subjects": [
+              "work tags",
+              "tags"
+            ],
+            "finding": "Alden’s tag hangs beside the names of the two absent workers. Each used this shelf on a different day. Nobody from the opposite shelf is missing.",
+            "question": "What would you like to compare?",
+            "suggestions": [
+              "Ask Alden about the shelves.",
+              "Examine the cooling rack."
+            ]
+          }
+        ],
+        "geography": {
+          "entry": "The courtyard doorway enters at the south; the workshop passage leaves to the north.",
+          "distances": "Alden sits 15 feet inside; the cooling rack is beside him and the north passage is another 20 feet away.",
+          "elevation": "Flat stone floor.",
+          "sight": "The rack, basin, Alden, and both exits are visible.",
+          "concealed": "A service channel beneath the rack is visible when its loose cover is lifted.",
+          "objects": "Cooling rack, work tags, basin, service-channel cover, and chairs.",
+          "hazards": "Water around the basin makes the floor slick; careful walking avoids trouble."
+        },
+        "discovery": "On arrival, Alden's hand is visibly stiff and pale residue lies on the cooling rack. Ask Alden: his hand stiffened after using a shelf supplied by the old service channel; he did not visit the founder's workshop. Lift the rack's loose cover: the channel runs toward that workshop. Read work tags: affected artisans used that shelf on different days. Ask Kizzi: the channel once carried tempering vapor, not drinking water. Sources work in either order.",
+        "atmosphere": "A broom whispers on stone; hot glass ticks as it cools.",
+        "scene": {
+          "goal": "Find what the affected artisans share.",
+          "obstacle": "Their symptoms appeared at different times.",
+          "pressure": "Alden can no longer close his hand around a cup.",
+          "evidence": "Work tags link affected workers to a shelf; the service channel leads toward the founder's workshop.",
+          "choice": "Inspect the channel, question Alden, or ask Kizzi for a practical test.",
+          "departure": "The north passage follows the channel to the founder's workshop.",
+          "complete": "The party follows the channel or otherwise chooses to visit the workshop.",
+          "consequence": "The party can approach the workshop knowing the danger travels through a shared service rather than by touch between workers."
+        }
+      },
+      {
+        "id": "workshop",
+        "name": "Founder's Workshop",
+        "description": "A dusty workshop with a small control station, a broad furnace hood, and a shuttered outlet above the river.",
+        "arrivals": {
+          "first": "Dust coats the benches; a faint scraping comes from behind the furnace hood.",
+          "peaceful": "The benches stand quiet beneath the river light.",
+          "urgent": "The hood shudders and pale dust sifts from its seams.",
+          "setback": "A harsh scrape answers the disturbance at the control station.",
+          "changed": "River light falls across the emptied furnace hood."
+        },
+        "observations": [
+          {
+            "kind": "read",
+            "commands": [
+              "Read the workshop sign",
+              "Inspect the workshop sign"
+            ],
+            "subjects": [
+              "workshop sign",
+              "sign"
+            ],
+            "finding": "The workshop sign bears the founder's name above a faded guild mark, identifying this as the guild's oldest workroom.",
+            "question": "What would you like to examine next?",
+            "suggestions": [
+              "Look at the benches.",
+              "Examine the furnace hood."
+            ]
+          },
+          {
+            "kind": "test",
+            "commands": [
+              "Tap the bench",
+              "Examine the bench"
+            ],
+            "subjects": [
+              "bench",
+              "workbench"
+            ],
+            "finding": "The bench gives a dull wooden knock; old circular scorch marks show where vessels once stood.",
+            "question": "What would you like to do in the workshop?",
+            "suggestions": [
+              "Look at the control station.",
+              "Examine the furnace hood."
+            ]
+          }
+        ],
+        "geography": {
+          "entry": "The guildhall passage enters at the west.",
+          "distances": "The control station is 10 feet from the entrance; the furnace hood is 25 feet beyond it; the outlet controls stand beside the hood.",
+          "elevation": "A single shallow step rises to the furnace platform.",
+          "sight": "The station, hood, and outlet controls are visible from the doorway.",
+          "concealed": "The founder's guardians wait behind the hood; scraping and moving shadows disclose their presence.",
+          "objects": "Control station, its written sources, furnace hood, river shutter, guild channel gate, and broad bench.",
+          "hazards": "A cracked overhead glass baffle can shed sharp fragments if struck."
+        },
+        "discovery": "The station and its written sources are accessible. A scrape and moving reflections behind the furnace hood warn of guardians. Both outlet labels can be read from safety. A founder's note records the failed experiment. Kizzi can explain the vapor back in the guildhall.",
+        "atmosphere": "Old ash smells faintly sweet; river water slaps the shutter outside.",
+        "scene": {
+          "goal": "Prepare the tempering apparatus, defeat its guardians, and stop the dangerous vapor.",
+          "obstacle": "The guardians defend the furnace; the station needs interpretation.",
+          "pressure": "The guild channel continues carrying vapor while the apparatus runs.",
+          "evidence": "The station's sources, the moving guardians, and the plainly labeled outlet controls.",
+          "choice": "Solve the station or pay its bypass cost; after battle, divert the vapor or seal the channel.",
+          "departure": "The passage returns to the guildhall.",
+          "complete": "The guardians are defeated and an outlet control is operated, or the party retreats.",
+          "consequence": "The chosen outlet changes both the artisans' prospects and the guild's livelihood."
+        }
+      }
+    ],
+    "routes": [
+      {
+        "from": "courtyard",
+        "to": "guildhall",
+        "description": "A broad doorway connects the courtyard and workroom in both directions."
+      },
+      {
+        "from": "guildhall",
+        "to": "workshop",
+        "description": "A short north passage follows the service channel to the founder's workshop and back."
+      }
+    ],
+    "mainStory": {
+      "conflict": "The founder's failed attempt to harden glass created a petrifying tempering vapor and protective glass constructs. A recent reopening of the old service channel has carried vapor to the guildhall. The constructs treat any attempt to stop the apparatus as an attack on their maker's work.",
+      "stakes": "Artisans are turning to stone one at a time. The party can stop new exposures and choose whether to reverse existing changes at a cost to the river or preserve the river while leaving the affected artisans petrified for now.",
+      "milestones": [
+        {
+          "areaId": "guildhall",
+          "objective": "Trace the shared exposure, prepare the founder's apparatus, defeat its guardians, and stop the vapor.",
+          "skillChallenges": [
+            {
+              "commands": [
+                "Wrap the glasses",
+                "Pack the glasses"
+              ],
+              "areaId": "courtyard",
+              "trigger": "The artisan struggles to wrap a growing stack of delicate glasses quickly.",
+              "check": {
+                "skill": "sleightOfHand",
+                "dc": 10,
+                "reason": "Wrap the delicate glasses quickly and safely."
+              },
+              "success": "The last glass settles safely into its tray, and the grateful artisan offers a clean protective cloth.",
+              "setback": "A glass cracks, and clearing the shards slows the packing; the artisan still directs you to Alden."
+            },
+            {
+              "commands": [
+                "Reassure Alden",
+                "Persuade Alden to describe his work"
+              ],
+              "areaId": "guildhall",
+              "trigger": "Alden hesitates to discuss his hand while other workers listen.",
+              "check": {
+                "skill": "persuasion",
+                "dc": 10,
+                "reason": "Help Alden feel comfortable discussing his work."
+              },
+              "success": "Alden speaks openly and lends you a thick work apron against flying glass.",
+              "setback": "Alden asks for privacy; after a short pause he describes the shelf, but keeps his apron."
+            },
+            {
+              "commands": [
+                "Clear the baffle",
+                "Secure the loose glass"
+              ],
+              "coverAt": "workshop",
+              "areaId": "workshop",
+              "trigger": "The cracked overhead glass baffle shifts when the hood scrapes.",
+              "check": {
+                "skill": "athletics",
+                "dc": 15,
+                "reason": "Secure the loose glass above the furnace."
+              },
+              "success": "The baffle settles against its frame, leaving a sheltered approach to the furnace.",
+              "setback": "Glass clatters across the platform; the approach remains open, but the shapes behind the hood turn toward the sound."
+            }
+          ],
+          "clue": {
+            "revelation": "A shared service channel carries the failed experiment's vapor; the founder's guardians protect the apparatus, not the artisans.",
+            "discovery": "Compare Alden's account and work tags with the channel beneath the rack; inspect the workshop hood and founder's note.",
+            "fallback": "Kizzi can trace the channel by releasing harmless smoke at the rack. It takes several minutes and leaves the workshop approach hazy, but reveals the same route and moving shadows."
+          }
+        }
+      ],
+      "climax": {
+        "routes": [
+          {
+            "approach": "After the battle, open the river shutter to reverse the affected artisans' petrification while sending the spent vapor into the river.",
+            "consequence": "The artisans recover, but fishing and river water use must stop while the contamination disperses.",
+            "objective": {
+              "condition": "divert-vapor",
+              "commands": [
+                "Open the river shutter",
+                "Raise the river shutter",
+                "Lift the river shutter"
+              ],
+              "result": "The river shutter opens and a pale plume rolls out above the water.",
+              "explanation": "The river shutter vents reversing vapor over the river. It restores exposed artisans but contaminates the local water.",
+              "aftermath": "Frigg sees the petrified artisans recover, while the river becomes unsafe to use. Later, boat crews sound their whistles at a closed quay while neighbors fetch water upstream."
+            }
+          },
+          {
+            "approach": "After the battle, close the guild channel to prevent further exposures while keeping the vapor contained.",
+            "consequence": "The river remains usable and no more artisans are exposed, but those already petrified remain so until another treatment is found.",
+            "objective": {
+              "condition": "seal-channel",
+              "commands": [
+                "Close the guild channel",
+                "Seal the guild channel",
+                "Shut the guild channel"
+              ],
+              "result": "The guild channel closes and the pale flow stops at its iron gate.",
+              "explanation": "The guild channel gate contains the vapor. It protects the river and prevents new exposures, but does not restore petrified artisans.",
+              "aftermath": "Frigg keeps the remaining artisans safe, but their petrified colleagues remain stone. Later, boat crews sound their whistles at the working quay while empty guild stalls stay closed."
+            }
+          }
+        ],
+        "encounterIndex": 1,
+        "decision": "Before approaching the hood, the outlet labels reveal the choice to come: open the river shutter after victory to restore the artisans but contaminate the water, or close the guild channel to protect the river while leaving petrified artisans unchanged. Neither control can be safely operated until the guardians are defeated; the party can change its mind after battle.",
+        "payoff": "Word reaches Frigg in the courtyard. Show the artisans, the river and the changed market. If the station was bypassed, keep the chosen result but the guild cannot temper new glass: stallholders sell only the stock already made. If the cloth was taken, show an artisan washing dusty cups. Neither choice changes the outlet.",
+        "requiredBattle": {
+          "identities": [
+            "the founder's glass guardians"
+          ],
+          "afterPuzzle": 0,
+          "opposition": "The founder's glass constructs attack anyone approaching the outlet controls. Their maker bound them to protect the running apparatus; they cannot understand a request to stand down.",
+          "leverage": "Solving the station exposes a sturdy bench from which heroes can approach under cover. Bypassing it destroys the tempering tools and leaves the bench buried in debris. Securing the baffle removes its falling-glass hazard.",
+          "escalation": "After the station is settled, if the party delays or tries another path to the controls, the guardians move around the hood and block them. If the heroes abandon the objective, vapor continues reaching the guildhall."
+        }
+      },
+      "endings": [
+        "River shutter: After the guardians fall, the pale plume reaches the river and the affected artisans regain movement. Later, Frigg reopens the stalls while the quay remains closed and households fetch clean water upstream.",
+        "Guild channel: After the guardians fall, the gate stops further exposure and the river remains usable. Later, Frigg keeps the market open with fewer workers; the petrified artisans still await treatment.",
+        "Retreat: The outlet remains unsecured. Frigg closes the stalls. Even if the constructs fell, pale dust keeps collecting in an empty guildhall.",
+        "Defeat: The surviving guardians hold the furnace. Frigg clears the courtyard. That evening, the last boat carries a load of unfinished cups away from a silent quay.",
+        "Partial success only with a witnessed warning and evacuation: those moved away avoid further exposure. The apparatus still runs, the affected artisans remain stone and the guild cannot reopen. Any tools broken at the station stay lost."
+      ]
+    },
+    "sideStories": [
+      {
+        "title": "The Market Cloth",
+        "areaId": "courtyard",
+        "hook": "The wrapping artisan holds up a thick clean cloth and asks whether it should protect the packed glasses or be used as a dust covering.",
+        "outcome": "Keeping it on the glasses saves the market stock from dust; taking it gives the party a simple face covering, while the stock needs cleaning before sale. Later the artisan either lays out clean glasses or washes dusty stock. Neither choice changes access or the final objective."
+      }
+    ],
+    "npcs": [
+      {
+        "name": "Frigg Amberkiln",
+        "role": "Guild forewoman",
+        "motive": "Protect the artisans and preserve a livelihood built by generations of glassworkers.",
+        "conversation": {
+          "knows": "Several artisans have stiffened; Alden is in the guildhall.",
+          "suspects": "Something used at work is responsible.",
+          "mistaken": "She initially suspects a contaminated batch of sand.",
+          "conceals": "She has delayed announcing the full extent of the closures to avoid panic.",
+          "trade": "She freely gives directions and practical help, not a binding bargain.",
+          "initiates": "She asks whether the heroes have spoken to Alden when they return.",
+          "voice": "Measured, clipped sentences.",
+          "reaction": "Her composure frays when an artisan's condition worsens.",
+          "changesMind": "Evidence linking the shelf to the channel makes her abandon the sand theory.",
+          "routine": "She organizes packing and keeps a path clear to the guildhall."
+        },
+        "agenda": {
+          "fear": "Losing more artisans or poisoning their water.",
+          "belief": "A guild exists to protect its members before its profits.",
+          "offstage": "She closes affected stalls and brings news to waiting families.",
+          "leverage": "A clear explanation of the channel or an act of care earns her confidence."
+        },
+        "areaId": "courtyard",
+        "portrayal": "Speak in short, deliberate clauses; rub an apron seam. She knows the workers, not the mechanism. Care for Alden makes her more forthcoming; careless damage makes her guarded."
+      },
+      {
+        "name": "Alden Hollis",
+        "role": "Affected glassworker",
+        "motive": "Keep working long enough to support his household, without endangering his colleagues.",
+        "conversation": {
+          "knows": "His hand stiffened after work at the affected shelf.",
+          "suspects": "The shelf's pale residue is involved.",
+          "mistaken": "He thinks touching another worker might pass the condition on.",
+          "conceals": "He hid his earliest symptoms to finish an order.",
+          "trade": "He can lend a work apron if treated kindly.",
+          "initiates": "He asks whether the other workers are safe when someone enters.",
+          "voice": "Quiet, precise descriptions of physical work.",
+          "reaction": "He is embarrassed by his stiff hand but welcomes practical help.",
+          "changesMind": "The work tags and channel persuade him the condition is not spread by touch.",
+          "routine": "He rests beside the rack and watches the other workers."
+        },
+        "agenda": {
+          "fear": "Becoming a danger to his family.",
+          "belief": "His work should not cost someone else their health.",
+          "offstage": "He warns colleagues away from his shelf.",
+          "leverage": "Privacy or gentle assistance encourages him to describe his symptoms."
+        },
+        "areaId": "guildhall",
+        "portrayal": "Use careful craft terms; flex the fingers that still move. He knows his own work and symptoms, not the founder's experiment. Privacy earns trust; ridicule closes him off."
+      },
+      {
+        "name": "Kizzi Bellcrank",
+        "role": "Guild instrument maker",
+        "motive": "Correct the founder's dangerous design without destroying the guild's ability to make glass.",
+        "conversation": {
+          "knows": "The old channel carried tempering vapor and leads to the founder's workshop.",
+          "suspects": "The founder's apparatus is running again.",
+          "mistaken": "Kizzi initially believes the old guardians are inert.",
+          "conceals": "Kizzi reopened the channel during a recent repair, unaware the apparatus was active.",
+          "trade": "Kizzi offers a harmless smoke test and explains the outlet labels.",
+          "initiates": "Kizzi asks what the heroes found at the rack or workshop.",
+          "voice": "Quick questions followed by practical summaries.",
+          "reaction": "Guilt makes Kizzi unusually quiet when the channel is identified.",
+          "changesMind": "Moving shadows or scraping prove the guardians are active.",
+          "routine": "Kizzi checks instruments in the guildhall and follows the party to explain the workshop if invited."
+        },
+        "agenda": {
+          "fear": "Having caused irreversible harm to colleagues.",
+          "belief": "A mechanism can be understood before it is broken.",
+          "offstage": "Kizzi closes nearby vents and warns workers away from the rack.",
+          "leverage": "A nonjudgmental question or evidence from the channel prompts a full account of the repair."
+        },
+        "areaId": "guildhall",
+        "portrayal": "Speak rapidly, then stop to listen; tap a small wrench against a palm. Kizzi knows the channel and controls, not the station's answer. Patience earns candor; blame makes Kizzi withdraw."
+      }
+    ],
+    "encounters": [
+      {
+        "areaId": "guildhall",
+        "kind": "exploration",
+        "setup": "Why are artisans stiffening on different days? Alden sits beside the cooling rack with a rigid hand; work tags record shelf use, and pale residue lies above a covered service channel. Alden and the rack can be investigated in either order. Kizzi is checking instruments nearby.",
+        "objective": "Compare Alden's account and the work tags with the channel's route; infer a shared exposure and find the founder's workshop. The finding suggests the apparatus, not person-to-person contact, must be stopped.",
+        "monsterKeys": [],
+        "alternatives": "Kizzi can puff harmless smoke into the channel at the rack. It rises through cracks along the north passage. This takes several minutes and leaves the approach hazy. Kizzi remains in the guildhall.",
+        "prep": {
+          "act": 1,
+          "trigger": "Bring this scene into view when the party enters the guildhall following either courtyard lead.",
+          "aftermath": "The channel leads north to the station. If Alden already lent an apron, he asks about it on the party’s return. A refusal leaves the work tags and channel accessible.",
+          "partyVariants": []
+        }
+      },
+      {
+        "areaId": "workshop",
+        "kind": "combat",
+        "setup": "Pale vapor curls toward the guild channel. A scrape behind the hood sends a dozen reflections racing across the glass. Once the station is settled the constructs close ranks around the outlet controls. The cracked baffle can shed glass; the broad bench provides cover if the station was solved.",
+        "objective": "Defeat the guardians so the party can safely operate either outlet control.",
+        "monsterKeys": [
+          "homunculus",
+          "homunculus",
+          "homunculus"
+        ],
+        "alternatives": "Use cover, draw defenders away from the controls, or concentrate on a circling defender. All opposing constructs must still be defeated before either outlet is secured.",
+        "prep": {
+          "layout": "close-quarters",
+          "challenge": {
+            "kind": "protect",
+            "rounds": 1,
+            "goal": "Keep every hero conscious through victory.",
+            "success": "The last defender falls while every hero remains conscious.",
+            "failure": "The last defender falls, but at least one hero has fallen unconscious."
+          },
+          "act": 1,
+          "trigger": "After puzzle 0 is solved or its bypass is accepted, the guardians attack when a hero approaches the outlet controls or tries to pass the hood.",
+          "aftermath": "The defeated constructs break with a sound like bottles falling on stone. The controls are now accessible; if the baffle was secured, its frame remains intact, a visible reminder of that preparation.",
+          "partyVariants": []
+        }
+      }
+    ],
+    "detourGuidance": "In the courtyard, asking Frigg reveals Alden's location; helping the wrapper independently reveals his stiff hand. In the guildhall, Alden describes the shelf and the rack reveals the channel, in either order. Ask Kizzi why it matters: the channel carried tempering vapor to that shelf. Offer The Market Cloth at the wrapping table, or have its artisan call from the doorway if the party rushes past; resolve it in place or let them decline. If all leads are missed, a worker emerges from the hall holding a stiff, pale hand and calls for Frigg.",
+    "preparation": {
+      "invitations": [
+        {
+          "areaId": "courtyard",
+          "aptitudes": [
+            "artisan",
+            "sleightOfHand"
+          ],
+          "opportunity": "Help pack fragile glassware.",
+          "dilemma": "Use the cloth for market stock or carry it as a dust covering.",
+          "payoff": "The choice visibly affects either clean stock or personal preparation."
+        },
+        {
+          "areaId": "guildhall",
+          "aptitudes": [
+            "investigation",
+            "crafting",
+            "persuasion"
+          ],
+          "opportunity": "Compare work tags, the channel, and Alden's account.",
+          "dilemma": "Give Alden privacy now or save time by examining the rack first.",
+          "payoff": "Alden may lend an apron and later asks whether it helped."
+        },
+        {
+          "areaId": "workshop",
+          "aptitudes": [
+            "athletics",
+            "engineering",
+            "perception"
+          ],
+          "opportunity": "Notice and secure the cracked baffle.",
+          "dilemma": "Spend a moment securing it or approach the station immediately.",
+          "payoff": "A secured baffle cannot shower the fight with glass."
+        }
+      ],
+      "branches": [
+        {
+          "areaId": "guildhall",
+          "subject": "channel-investigation",
+          "commands": [
+            "Inspect the service channel",
+            "Ask Kizzi to trace the channel",
+            "Ask Kizzi to help"
+          ],
+          "success": "The channel's path is clear, and Kizzi warns the workers away from the shelf.",
+          "failure": "The cover clatters; Kizzi still identifies the route, but the workshop guardians are alerted.",
+          "delay": "Kizzi closes nearby vents while the pale residue continues to collect.",
+          "negotiation": "Kizzi blows harmless smoke into the channel and a thin ribbon rises along the north passage.",
+          "detour": "Kizzi starts warning workers while the party attends to another concern.",
+          "followUps": [
+            {
+              "outcome": "success",
+              "areaId": "guildhall",
+              "subject": "warned-workers",
+              "change": "Workers gather away from the cooling rack."
+            },
+            {
+              "outcome": "failure",
+              "areaId": "workshop",
+              "subject": "alerted-guardians",
+              "change": "The guardians' shadows face the entrance."
+            },
+            {
+              "outcome": "negotiation",
+              "areaId": "workshop",
+              "subject": "smoke-trace",
+              "change": "A harmless haze outlines the passage to the station."
+            },
+            {
+              "outcome": "detour",
+              "areaId": "guildhall",
+              "subject": "kizzi-warning",
+              "change": "Kizzi posts a warning beside the rack."
+            },
+            {
+              "outcome": "delay",
+              "areaId": "guildhall",
+              "subject": "closed-vents",
+              "change": "Nearby vents are shut, but the rack remains dusty."
+            }
+          ],
+          "affects": "guildhall",
+          "minutes": 35,
+          "npc": 2
+        },
+        {
+          "areaId": "workshop",
+          "subject": "outlet-choice",
+          "requestAreas": ["guildhall"],
+          "commands": [
+            "Examine the outlet controls",
+            "Ask Kizzi about the outlet",
+            "Ask Kizzi to explain the costs"
+          ],
+          "success": "The outlet labels make both consequences plain.",
+          "failure": "Dust obscures one label, but a hero can wipe it clean; the choice remains available.",
+          "delay": "The guardians scrape at the hood while the vapor continues to flow.",
+          "negotiation": "From the guildhall, Kizzi explains both outlet controls and their costs.",
+          "detour": "The outlet labels remain visible from the workshop entrance.",
+          "followUps": [
+            {
+              "outcome": "success",
+              "areaId": "guildhall",
+              "subject": "restored-artisans",
+              "change": "Alden can flex his hand again.",
+              "condition": "divert-vapor"
+            },
+            {
+              "outcome": "success",
+              "areaId": "guildhall",
+              "subject": "protected-workers",
+              "change": "Alden remains stiff, but the rack receives no more vapor.",
+              "condition": "seal-channel"
+            },
+            {
+              "outcome": "failure",
+              "areaId": "workshop",
+              "subject": "dusty-label",
+              "change": "A clean patch at the edge of the label shows that the dust wipes away."
+            },
+            {
+              "outcome": "delay",
+              "areaId": "workshop",
+              "subject": "scraping-hood",
+              "change": "The hood rocks visibly."
+            },
+            {
+              "outcome": "negotiation",
+              "areaId": "guildhall",
+              "subject": "kizzi-explanation",
+              "change": "Kizzi explains the risk to the water supply to the waiting workers."
+            },
+            {
+              "outcome": "detour",
+              "areaId": "workshop",
+              "subject": "outlet-sightline",
+              "change": "Light glints off the labels beside the hood."
+            }
+          ],
+          "affects": "guildhall",
+          "minutes": 50,
+          "npc": 2
+        }
+      ],
+      "mysteries": [
+        {
+          "truth": "The founder's hardening experiment produced petrifying vapor and protective glass constructs. Kizzi's recent channel repair reconnected the apparatus to the guildhall.",
+          "timeline": "Years ago the experiment failed and the workshop was abandoned. Recently Kizzi reopened the old channel; artisans then began stiffening after using the connected shelf.",
+          "motive": "The founder wanted durable glass; the guardians preserve the apparatus because that is what they were made to do. Kizzi wanted to restore a useful service.",
+          "contradiction": "Frigg blames a sand batch while Alden fears contagion. The work tags and channel show a shared shelf exposure instead; neither witness saw the whole chain.",
+          "leads": [
+            {
+              "areaId": "courtyard",
+              "source": "Frigg",
+              "clue": "Several artisans have stiffened, and Alden can give a firsthand account."
+            },
+            {
+              "areaId": "guildhall",
+              "source": "work tags and service channel",
+              "clue": "Affected workers used the connected shelf on different days."
+            },
+            {
+              "areaId": "workshop",
+              "source": "founder's note on the bench",
+              "clue": "A failed glass-hardening experiment created dangerous vapor and guardians for the apparatus."
+            }
+          ]
+        }
+      ],
+      "history": [
+        {
+          "event": "Years ago, the founder's glass-hardening experiment produced petrifying vapor and protective constructs; the workshop was abandoned with the apparatus still running behind closed channels.",
+          "presentDayImpact": "The guardians still protect the apparatus, and its vapor can affect anyone exposed."
+        },
+        {
+          "event": "Recently, Kizzi reopened the old service channel during repairs, not knowing the apparatus remained active.",
+          "presentDayImpact": "Vapor reached the cooling rack and artisans began turning to stone."
+        }
+      ],
+      "puzzles": [
+        {
+          "areaId": "workshop",
+          "title": "The Tempering Station",
+          "setup": "A brass plaque and a logbook flank a loose peg and a handle. Three sockets run left to right. The peg selects a socket. Pulling the handle activates it. Backup: Break the tempering tools. The price: The station opens, but the guild's tempering tools are destroyed.",
+          "clues": "The plaque says the middle socket cannot serve bellows. The logbook says the right socket serves anvil. Both clues are available without a roll.",
+          "solution": "anvil occupies the right. The middle cannot serve bellows, leaving only crucible there. Place the peg in the middle socket, then pull the handle.",
+          "fallback": "Break the tempering tools. The station opens, but the guild's tempering tools are destroyed.",
+          "writtenSources": [
+            "plaque",
+            "logbook"
+          ],
+          "mechanics": {
+            "socketBoard": {
+              "reset": "free",
+              "commit": "handle",
+              "wrongCommit": "lock",
+              "previews": [
+                "blue",
+                "amber",
+                "green"
+              ]
+            },
+            "proof": {
+              "evidence": "The plaque says the middle socket cannot serve bellows. The logbook says the right socket serves anvil. Both clues are available without a roll.",
+              "condition": "Pull the handle with the peg in the middle socket.",
+              "result": "The station settles, and the bench clears for a sheltered approach to the furnace.",
+              "requirements": [
+                [
+                  "handle"
+                ],
+                [
+                  "pull"
+                ]
+              ]
+            },
+            "orientation": "To prepare the tempering apparatus for a sheltered approach, find the crucible socket. Left, middle and right serve anvil, bellows, crucible, one each in unknown order. Place the peg to preview a light on the glass strip. Lift to reset. Pull the handle to commit. A wrong pull locks the board until bypass.",
+            "moves": [
+              {
+                "at": 0,
+                "action": "Test the left socket",
+                "response": "A blue line appears while the peg rests there.",
+                "effect": "test"
+              },
+              {
+                "at": 0,
+                "action": "Place the peg in the middle socket",
+                "response": "An amber line appears while the peg rests there.",
+                "effect": "advance"
+              },
+              {
+                "at": 0,
+                "action": "Test the right socket",
+                "response": "A green line appears while the peg rests there.",
+                "effect": "test"
+              },
+              {
+                "at": 0,
+                "action": "Break the tempering tools",
+                "response": "The station opens, but the guild's tempering tools are destroyed.",
+                "effect": "bypass"
+              },
+              {
+                "at": 1,
+                "action": "Pull the handle",
+                "response": "The station settles, and the bench clears for a sheltered approach to the furnace.",
+                "effect": "advance"
+              },
+              {
+                "at": 1,
+                "action": "Lift the peg",
+                "response": "The peg comes free. No socket is selected.",
+                "effect": "test"
+              },
+              {
+                "at": 1,
+                "action": "Break the tempering tools",
+                "response": "The station opens, but the guild's tempering tools are destroyed.",
+                "effect": "bypass"
+              }
+            ],
+            "steps": [
+              "Place the peg in the middle socket",
+              "Pull the handle"
+            ],
+            "rule": "The light identifies only the position. Lift the peg freely before pulling. A wrong pull locks the peg and handle until bypass.",
+            "misconception": "The colors distinguish positions, not their functions.",
+            "distinguishingTest": "Cross off the assigned socket first. Which of the remaining functions can fit in the middle?",
+            "partialFeedback": "Lift the peg to clear the selection.",
+            "alternative": "Move the peg to the middle socket, then pull the handle.",
+            "bypassCost": "The station opens, but the guild's tempering tools are destroyed."
+          },
+          "hints": {
+            "notice": "Read both the plaque and the logbook.",
+            "compare": "Cross off the assigned socket first. Which of the remaining functions can fit in the middle?"
+          }
+        }
+      ],
+      "developments": [
+        {
+          "areaId": "courtyard",
+          "subject": "market-stalls",
+          "change": "Frigg closes the empty stalls and directs concerned customers away from the guildhall.",
+          "trigger": "departure",
+          "npc": 0
+        },
+        {
+          "areaId": "guildhall",
+          "subject": "cooling-rack",
+          "change": "Kizzi ushers workers away from the affected shelf and closes nearby vents.",
+          "trigger": "departure",
+          "npc": 2
+        },
+        {
+          "areaId": "workshop",
+          "subject": "glass-guardians",
+          "change": "The guardians' shadows move around the hood toward the outlet controls.",
+          "trigger": "puzzle",
+          "puzzle": 0
+        }
+      ],
+      "traps": [
+        {
+          "areaId": "workshop",
+          "title": "Cracked Glass Baffle",
+          "warning": "A fractured overhead baffle shifts and clicks whenever the hood scrapes.",
+          "trigger": "A heavy impact against the furnace platform before the baffle is secured.",
+          "bypass": "Avoid striking the platform or secure the baffle from the side.",
+          "consequence": "Sharp fragments fall in a small area; creatures beneath make a DC 10 Dexterity saving throw or take 1d4 slashing damage. The fallen baffle cannot trigger again."
+        }
+      ],
+      "rewards": [
+        {
+          "areaId": "guildhall",
+          "title": "Guild Thanks",
+          "condition": "Defeat the guardians and secure either outlet.",
+          "loot": "Frigg awards the party 80 gp from the guild purse and one handmade clear glass whistle worth 5 gp."
+        }
+      ],
+      "partyGuidance": "Let one hero question witnesses while another examines the rack; share ordinary discoveries immediately. At the station, different heroes can read the two sources and compare them. In battle, use the bench, baffle, and outlet stakes to give both combat specialists and support-minded heroes meaningful choices."
+    },
+    "oneOffRoute": [
+      {
+        "kind": "investigation",
+        "index": 0
+      },
+      {
+        "kind": "puzzle",
+        "index": 0
+      },
+      {
+        "kind": "combat",
+        "index": 1
+      }
+    ]
+  }
+}

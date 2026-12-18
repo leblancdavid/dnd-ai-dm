@@ -30,7 +30,7 @@ export function boundedAttempt(scene:Parameters<typeof passageOption>[0],hero:Ch
   };
   if (passage && input.passageDC!==undefined) {
     prompt.suggestions=[passage.text];
-    prompt.suggestionChecks=[{skill:"persuasion",dc:input.passageDC,reason:passage.reason}];
+    prompt.suggestionChecks=[{skill:"persuasion",dc:passage.prepared?.dc ?? input.passageDC,reason:passage.reason}];
     prompt.question=`${name}, do you ask for passage alone, or try another approach?`;
   }
   return {text,prompt};

@@ -1963,10 +1963,20 @@ function hasValidLinks(archive: Archive): boolean {
   );
 }
 
+const archiveVersion=10;
+export function preparedArchive({campaign,dm,play}:ReturnType<typeof import("./campaign-lobby").campaignLobby>) {
+  if (play.plan?.length!=="one-off" || play.session.status!=="lobby") throw new Error("Expected a fresh one-off lobby.");
+  const archive=ArchiveSchema.parse({version:archiveVersion,exportedAt:Date.now(),campaign,play,
+    players:[dm],characters:[],combat:null,messages:[]});
+  if (!hasValidLinks(archive) || Buffer.byteLength(JSON.stringify(archive))>CAMPAIGN_ARCHIVE_LIMIT)
+    throw new Error("The prepared adventure cannot be imported as a campaign backup.");
+  return archive;
+}
+
 export function exportCampaign(campaign: Campaign): z.input<typeof ArchiveSchema> {
   const { joinCode: _joinCode, ...metadata } = campaign;
   return {
-    version: 10,
+    version: archiveVersion,
     exportedAt: Date.now(),
     play: getCampaignPlay(campaign.id),
     campaign: metadata,

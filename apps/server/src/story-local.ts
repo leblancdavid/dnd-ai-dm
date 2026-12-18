@@ -7,7 +7,7 @@ import { characterNarrationName } from "./story-narration";
 import { clauses } from "./story-operations";
 import { informationRound, proofFor, type InspectionProof } from "./story-round";
 import { preparedPassageGrant, travelObstacle, travelParty } from "./story-route";
-import { currentOption } from "./story-options";
+import { currentOption, preparedAppeal } from "./story-options";
 import { journeyOffer, journeyOptions, openAction, pendingDecision, preparedRelease, proposedTripText, superseded, withdrawIntent } from "./story-state";
 
 type Action=SkillCheckRound["actions"][number] & {characterId:string};
@@ -185,6 +185,11 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
     }
   }
   if (!battleWon && !conflict) {
+    if (solo?.actionId && solo.suggestionIndex===undefined && solo.plannedCheck===undefined && !results.length &&
+        !memory?.actions?.some(a=>a.actionId===solo.actionId && (a.check || !openAction(a)))) {
+      const check=preparedAppeal({plan,here:area.id,memory,settled},solo.text);
+      if (check) return {kind:"check",check:{...check,characterId:solo.characterId}};
+    }
     if (actions.every(a=>a.operation?.kind==="passage")) {
       const pending=actions.find(a=>!results.some(r=>r.playerId===a.playerId) &&
         !memory?.actions?.some(m=>m.actionId===a.actionId && (m.check || !openAction(m))));

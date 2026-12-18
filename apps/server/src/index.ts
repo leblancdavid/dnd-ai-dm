@@ -368,7 +368,8 @@ import { arrivalBrief, roundBrief } from "./turn-brief";
 import { activePlayMs, setPlayClock } from "./one-off";
 import { availableCover, heroStatus, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
 import { actionCheckId, mergeOutcomes, recoverAfterRound, selectedTerms, storyAdjudication, submitStoryRound } from "./story-adjudication";
-import { compileOptions, currentOption } from "./story-options";
+import { prepareMenu, currentOption } from "./story-options";
+import { campaignLobby } from "./campaign-lobby";
 import { blockAfterDeath, liveVictory, pendingRelease, releaseDecision, victoryInstruction, witnessTravel } from "./story-state";
 import { climaxBlock, earlierEncounterHere, storyProgression } from "./story-progression";
 import { bindCustody } from "./story-operations";
@@ -954,12 +955,13 @@ function openDecision(play: CampaignPlay, input: RequestDecisionInput, players: 
     partyPlayerIds = leaders;
   }
   const world=!rotation && input.suggestions.length && players[0] && optionScene(play,players[0].campaignId);
-  const operations=world && compileOptions(world,input);
+  const prepared=world ? prepareMenu(world,input) : undefined;
+  const checks=prepared?.suggestionChecks ?? suggestionChecks;
   play.session.decision = {
     ...prompt, id: newId(), partyPlayerIds, answers: [],
-    ...(operations && {operations}),
+    ...(prepared?.operations && {operations:prepared.operations}),
     ...(rotation && { rotation }),
-    ...(suggestionChecks?.length && { suggestionChecks }),
+    ...(checks?.length && { suggestionChecks:checks }),
     ...(automatic && { automatic: true }),
     ...(responders && { targeted: true }),
     ...(scene && { scene: scene.location }),
@@ -2886,48 +2888,12 @@ async function createCampaign(
     return { ok: false, message: errorMessage(error) };
   }
   reportProgress?.("saving");
-  const { scenario, plan } = generated;
-
-  const now = new Date().toISOString();
-  const campaign: Campaign = {
-    id: newId(),
-    name: input.name?.trim() || scenario.title,
-    setting: scenario.setting || input.setting || "",
-    tone: scenario.tone || input.tone || "",
-    premise: scenario.premise,
-    summary: `Quest: ${scenario.quest}`,
-    joinCode: uniqueJoinCode(),
-    createdAt: now,
-    updatedAt: now,
-  };
-  const dm: Player = {
-    id: newId(),
-    campaignId: campaign.id,
-    name: input.dmName?.trim() || "Dungeon Master",
-    role: "dm",
-    characterId: null,
-    createdAt: now,
-  };
+  const {campaign:metadata,dm,play}=campaignLobby(input,generated);
+  const campaign:Campaign={...metadata,joinCode:uniqueJoinCode()};
   const token = randomUUID();
   const seatCode = inTransaction(() => {
     insertCampaign(campaign, null);
-    saveCampaignPlay(campaign.id, {
-      plan,
-      session: { number: 1, status: "lobby", decision: null, storyLanguage: input.storyLanguage, decisionLeaderLimit: input.decisionLeaderLimit },
-      pendingOpening: [
-        "**The world**", scenario.worldIntroduction, "**Opening scene**", scenario.openingScene,
-      ].join("\n\n") + openingHookSeparator + scenario.openingHook,
-      ...(scenario.openingDecision && { openingDecision: scenario.openingDecision }),
-      progress: {
-        revision: 0,
-        currentAreaId: plan.openingAreaId,
-        visitedAreaIds: [plan.openingAreaId],
-        travelledPaths: [],
-        quests: [{ id: newId(), title: scenario.quest, status: "active" }],
-        elapsedMinutes: 0,
-        exploration: [],
-      },
-    });
+    saveCampaignPlay(campaign.id,play);
     const code = uniqueSeatCode(campaign.id);
     insertPlayer(dm, token, code);
     return code;
