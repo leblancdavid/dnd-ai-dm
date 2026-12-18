@@ -383,7 +383,8 @@ import { mageArmorClass } from "@dnd/rules-engine";
 import { endGaze, hasGazeOfTwoMinds, maintainGaze, offerGazeConsent, respondGazeConsent } from "@dnd/rules-engine";
 import { passWithoutTraceBonus } from "./travel-spells";
 import { keepsPhysicalResult } from "./environment-spells";
-import { buildTools, finishSkillRoll, resolveSkillCheck, resolveToolCheck } from "./tools";
+import { finishSkillRoll, resolveSkillCheck, resolveToolCheck } from "./exploration-checks";
+import { buildTools } from "./tools";
 import { encounterTask, encounterTaskCheck, finishEncounterTask, validEncounterTaskInspiration } from "./encounter-tasks";
 
 const here = path.dirname(fileURLToPath(import.meta.url));

@@ -374,7 +374,7 @@ it("applies a deferred Draconic Bloodline once, including after restoring the ch
   assert.equal(trained.maxHp, hero.maxHp + 3);
   assert.equal(trained.ac, hero.ac + 3);
   assert.equal((await choose(token, characterSupplies(trained).revision)).status, 409);
-  const { resolveSkillCheck } = await import("../src/tools");
+  const { resolveSkillCheck } = await import("../src/exploration-checks");
   const social = { skill: "persuasion", dc: 15, reason: "Negotiate with the dragon" } as const;
   assert.equal(resolveSkillCheck(trained, { ...social, withDragon: true }).modifier,
     resolveSkillCheck(trained, social).modifier + trained.proficiencyBonus);

@@ -2,7 +2,7 @@ import { ENCOUNTER_TASK_LABELS, THIEVES_TOOLS, characterSupplies, type Character
   type EncounterLayout } from "@dnd/shared";
 import { combatCheckMode, currentCombatant, isThief, reliableTalentMinimum, resolveAbilityCheck, skillCheckModifier,
   validSaveFace, type D20Result } from "@dnd/rules-engine";
-import { toolCheckOptions } from "./tools";
+import { toolCheckOptions } from "./exploration-checks";
 
 type EncounterTask = NonNullable<EncounterLayout["tasks"]>[number];
 type TaskPrompt = Extract<NonNullable<CombatState["pendingReaction"]>, { kind: "check-inspiration" }>;
