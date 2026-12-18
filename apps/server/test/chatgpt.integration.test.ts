@@ -11,7 +11,7 @@ import { CAMPAIGN_CREATION_STREAM, CampaignPlanSchema, RULESET, ScenarioSchema, 
 import { mockScenario } from "../src/mock-scenario";
 import { sceneBlueprint, turnBrief } from "../src/turn-brief";
 import { checkStoryUpdate, recallScene, rememberScene, uncoveredActions } from "../src/story-memory";
-import { checkDisposition, decisionKey, emptyMemory, endingError, trackActions, withdrawIntent } from "../src/story-state";
+import { checkDisposition, decisionKey, emptyMemory, endingError, pendingJourney, trackActions, withdrawIntent } from "../src/story-state";
 import { inspectionProof } from "../src/story-round";
 import { compileKeyBank } from "../src/story-key-bank";
 import { benefitError, challengeId, recordedOutcomes, saveBenefits } from "../src/story-benefits";
@@ -763,6 +763,11 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         assert.equal(body.store, false);
         assert.equal(body.stream, true);
         assert.equal(body.temperature, undefined);
+        if (body.input[0]?.tools?.some((tool:{name:string})=>tool.name==="agree_to_accompany")) {
+          assert.match(body.instructions,/agree_to_accompany alone/);
+          return events({type:"response.completed",response:{output:[
+            {type:"function_call",name:"agree_to_accompany",call_id:"escort",arguments:"{}"}]}});
+        }
         if (body.instructions==="gateway regression") {
           gatewayPackets.push(String(init?.body));
           if (gatewayPackets.length===1) return events({type:"response.completed",response:{output:[
@@ -1396,6 +1401,43 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     { slug: "gpt-6.1-terra", name: "GPT-6.1 Terra" },
   ]);
   assert.equal(options.json().recommendedModel, expectedModel);
+  await t.test("consent tool stages a witnessed invitation without moving anyone or publishing tool events",async()=>{
+    const {runDmTurn}=await import("../src/dm");
+    const {buildTools}=await import("../src/tools");
+    const {benchmarkParty}=await import("../src/combat-benchmark-party");
+    const scenario=mockScenario(brief);
+    const plan=CampaignPlanSchema.parse({...scenario.blueprint,...brief,ruleset:RULESET});
+    const [from,to]=plan.areas;
+    plan.routes=[{from:from.id,to:to.id,description:"A ferry crosses."}];
+    plan.npcs[0]={...plan.npcs[0],name:"Mara Bell",areaId:from.id,role:"Baker"};
+    plan.preparation!.developments=[];
+    const party=benchmarkParty(2,3,["fighter","rogue"]);
+    const [hero]=party;
+    hero.name="Ada";
+    const players=party.map(({playerId,campaignId,name,id,createdAt})=>
+      ({id:playerId!,campaignId,name,characterId:id,createdAt,role:"player" as const}));
+    const context={party,players,actor:players[0],actingCharacter:null,combat:null,
+      campaign:{...brief,id:hero.campaignId,joinCode:"LOCAL",summary:scenario.quest,
+        createdAt:hero.createdAt,updatedAt:hero.createdAt},
+      saveCharacter:()=>assert.fail(),saveCombat:()=>assert.fail(),appendSummary:()=>assert.fail()};
+    const actions=[{actionId:"invite",playerId:hero.playerId!,characterId:hero.id,text:"Ask Mara to cross with us now."}];
+    const witnesses=players.map(p=>p.id);
+    const memory=emptyMemory();
+    let draft="",calls=0;
+    const tools=buildTools(context,(input,_,story)=>{
+      assert.equal(input.suggestions[0],`Travel to ${to.name}`);
+      trackActions(memory,from.name,{party:true,actions,results:[]},story?.outcomes,undefined,false,false,witnesses,["Ada"],from.id,plan);
+      return null;
+    },true,{storyMemory:true,outgoingProse:()=>draft});
+    const result=await runDmTurn({context,plan,memory,tools,history:[],skillActions:actions,localCheck:true,
+      progress:{currentAreaId:from.id,quests:[],revision:1,areas:[],paths:[],elapsedMinutes:0,exploration:[]},
+      onRequest:()=>calls++,onEvent:e=>{if(e.type==="text") draft+=e.value; else assert.fail(e.type);}});
+    assert.equal(calls,1);
+    assert.deepEqual(result.toolEvents,[]);
+    assert.equal(result.text,draft);
+    assert.equal(pendingJourney(plan,memory,from.id,witnesses)?.to,to.id);
+    assert.equal(memory.relationships,undefined);
+  });
   await t.test("a gateway failure retries only the current packet once and preserves the roll",async()=>{
     const {streamWithChatGpt}=await import("../src/chatgpt-responses");
     let rolls=0,requests=0;

@@ -40,6 +40,27 @@ authored consequence. Investigate its check binding before changing prose.
 Tests: `DM lookup` in `story-replay.test.ts`, `an invitation survives` in
 `story-state.test.ts` and `a request for access` in `story-key-bank.test.ts`.
 
+### Companion consent
+
+For a shared solo request, `story-local.ts` builds an optional
+`accompaniment` proposal. `journeyOffer` binds the actor, NPC and adjacent
+destination before the model decides. “Ask Mara to cross with us” needs
+one adjacent destination; a blocked second exit still makes this ambiguous.
+The DM can decline, request a necessary check, or call `agree_to_accompany`
+with no arguments. The server supplies the agreed sentence and ordinary
+`ask_player` decision. This tool neither moves anyone nor lets a model
+select a different passenger. The existing action's `nextJourney` survives
+reload. `pendingJourney` rechecks the receipt, witnesses and physical
+presence before `witnessTravel` consumes it on the next whole-party leg.
+Older witnessed acceptances still use the original dialogue checks.
+
+If the DM reports consent but the party arrives alone, inspect the accepted
+outcome, `nextJourney`, and the next leg separately. See `consent tool` in
+`chatgpt.integration.test.ts` and `a companion is bound` in `story-state.test.ts`.
+Permission to travel past guards is separate: `story-passage.ts` binds a
+successful persuasion check to its speaker and guarded edge. A purpose such
+as “so you can check on the miners” grants no credit for helping them.
+
 ## Encounter progression
 
 `storyProgression` derives the next step from existing save data. Recompute

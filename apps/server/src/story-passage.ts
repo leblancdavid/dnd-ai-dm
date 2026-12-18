@@ -36,9 +36,18 @@ type Action = SkillCheckRound["actions"][number];
 
 export const passageId = (encounter:number, actionId:string) => `passage:${encounter}:${actionId}`;
 
+// A stated purpose can occur on either the request or the check reason.
+// Strip only a subordinate purpose, never conditions or a second act.
+function accessGoal(text:string) {
+  return text.trim().replace(/[.!]$/,"").replace(/ so (?:you|we|the party) can (?:check on|help|aid|rescue) (?:the )?[\p{L}-]+$/iu,"");
+}
+
 // The warning supports a single request for access. Keep the recipient and
 // barrier together from check selection through verification of the grant.
 export function warningAppeal(text:string) {
+  const passage=accessGoal(text).match(/^tell (?:the )?(\p{L}+s) ((?:the )?(?:[\p{L}-]+ ){0,4}(?:warning|alarm|signal|bell) (?:has sounded|has rung|sounded|rang|has reached the \p{L}+)) and (?:demand passage|(?:urgently )?(?:ask|urge) them to let (?:the party|us) (?:pass|through))(?: immediately| to (?:check on|help|aid|rescue) (?:the )?\p{L}+)?$/iu);
+  if (passage && !/\b(?:if|unless|until|only|instead|or|then|after|before|will|would|promise|pay|give|never|not|without)\b/i.test(text) && !/\band\b/i.test(passage[2]))
+    return {defenders:passage[1].toLowerCase(),warning:passage[2],barrier:undefined};
   const match=text.trim().match(/^tell (?:the )?(\p{L}+s) ((?:the )?(?:[\p{L}-]+ ){0,4}(?:warning|alarm|signal|bell) (?:has sounded|has rung|sounded|rang)) and (?:ask them to|demand they) (?:open|clear) (?:the )?(road|path|way|barricade|cart|wagon|gate)(?: immediately| so (?:we|the party) can (?:secure|reach|inspect) the (?:gate|controls|entrance))?[.!]?$/iu);
   if (!match || /\b(?:if|unless|until|only|instead|or|and|then|after|before|will|would|promise|pay|give|never|not|without)\b/i.test(match[2])) return;
   return {defenders:match[1].toLowerCase(),warning:match[2],barrier:match[3].toLowerCase()};
@@ -82,16 +91,13 @@ function appeal(text: string, defenders: string, refusal=false,destination?:stri
   const demand=refusal && request.match(/^tell (?:the )?(\p{L}+) (?:the )?(?:[\p{L}’'-]+ ){0,4}(?:warning|alarm|signal|bell) (?:has sounded|has rung|sounded|rang) and (?:ask for|demand) passage to (?:the )?(\p{L}+)$/iu);
   if (demand && demand[1].toLowerCase()===defenders)
     return `asks the ${defenders} for passage to the ${demand[2]}`;
-  const warning = request.match(/^tell (?:the )?(\p{L}+) ((?:the )?(?:[\p{L}-]+ ){0,4}(?:warning|alarm|signal|bell) (?:has sounded|has rung|sounded|rang|has reached the \p{L}+)) and (?:urgently )?(?:ask|urge) them to let (?:the party|us) (?:pass|through)(?: immediately| to (?:check on|help|aid|rescue) (?:the )?\p{L}+)?$/iu);
-  if (warning && warning[1].toLowerCase() === defenders && !/\band\b/i.test(warning[2]))
-    return `tells the ${defenders} ${warning[2]} and asks for passage`;
 }
 
 // Bind at roll time while the actual check reason is available. A later
 // narration or an unrelated Persuasion success cannot create this binding.
 export function passageCheckId(plan: CampaignPlan, area: string, action: Action, reason: string) {
   if (!action.actionId || plan.length !== "one-off") return;
-  const goal = command(reason).match(/^(?:persuade|convince|ask) (\p{L}+) to (?:let (?:you|us|party) (?:pass|through)|allow passage|(?:open|clear) (?:road|gate|path|way|barricade))(?: after (?:reporting )?(?:[\p{L}-]+ ){0,3}(?:warning|alarm|signal|bell))?$/u);
+  const goal = command(accessGoal(reason)).match(/^(?:persuade|convince|ask) (\p{L}+) to (?:let (?:you|us|party) (?:pass|through)|allow passage|(?:open|clear) (?:road|gate|path|way|barricade))(?: after (?:reporting )?(?:[\p{L}-]+ ){0,3}(?:warning|alarm|signal|bell))?$/u);
   const directed=command(reason).match(/^(?:persuade|convince|ask) (?:(\p{L}+) )?(\p{L}+?)s? to let (?:party|us|you) (?:pass|through) to (\p{L}+)$/u);
   if ((!goal && !directed) || /[?;"“”]|[.!]\s*\S/.test(reason)) return;
   const options = plan.encounters.flatMap((e,i) => {

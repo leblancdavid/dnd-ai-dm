@@ -1,13 +1,13 @@
 import type { CampaignPlan, Character, NarrativeMemory, RequestDecisionInput, SkillCheckRound } from "@dnd/shared";
-import { compoundInspection, heroStatus, investigationChallenge, recordedOutcomes } from "./story-benefits";
+import { authoredCheck, compoundInspection, heroStatus, investigationChallenge, recordedOutcomes } from "./story-benefits";
 import { localContacts } from "./story-director";
 import { interpret, matchesAction } from "./story-intent";
 import { checkStoryUpdate, uncoveredActions, type StoryUpdate } from "./story-memory";
 import { characterNarrationName } from "./story-narration";
 import { clauses } from "./story-operations";
 import { informationRound, proofFor, type InspectionProof } from "./story-round";
-import { preparedPassageGrant } from "./story-route";
-import { openAction, pendingDecision, preparedRelease, superseded, withdrawIntent } from "./story-state";
+import { preparedPassageGrant, travelObstacle, travelParty } from "./story-route";
+import { journeyOffer, openAction, pendingDecision, preparedRelease, superseded, withdrawIntent } from "./story-state";
 
 type Action=SkillCheckRound["actions"][number] & {characterId:string};
 type LocalRound={
@@ -18,6 +18,30 @@ type LocalRound={
 type Proposal=
   | {kind:"check"; check:NonNullable<Action["plannedCheck"]> & {characterId:string}}
   | {kind:"decision"; text:string; prompt:RequestDecisionInput & {story:StoryUpdate}};
+
+// The DM owns the NPC's decision. Only the server selects the requested
+// companion and leg, writes the receipt and offers travel as a separate act.
+export function accompaniment(turn:Omit<LocalRound,"puzzleScene"|"battleWon">) {
+  const {plan,area,memory,party,actions,results,settled}=turn;
+  const [a]=actions;
+  if (!memory || actions.length!==1 || !a.actionId || results.length || a.plannedCheck ||
+      memory.actions?.some(m=>m.actionId===a.actionId && !openAction(m) || m.conflict && openAction(m))) return;
+  const hero=party.find(h=>h.id===a.characterId && h.playerId===a.playerId);
+  if (!hero || heroStatus(hero)!=="standing") return;
+  const witnesses=party.flatMap(h=>h.playerId ? [h.playerId] : []);
+  const actor=characterNarrationName(hero,party);
+  const offer=journeyOffer(plan,memory,area.id,actor,a.text,witnesses);
+  if (!offer || travelObstacle(plan,area.id,offer.trip.to,memory,settled) || travelParty(party).error ||
+      authoredCheck(plan,area.id,a.text) || party.some(h=>h.name.split(" ")[0]===offer.person)) return;
+  const {quote,person,destination,trip}=offer;
+  const story:StoryUpdate={outcomes:[{action:0,status:"resolved",quote}]};
+  const view={areaId:area.id,location:area.name,witnesses};
+  if (checkStoryUpdate(story,quote,plan,memory,view,[...settled],party,[a.text],[a.playerId]) ||
+      uncoveredActions(actions,party,quote,story,memory).length) return;
+  return {trip,person,destination,text:quote,prompt:{playerId:null,
+    question:`Do you travel to ${destination} with ${person} now, or stay here?`,
+    suggestions:[`Travel to ${destination}`,"Stay here"],suggestionChecks:[null,null],story}};
+}
 
 // A matching roll for a partner confirms the offer, never its result for
 // this hero. A second operation still needs independent adjudication.

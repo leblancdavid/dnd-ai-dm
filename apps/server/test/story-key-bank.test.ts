@@ -462,6 +462,19 @@ test("a shared warning binds the actual speaker's persuasion check to the guarde
     grant.replace("let you pass","let you pass if you pay"),grant+" They immediately block the way."])
     assert.equal(crossing(line)?.kind,"guard");
   assert.equal(actionCheckId(plan,from,{...actions[1],text:actions[1].text+" Pay the toll."},check),null);
+  const appeal={...actions[1],text:"Tell the workers the alarm has sounded and demand passage to help the miners."};
+  const reason="Convince the workers to open the road so you can check on the miners.";
+  assert.equal(actionCheckId(plan,from,appeal,{...check,reason}),challengeId);
+  for (const qualifier of [" if they are paid"," and pay them"," unless they object"])
+    assert.equal(actionCheckId(plan,from,appeal,{...check,reason:reason.slice(0,-1)+qualifier}),null);
+  const help={...round,actions:[actions[0],appeal]};
+  const answer=preparedPassageGrant(plan,from,emptyMemory(),settled,help,names,witnesses)!;
+  const memory=emptyMemory();
+  trackActions(memory,"Warehouse Towpath",help,answer.outcomes,undefined,false,false,witnesses,names);
+  recordPassage(plan,memory,from,help,witnesses,settled);
+  assert.equal(memory.passages?.[0].grant?.actionId,appeal.actionId);
+  assert.equal(travelObstacle(plan,from,to,memory,settled),undefined);
+  assert.doesNotMatch(answer.text,/miners/);
 });
 
 test("simultaneous appeals bind permission to the successful speaker through reload",()=>{

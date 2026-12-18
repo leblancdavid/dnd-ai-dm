@@ -478,15 +478,21 @@ function departureTrip(change:string) {
     change.match(/^([\p{L}’'-]+(?: [\p{L}’'-]+)?) (?:travels|walks|rides|crosses|carries the [\p{L} -]+?) (?:to|into) (?:the )?([\p{L} -]+?) with the party[.!]$/iu);
 }
 
-/** An invitation and first-person acceptance authorize just the next leg.
- * No travel, delivery or conversation at the destination has happened yet. */
-function agreedJourney(plan:CampaignPlan,memory:NarrativeMemory,from:string,actor:string,intent:string,quote:string,witnesses:string[]) {
-  if (plan.length!=="one-off" || !actor || !witnesses.length || superseded(memory,quote)) return;
+const qualifiedJourney=/\b(?:if|unless|before|after|instead|or|until|once|later|first|provided|only|pretends?|imagines?|refuses?|declines?|stay|wait|won['’]t|will not|changed my mind|can['’]t come)\b/i;
+
+// Bind a single invitation before asking the DM about consent. An implicit
+// crossing must have one physical destination, even counting blocked exits.
+export function journeyOffer(plan:CampaignPlan,memory:NarrativeMemory,from:string,actor:string,intent:string,witnesses:string[]) {
+  if (plan.length!=="one-off" || !actor || !witnesses.length || qualifiedJourney.test(intent)) return;
   const request=intent.trim().match(/^ask ([\p{L}’-]+) to (?:accompany (?:us|the party) to|(?:come|travel|leave|depart) with (?:us|the party) (?:to|for)) (?:the )?([\p{L} -]+?)(, unarmed)?(?:,? (?:and|to) speak to [\p{L} -]+)?[.!]?$/iu);
-  if (!request || /\b(?:if|unless|before|after|instead|or|until|once|later|first|provided|only|pretends?|imagines?|refuses?|declines?|stay|wait|won['’]t|will not|changed my mind|can['’]t come)\b/i.test(`${intent} ${quote}`)) return;
-  const [,name,place,unarmed]=request;
+  const arrange=intent.trim().match(/^arrange for ([\p{L}’-]+) to (?:depart|travel|come) with (?:us|the party)(?: on the (?:ferry|boat|wagon|cart))? to (?:the )?([\p{L} -]+?)[.!]?$/iu);
+  const cross=intent.trim().match(/^ask ([\p{L}’-]+) to cross with (?:us|the party)(?: now)?(?: to speak (?:with|to) ([\p{L}’-]+))?[.!]?$/iu);
+  const name=request?.[1] ?? arrange?.[1] ?? cross?.[1];
+  if (!name) return;
+  const place=request?.[2] ?? arrange?.[2];
   const people=plan.npcs.filter(n=>command(n.name.split(" ")[0])===command(name));
-  const places=plan.areas.filter(a=>command(a.name)===command(place));
+  const places=plan.areas.filter(a=>place ? command(a.name)===command(place) :
+    plan.routes.some(r=>r.from===from && r.to===a.id || r.to===from && r.from===a.id));
   if (people.length!==1 || places.length!==1 || command(actor)===command(name) ||
       /\b(?:hidden|missing|absent|opposing|dead|disguised)\b/i.test(people[0].role)) return;
   const npc=plan.npcs.indexOf(people[0]),to=places[0].id;
@@ -497,6 +503,22 @@ function agreedJourney(plan:CampaignPlan,memory:NarrativeMemory,from:string,acto
       memory.custody?.some(c=>[command(name),command(people[0].name)].includes(command(c.holder))) ||
       plan.preparation?.developments?.some((d,i)=>d.npc===npc &&
         !memory.developments?.some(e=>e.index===i && e.shown))) return;
+  const person=people[0].name.split(" ")[0],destination=places[0].name;
+  const unarmed=!!request?.[3];
+  const quote=`${actor} asks ${person} to accompany the party to ${destination}. ${person} says, “I will come${unarmed ? " unarmed" : ""} with you.”`;
+  if (quote.length>400 || qualifiedJourney.test(quote) || superseded(memory,quote)) return;
+  return {trip:{npc,from,to,actor},person,destination,quote,unarmed,legacy:!!request};
+}
+
+/** Consent authorizes just the next leg. No travel, delivery or conversation
+ * at the destination has happened yet. */
+function agreedJourney(plan:CampaignPlan,memory:NarrativeMemory,from:string,actor:string,intent:string,quote:string,witnesses:string[]) {
+  const offer=journeyOffer(plan,memory,from,actor,intent,witnesses);
+  if (!offer || qualifiedJourney.test(quote) || superseded(memory,quote)) return;
+  if (quote===offer.quote) return offer.trip;
+  // Existing saves can contain an older, freely narrated acceptance.
+  if (!offer.legacy) return;
+  const {person:name,destination:place,unarmed}=offer;
   const [asked,...rest]=quote.split(/(?<=[.!?])\s+/);
   const target=command(asked).replace(/(?:leave|depart|travel|come) with (?:party|us) (?:for|to) /,"accompany party to ")
     .replace("accompany us to ","accompany party to ");
@@ -505,7 +527,7 @@ function agreedJourney(plan:CampaignPlan,memory:NarrativeMemory,from:string,acto
   if (!answer || !new RegExp(`\\b${name} (?:[\\p{L} ’'-]+ and )?(?:says|answers|replies)[,:]$`,"iu").test(answer[1])) return;
   const assent=answer[2].match(/(?:^|[.!] )I(?:['’]ll| will) (?:come|travel|go)( unarmed)?(?: with (?:you|the party))?(?: and (?:tell|speak to) [\p{L} ’'-]+)?(?:, but I can['’]t say [\p{L} ’'-]+)?[.!]$/iu);
   if (!assent || unarmed && !assent[1]) return;
-  return {npc,from,to,actor};
+  return offer.trip;
 }
 
 export function pendingJourney(plan:CampaignPlan,memory:NarrativeMemory|undefined,from:string,witnesses:string[]) {

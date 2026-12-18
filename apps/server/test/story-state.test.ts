@@ -2982,6 +2982,46 @@ test("persistent action follows the roll, rejects contradictions and survives in
   assert.equal(resumed.actions?.[0].check, "Failed climb");
 });
 
+test("a companion is bound to one eligible leg before consent and rechecked on arrival",async()=>{
+  const {accompaniment}=await import("../src/story-local");
+  const {plan,play,memory,progress}=fixture();
+  plan.npcs[0]={...plan.npcs[0],name:"Mara Bell",areaId:"inn",role:"Baker"};
+  plan.preparation!.developments=[];
+  plan.areas[1]={...plan.areas[1],id:"island",name:"Island Landing"};
+  plan.routes=[{from:"inn",to:"island",description:"A ferry crosses."}];
+  const witnesses=["a","b"];
+  const party=witnesses.map((playerId,i)=>({playerId,id:playerId,name:i?"Ben":"Ada",hp:10})) as Character[];
+  const action={playerId:"a",characterId:"a",actionId:"invite",text:"Ask Mara to cross with us now to speak with Ira."};
+  const turn={plan,area:plan.areas.find(a=>a.id==="inn")!,party,memory,settled:new Set<number>(),actions:[action],results:[]};
+  const original=structuredClone(memory);
+  const consent=accompaniment(turn)!;
+  assert.equal(consent.trip.to,"island");
+  assert.deepEqual(memory,original);
+  assert.equal(accompaniment({...turn,actions:[action,action]}),undefined);
+  for (const text of ["Ask Mara to cross without us.","Ask Mara to cross with us if the tide turns.",
+      "Ask Mara to cross with us now and take the key.","Arrange for Mara to travel with us to the mountain."])
+    assert.equal(accompaniment({...turn,actions:[{...action,text}]}),undefined);
+  plan.areas.push({...plan.areas[1],id:"quay",name:"Lower Quay"});
+  plan.routes.push({from:"inn",to:"quay",description:"A second ferry."});
+  assert.equal(accompaniment(turn),undefined);
+  action.text="Arrange for Mara to depart with the party on the ferry to Island Landing.";
+  const explicit=accompaniment(turn)!;
+  assert.equal(explicit.trip.to,"island");
+  trackActions(memory,turn.area.name,{party:true,actions:[action],results:[]},explicit.prompt.story.outcomes,
+    undefined,false,false,witnesses,["Ada"],"inn",plan);
+  const before=structuredClone(progress);
+  const saved=JSON.stringify(memory);
+  const travel=(to:string)=>{
+    play.narrative=CampaignPlaySchema.shape.narrative.parse(JSON.parse(saved));
+    progress.currentAreaId=to;
+    progress.travelledPaths=[{from:"inn",to}];
+    return witnessTravel(play,before,witnesses);
+  };
+  assert.deepEqual(travel("quay"),[]);
+  assert.deepEqual(travel("island"),["Mara travels with the party to Island Landing."]);
+  assert.deepEqual(witnessTravel(play,before,witnesses),[]);
+});
+
 test("an invitation survives reload but moves a consenting witness only on the agreed journey",async ()=>{
   const {dmGuide}=await import("../src/dm-guide");
   const witnesses=["a","b"];

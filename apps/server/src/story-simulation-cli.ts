@@ -12,7 +12,7 @@ import { CampaignDifficultySchema, DEFAULT_CAMPAIGN_DIFFICULTY, CampaignPlanSche
   STORY_STAGE_PERCENT, encounterMonsters, type Player, type RequestDecisionInput, type SkillCheckRound } from "@dnd/shared";
 import { benchmarkParty } from "./combat-benchmark-party";
 import { combatFallback } from "./combat-narration";
-import { runDmTurn } from "./dm";
+import { runDmTurn, type GuideUsage } from "./dm";
 import { assessTurn, commitTurn, type ReplayTurn } from "./story-replay";
 import { actionCheckId, mergeOutcomes, recoverAfterRound, storyAdjudication, submitStoryRound } from "./story-adjudication";
 import { join } from "node:path";
@@ -785,7 +785,7 @@ for await (const beat of playtest()) {
   const rejections: { tool: string; reason: string }[] = [];
   let usageReports = 0, inputTokens = 0, outputTokens = 0, extraChecks = 0;
   const packetCharacters: {system:number;tools:number;messages:number}[] = [];
-  const guideUsage:({characters:number}|{topic:string})[]=[];
+  const guideUsage:GuideUsage[]=[];
   let question = beat.question;
   let publicQuestion = "";
   const addressed = new Map<string,string>();
