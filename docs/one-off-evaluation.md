@@ -258,8 +258,35 @@ opponents and random seeds are used at all three difficulties. The report flags
 individual matchups against the existing encounter targets. A nonzero exit
 indicates an outlier, insufficient confidence or an inverted defeat trend.
 Inspect Standard's pressured wins, close calls, first-round wins and timeouts.
+Compare mean rounds, knockdowns and damage as a fraction of starting maximum
+HP too. A fighter spending Action Surge can earn a pressured rating even
+when the party takes no damage.
 These fresh-party trials exclude earlier resource use, earned cover and live
 roster adjustments. They cannot establish how satisfying a victory feels.
+
+### Sampling a typical fight during preparation
+
+From `apps/server`, run:
+
+```powershell
+npm run simulate:combat -- --representative --players 2 --levels 3 --monsters homunculus:3 --seed 20261225
+```
+
+The [sample](../apps/server/src/representative-combat.ts) uses three equal-weight
+parties, the same rolls by seed, and average tactics. The original benchmark
+starts with a fighter and cleric. A rogue and wizard sample damage and spell
+defense without a dedicated healer. A paladin and bard sample healing and
+support. Larger tables take the next classes in each list, cycling after four.
+These are design samples, not population estimates. Keep each result alongside
+the mean: e.g. a fighter and cleric can defeat three homunculi consistently
+while another pair struggles. Never approve a roster on the average alone.
+
+Repeat `--monsters` to compare candidates, or add `--weary` for depleted
+characters. HP restored and enemy HP lost measure net changes per exchange;
+they omit overhealing, overkill and changes canceled within a single exchange.
+Deaths and knockdowns are rates of battles with at least one such event.
+Timeouts stay in the denominator. This offline check does not change live
+encounters or the safety review. See [regressions](../apps/server/test/representative-combat.test.ts).
 
 ### Standard difficulty: matched ten baseline
 

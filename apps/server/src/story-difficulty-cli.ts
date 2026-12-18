@@ -44,15 +44,18 @@ const rows=inputs.flatMap(input=>{
       difficulty==="standard" && r.firstRoundWinRate>.3 && "frequent first-round wins",
     ].filter(Boolean);
     return {hash,composition,level:plan.levelRange!.min,matchSeed,difficulty,flags,win:r.winRate,defeat:r.defeatRate,
-      firstRoundWin:r.firstRoundWinRate,heroDeath:r.deathRate,...r.ratings};
+      firstRoundWin:r.firstRoundWinRate,heroDeath:r.deathRate,rounds:r.meanRounds,
+      damageFraction:r.meanDamageFraction,knockdown:r.knockdownRate,...r.ratings};
   });
 });
 const totals=CampaignDifficultySchema.options.map(difficulty=>{
   const group=rows.filter(r=>r.difficulty===difficulty);
-  const mean=(key:"win"|"defeat"|"heroDeath"|"firstRoundWin"|keyof ReturnType<typeof simulateMatchup>["ratings"])=>
+  const mean=(key:"win"|"defeat"|"heroDeath"|"firstRoundWin"|"knockdown"|keyof ReturnType<typeof simulateMatchup>["ratings"])=>
     group.reduce((n,r)=>n+Math.round(r[key]*trials),0)/(group.length*trials);
   return {difficulty,trials:group.length*trials,win:mean("win"),defeat:mean("defeat"),heroDeath:mean("heroDeath"),
-    firstRoundWin:mean("firstRoundWin"),easy:mean("easy"),pressured:mean("pressured"),close:mean("close"),
+    rounds:group.reduce((sum,r)=>sum+r.rounds,0)/group.length,
+    damageFraction:group.reduce((sum,r)=>sum+r.damageFraction,0)/group.length,
+    knockdown:mean("knockdown"),firstRoundWin:mean("firstRoundWin"),easy:mean("easy"),pressured:mean("pressured"),close:mean("close"),
     deadly:mean("deadly"),unresolved:mean("unresolved")};
 });
 const ordered=totals.every((t,i)=>!i || totals[i-1].defeat<=t.defeat);

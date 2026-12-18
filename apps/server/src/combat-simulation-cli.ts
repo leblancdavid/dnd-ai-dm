@@ -4,6 +4,7 @@ import {
   balanceEncounter, encounterLayout, isMonsterKey, randomEncounter, type MonsterGroup,
 } from "@dnd/rules-engine";
 import { BENCHMARK_PARTY, benchmarkParty } from "./combat-benchmark-party";
+import { representativeCombat } from "./representative-combat";
 import { classReplacements, creatureFamilies, studyCombatPatterns, summarizeCombatPatterns, type CreatureFamily, type ReplacementClass } from "./combat-patterns";
 import { DEFAULT_SIMULATION_ROUNDS, PLAYER_POLICIES, simulateMatchup, simulationRng } from "./combat-simulation";
 import { drawEncounterCandidates, selectEncounter } from "./encounter-selection";
@@ -22,6 +23,7 @@ const { values } = parseArgs({
     monsters: { type: "string", multiple: true },
     select: { type: "boolean" },
     patterns: { type: "boolean" },
+    representative: { type: "boolean" },
     families: { type: "string" },
     pool: { type: "string" },
     "validation-trials": { type: "string" },
@@ -54,7 +56,11 @@ const families = (Object.keys(creatureFamilies) as CreatureFamily[]).filter((fam
 if (values.families && families.length !== new Set(values.families.split(",")).size) {
   throw new Error(`Available encounter families: ${Object.keys(creatureFamilies).join(", ")}.`);
 }
-const focused = values.select || values.patterns;
+if (values.representative && (!values.monsters || values.patterns || values.select || values.classes ||
+    values.policies || values.balance || values["same-roster"])) {
+  throw new Error("--representative needs fixed --monsters and uses its own parties and average tactics.");
+}
+const focused = values.select || values.patterns || values.representative;
 const difficulties = (values.difficulties ?? (focused ? "standard" : "story,standard,challenging")).split(",").map((difficulty): CampaignDifficulty => {
   if (difficulty === "story" || difficulty === "standard" || difficulty === "challenging") return difficulty;
   throw new Error(`Unknown difficulty: ${difficulty}`);
@@ -93,7 +99,7 @@ const trials = integer(values.trials, "trials", 1, 100_000);
 const maxRounds = integer(values["max-rounds"], "max-rounds", 1, 500);
 const seed = integer(values.seed, "seed", 0, 0xffffffff);
 const playerCounts = (values.players ?? (focused ? "4" : "1,2,4,6")).split(",").map((count) => integer(count, "players", values.patterns ? 4 : 1, 8));
-const levels = (values.levels ?? (values.patterns ? "3,5,10" : values.select ? "5" : "1,3,5,10")).split(",").map((level) => integer(level, "levels", 1, 20));
+const levels = (values.levels ?? (values.representative ? "3" : values.patterns ? "3,5,10" : values.select ? "5" : "1,3,5,10")).split(",").map((level) => integer(level, "levels", 1, 20));
 const rosterCount = integer(values.rosters ?? (values.select && !fixedRosters ? "16" : "1"), "rosters", 1, 100);
 const validationTrials = integer(values["validation-trials"] ?? "500", "validation-trials", 1, 100_000);
 if (fixedRosters && rosterCount !== 1) throw new Error("--rosters only applies to generated encounters.");
@@ -101,10 +107,18 @@ if (fixedRosters && rosterCount !== 1) throw new Error("--rosters only applies t
 const rows = [];
 const selections = [];
 const studies = [];
+const comparisons = [];
 for (const players of playerCounts) {
   for (const level of levels) {
     const party = benchmarkParty(players, level, classes, values.weary);
     for (const difficulty of difficulties) {
+      if (values.representative) {
+        for (const monsters of fixedRosters!) {
+          comparisons.push({ players, level, difficulty, monsters,
+            ...representativeCombat({ monsters, difficulty, layout, maxRounds }, players, level, trials, seed, values.weary) });
+        }
+        continue;
+      }
       if (values.patterns) {
         for (const policy of policies) {
           studies.push(studyCombatPatterns({
@@ -146,7 +160,19 @@ for (const players of playerCounts) {
 const percent = (value: number) => `${Number((value * 100).toFixed(1))}%`;
 const formatRoster = (roster: readonly MonsterGroup[]) => roster.map(({ kind, count }) => `${count} ${kind}`).join(", ");
 const metadata = { classes, layout: values.layout, weary: values.weary ?? false, maxRounds, trials, seed };
-if (values.json) {
+if (values.representative) {
+  if (values.json) {
+    console.log(JSON.stringify({ ...metadata, classes: undefined, policy: "average", comparisons }, null, 2));
+  } else for (const { players, level, difficulty, monsters, parties, average } of comparisons) {
+    console.log(`${players} level-${level} heroes, ${difficulty}, ${formatRoster(monsters)}, ${trials} trials per party, seed ${seed}`);
+    console.table([...parties, { name: "average", classes: [], metrics: average }].map(({ name, classes, metrics: m }) => ({
+      party: name, classes: classes.join(", "), wins: percent(m.wins), deaths: percent(m.deaths),
+      timeout: percent(m.unresolved), rounds: m.rounds.toFixed(1), firstRound: percent(m.firstRoundWins),
+      "foe HP lost/round": m.enemyHpLostPerRound.toFixed(1), "HP restored": m.heroHpRestored.toFixed(1),
+      damageTaken: percent(m.damageFraction), knockdowns: percent(m.knockdowns), close: percent(m.close),
+    })));
+  }
+} else if (values.json) {
   const results = values.patterns ? { studies, summary: summarizeCombatPatterns(studies) }
     : values.select ? { validationTrials, selections } : { rows };
   console.log(JSON.stringify({ ...metadata, ...results }, null, 2));
