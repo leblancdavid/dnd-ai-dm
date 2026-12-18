@@ -643,6 +643,14 @@ export function inspectionResult(intent: string, quote: string): boolean {
     .test(observation);
 }
 
+// A direction describes the approach to the fastening, not a second
+// destination. Keep the complete object and attachment point verbatim.
+export function fasteningPassage(intent:string,actor:string) {
+  const match=intent.trim().match(/^approach from (the (?:side|left|right)|above|below|behind) and (secure|brace) (the [\p{L}-]+(?: [\p{L}-]+){0,2} against (?:its|the) [\p{L}-]+(?: [\p{L}-]+)?)[.!]?$/iu);
+  if (!match || !actor || /\b(?:if|unless|when|or|then|without|not|and|before|after|until|instead|while|using|with|to)\b/i.test(match[3])) return;
+  return `${actor} approaches from ${match[1]} and ${match[2].toLowerCase()}s ${match[3]}.`;
+}
+
 export function completedIntent(intent: string, quote: string, actor: string) {
   intent=directRequest(intent);
   // A witness can describe a failure in the past without negating the

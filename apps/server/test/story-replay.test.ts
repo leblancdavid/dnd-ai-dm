@@ -167,6 +167,54 @@ test("a failed physical check survives a discarded draft and finishes without co
   assert.ok(!after.benefits?.length);
 });
 
+test("a checked approach and fastening persist together for witnesses only",()=>{
+  const t=snapshot("opening").before;
+  const hero=t.party[0];
+  const action={actionId:"sail",characterId:hero.id,playerId:hero.playerId!,suggestionIndex:0,
+    text:"Approach from behind and brace the mast against the rail.",
+    plannedCheck:{skill:"athletics" as const,dc:13,reason:"Brace the mast."}};
+  const roll={playerId:action.playerId,skill:"athletics" as const,summary:"Athletics success",success:true,challengeId:null};
+  const round={party:true,actions:[action],results:[roll]};
+  const memory=emptyMemory();
+  submitStoryRound(t.plan,memory,t.view,t.party,{...round,results:[]});
+  const turn={...round,plan:t.plan,party:t.party,memory,area:t.plan.areas.find(a=>a.id===t.view.areaId)!,
+    settled:new Set<number>(),battleWon:false,puzzleScene:false};
+  const proposal=localProposal(turn);
+  assert.ok(proposal?.kind==="decision");
+  const replay={...t,round,memory,text:proposal.text,question:proposal.prompt.question,update:proposal.prompt.story};
+  assert.ok(assessTurn(replay).accepted);
+  const saved=CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(commitTurn(replay,true))))!;
+  assert.deepEqual(saved.actions![0].steps?.map(s=>s.done),[true,true]);
+  assert.equal(saved.actions![0].check,roll.summary);
+  assert.ok(recallScene(saved,t.view).scene?.facts.includes(proposal.text));
+  assert.equal(recallScene(saved,{...t.view,witnesses:["visitor"]}).scene,undefined);
+  assert.ok(!saved.benefits?.length && !saved.custody?.length);
+  assert.equal(localProposal({...turn,memory:saved}),undefined);
+  assert.equal(localProposal({...turn,actions:[{...action,text:action.text.replace("rail","cabin")}]}),undefined);
+  for(const text of [action.text.replace("rail","rail if safe"),action.text+" Take the rope."]) {
+    const actions=[{...action,text}];
+    const altered=emptyMemory();
+    submitStoryRound(t.plan,altered,t.view,t.party,{actions,results:[],party:true});
+    assert.equal(localProposal({...turn,actions,memory:altered}),undefined);
+  }
+  assert.equal(localProposal({...turn,results:[{...roll,playerId:"other"}]}),undefined);
+  assert.equal(localProposal({...turn,results:[{...roll,challengeId:"check:2:1"}]}),undefined);
+  assert.equal(localProposal({...turn,actions:[{...action,suggestionIndex:undefined}]}),undefined);
+  const wrong=proposal.text.replace("the rail","the cabin");
+  assert.ok(!assessTurn({...replay,text:wrong,update:{outcomes:[{action:0,status:"success",quote:wrong}]}}).accepted);
+});
+
+test("a failed custom fastening records only the failed attempt",()=>{
+  const t=snapshot("opening").before;
+  const action={actionId:"mast",playerId:t.party[0].playerId!,text:"Secure the cracked mast."};
+  const roll={playerId:action.playerId,skill:"athletics" as const,summary:"Athletics failure",success:false,challengeId:null};
+  const compile=(a:SkillCheckRound["actions"][number])=>recordedOutcomes(t.plan,t.view.areaId!,{actions:[a],results:[roll]},["Ada"]);
+  assert.deepEqual(compile(action),{outcomes:[{action:0,status:"failure",quote:"Ada cannot secure the cracked mast."}],effects:[]});
+  assert.equal(compile({...action,plannedCheck:null}),undefined);
+  assert.equal(compile({...action,text:"Secure the mast and take the rope."}),undefined);
+  assert.equal(compile({...action,text:"Secure the mast using the last rope."}),undefined);
+});
+
 test("a narrated failed check leaves a simultaneous unanswered question with its speaker",()=>{
   const t=snapshot("opening").before;
   t.memory=emptyMemory();

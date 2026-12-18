@@ -193,7 +193,9 @@ export function playHeroTurn(
         const spell = known(key);
         if (!spell) continue;
         const target = chooseTarget(spellTargets(spell).filter(({ kind }) => kind === "monster"));
-        if (target && target.hp >= (policy === "smart" ? 7 : 12) &&
+        // An explicit decision to commit resources overrides the usual
+        // conservation threshold, even against a group of fragile enemies.
+        if (target && (spendResourcesEarly && livingEnemies().length>1 || target.hp >= (policy === "smart" ? 7 : 12)) &&
           cast(spell, { targetId: target.id }, policy === "smart" && target.hp >= 24)) break;
       }
     }

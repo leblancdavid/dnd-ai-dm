@@ -324,6 +324,20 @@ about selected controls, use an opaque withdrawal reference: echoing the
 selection in a menu can look like the DM recommending an answer. Both paths
 have regressions in `story-replay.test.ts`.
 
+For a custom “Secure the cracked mast”, a recorded failed Athletics
+check with an explicit null challenge ID can establish the failed attempt.
+An unrolled action, checked suggestion and explicit no-check choice have
+different terms. Never infer success from a custom description.
+
+When a checked suggestion pairs an approach direction with fastening
+an object against a support, `story-local.ts` can cite both predicates
+under one actor after a successful Athletics roll. `fasteningPassage`
+keeps the direction, target and support intact. `story-memory.ts` accepts
+that exact sentence and records it among the scene's witnessed facts.
+The roll and both completed steps survive reload. This grants no combat
+benefit or custody and cannot clear an active danger. See the mast and
+rail tests in `story-replay.test.ts`.
+
 For “Compare the clues”, check both the saved puzzle notes and the public
 assistant messages. `heardPuzzleFacts` in `story-director.ts` requires both.
 A narrator can join two sources with a semicolon and follow them with a

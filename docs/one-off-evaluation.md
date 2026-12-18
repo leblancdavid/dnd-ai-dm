@@ -19,6 +19,40 @@ reported separately. Resource use alone can earn a pressured rating. These
 are indicators of danger; check fairness, engagement and payoff separately
 for victories and defeats in `endingQuality`.
 
+## Spending resources against groups
+
+The smart simulation policy used to skip single-target damage spells
+against enemies below 7 HP even when players chose to commit resources.
+`combat-simulation-policy.ts` now honors that choice while multiple enemies
+remain. A lone weak survivor still triggers conservation. The average policy
+used for encounter reviews and the underlying combat rules are unchanged.
+
+To reproduce, use `simulateBattle` with fresh level-4 `benchmarkParty`
+pairs, Standard, close quarters, three separate homunculus entries, no
+added cover and seeds 0–99. Compare smart tactics with `spendResourcesEarly`
+enabled against `3a47dbd`. Count timeouts in both the mean and the tail.
+
+| Party committing resources | Wins | Mean rounds | Over 10 rounds | First-round wins |
+| --- | ---: | ---: | ---: | ---: |
+| Cleric/Wizard before → after | 79 → 94 | 13.88 → 6.05 | 34 → 8 | 0 → 0 |
+| Fighter/Wizard before → after | 100 → 100 | 2.88 → 2.33 | 0 → 0 | 7 → 10 |
+
+The caster pair still timed out once, down from three times. With
+conservation it still won 79 times. Faster fights can be too easy for
+other parties. This diagnostic does not qualify the roster or change
+any historical grades.
+
+For a separate average-policy comparison use the same seeds and layout,
+with 100 trials per party and one monster entry per opponent. The shipped
+level-4 two-player roster is one flying sword and two homunculi. Its win
+rates were 100% Fighter/Cleric, 91% Rogue/Wizard and 92% Paladin/Bard.
+Additional Cleric/Wizard and Fighter/Wizard diagnostics were 82% and
+100%. The matched live pilot instead uses three homunculi. Adding a fourth
+to that pilot produced 100%, 78%, 76%, 62% and 100% respectively. It left
+the strongest pairs untouched and increased the caster pair's death rate
+(battles with any death) from 14% to 27%. Keep the shipped roster pending
+a candidate with better pacing and safety across parties.
+
 ## Matched repeat on `01fcd99`
 
 Repeat the `52a1d4d` protocol below with the same two frozen inputs.

@@ -202,13 +202,16 @@ function incidentalSetback(line:string) {
 export function recordedOutcomes(plan:CampaignPlan,area:string,round:Pick<SkillCheckRound,"actions"|"results">,names:string[]) {
   const effects=preparedBenefits(plan,area,round.actions,round.results);
   const outcomes:NonNullable<StoryUpdate["outcomes"]>=[];
-  // An offered physical check can have no authored consequence. Its failure
+  // A physical check can have no authored consequence. Its failure
   // establishes only that this actor couldn't do the requested work.
   const [action]=round.actions;
   const [roll]=round.results;
   if (round.actions.length===1 && round.results.length===1 && names[0] && action.actionId &&
       roll.playerId===action.playerId && roll.success===false && roll.challengeId===null &&
-      roll.skill==="athletics" && action.plannedCheck?.skill===roll.skill &&
+      roll.skill==="athletics" && (action.plannedCheck?.skill===roll.skill ||
+        action.plannedCheck===undefined && action.suggestionIndex===undefined && !action.operation &&
+        /^(?:secure|steady|brace) the [\p{L} -]+[.!]?$/iu.test(action.text) &&
+        !/\b(?:to|for|by|with|from|using|at|in|on|against|under|over)\b/i.test(action.text)) &&
       !authoredCheck(plan,area,action.text) && !interpret(action.text).condition &&
       !/\b(?:and|or|then|unless|before|after|until|not|without|instead|while)\b/i.test(action.text)) {
     const attempt=action.text.trim().match(/^(clear|brace|lift|steady|secure|repair|shift|raise|lower) ((?:the |a |an )[\p{L} ’'-]+)[.!]?$/iu);

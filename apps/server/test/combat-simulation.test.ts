@@ -68,6 +68,15 @@ it("uses the highest available damage slot in the one-off opening round", () => 
   assert.equal(oneOff.slotLevelsSpent, 2);
 });
 
+it("committing spells overrides conservation against small targets",()=>{
+  const scenario:SimulationScenario={
+    party:[hero("wizard",4,["magic_missile"])],
+    monsters:[{kind:"homunculus",count:3}],maxRounds:1,
+  };
+  assert.equal(simulateBattle(scenario,"smart",1).slotsSpent,0);
+  assert.equal(simulateBattle({...scenario,spendResourcesEarly:true},"smart",1).slotsSpent,1);
+});
+
 it("reports a capped battle as unresolved instead of assigning it a pressure score", () => {
   const longFight: SimulationScenario = {
     party: [hero("fighter", 5)], monsters: [{ kind: "ogre", count: 2 }], maxRounds: 1,

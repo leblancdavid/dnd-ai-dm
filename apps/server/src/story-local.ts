@@ -1,7 +1,7 @@
 import type { CampaignPlan, Character, NarrativeMemory, RequestDecisionInput, SkillCheckRound } from "@dnd/shared";
 import { authoredCheck, compoundInspection, heroStatus, investigationChallenge, recordedOutcomes } from "./story-benefits";
 import { localContacts } from "./story-director";
-import { interpret, matchesAction } from "./story-intent";
+import { fasteningPassage, interpret, matchesAction } from "./story-intent";
 import { checkStoryUpdate, uncoveredActions, type StoryUpdate } from "./story-memory";
 import { characterNarrationName } from "./story-narration";
 import { clauses } from "./story-operations";
@@ -218,6 +218,24 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
     }
   }
   if (!results.length || solo && investigationChallenge(plan,area.id,solo.text)) return;
+  // Only a bound, successful check establishes both steps. Preserve the
+  // witnessed placement without inventing cover or clearing scene danger.
+  const [roll]=results;
+  if (solo?.actionId && memory && !danger && !conflict && !battleWon && !puzzleScene &&
+      solo.suggestionIndex!==undefined && !solo.operation && solo.plannedCheck?.skill==="athletics" &&
+      results.length===1 && roll.success===true && roll.playerId===solo.playerId &&
+      roll.challengeId===null && roll.skill===solo.plannedCheck.skill &&
+      !authoredCheck(plan,area.id,solo.text) && memory.actions?.some(a=>a.actionId===solo.actionId &&
+        a.playerId===solo.playerId && a.intent===solo.text && a.location===area.name &&
+        openAction(a) && !a.steps?.some(s=>s.done) && witnesses.every(id=>a.witnesses?.includes(id)))) {
+    const quote=fasteningPassage(solo.text,names[0]);
+    if (quote && quote.length<=280) {
+      const story:StoryUpdate={fact:quote,outcomes:[{action:0,status:"success",quote}]};
+      if (valid(quote,story)) return {kind:"decision",text:quote,prompt:{
+        playerId:null,question:`What do you do next at ${area.name}?`,
+        suggestions:["Examine the result","Look around"],suggestionChecks:[null,null],story}};
+    }
+  }
   const compiled=recordedOutcomes(plan,area.id,round,names);
   if (!compiled || compiled.effects.some(e=>superseded(memory,e.consequence)) ||
       actions.some(a=>interpret(a.text).verb==="help" && (danger || localContacts(plan,memory,view,a.text).length!==1))) return;
