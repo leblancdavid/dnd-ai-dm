@@ -2,7 +2,7 @@ import { z } from "zod";
 import { NpcFacetSchema, RecordQuestUpdateSchema, StoryStageSchema, storyNarrationParts, type CampaignPlan, type Character, type NarrativeMemory,
   type PartyScenes, type SkillCheckRound } from "@dnd/shared";
 import { characterNarrationName, storyNarration } from "./story-narration";
-import { controlSnapshot, currentFact, keyOf, meaningfulOutcome, openAction, pendingRelease, releaseTarget, superseded } from "./story-state";
+import { controlSnapshot, currentFact, keyOf, meaningfulOutcome, openAction, pendingRelease, releaseRequest, releaseTarget, superseded } from "./story-state";
 import { inspectionPassage, inspectionPreview, isControlRequest, lockedKeys, locksBoard, needsStationInput, puzzleActionEvidence, puzzleTransition, socketPreview, stationRequest } from "./story-puzzles";
 import {preparationClarification} from "./story-readiness";
 import { blockedStations, missingStationInput } from "./story-route";
@@ -673,9 +673,9 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
     if (plan && memory?.finale && entry.status!=="partial" && view.areaId===climaxArea(plan) &&
         /^(?:I )?(?:free|untie|release|untether|unbind|unshackle) /i.test(intent)) {
       const target=pendingRelease(plan,memory);
-      if (target && command(intent).split(" ").slice(1).join(" ")===command(target) &&
-          (!hero || releaseTarget(intent,entry.quote,characterNarrationName(hero,party),
-            plan.areas.find(a=>a.id===view.areaId)?.description)!==target))
+      const description=plan.areas.find(a=>a.id===view.areaId)?.description;
+      if (target && releaseRequest(intent,description,target)===target &&
+          (!hero || !releaseTarget(intent,entry.quote,characterNarrationName(hero,party),description)))
         return `A completed release needs direct evidence. Start the citation with the acting hero's name and “frees the ${target}.” If it did not happen, explain the obstacle instead.`;
     }
     if ((!puzzle || puzzle.kind === "clue") &&

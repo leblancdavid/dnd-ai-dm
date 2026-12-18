@@ -750,8 +750,8 @@ test("physical citations cannot drop context; saved objective proof needs its or
     assert.equal(free(),undefined);
     site.description="A young mare stands tethered by the trough.";
     const finish=()=>endingError(rescue,rescue.progress!,["climax"],"completed",1,quote,true);
-    const act=(id:string,actor:string,line:string,area=site.id,heard=view.witnesses)=>{
-      trackActions(rescue.narrative!,site.name,{party:true,results:[],actions:[{actionId:id,playerId:"a",text:"Free the mare"}]},
+    const act=(id:string,actor:string,line:string,area=site.id,heard=view.witnesses,text="Free the mare")=>{
+      trackActions(rescue.narrative!,site.name,{party:true,results:[],actions:[{actionId:id,playerId:"a",text}]},
         [{action:0,status:"resolved",quote:line}],undefined,false,false,heard,[actor],area,rescue.plan);
       rescue.narrative=CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(rescue.narrative)));
     };
@@ -767,6 +767,19 @@ test("physical citations cannot drop context; saved objective proof needs its or
     site.description="A young mare stands tethered by the trough.";
     assert.match(finish()!,/release/);
     const live=()=>liveVictory(rescue,rescue.progress!,["climax"],true,view.witnesses);
+    assert.equal(live(),undefined);
+    const detailed="Free the young mare from the tether.";
+    const deed="Ada frees the young mare from the tether. The rope falls to the ground.";
+    const detailedAct=(id:string,text:string)=>act(id,"Ada",deed,site.id,view.witnesses,text);
+    detailedAct("compound","Free the young mare from the tether and leave.");
+    detailedAct("wrong-source","Free the young mare from the stable.");
+    assert.equal(live(),undefined);
+    detailedAct("descriptive",detailed);
+    assert.equal(live()?.route,1);
+    site.description+=" An older mare waits nearby.";
+    assert.equal(live(),undefined);
+    site.description="A young mare stands tethered by the trough.";
+    rescue.narrative!.actions=rescue.narrative!.actions!.filter(a=>a.actionId!=="descriptive");
     assert.equal(live(),undefined);
     const request="Ada frees the young mare by unfastening the tether.";
     const cite=(line:string)=>checkStoryUpdate({outcomes:[{action:0,status:"resolved",quote:line}]},line,

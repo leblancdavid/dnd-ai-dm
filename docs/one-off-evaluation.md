@@ -65,7 +65,17 @@ These diagnostics stay out of player prompts and grading. Replay still checks
 both the verdict and saved state and exits unsuccessfully on either mismatch.
 When comparing revisions, run both against the same captures: old changes to
 action splitting or opponent recognition can change saved state while preserving
-the verdict.
+the verdict. A new release receipt can also change the saved state of an
+accepted turn. Compare the receipt, `pendingRelease` and `liveVictory` before
+and after the change. Keep the original capture and its grade intact.
+
+In the matched ten on `fc526ff`, six adventures concluded and two had clean
+endings. No beat logged `proposedRedirect`. One party spent all 100 player
+decisions in `route-battle`, moving between three locations. Travel and
+discoveries can reset the quiet counter while the same encounter remains
+unresolved. At the encounter site, recent dialogue may mention a landmark
+without establishing a threat. Check both the phase history and witnessed
+evidence before attributing a stall to a missing warning.
 
 ## Live evaluation
 

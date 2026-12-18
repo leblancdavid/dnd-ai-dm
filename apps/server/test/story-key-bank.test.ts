@@ -1446,6 +1446,8 @@ test("reversible tests, near miss, paid bypass and final press use the normal sa
     const tap=move(test)!;
     assert.deepEqual(move(`Test the ${side} key with a light press.`),tap);
     assert.deepEqual(move(`Test the ${side} key with a light touch.`),tap);
+    assert.deepEqual(move(`Test the ${side} key's light without pressing it.`),tap);
+    assert.equal(move(`Test the ${side} key’s light without pressing it and press the right key.`),undefined);
     assert.equal(move(`Test the ${side} key with a light touch and press it.`),undefined);
     assert.deepEqual(move(`Use a safe light test on the ${side} key to identify its service.`),tap);
     assert.deepEqual(move(`Safely light-test the ${side} key.`),tap);

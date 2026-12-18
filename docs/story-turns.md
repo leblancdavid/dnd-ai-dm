@@ -176,6 +176,15 @@ weapon blocking the approach can be retired with that opponent; a separate
 hazard stays active. The usual action validator and persisted release
 receipt still gate the ending. See the mare rescue in `story-state.test.ts`.
 
+For narrated rescues, `releaseRequest` and `releaseTarget` bind the command
+and the actor's deed. `pendingRelease` checks the saved receipt against the
+objective. For example, “Free the young mare from the tether” can satisfy
+“free the mare” when the area describes exactly one mare and identifies the
+young mare as restrained. Keep the descriptive name in the receipt. A second
+mare makes the short reference ambiguous. A missed match can leave a party
+in aftermath even after a witnessed rescue; check `pendingRelease` and
+`liveVictory` on the committed turn before changing the narration.
+
 ### Gateway failures during narration
 
 A 502 or 504 before a ChatGPT response stream opens can interrupt an

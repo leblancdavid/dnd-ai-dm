@@ -262,14 +262,27 @@ export function closingTurn(turn:{
       turn.hadPendingFinale && !turn.next.actions?.some(openAction));
 }
 
-/** Only a public one-shot with a saved proof and a speakable prepared coda
- * can close immediately. Leave instructions and conditional costs to the DM. */
 // A route can require a second physical act beyond its named control.
 // Never infer a rescue from combat, access, or a prediction in the coda.
+function releaseSubject(name:string,description?:string,objective?:string) {
+  if (!objective || name===objective) return name;
+  if (!description || !/^[\p{L} -]+$/u.test(name) || !name.endsWith(` ${objective}`) ||
+      description.match(new RegExp(`\\b${objective}\\b`,"giu"))?.length!==1 ||
+      /\b(?:other|another|second|different|decoy|model|false|pretend|instead)\b/i.test(name)) return;
+  if (new RegExp(`(?:^|[.!?]\\s+)(?:the |an? )?${name} (?:is |stands |lies |sits |hangs )?(?:tethered|tied|bound|chained|shackled|caged|restrained)\\b`,"iu").test(description))
+    return objective;
+}
+
+export function releaseRequest(intent:string,description?:string,objective?:string) {
+  const target=intent.trim().match(/^(?:I )?(?:free|untie|release|untether|unbind|unshackle) (?:the )?([\p{L} -]+?)(?: from (?:the |its )?(?:tether|rope|post|chain|shackles|restraints|cage))?[.!]?$/iu)?.[1];
+  if (!target || /\b(?:and|or|after|before|when|without|from)\b/i.test(target)) return;
+  return releaseSubject(target.toLowerCase(),description,objective);
+}
+
 export function releaseTarget(intent:string,quote:string,actor:string,description?:string) {
-  const target=intent.trim().match(/^(?:I )?(?:free|untie|release|untether|unbind|unshackle) (?:the )?([\p{L} -]+?)[.!]?$/iu)?.[1];
+  const requested=releaseRequest(intent);
   const [deed,...later]=quote.split(/(?<=[.!?])\s+/);
-  if (!target || /\b(?:and|or|after|before|when|without)\b/i.test(intent) ||
+  if (!requested ||
       /\b(?:if|unless|not|cannot|never|might|could|would|fails?|tries|attempts?|pretends?)\b/i.test(`${intent} ${quote}`) ||
       /\b(?:still|remains?)\b/i.test(deed) ||
       /\b(?:tethered|tied|bound|chained|shackled|caged|restrained|trapped|reties|rebinds|recaptures|relocks|still held)\b/i.test(later.join(" ")) ||
@@ -277,17 +290,9 @@ export function releaseTarget(intent:string,quote:string,actor:string,descriptio
   const result=deed.slice(actor.length+1);
   const named=result.match(/^(?:frees|unties|releases|untethers|unbinds|unshackles) (?:the )?([\p{L} -]+?)(?:[.!]| from [\p{L} -]+[.!]| by (?:unfastening|undoing|cutting|removing|loosening|unlocking|untying) (?:the |its )?[\p{L} -]+[.!]| and )/iu)?.[1].toLowerCase();
   if (!named) return;
-  const requested=target.toLowerCase();
-  if (named===requested) return requested;
   // Bind a descriptive reference to a unique, visibly restrained subject.
   // Never strip arbitrary modifiers from the player's or narrator's words.
-  const short=named.length<requested.length ? named : requested;
-  const full=short===named ? requested : named;
-  if (!description || !full.endsWith(` ${short}`) ||
-      description.match(new RegExp(`\\b${short}\\b`,"giu"))?.length!==1 ||
-      /\b(?:other|another|second|different|decoy|model|false|pretend|instead)\b/i.test(full)) return;
-  if (new RegExp(`(?:^|[.!?]\\s+)(?:the |an? )?${full} (?:is |stands |lies |sits |hangs )?(?:tethered|tied|bound|chained|shackled|caged|restrained)\\b`,"iu").test(description))
-    return short;
+  return releaseSubject(named,description,requested) ?? releaseSubject(requested,description,named);
 }
 
 export function pendingRelease(plan:CampaignPlan,memory:NarrativeMemory|undefined) {
@@ -297,10 +302,11 @@ export function pendingRelease(plan:CampaignPlan,memory:NarrativeMemory|undefine
   const target=route?.approach.match(/\band (?:free|untie|untether|unshackle|unbind) the ([\p{L} -]+?)[.!]?$/iu)?.[1].toLowerCase();
   const area=plan.areas.find(a=>a.id===climaxArea(plan));
   if (!target || !area || !new RegExp(`\\b${target}\\b[^.!?]{0,50}\\b(?:tethered|tied|bound|chained|shackled|caged|restrained)\\b`,"iu").test(area.description)) return;
-  if (!memory?.actions?.some(a=>a.release?.target===target && a.release.areaId===area.id && a.location===area.name &&
+  if (!memory?.actions?.some(a=>a.release && releaseSubject(a.release.target,area.description,target)===target &&
+      a.release.areaId===area.id && a.location===area.name &&
       ["success","resolved"].includes(a.status) && a.witnesses?.includes(a.playerId) &&
       finale.proof?.witnesses?.every(id=>a.witnesses!.includes(id)) && a.evidence &&
-      !superseded(memory,a.evidence) && releaseTarget(a.intent,a.evidence,a.release.actor,area.description)===target)) return target;
+      !superseded(memory,a.evidence) && releaseTarget(a.intent,a.evidence,a.release.actor,area.description)===a.release.target)) return target;
 }
 
 export function releaseDecision(target:string) {
@@ -349,6 +355,8 @@ export function victoryInstruction(index:number,route:number,evidence:string) {
   return `Close the story with record_story_checkpoint, index ${index}, resolved, questStatus completed, route ${route}. Begin the outcome with this exact sentence and cite it as text: ${evidence} Use only public evidence. Keep each action with its actor. Release does not imply transport or reunion. Give a separate personal epilogue and quote it as epilogue.`;
 }
 
+/** Only a public one-shot with a saved proof and a speakable prepared coda
+ * can close immediately. Leave instructions and conditional costs to the DM. */
 export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, stages:(StoryStage|null)[],
   won:boolean, witnesses:string[]) {
   const {plan,narrative} = play;
