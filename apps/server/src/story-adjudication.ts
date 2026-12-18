@@ -6,7 +6,8 @@ import { passageCheckId, passageId } from "./story-passage";
 import { checkStoryUpdate, puzzlePromptError, uncoveredActions, type StoryUpdate, type viewpoint } from "./story-memory";
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { preparedMove, resumeOperation } from "./story-puzzles";
-import { inspectionProof } from "./story-round";
+import { inspectionOffer, inspectionProof } from "./story-round";
+import { unavailableCover } from "./story-roster";
 import { passageReceipt, unavailableStations } from "./story-route";
 import { checkDisposition, decisionKey, objectiveError, openAction, recoveryDecision, resumeInvitation, settledPuzzles, trackActions } from "./story-state";
 import { obstacleDecision, stalledDecision } from "./turn-brief";
@@ -143,10 +144,20 @@ export function storyAdjudication(turn: Turn) {
         redirect=obstacle ? "obstacle" : "stalled";
       }
     }
+    const area=plan?.areas.find(a=>a.id===view.areaId);
+    if (plan && area && draft.guide && input.playerId===null && !input.suggestionAudiences &&
+        !input.responders && !input.timed && !story?.puzzle && !redirect) {
+      const suggestions=input.suggestions.map((label,i)=>input.suggestionChecks?.[i]===null
+        ? inspectionOffer(plan,area,label) : label);
+      if (new Set(suggestions.map(s=>s.toLowerCase().replace(/[.!]$/,""))).size===suggestions.length)
+        input={...input,suggestions};
+    }
     const addressed=new Map<string,string>();
     for (const id of view.witnesses) {
       if (input.playerId && input.playerId!==id || input.responders && !input.responders.includes(id)) continue;
       const options=input.suggestions.filter((_,i)=>!input.suggestionAudiences?.[i] || input.suggestionAudiences[i]!.includes(id));
+      if (plan && [input.question,...options].some(s=>unavailableCover(plan,view.areaId,memory,view.witnesses,s)))
+        return {ok:false as const,error:"Do not offer cover from an unsolved mechanism. Offer a different approach."};
       const error=puzzlePromptError(plan,view.areaId,memory,resolved,input.question,options,story);
       if (error) return {ok:false as const,error};
       addressed.set(id,[input.question,...options].join(" "));

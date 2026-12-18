@@ -14,7 +14,7 @@ import { blockAfterDeath, liveVictory, objectiveError, preparedEnding, preparedR
 import type { Character, CombatState } from "@dnd/shared";
 import { advanceDevelopments, availableRoutes, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, pendingBattlePuzzle, unverifiedEnding,
   storyReminder, trackActions, withdrawCheck, withdrawIntent } from "../src/story-state";
-import { spokenNames } from "../src/story-narration";
+import { checkpointExcerpt, spokenNames } from "../src/story-narration";
 import { missingSetting, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, resumeOperation, writtenClue } from "../src/story-puzzles";
 import { bindCustody, clauses, conflict, interactions, transfer, waitingHandoff, witnessedPickup } from "../src/story-operations";
 import { availableCover, benefitError, challengeId, preparedBenefits, saveBenefits } from "../src/story-benefits";
@@ -27,6 +27,25 @@ import { appealCitation, inspectionCitation } from "../src/story-intent";
 import { moveCargo, travelParty } from "../src/story-route";
 import { contradictsRoster, rosterText, rosterView } from "../src/story-roster";
 import { applyProgressCommand } from "../src/campaign-progress";
+
+test("checkpoint citations retain narrated punctuation and never invent an outcome",()=>{
+  const line="The captain’s crew calls, “The ice has closed the pass.”";
+  assert.equal(checkpointExcerpt(line,`The captain's crew calls, "The ice has closed the pass."`),line);
+  assert.equal(checkpointExcerpt(line,"The ice has not closed the pass."),"");
+  assert.equal(checkpointExcerpt(line,"The ice has closed the bridge."),"");
+});
+
+test("a prevented risk does not reverse an earned fastening or imply possession",()=>{
+  const intent="Secure the cracked baffle from the side before approaching.";
+  const text="Ben secures the cracked baffle from the side, steadying the loose glass above the furnace. The glass settles with a faint creak and no longer threatens to shed fragments if the furnace platform is struck.";
+  assert.equal(checkSetback(intent,text),false);
+  assert.equal(checkSetback(intent,text.replace("secures","cannot secure")),true);
+  assert.equal(checkSetback(intent,text.replace("no longer threatens","threatens")),true);
+  assert.equal(checkSetback("Brace the beam.","Ada braces the beam. The roof no longer threatens to collapse if the walls are shaken."),false);
+  assert.equal(checkSetback("Brace the beam.","Ada braces the beam if the walls are shaken."),true);
+  assert.equal(transfer("Keep the apprentice clear of the spill."),undefined);
+  assert.equal(transfer("Keep the apprentice's bag.")?.mode,"possession");
+});
 
 test("only fully tested roster substitutions inside the original cast get narrow prose repairs",()=>{
   const draft=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:3}});

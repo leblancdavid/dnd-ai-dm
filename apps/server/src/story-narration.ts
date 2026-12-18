@@ -48,6 +48,14 @@ export function storyNarration(content: string): string[] {
   return storyNarrationParts(content).map(({ text }) => text);
 }
 
+// Copy the actual published characters back into the receipt. Curly and
+// straight quotation marks are interchangeable, words and negations aren't.
+export function checkpointExcerpt(passage:string,quote:string) {
+  const typography=(s:string)=>s.replace(/[‘’]/g,"'").replace(/[“”]/g,'"');
+  const at=typography(passage).indexOf(typography(quote));
+  return at<0 ? "" : passage.slice(at,at+quote.length);
+}
+
 export function draftNarration(content: string): string[] {
   const complete = storyNarration(content.slice(0, content.lastIndexOf("\n") + 1));
   if (complete.length && content.endsWith("\n")) return complete;

@@ -120,7 +120,7 @@ export function custodyLabel(memory:NarrativeMemory | undefined,item:string) {
 
 export function nonPossessive(verb:string,object:string) {
   if (/^gives?$/.test(verb) && /^(?:their|his|her|my|our|your) names?(?: for [\p{L} ]+)?$/u.test(object)) return true;
-  if (/^keeps?$/.test(verb) && /^clear(?: of\b.*)?$/.test(object)) return true;
+  if (/^keeps?$/.test(verb) && /^(?:clear(?: of\b.*)?|[\p{L} -]+ clear of [\p{L} -]+)$/u.test(object)) return true;
   return /^keeps?$/.test(verb) && /^(?:(?:forcing|trying|moving|working|walking|going|looking|pulling|pushing|watching|asking|searching|attempting)\b|(?:his|her|their|my|our) balance\b|.+ (?:closed|open|intact|safe|quiet|still)$)/.test(object) ||
     /^takes?$/.test(verb) && /^(?:closer look|deep breath|slow breath|careful look|leave of|(?:quiet |brief |short )?moment)\b/.test(object);
 }

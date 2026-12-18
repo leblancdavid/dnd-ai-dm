@@ -300,6 +300,25 @@ test("a correction keeps the other seat's receipt and cannot give one action two
   assert.deepEqual(turn.missing(t.text,t.update),[]);
 });
 
+test("shared menus split unsupported lifts before display and preserve checked or private terms",()=>{
+  const t=snapshot("opening").before;
+  const area=t.plan.areas.find(a=>a.id===t.view.areaId)!;
+  const label="Raise the tent flap and examine the tracks.";
+  const turn=storyAdjudication({...t,memory:emptyMemory(),round:undefined,allowInspection:true});
+  const prompt={playerId:null,question:"Where do you look?",suggestions:[label,"Check the camp"],suggestionChecks:[null,null]};
+  const draft={text:"An awning flutters in the wind.",guide:true,previous:"",clarify:true};
+  const result=turn.decision(prompt,draft);
+  assert.ok(result.ok);
+  assert.equal(result.input.suggestions[0],"Raise the tent flap");
+  assert.match(result.addressed.get(t.view.witnesses[0])!,/Raise the tent flap Check the camp/);
+  const checked=turn.decision({...prompt,suggestionChecks:[{skill:"athletics",dc:12,reason:"Lift the heavy flap"},null]},draft);
+  assert.ok(checked.ok && checked.input.suggestions[0]===label);
+  const personal=turn.decision({...prompt,playerId:t.view.witnesses[0]},draft);
+  assert.ok(personal.ok && personal.input.suggestions[0]===label);
+  const conditional=turn.decision({...prompt,suggestions:[label+" Only if the ranger agrees."]},draft);
+  assert.ok(conditional.ok && conditional.input.suggestions[0].endsWith("agrees."));
+});
+
 test("joint inspection needs an exact, available and unopposed reversible test",()=>{
   const t=snapshot("opening").before;
   const {plan,view,party}=t;
@@ -322,6 +341,13 @@ test("joint inspection needs an exact, available and unopposed reversible test",
   actions[1].text+=" and take the tent";
   assert.equal(attempt(),undefined);
   actions[1].text=text;
+  for(const action of actions) action.text="Raise the tent flap beneath the pine and examine the tracks";
+  const pine={...test,commands:["Tap the old pine"],subjects:["old pine","pine"]};
+  area.observations=[pine,{...test,commands:["Raise the tent flap beneath the old pine and examine the tracks"]}];
+  assert.ok(attempt());
+  area.observations.push({...pine,subjects:["young pine","pine"]});
+  assert.equal(attempt(),undefined);
+  for(const action of actions) action.text=text;
   area.observations=[{...test,requires:"The ranger gives permission."}];
   assert.equal(attempt(),undefined);
   area.observations=[test,{...test}];

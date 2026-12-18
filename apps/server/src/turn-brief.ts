@@ -522,7 +522,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   const priorArea = memory?.scenes.find(s => visible(s.witnesses))?.location;
   const pressure = battleWon === false && finaleHere(step,area?.id)
     ? plan.mainStory.climax?.requiredBattle : undefined;
-  const roster=pressure && party.length ? rosterView(plan,plan.mainStory.climax!.encounterIndex,party.length) : undefined;
+  const roster=pressure && party.length ? rosterView(plan,plan.mainStory.climax!.encounterIndex,party.length,memory,view.witnesses) : undefined;
   const guard=area && guardedApproach(plan,area.id,memory,settled);
   const focus=!scene && battleWon===false && routeFocus(plan,memory,view,step);
   const settledHere = [...settled].some(i => plan.preparation?.puzzles[i]?.areaId === view.areaId);
@@ -595,7 +595,8 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
       pressure: pressure && { opposition: roster?.opposition ?? pressure.opposition, opponentCount:roster?.opponentCount,
         escalation: escalated ? "Already happened. Keep its effects." : pressure.escalation,
         priorRefusal:refusal && {proposal:refusal.intent,answer:refusal.evidence},
-        decision:plan.mainStory.climax?.decision, leverage:pressure.leverage,
+        decision:plan.mainStory.climax?.decision, leverage:roster?.approach?.leverage ?? pressure.leverage,
+        prerequisite:roster?.approach?.outcome,
         direction: refusal || exchanges && exchanges.length >= 2
           ? "Answer now. Honor earned cooperation and state its limit. Never suggest an invented prerequisite could change a fixed refusal. If delayed, show the prepared escalation once. Offer a concrete way to confront the opposition or withdraw; never decide for them."
           : "Show the foe contesting this action and state their hard limit now. Offer a concrete way to face the opposition, prepare here or withdraw. Do not make a future repair or fundraising obligation a prerequisite to acting now." },

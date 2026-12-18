@@ -367,6 +367,33 @@ See the covered feature and tent flap tests in `prepared-adventure.test.ts`
 and `story-replay.test.ts`. The socket reset test separately checks that
 inspecting the preview after repositioning never commits a choice.
 
+`story-round.ts` recognizes an alternate landmark name only when a single
+unconditional local observation supplies it. An unrelated partial inspection
+stays open on its owner's ledger. The server may shorten an unsupported
+lift-and-look suggestion to the lift **before** showing a free shared menu.
+`story-adjudication.ts` does this before building the spoken and addressed
+choices. Checked, targeted, conditional and submitted actions keep their
+terms. A shortened suggestion still needs adjudication; it grants no result.
+
+For a battle linked by `requiredBattle.afterPuzzle`, a bypass can enable
+combat while costing a tactical opportunity. `story-roster.ts` selects
+solve and bypass leverage from the witnessed mechanism receipt, including
+after reload. Explicit setup clauses such as “The stone parapet offers
+cover only if the lock is solved” also constrain warnings, narrated results
+and offers. This compatibility check recognizes named conditional cover
+and direct claims, not arbitrary terrain prose. It does not create a combat
+benefit. Keep the actual rules benefit in `story-benefits.ts`. Verify with
+the bypass and split-witness examples in `prepared-adventure.test.ts`.
+
+At a final checkpoint `dm.ts` checks the outcome and epilogue separately.
+`checkpointExcerpt` tolerates straight versus curly quotes and returns the
+characters actually narrated. A mismatched citation calls for a tool-only
+retry. If the provider repeats the prose, replace the still-held draft only
+when the adapter can safely discard it. Host authorization, recorded defeat
+and earned victory requirements remain in `endingError`. The failed ending
+in `chatgpt.integration.test.ts` exercises a fabricated citation followed
+by a repeated draft and checks the single saved narration.
+
 If a correction ends without a decision, `interruptedExchange` in
 `story-round.ts` can preserve two separate paragraphs: one recorded failure
 and one explicitly unanswered question. It resubmits the original evidence

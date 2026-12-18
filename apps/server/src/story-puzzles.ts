@@ -429,6 +429,9 @@ function operation(intent: string, puzzle: Puzzle) {
   if (!suffix || interpret(suffix[1]).clarify) return intent;
   const display = command(suffix[1]);
   const publicControls = command(`${puzzle.setup} ${puzzle.mechanics?.orientation ?? ""}`);
+  if (puzzle.mechanics?.socketBoard?.reset==="free" && display==="glass strip preview" &&
+      /\bpreview light on glass strip\b/.test(publicControls) &&
+      /\b(?:left|middle|right) socket$/i.test(intent.slice(0,suffix.index))) return intent.slice(0,suffix.index);
   if (display === "channel line" && /\bchannel on glass strip\b/.test(publicControls) &&
       /\bpreviews? its channel['’]s colou?r\b/i.test(puzzle.mechanics?.rule ?? "") &&
       puzzle.mechanics?.moves?.some(m => m.effect === "test" && /\bline appears\b/i.test(m.response)))
@@ -480,7 +483,7 @@ export function inspectionPreview(puzzle:Puzzle,intent:string) {
   const operation=request.replace(surveyPrefix,"");
   const preview=operation.match(previewCommand);
   if (preview) return `Place the peg in the ${preview[1].toLowerCase()} socket`;
-  return operation.match(/^((?:place|put|insert) (?:the )?peg (?:in|into) (?:the )?(?:left|middle|right) socket(?: to preview (?:the )?(?:glass strip|light))?)[.!]?$/i)?.[1];
+  return operation.match(/^((?:place|put|insert) (?:the )?peg (?:in|into) (?:the )?(?:left|middle|right) socket(?: to preview (?:the |its )?(?:glass strip|light))?)[.!]?$/i)?.[1];
 }
 
 export function inspectionPassage(actor:string) {

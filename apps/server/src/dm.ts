@@ -41,7 +41,7 @@ import type { ToolContext } from "./tools";
 import { correctionInstructions, streamWithChatGpt } from "./chatgpt-responses";
 import { dmGuide } from "./dm-guide";
 import { npcNameCandidates } from "./npc-names";
-import { characterNarrationName, storyNarration } from "./story-narration";
+import { characterNarrationName, checkpointExcerpt, storyNarration } from "./story-narration";
 import { sceneCuePrefix, sceneCueStream } from "./scene-cue";
 import { adjacentExits, confrontationGuidance, publicPayoff, revealedExit, revisitedChecks, sceneBlueprint, scenePacket, turnBrief, turnTools, witnessedCast } from "./turn-brief";
 import { authoredCheck, preparedBenefits, heroStatus, inspectionMethod, inspectionSubject, investigationChallenge, accessChallenge, stabilizationTarget } from "./story-benefits";
@@ -1010,7 +1010,7 @@ export async function runDmTurn(args: SkillActions & {
           if (finalResolution && (questStatus || epilogue || (note && narration.some((part) => part.text.includes(note))))) {
             args.onRejectedEnding?.();
           }
-          if (!note || !narration.map((part) => part.text).join(" ").includes(note)) {
+          if (!finalResolution && (!note || !narration.map((part) => part.text).join(" ").includes(note))) {
             return { ok: false, error: "Use an excerpt from the public story already narrated this turn." };
           }
           if (finalResolution) {
@@ -1018,8 +1018,12 @@ export async function runDmTurn(args: SkillActions & {
             const outcome = narration.filter((part) => part.paragraph !== closingParagraph).map((part) => part.text).join(" ");
             const aftermath = narration.filter((part) => part.paragraph === closingParagraph).map((part) => part.text).join(" ");
             const closingNote = storyNarration(epilogue ?? "").join(" ");
-            if (!outcome.includes(note) || !closingNote || !aftermath.includes(closingNote)) {
-              return { ok: false, error: "Narrate the outcome, then a separate closing paragraph about what happens afterward. Quote the outcome in text and the closing paragraph in epilogue." };
+            note=checkpointExcerpt(outcome,note);
+            if (!note || !checkpointExcerpt(aftermath,closingNote)) {
+              const retry=outcome && aftermath
+                ? `Retry only the checkpoint tool. Do not repeat narration. Copy a complete sentence from the outcome into text and from the separate closing paragraph into epilogue. Public excerpts: ${JSON.stringify({outcome:outcome.slice(-800),epilogue:aftermath.slice(0,600)})}`
+                : "Narrate the outcome, then a separate closing paragraph about what happens afterward. Quote the outcome in text and the closing paragraph in epilogue.";
+              return { ok:false, error:retry, retryEnding:true };
             }
             // The narrator may cite a consequence instead of the exact result.
             // Bind only an already earned route and its witnessed sentence;
@@ -1138,7 +1142,8 @@ export async function runDmTurn(args: SkillActions & {
           p.areaId === local.id && !unavailable.has(index) ? [{index,setup:p.setup,clues:p.clues,orientation:p.mechanics?.orientation}] : []))}. Only share evidence this person can give. Record a revealed puzzle clue as kind clue. Never solve for them.` : "",
       ].filter(Boolean).join("\n")
         : narratedPlan ? campaignBlueprint(narratedPlan, context.party.length, args.progress, args.scene,
-        args.skillActions?.map(a => a.text).join(" ") || recent.slice(-2).map(({ content }) => content).join(" "), args.memory, focused ? "local-result" : mode, args.battleWon) : undefined),
+        args.skillActions?.map(a => a.text).join(" ") || recent.slice(-2).map(({ content }) => content).join(" "), args.memory, focused ? "local-result" : mode, args.battleWon,
+        args.scene?.playerIds ?? context.party.flatMap(h=>h.playerId ? [h.playerId] : [])) : undefined),
       players: context.players,
       party: context.party,
       combat: context.combat,
@@ -1370,6 +1375,11 @@ export async function runDmTurn(args: SkillActions & {
           if (value && typeof value === "object" && "concluded" in value && value.concluded === true) {
             return finish();
           }
+          // A tool-only correction reuses the exact narration. Replace prose
+          // only when the adapter can still discard the entire unsent draft.
+          if (value && typeof value==="object" && "retryEnding" in value && value.retryEnding===true &&
+              text && !args.skillActions?.length && !toolEvents.length)
+            replaceRejected=true;
           break;
         }
         if (part.toolName === "record_outcomes" || part.toolName === "consult_scene" || part.toolName === "assess_encounter" || part.toolName === "record_quest_update" ||
@@ -1838,19 +1848,21 @@ export async function runDmTurn(args: SkillActions & {
 }
 
 function campaignBlueprint(plan: CampaignPlan, partySize: number, progress?: CampaignPlayView["progress"],
-  scene?: PartyScenes[number], recent?: string, memory?: CampaignPlay["narrative"], mode = "consequence", battleWon=false): string {
+  scene?: PartyScenes[number], recent?: string, memory?: CampaignPlay["narrative"], mode = "consequence", battleWon=false,
+  audience:string[]=[]): string {
   const range = plan.partyRange;
   const size = range && plannedPartySize(range, partySize);
   const pacing = plan.oneOffHours && oneOffPacing(plan.oneOffHours, plan.oneOffRoute);
   const climax=plan.mainStory.climax;
-  const cast=size && climax?.requiredBattle && rosterView(plan,climax.encounterIndex,size);
+  const cast=size && climax?.requiredBattle && rosterView(plan,climax.encounterIndex,size,memory,audience);
   const blueprint = size
     ? {
         ...plan,
         mainStory:cast && climax?.requiredBattle ? {...plan.mainStory,climax:{...climax,
-          requiredBattle:{...climax.requiredBattle,opposition:cast.opposition!}}} : plan.mainStory,
+          requiredBattle:{...climax.requiredBattle,opposition:cast.opposition!,
+            leverage:cast.approach?.leverage ?? climax.requiredBattle.leverage}}} : plan.mainStory,
         encounters: plan.encounters.map((encounter,i) => {
-          const selected=rosterView(plan,i,size);
+          const selected=rosterView(plan,i,size,memory,audience);
           return {
             ...encounter,
             setup:selected.setup,monsterKeys:selected.monsterKeys,opponentCount:selected.opponentCount,

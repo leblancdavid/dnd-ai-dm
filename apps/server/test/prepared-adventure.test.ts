@@ -3,6 +3,8 @@ import test from "node:test";
 import { CampaignPlaySchema, NewCampaignSchema, PREPARED_ADVENTURES, encounterMonsters, type SkillCheckRound } from "@dnd/shared";
 import { benchmarkParty, BENCHMARK_PARTY } from "../src/combat-benchmark-party";
 import { localProposal } from "../src/story-local";
+import { rosterView, unavailableCover } from "../src/story-roster";
+import { storyAdjudication } from "../src/story-adjudication";
 import { assessTurn, commitTurn } from "../src/story-replay";
 import { reviewCampaignEncounters } from "../src/campaign-encounter-review";
 import { campaignLobby } from "../src/campaign-lobby";
@@ -108,8 +110,13 @@ test("one or several players can inspect a covered feature with one witnessed fi
     for (const o of [inspection,area.observations!.find(o=>o.kind==="read")!])
       assert.deepEqual(saved.ledger?.find(l=>l.quote===o.finding)?.witnesses,witnesses);
   }
-  for(const label of inspection.commands!) for(const count of [1,2]) {
+  for(const label of [...inspection.commands!,
+    "Lift the loose cover beneath the rack and inspect the service channel",
+    "Lift the loose cover beneath the cooling rack to inspect the service channel",
+    "Lift the loose cover beneath the cooling rack and inspect what lies under it"]) for(const count of [1,2]) {
     const memory=emptyMemory();
+    memory.actions=[{actionId:"earlier",playerId:witnesses[0],location:area.name,status:"partial",
+      witnesses,intent:"Examine the artisan's injured hand and shattered cup",evidence:"The cup is missing."}];
     const actions=party.slice(0,count).map((h,i)=>({characterId:h.id,playerId:h.playerId!,
       actionId:`turn-${i}`,text:label+".",...(i===0 && {suggestionIndex:0,plannedCheck:null})}));
     const round={actions,party:true,results:[]};
@@ -122,9 +129,44 @@ test("one or several players can inspect a covered feature with one witnessed fi
     assert.ok(verdict.accepted,JSON.stringify(verdict));
     const saved=CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(commitTurn(turn,true))))!;
     assert.equal(saved.actions?.filter(a=>a.status==="resolved").length,count);
+    assert.equal(saved.actions?.find(a=>a.actionId==="earlier")?.status,"partial");
     assert.deepEqual(saved.ledger?.filter(l=>l.quote===inspection.finding).map(l=>l.witnesses),[witnesses]);
     assert.equal(saved.custody?.length ?? 0,0);
   }
+});
+
+test("a bypass starts a confrontation without advertising the solve benefit",async()=>{
+  const generated=await generateScenario(brief);
+  const {plan}=generated;
+  const index=plan.mainStory.climax!.encounterIndex;
+  const area=plan.areas.find(a=>a.id===plan.encounters[index].areaId)!;
+  const party=benchmarkParty(2,3,BENCHMARK_PARTY);
+  const witnesses=party.map(h=>h.playerId!);
+  const view={areaId:area.id,location:area.name,witnesses};
+  const progress=campaignLobby(brief,generated).play.progress!;
+  progress.currentAreaId=area.id;
+  const memory=emptyMemory();
+  memory.mechanisms=[{index:0,completedSteps:0,outcome:"bypassed",witnesses,progress:"The tools break."}];
+  const roster=()=>rosterView(plan,index,2,memory,witnesses);
+  assert.doesNotMatch(roster().setup,/provides cover/);
+  assert.match(roster().approach!.leverage,/buried in debris/);
+  assert.doesNotMatch(roster().approach!.leverage,/Solving/);
+  const turn=()=>storyAdjudication({plan,memory,party,progress,view,stages:[],victory:false,allowInspection:true});
+  assert.match(turn().assess("A rush risks falling glass, but the broad bench offers cover.",{}).error!,/cover/);
+  assert.equal(turn().assess("You cannot take cover behind the bench. The bench offers no usable cover.",{}).error,null);
+  const ask=()=>turn().decision({playerId:null,question:"How will you approach?",suggestions:["Take cover behind the broad bench","Step back"]},
+    {text:"The guardians move.",previous:"",guide:true,clarify:true});
+  assert.equal(ask().ok,false);
+  memory.mechanisms[0].outcome="solved";
+  assert.match(roster().setup,/provides cover/);
+  assert.doesNotMatch(roster().approach!.leverage,/buried in debris/);
+  assert.equal(ask().ok,true);
+  memory.mechanisms[0].witnesses=witnesses.slice(0,1);
+  assert.equal(roster().approach?.progress,undefined);
+  assert.equal(ask().ok,false);
+  plan.encounters[index].setup="The stone parapet offers cover only if the lock is solved.";
+  assert.ok(unavailableCover(plan,area.id,memory,witnesses,"The parapet provides good cover."));
+  assert.ok(!unavailableCover(plan,area.id,memory,witnesses,"The oak tree offers cover."));
 });
 
 test("a free reset and new preview remain one reversible operation, with no implied commitment",async()=>{
@@ -136,6 +178,7 @@ test("a free reset and new preview remain one reversible operation, with no impl
   assert.equal(expected?.reposition,"lift");
   assert.equal(expected?.kind,"progress");
   for(const text of ["Lift the peg, place it in the middle socket, and inspect the preview light.",
+    "Lift the peg, place it in the middle socket, and inspect the glass-strip preview.",
     "Lift the peg, then place it in the middle socket to preview its light on the glass strip."]) {
     assert.deepEqual(move(text),expected);
     assert.equal(preparedMove(plan,p.areaId,text,new Set()),undefined);
@@ -143,6 +186,8 @@ test("a free reset and new preview remain one reversible operation, with no impl
     assert.equal(move(text.slice(0,-1)+" if safe."),undefined);
   }
   assert.equal(move("Lift the peg, place it in the middle socket, and inspect the furnace."),undefined);
+  assert.equal(move("Pull the handle and inspect the glass-strip preview."),undefined);
+  assert.equal(preparedMove(plan,p.areaId,"Examine the control station and place the peg in the left socket to preview its light.",new Set())?.inspected,true);
 });
 
 test("every socket can be reset; a wrong commitment locks the board but leaves a priced exit",async()=>{

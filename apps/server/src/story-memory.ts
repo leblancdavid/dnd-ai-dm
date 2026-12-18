@@ -11,6 +11,7 @@ import { actorMention, preparedSequence, subjectMatch, command, thwarted, checkS
 import { climaxArea, direct, localContacts, observationSubject, oppositionAt, record, requestedServing } from "./story-director";
 import { helpAndAsk, helpExchange } from "./story-intent";
 import type { InspectionProof } from "./story-round";
+import { unavailableCover } from "./story-roster";
 import { accessInspection, permissionFor, permissionRequest, promisedCollection, witnessedOffer } from "./story-operations";
 import { ambiguousCustody, clauses, conflict, custodyLabel, interception, narratedTransfer, nonPossessive, permitsTransfer, receivedFrom, reciprocal, sharedServing, transfer, transferEvidence, witnessedInterception } from "./story-operations";
 
@@ -592,6 +593,8 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
   actorIds: (string | undefined)[] = [], proof?:InspectionProof) {
   const { callback, puzzle } = update;
   const spoken = storyNarration(text).join(" ");
+  if (plan && unavailableCover(plan,view.areaId,memory,view.witnesses,spoken))
+    return "That cover requires a witnessed solve. Describe the current approach without granting it.";
   if (update.groupTravel && (plan?.length!=="one-off" || !view.areaId || intents.length!==1 ||
       !actorIds[0] || !view.witnesses.includes(actorIds[0]) || !party.every(h=>!h.playerId || view.witnesses.includes(h.playerId)) ||
       !groupEvidence(plan,view.areaId,memory,view.witnesses,intents[0],update)))

@@ -56,6 +56,18 @@ cannot estimate general difficulty or isolate party effects. The different
 profile mix and simulation fixes also prevent attributing changes from the
 earlier pilot to the authored edits alone.
 
+For an offline counterfactual, load the captured `before` state and pass
+the original lift submissions to `localProposal`, using the saved party
+and `settledPuzzles`. Reassess its text, question and update with
+`assessTurn`. All three prepared lift-and-look rounds now validate,
+including the unrelated partial inspection. The two generated examples
+lack matching authored tests; `inspectionOffer` can simplify the next
+free menu there, but cannot grant a discovery for the original submission.
+The three captured glass-strip previews also validate with `preparedMove`
+and `preparedPassage`. The successful fastening validates with its original
+text cited as success and a fresh question. These are alternate proposals,
+not changes to historical acceptance or grades.
+
 ## Session consistency
 
 Read `metrics.consistency` alongside the pooled metrics. A session with one

@@ -420,6 +420,15 @@ export function checkSetback(intent:string, quote:string) {
         subjectMatch(intent,line))) return true;
   if (!thwarted(quote)) return false;
   if (helpExchange(intent,quote)) return false;
+  // A completed fastening can remove a hazard under a future impact.
+  // The condition must qualify the removed threat, never the fastening.
+  if (/^(secure|brace|steady)$/.test(interpret(intent).verb) && !/["“”]/.test(quote)) {
+    const [result,hazard,...extra]=quote.split(/(?<=[.!?])\s+/);
+    if (!extra.length && hazard && /\b(?:secures|braces|steadies)\b/i.test(result) &&
+        subjectMatch(intent,result) && !thwarted(result) && !nonEvent(result) &&
+        /\bno longer threatens? to [\p{L} -]+ if (?:the )?[\p{L} -]+ (?:is|are) (?:struck|hit|shaken|disturbed)[.!]$/iu.test(hazard) &&
+        !thwarted(hazard.replace(/ if /i," "))) return false;
+  }
   // A two-target inspection may establish a feature of one and a limit on
   // what the other proves. That is not failure to examine either object.
   const pair=intent.trim().match(/^(?:continue )?(?:examin(?:e|ing)|inspect(?:ing)?|study(?:ing)?) (?:the )?(\p{L}+) and (?:the )?(\p{L}+)(?: with (\p{L}+))?[.!]?$/iu);

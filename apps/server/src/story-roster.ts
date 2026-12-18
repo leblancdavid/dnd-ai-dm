@@ -1,4 +1,4 @@
-import { encounterMonsters, plannedPartySize, type CampaignPlan } from "@dnd/shared";
+import { encounterMonsters, plannedPartySize, type CampaignPlan, type NarrativeMemory } from "@dnd/shared";
 
 const numbers=["zero","one","two","three","four","five","six","seven","eight"];
 
@@ -21,7 +21,39 @@ export function rosterText(text:string,size:number) {
   return selected.join(" ").replace(/;$/,".");
 }
 
-export function rosterView(plan:CampaignPlan,index:number,partySize:number) {
+// A settled prerequisite allows the confrontation to start. Only a witnessed
+// solve earns the solve-dependent approach. Never infer it from travel.
+export function battleApproach(plan:CampaignPlan,index:number,memory:NarrativeMemory|undefined,audience:string[]) {
+  const climax=plan.mainStory.climax;
+  const battle=climax?.encounterIndex===index ? climax.requiredBattle : undefined;
+  if (battle?.afterPuzzle===undefined) return;
+  const receipt=memory?.mechanisms?.find(m=>m.index===battle.afterPuzzle && m.outcome &&
+    audience.length && audience.every(id=>m.witnesses?.includes(id)));
+  const outcome=receipt?.outcome;
+  const leverage=battle.leverage.split(/(?<=[.!?])\s+/).filter(s=>
+    (!/^solving\b/i.test(s) || outcome==="solved") && (!/^bypassing\b/i.test(s) || outcome==="bypassed")).join(" ");
+  return {outcome,progress:receipt?.progress,leverage};
+}
+
+// Older definitions express conditional cover in the encounter setup.
+// Only bind a named object with an explicit solve condition. A different
+// source of cover or a statement that protection was lost is still valid.
+const conditionalCover=/\bthe ([\p{L} -]{1,50}?) (?:provides|offers|gives) cover (?:only )?if (?:the )?[\p{L} -]+ (?:is|was|has been) solved\b/iu;
+export function unavailableCover(plan:CampaignPlan,areaId:string|null|undefined,memory:NarrativeMemory|undefined,
+  audience:string[],text:string) {
+  const index=plan.mainStory.climax?.encounterIndex;
+  if (index===undefined || plan.encounters[index]?.areaId!==areaId) return false;
+  const target=plan.encounters[index].setup.match(conditionalCover)?.[1];
+  if (!target) return false;
+  const approach=battleApproach(plan,index,memory,audience);
+  if (!approach || approach.outcome==="solved") return false;
+  const object=`the (?:${target}|${target.split(" ").at(-1)})`;
+  const claim=new RegExp(`\\b${object} (?:offers|gives|provides) (?:you )?(?:some |good |solid )?cover\\b`,"iu");
+  const invitation=new RegExp(`(?:^|\\b(?:you can|you could|do you|will you|or))\\s*(?:take|find|seek) cover (?:behind|under|at) ${object}\\b`,"iu");
+  return claim.test(text) || invitation.test(text);
+}
+
+export function rosterView(plan:CampaignPlan,index:number,partySize:number,memory?:NarrativeMemory,audience:string[]=[]) {
   const encounter=plan.encounters[index];
   const size=plan.partyRange ? plannedPartySize(plan.partyRange,partySize) : partySize;
   const monsterKeys=encounterMonsters(encounter,size);
@@ -29,7 +61,10 @@ export function rosterView(plan:CampaignPlan,index:number,partySize:number) {
   const opposition=climax?.encounterIndex===index ? climax.requiredBattle?.opposition : undefined;
   const select=(text:string)=>plan.length==="one-off" && encounter.prep?.partyVariants?.length
     ? rosterText(text,size) : text;
-  return {size,monsterKeys,opponentCount:monsterKeys.length,setup:select(encounter.setup),
+  const approach=battleApproach(plan,index,memory,audience);
+  const setup=select(encounter.setup);
+  return {size,monsterKeys,opponentCount:monsterKeys.length,approach,
+    setup:approach && approach.outcome!=="solved" ? setup.replace(conditionalCover,"").replace(/;\s*\./g,".").trim() : setup,
     opposition:opposition && select(opposition)};
 }
 

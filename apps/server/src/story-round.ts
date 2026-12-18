@@ -98,24 +98,71 @@ export function proofFor(batch:ReturnType<typeof informationRound>,round:SkillCh
   };
 }
 
+type Area=CampaignPlan["areas"][number];
+const normalize=(s:string)=>s.trim().replace(/[.!]$/,"").replace(/’/g,"'").toLowerCase();
+function inspectionParts(text:string) {
+  const parts=normalize(text).match(/^(lift|raise) (the [\p{L} '-]+) (?:and|to) (inspect|examine|check) ([\p{L} '-]+)$/u);
+  if (parts && !interpret(parts[2]).clarify && !interpret(parts[4]).clarify) return parts;
+}
+
+// Only an unambiguous local alias can rename the landmark. Never drop a
+// modifier on the surface or use a nearby landmark to infer another object.
+function surfaceKey(area:Area,surface:string) {
+  const match=surface.match(/^(.+?) (beneath|under) the ([\p{L} -]+)$/u);
+  if (!match) return surface;
+  const aliases=area.observations?.filter(o=>o.subjects.some(s=>normalize(s)===match[3]));
+  if (!aliases?.length) return surface;
+  if (aliases.length===1 && !aliases[0].requires)
+    return `${match[1]} ${match[2]} the ${normalize(aliases[0].subjects[0])}`;
+}
+
+function sameInspection(area:Area,parts:RegExpMatchArray,labels:string[]) {
+  const alternatives=labels.map(inspectionParts).filter((p):p is RegExpMatchArray=>
+    !!p && p[1]===parts[1] && p[3]===parts[3]);
+  const surface=surfaceKey(area,parts[2]);
+  if (!surface || !alternatives.some(p=>surfaceKey(area,p[2])===surface)) return false;
+  const underneath=/^what lies (?:under it|beneath it|underneath(?: it)?)$/;
+  if (!underneath.test(parts[4])) return alternatives.some(p=>surfaceKey(area,p[2])===surface && p[4]===parts[4]);
+  const base=surface.split(/ (?:beneath|under) the /)[0];
+  return alternatives.some(p=>underneath.test(p[4]) && (p[2]===base || surfaceKey(area,p[2])===surface));
+}
+
+// Before publishing a free suggestion, offer just the lift if the plan
+// cannot resolve both steps together. Never shorten a submitted action.
+export function inspectionOffer(plan:CampaignPlan,area:Area,label:string) {
+  const parts=inspectionParts(label);
+  if (!parts || plan.length!=="one-off" || plan.preparation?.puzzles.some(p=>p.areaId===area.id) ||
+      area.observations?.some(o=>o.commands && sameInspection(area,parts,o.commands))) return label;
+  const first=label.trim().slice(0,parts[1].length+1+parts[2].length);
+  if ([label,first,`${parts[3]} ${parts[4]}`].some(text=>authoredCheck(plan,area.id,text) ||
+      accessChallenge(plan,area.id,text) || investigationChallenge(plan,area.id,text) ||
+      plan.mainStory.climax?.routes?.some(r=>r.objective && objectiveCommand(text,r.objective)) ||
+      plan.preparation?.branches?.some(b=>matchesAction(text,b.commands) || matchesAction(text,b.dispatch?.commands ?? [])))) return label;
+  return first;
+}
+
 // A reversible test may explicitly pair lifting a surface with looking
-// underneath. Only a complete authored command authorizes the finding.
+// underneath. Keep the submitted wording in the receipt for both steps.
 // No lasting change to the surface, possession or access is implied.
-function sharedInspection(plan:CampaignPlan,area:CampaignPlan["areas"][number],memory:NarrativeMemory,
+function sharedInspection(plan:CampaignPlan,area:Area,memory:NarrativeMemory,
   round:SkillCheckRound,names:string[]) {
   const {actions}=round;
-  const normalize=(s:string)=>s.trim().replace(/[.!]$/,"").replace(/’/g,"'").toLowerCase();
   const request=normalize(actions[0].text);
-  const parts=request.match(/^(lift|raise) (the [\p{L} '-]+) and (inspect|examine|check) ([\p{L} '-]+)$/u);
-  if (!parts || interpret(parts[2]).clarify || interpret(parts[4]).clarify ||
+  const parts=inspectionParts(actions[0].text);
+  if (!parts ||
       round.results.length || actions.some(a=>a.plannedCheck || a.operation || normalize(a.text)!==request) ||
       memory.scenes.some(s=>s.location===area.name && s.danger) ||
       memory.developments?.some(d=>plan.preparation?.developments?.[d.index]?.areaId===area.id && !d.shown)) return;
-  const options=area.observations?.filter(o=>o.commands?.some(label=>normalize(label)===request));
+  const options=area.observations?.filter(o=>o.commands && sameInspection(area,parts,o.commands));
   if (options?.length!==1 || options[0].kind!=="test" || options[0].requires) return;
   const {subjects,finding,question,suggestions}=options[0];
   const steps=[`${parts[1]} ${parts[2]}`,`${parts[3]} ${parts[4]}`];
   const relevant=(s:string)=>subjects.some(label=>words(command(label)).some(w=>words(command(s)).includes(w)));
+  // An unrelated partial look stays on its owner's ledger. Never work
+  // around an outstanding roll, a physical change or the same subject.
+  if (memory.actions?.some(a=>a.location===area.name && openAction(a) &&
+      (a.status!=="partial" || a.check || a.pendingCommand || a.steps?.length ||
+       !/^(inspect|examine|study|read)$/.test(interpret(a.intent).verb) || relevant(a.intent)))) return;
   if (!relevant(parts[2]) || memory.world?.some(f=>relevant(f.subject)) || memory.custody?.some(c=>relevant(c.item)) ||
       superseded(memory,finding) || unverifiedEnding([finding,question,...suggestions].join(" ")) ||
       memory.ledger?.some(e=>e.areaId===area.id && (e.kind==="branch" || e.kind==="combat")) ||
@@ -164,9 +211,9 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
     pending.add(prior.actionId);
   }
   const snapshot={...memory,actions:memory.actions?.filter(r=>!pending.has(r.actionId))};
-  if (snapshot.actions?.some(r=>r.location===area.name && openAction(r))) return;
   const joint=sharedInspection(plan,area,snapshot,round,names);
   if (joint || actions.length===1) return joint;
+  if (snapshot.actions?.some(r=>r.location===area.name && openAction(r))) return;
   const decisions:Decision[]=[];
   let inspection:Decision|undefined;
   for (const [action,a] of actions.entries()) {

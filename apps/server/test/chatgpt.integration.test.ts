@@ -688,6 +688,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   let expectedBrief: { name: string; setting: string; tone: string; premise: string } | { scenarioPrompt: string };
   let narrationRequests = 0;
   let alternateEnding: { status: "failed" | "partial" | "abandoned"; text: string; epilogue: string } | undefined;
+  let retryLoss=false;
   let localIllustrations = 0;
   let narrationLanguage = /Write for younger readers/;
   const ferryRounds = 2;
@@ -1014,6 +1015,18 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           assert.match(body.instructions, /## Story framework\n/);
           if (alternateEnding) {
             const { status, text, epilogue } = alternateEnding;
+            if (retryLoss) {
+              const correction=body.input.find((item:{call_id?:string;output?:string})=>
+                item.call_id==="bad-loss-citation" && "output" in item);
+              if (!correction) return events({type:"response.output_text.delta",delta:`${text}\n\n${epilogue}`},
+                {type:"response.completed",response:{output:[{
+                  type:"function_call",name:"record_story_checkpoint",call_id:"bad-loss-citation",
+                  arguments:JSON.stringify({index:0,stage:"resolved",text:"The tower collapses.",epilogue,questStatus:status}),
+                }]}});
+              assert.match(correction.output,/Do not repeat narration/);
+              // An imperfect provider repeats the whole story anyway.
+              retryLoss=false;
+            }
             const rejection = body.input.find((item:{call_id?:string;output?:string}) =>
               item.call_id === `close-${status}` && "output" in item);
             if (rejection) {
@@ -1340,7 +1353,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             assert.match(String(results.get("wrong-epilogue")), /separate closing paragraph/);
             return events({ type: "response.completed", response: { output: [{
               type: "function_call", name: "record_story_checkpoint", call_id: "final-quest-status",
-              arguments: JSON.stringify({ index: 0, stage: "resolved", route: 0, text: bellEnding, epilogue: bellEpilogue, questStatus: "completed" }),
+              arguments: JSON.stringify({ index: 0, stage: "resolved", route: 0, text: bellEnding.replace("town's","town’s"), epilogue: bellEpilogue, questStatus: "completed" }),
             }] } });
         }
         const preview = body.input.find((item: { call_id?: string; output?: string }) =>
@@ -1999,10 +2012,12 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     assert.equal(rejected.play.conclusion,undefined);
     assert.equal(rejected.play.progress.quests[0].status,"active");
     assert.ok(!rejected.messages.some(m => m.content.includes(epilogue)));
+    retryLoss=status==="failed";
     const submit = await app.inject({ method: "POST", url: "/api/table/actions", headers, payload: { content: command } });
     assert.equal(submit.statusCode, 202, submit.body);
     const closed = await settled(headers);
     alternateEnding = undefined;
+    assert.equal(retryLoss,false);
     assert.equal(closed.play.conclusion, status);
     assert.equal(closed.play.session.decision, null);
     assert.deepEqual(closed.messages.at(-1)?.narration, [text, epilogue]);
