@@ -19,6 +19,43 @@ reported separately. Resource use alone can earn a pressured rating. These
 are indicators of danger; check fairness, engagement and payoff separately
 for victories and defeats in `endingQuality`.
 
+## Matched follow-up on `52a1d4d`
+
+Using the one-hour level-4 comparison below, copy the generated plan's
+two-player `monsterKeys` into the revised prepared input for evaluation
+only. Both use three homunculi in close quarters. Run `--matrix --coverage
+--grade --seats --playable --restart` with both input orders, mixed input,
+Standard, two heroes and 100 decisions. Repeat with casters at seed 42
+and mixed at 71. This matches impatient and cautious runs across versions.
+Keep all eight children, including four nonzero exits. Group by plan hash
+and use `storyReport` at `1e70884`.
+
+| Metric | Prepared `ee0dce03` | Generated `a1d1e6d4` |
+| --- | ---: | ---: |
+| Valid turns | 65/66 | 64/65 |
+| Actions fulfilled (pooled) | 63/82 | 71/86 |
+| Session mean / population SD (percentage points) | 79.3% / 12.4 | 77.5% / 16.7 |
+| Session range | 59–93% | 50–93% |
+| Suggestions fulfilled (pooled) | 40/52 | 53/60 |
+| Sessions at ≥80% suggestion fulfillment | 2/4 | 4/4 |
+| Narration / pacing / agency | 3.5 / 2.75 / 4.25 | 3.5 / 2.25 / 3.5 |
+| At least one score ≤2 | 2/4 | 2/4 |
+| Verified clean endings | 0/4 | 2/4 |
+
+Both clean endings were defeats. Each version lost one run to an invalid
+turn. A prepared defeat repeated its narration and failed checkpoint
+validation. A prepared victory had a grading error. Both mixed impatient
+victories advertised cover lost to a bypass; the rules correctly withheld
+the benefit. Exact command support still missed paraphrases offered by the
+DM. Test the announcement against current state and validate suggestions
+before offering them. Keep these failures distinct from a risky player choice.
+
+All three caster fights ended in 31-round defeats; all three mixed fights
+were two-round pressured victories. Party and seed vary together. This
+cannot estimate general difficulty or isolate party effects. The different
+profile mix and simulation fixes also prevent attributing changes from the
+earlier pilot to the authored edits alone.
+
 ## Session consistency
 
 Read `metrics.consistency` alongside the pooled metrics. A session with one
