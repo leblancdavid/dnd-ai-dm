@@ -14,24 +14,24 @@ import { benchmarkParty } from "./combat-benchmark-party";
 import { combatFallback } from "./combat-narration";
 import { runDmTurn } from "./dm";
 import { assessTurn, commitTurn, type ReplayTurn } from "./story-replay";
-import { inspectionProof } from "./story-round";
+import { bindDecision, mergeOutcomes, storyAdjudication } from "./story-adjudication";
 import { join } from "node:path";
 import { env } from "./env";
 import { mockScenario } from "./mock-scenario";
 import { generateScenario } from "./scenario";
 import { commitsChoice, preparedMove, preparedPassage, resumeOperation, writtenClue } from "./story-puzzles";
 import { branchEffects, climaxArea, combatChallenge, record, retireOpposition } from "./story-director";
-import { checkStoryUpdate, puzzlePromptError, rememberOpening, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
-import { advanceDevelopments, blockAfterDeath, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, objectiveError, openAction, pendingBattlePuzzle, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, trackActions, victoryDecision, victoryInstruction, withdrawIntent, witnessTravel } from "./story-state";
 import { resolveSkillCheck } from "./exploration-checks";
 import { buildTools, type ToolContext } from "./tools";
+import { checkStoryUpdate, puzzlePromptError, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "./story-memory";
+import { advanceDevelopments, blockAfterDeath, currentFact, decisionKey, emptyMemory, endingError, openAction, pendingBattlePuzzle, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, trackActions, victoryDecision, victoryInstruction, withdrawIntent, witnessTravel } from "./story-state";
 import { simulateBattle } from "./combat-simulation";
 import { closingTurn, pendingRelease, releaseDecision, unfinishedReminder } from "./story-state";
-import { battleHandoff, blockedStations, earlierBattles, guardedExit, localStation, moveCargo, passageGate, summonedAfter, travelParty, unavailableStations } from "./story-route";
+import { battleHandoff, blockedStations, earlierBattles, guardedExit, localStation, moveCargo, passageGate, summonedAfter, travelParty } from "./story-route";
 import { encounterLayout, isMonsterKey } from "@dnd/rules-engine";
 import { adjacentExits, arrivalBrief, confrontationGuidance, obstacleDecision, roundBrief } from "./turn-brief";
 import { followThrough, objectiveCommand, repeatedState } from "./story-intent";
-import { authoredCheck, availableCover, benefitError, challengeId, heroStatus, preparedBenefits, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
+import { authoredCheck, availableCover, challengeId, heroStatus, preparedBenefits, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
 import {beforeBattle,savePreparation} from "./story-readiness";
 import { journalHash, restartStory } from "./story-restart";
 import { contradictsRoster, rosterView } from "./story-roster";
@@ -805,9 +805,6 @@ for await (const beat of playtest()) {
   const round: SkillCheckRound = { actions, results: [], party: true };
   const stages = autonomous ? campaignStoryStages(plan,play.progress!) : ["discovery" as const];
   const actorNames = beat.acts.map(([actor]) => party[actor].name);
-  const disposition = (note: StoryUpdate) => checkDisposition(round,note.outcomes,actorNames) ??
-    benefitError(plan,view.areaId,round,note.outcomes) ??
-    objectiveError(play,view.areaId,stages,!!beat.victory,round,note.outcomes,actorNames);
   const failedRoll = { playerId: (players[1] ?? players[0]).id, skill: "athletics" as const, success: false,
     summary: "Ben - Athletics check for climbing wet stone: 8 vs DC 13 — FAILURE" };
   if (!live && beat.title === "failed check") round.results.push(failedRoll);
@@ -832,18 +829,15 @@ for await (const beat of playtest()) {
     question = "";
     const visible = history.filter((entry) => !entry.privateTo || scene.playerIds.every((id) => entry.privateTo!.includes(id)));
     const earlierStory = visible.filter((entry) => !entry.combatTurn).slice(-3);
-    const move = actions.length === 1 && !actions[0].plannedCheck
-      ? preparedMove(plan, view.areaId, actions[0].text, unavailableStations(plan,memory,settledPuzzles(memory, play.progress)), memory.mechanisms) : undefined;
-    // Capture public evidence before the first operation, even if its narration fails.
-    if (!privateTo && move && !trials.has(move.index))
-      trials.set(move.index,{area:beat.area,index:move.index,heard:heardSoFar()});
     for (let pass = 0; pass <= actions.length; pass++) {
       let roll = false;
       let draft = "";
-      const evidence=privateTo || beat.victory ? undefined : inspectionProof(plan,view,memory,round,party);
-      const validate = (note: StoryUpdate) => disposition(note) ??
-        checkStoryUpdate(note, draft, plan, memory, view, [...settledPuzzles(memory, play.progress!)], party,
-          actions.map(a => a.text), actions.map(a => a.playerId),evidence);
+      const adjudication=storyAdjudication({plan,progress:play.progress,party,memory,view,round,stages,
+        victory:!!beat.victory,allowInspection:!privateTo && !beat.victory});
+      const move=adjudication.prepare();
+      // Capture public evidence before the first operation, even if its narration fails.
+      if (!privateTo && move && !trials.has(move.index))
+        trials.set(move.index,{area:beat.area,index:move.index,heard:heardSoFar()});
       const tools = buildTools(context, (input, _, story) => {
         const conscious = players.filter((p,i) => scene.playerIds.includes(p.id) && heroStatus(party[i]) === "standing");
         if (autonomous && (input.playerId && !conscious.some(p => p.id === input.playerId) ||
@@ -857,10 +851,12 @@ for await (const beat of playtest()) {
         }
         if (previous && decisionKey(input.question) === previous)
           return "The players already answered that question. Ask about the concrete consequence or another approach.";
-        if (move) story = { ...story, puzzle: { ...move, hint: story?.puzzle?.hint } };
-        const error = validate(story ?? {});
+        const bound=bindDecision(draft,move,update,story);
+        if (!bound.ok) return bound.error;
+        story=bound.story;
+        const {error}=adjudication.assess(draft,story ?? {});
         if (error) return error;
-        const missing = uncoveredActions(actions,party,draft,{...update,...story},memory,evidence);
+        const missing = adjudication.missing(draft,{...update,...story});
         if (missing.length) return `Give an observable result for ${missing.join(", ")} naming the actor and submitted object, then cite it in story.outcomes.`;
         if (autonomous && story?.milestone) {
           const {index,stage} = story.milestone;
@@ -874,7 +870,7 @@ for await (const beat of playtest()) {
           if (input.playerId ? id !== input.playerId : input.responders && !input.responders.includes(id)) continue;
           const options = input.suggestions.filter((_,j) => !input.suggestionAudiences?.[j] ||
             input.suggestionAudiences[j]!.includes(id));
-          const spoiler=puzzlePromptError(plan,view.areaId,memory,[...settledPuzzles(memory,play.progress!)],input.question,options,story);
+          const spoiler=puzzlePromptError(plan,view.areaId,memory,adjudication.resolved,input.question,options,story);
           if (spoiler) return spoiler;
           addressed.set(id,[input.question,...options].join(" "));
         }
@@ -928,9 +924,9 @@ for await (const beat of playtest()) {
           ${previous ? `Do not repeat the last decision: ${previous}.` : ""}`,
         recordedChecks: round.results,
         recordOutcomes: (outcomes) => {
-          const note = {outcomes,puzzle:move && {...move}};
-          const error = validate(note);
-          if (!error) update = {...update,outcomes,puzzle:note.puzzle ?? update.puzzle};
+          const note = {outcomes:mergeOutcomes(update.outcomes,outcomes),puzzle:move && {...move}};
+          const {error} = adjudication.assess(draft,note);
+          if (!error) update = {...update,outcomes:note.outcomes,puzzle:note.puzzle ?? update.puzzle};
           return error;
         },
         onEvent: (event) => {

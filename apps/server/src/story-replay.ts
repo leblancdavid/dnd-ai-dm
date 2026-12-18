@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { CampaignPlaySchema, type CampaignPlan, type CampaignProgress, type Character, type NarrativeMemory, type SkillCheckRound, type StoryStage } from "@dnd/shared";
-import { benefitError, saveBenefits } from "./story-benefits";
+import { saveBenefits } from "./story-benefits";
+import { storyAdjudication } from "./story-adjudication";
 import { achieved, branchEffects, linkEffects } from "./story-director";
-import { checkStoryUpdate, rememberScene, uncoveredActions, type StoryUpdate, type viewpoint } from "./story-memory";
+import { rememberScene, type StoryUpdate, type viewpoint } from "./story-memory";
 import { bindCustody } from "./story-operations";
-import { inspectionProof } from "./story-round";
 import { recordPassage } from "./story-route";
-import { checkDisposition, objectiveError, settledPuzzles, trackActions } from "./story-state";
+import { settledPuzzles, trackActions } from "./story-state";
 
 // Snapshot at the adjudication boundary: checks have already been rolled,
 // but no proposed change from the narration has been applied.
@@ -17,16 +17,9 @@ export type ReplayTurn = {
 };
 
 export function assessTurn(t:ReplayTurn) {
-  const {plan,progress,party,memory,view,round,stages,victory,text,update}=t;
-  const actors=round.actions.map(a=>party.find(h=>h.playerId===a.playerId)?.name ?? "");
-  const play={plan,progress,narrative:memory,session:{status:"active" as const,number:1,decision:null}};
-  const mismatch=checkDisposition(round,update.outcomes,actors) ??
-    benefitError(plan,view.areaId,round,update.outcomes) ??
-    objectiveError(play,view.areaId,stages,victory,round,update.outcomes,actors);
-  const proof=t.privateTurn || victory ? undefined : inspectionProof(plan,view,memory,round,party);
-  const missing=uncoveredActions(round.actions,party,text,update,memory,proof);
-  const error=mismatch ?? checkStoryUpdate(update,text,plan,memory,view,[...settledPuzzles(memory,progress)],party,
-    round.actions.map(a=>a.text),round.actions.map(a=>a.playerId),proof);
+  const adjudication=storyAdjudication({...t,allowInspection:!t.privateTurn && !t.victory});
+  const {mismatch,error}=adjudication.assess(t.text,t.update);
+  const missing=adjudication.missing(t.text,t.update);
   return {mismatch,missing,error,accepted:!error && !missing.length && !!t.question};
 }
 

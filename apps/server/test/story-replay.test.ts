@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { CampaignPlaySchema, type SkillCheckRound } from "@dnd/shared";
 import { inspectionResult } from "../src/story-intent";
+import { bindDecision, mergeOutcomes, storyAdjudication } from "../src/story-adjudication";
 import { recallScene, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "../src/story-memory";
 import { assessTurn, commitTurn, verifyReplay, type ReplayCase, type ReplayTurn } from "../src/story-replay";
 import { storyReport } from "../src/story-report";
@@ -20,6 +21,24 @@ function snapshot(title:string) {
 test("13 frozen adjudications preserve the entire saved narrative",()=>{
   assert.equal(new Set(fixed.turns.map(t=>t.title)).size,13);
   for (const {title} of fixed.turns) verifyReplay(snapshot(title));
+});
+
+test("a correction keeps the other seat's receipt and cannot give one action two outcomes",()=>{
+  const t=snapshot("opening").before;
+  const [first,second]=t.update.outcomes!;
+  const amended={...first,quote:"Ada asks again."};
+  const prior=structuredClone(t.update);
+  const incoming={outcomes:[amended]};
+  const bound=bindDecision(t.text,undefined,t.update,incoming);
+  assert.ok(bound.ok);
+  assert.deepEqual(bound.story?.outcomes,[second,amended]);
+  assert.deepEqual(t.update,prior);
+  assert.deepEqual(incoming.outcomes,[amended]);
+  const turn=storyAdjudication({...t,allowInspection:true});
+  const duplicates=mergeOutcomes([second],[first,amended]);
+  assert.match(turn.assess(t.text,{outcomes:duplicates}).error!,/exactly one outcome/);
+  assert.equal(turn.assess(t.text,t.update).error,null);
+  assert.deepEqual(turn.missing(t.text,t.update),[]);
 });
 
 test("mixed information turns use only pre-turn knowledge and preserve each discovery on reload",()=>{

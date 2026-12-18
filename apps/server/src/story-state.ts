@@ -254,7 +254,7 @@ export function victoryDecision(plan:CampaignPlan, memory:NarrativeMemory|undefi
 }
 
 /** Gate the result when spoken, before it can become a fact or be banked for a later checkpoint. */
-export function objectiveError(play: CampaignPlay, areaId: string | null | undefined, stages: (StoryStage | null)[],
+export function objectiveError(play: Pick<CampaignPlay,"plan"|"progress"|"narrative">, areaId: string | null | undefined, stages: (StoryStage | null)[],
   won: boolean, round: SkillCheckRound | undefined, outcomes: StoryUpdate["outcomes"], actors?:string[]) {
   const { plan, narrative, progress } = play;
   if (!plan || !round || !progress) return null;
