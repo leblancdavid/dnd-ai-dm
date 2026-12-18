@@ -327,6 +327,22 @@ lifting a cover to inspect a channel and resetting a peg to move it. Before
 expanding the library, test these cases and repeat with identical opposition
 across versions, multiple combat seeds and more than one party composition.
 
+The two guildhall definitions had identical discovery and concealment notes.
+Neither provided an executable observation for the covered channel. In the
+prepared curious run, two joint requests led to four deferrals followed by
+four withdrawals. Count these as eight submissions but avoid treating them
+as eight independent failures. The revised definition supplies an explicit
+test; generated plans can use the same format.
+
+The cooperative run's failed verification came from the independent listener:
+it heard a left socket had been selected, spent five of seven commands trying
+to remove a peg from its own empty board, then previewed two sockets without
+committing. `verifiedTrace` requires a solved trial. The child and its matrix
+record both lost verification. Keep this result. The simulator now tells the
+listener it has a fresh copy and supplies the opening decision's suggestions
+and checks to the playing seats. Check `choiceSource` on the first decision
+and `playable.log` on each new trial. Compare both arms on the same revision.
+
 ### Standard difficulty: matched ten baseline
 
 On the ten frozen plans from `80c4c28`, use `mixed` for 010–014 and `casters`

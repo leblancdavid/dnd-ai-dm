@@ -425,7 +425,7 @@ function operation(intent: string, puzzle: Puzzle) {
   }
   // Watching a known readout is part of the move. Do not discard a second
   // operation, a condition, or an inspection of an unrelated object.
-  const suffix = intent.match(/(?:(?:,\s*then|\s+and(?: then)?)\s+(?:inspect|observe|watch|check|examine)|,\s*(?:inspecting|observing|watching|checking|examining)) (?:its|the) ([\p{L} -]+?)[.!]?$/iu);
+  const suffix = intent.match(/(?:(?:,\s*then|,?\s+and(?: then)?)\s+(?:inspect|observe|watch|check|examine)|,\s*(?:inspecting|observing|watching|checking|examining)) (?:its|the) ([\p{L} -]+?)[.!]?$/iu);
   if (!suffix || interpret(suffix[1]).clarify) return intent;
   const display = command(suffix[1]);
   const publicControls = command(`${puzzle.setup} ${puzzle.mechanics?.orientation ?? ""}`);
@@ -500,10 +500,11 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
     if (safe) return command(action)===`test ${safe[1].toLowerCase()} key` &&
       !!puzzle.mechanics.moves?.some(m=>m.action===action && m.effect==="test" && !m.locksUntilBypass);
   }
-  const replace=request.match(/^(?:lift|remove) (?:the )?peg(?: to reset(?: it| the board)?)?(?:,? then| and(?: then)?) (?:place|put|insert|set) (?:it|the peg) (?:in|into) (?:the )?(left|middle|right) socket(?: to preview (?:its |the )?(?:light|colou?r|setting))?(?: without pulling (?:the )?handle)?[.!]?$/i);
+  const replace=request.match(/^(?:lift|remove) (?:the )?peg(?: to reset(?: it| the board)?)?(?:,? then| and(?: then)?|,) (?:place|put|insert|set) (?:it|the peg) (?:in|into) (?:the )?(left|middle|right) socket(?: to preview (?:its |the )?(?:light( on the glass strip)?|colou?r|setting))?(?: without pulling (?:the )?handle)?[.!]?$/i);
   if (replace) {
     const board=puzzle.mechanics?.socketBoard;
     return board?.reset==="free" && !!socketPreview(puzzle,setting) &&
+      (!replace[2] || /\bglass strip\b/i.test(puzzle.mechanics?.orientation ?? "")) &&
       !!puzzle.mechanics?.moves?.some(m=>m.at===1 && m.effect==="test" && !m.locksUntilBypass && command(m.action)==="lift peg") &&
       selected(action,`Place the peg in the ${replace[1]} socket`,puzzle);
   }

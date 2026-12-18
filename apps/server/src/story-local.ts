@@ -212,7 +212,7 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
           "Do you take the open route or stay here a little longer?",
         batch.refused ? ["Confront the opposition","Step back for now"] : ["Check the way ahead","Look around"],batch.outcomes);
     }
-    if (!solo && memory && results.length<actions.length) {
+    if (memory && results.length<actions.length) {
       const batch=informationRound(plan,area.id,memory,round,names,witnesses);
       if (batch && valid(batch.text,batch.prompt.story,proofFor(batch,round))) return {kind:"decision",...batch};
     }

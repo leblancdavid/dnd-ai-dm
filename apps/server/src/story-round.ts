@@ -1,9 +1,9 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import { accessChallenge, authoredCheck, challengeId, heroStatus, investigationChallenge, recordedOutcomes } from "./story-benefits";
 import { observationSubject, pairedObservations, preparedObservation } from "./story-director";
-import { actorMention, command, inspectionKey, interpret, matchesAction, nonEvent, objectiveCommand, subjectMatch, surveyRequest } from "./story-intent";
+import { actorMention, command, inspectionKey, interpret, matchesAction, nonEvent, objectiveCommand, subjectMatch, surveyRequest, words } from "./story-intent";
 import type { StoryUpdate } from "./story-memory";
-import { checkDisposition, clarificationDecision, controlSnapshot, openAction, superseded } from "./story-state";
+import { checkDisposition, clarificationDecision, controlSnapshot, openAction, superseded, unverifiedEnding } from "./story-state";
 import { characterNarrationName } from "./story-narration";
 
 type Outcome=NonNullable<StoryUpdate["outcomes"]>[number];
@@ -98,6 +98,44 @@ export function proofFor(batch:ReturnType<typeof informationRound>,round:SkillCh
   };
 }
 
+// A reversible test may explicitly pair lifting a surface with looking
+// underneath. Only a complete authored command authorizes the finding.
+// No lasting change to the surface, possession or access is implied.
+function sharedInspection(plan:CampaignPlan,area:CampaignPlan["areas"][number],memory:NarrativeMemory,
+  round:SkillCheckRound,names:string[]) {
+  const {actions}=round;
+  const normalize=(s:string)=>s.trim().replace(/[.!]$/,"").replace(/’/g,"'").toLowerCase();
+  const request=normalize(actions[0].text);
+  const parts=request.match(/^(lift|raise) (the [\p{L} '-]+) and (inspect|examine|check) ([\p{L} '-]+)$/u);
+  if (!parts || interpret(parts[2]).clarify || interpret(parts[4]).clarify ||
+      round.results.length || actions.some(a=>a.plannedCheck || a.operation || normalize(a.text)!==request) ||
+      memory.scenes.some(s=>s.location===area.name && s.danger) ||
+      memory.developments?.some(d=>plan.preparation?.developments?.[d.index]?.areaId===area.id && !d.shown)) return;
+  const options=area.observations?.filter(o=>o.commands?.some(label=>normalize(label)===request));
+  if (options?.length!==1 || options[0].kind!=="test" || options[0].requires) return;
+  const {subjects,finding,question,suggestions}=options[0];
+  const steps=[`${parts[1]} ${parts[2]}`,`${parts[3]} ${parts[4]}`];
+  const relevant=(s:string)=>subjects.some(label=>words(command(label)).some(w=>words(command(s)).includes(w)));
+  if (!relevant(parts[2]) || memory.world?.some(f=>relevant(f.subject)) || memory.custody?.some(c=>relevant(c.item)) ||
+      superseded(memory,finding) || unverifiedEnding([finding,question,...suggestions].join(" ")) ||
+      memory.ledger?.some(e=>e.areaId===area.id && (e.kind==="branch" || e.kind==="combat")) ||
+      [request,...steps].some(text=>authoredCheck(plan,area.id,text) || accessChallenge(plan,area.id,text) ||
+        investigationChallenge(plan,area.id,text) || plan.mainStory.climax?.routes?.some(r=>r.objective && objectiveCommand(text,r.objective))) ||
+      // The final look can share a subject with a standalone branch. It
+      // earns only this observation; never perform a branch to gain access.
+      [request,steps[0]].some(text=>plan.preparation?.branches?.some(b=>
+        matchesAction(text,b.commands) || matchesAction(text,b.dispatch?.commands ?? [])))) return;
+  const together=actions.length>1 ? actions.map((_,i)=>i) : undefined;
+  const actors=together ? `${names.slice(0,-1).join(", ")} and ${names.at(-1)}` : names[0];
+  const suffix=together ? "" : "s";
+  const text=`${actors} ${parts[1]}${suffix} ${parts[2]} and ${parts[3]}${suffix} ${parts[4]}. ${finding}`;
+  if (text.length>400) return;
+  const outcomes=actions.map((_,action)=>({action,status:"resolved" as const,quote:text,...(together && {together})}));
+  if (checkDisposition(round,outcomes,names)) return;
+  return {text,prompt:{playerId:null,question,suggestions,suggestionChecks:suggestions.map(()=>null),
+    story:{fact:finding,outcomes}}};
+}
+
 /** Compile independent information requests from one pre-turn snapshot.
  * A prepared reply cannot consume a discovery made by another seat this turn.
  * If any action still needs adjudication, return no draft or state changes. */
@@ -105,7 +143,8 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
   round:SkillCheckRound,names:string[],audience:string[]) {
   const {actions,results}=round;
   const area=plan.areas.find(a=>a.id===areaId);
-  if (!area || actions.length<2 || plan.length!=="one-off" || memory.finale ||
+  if (!area || !actions.length || actions.length===1 && !/^(lift|raise) /i.test(actions[0].text) ||
+      plan.length!=="one-off" || memory.finale ||
       plan.preparation?.puzzles.some(p=>p.areaId===areaId) || checkDisposition(round,[],names) ||
       new Set(names.map(command)).size!==actions.length ||
       actions.some((a,i)=>!a.actionId || !names[i] || !audience.includes(a.playerId)) ||
@@ -126,7 +165,10 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
   }
   const snapshot={...memory,actions:memory.actions?.filter(r=>!pending.has(r.actionId))};
   if (snapshot.actions?.some(r=>r.location===area.name && openAction(r))) return;
+  const joint=sharedInspection(plan,area,snapshot,round,names);
+  if (joint || actions.length===1) return joint;
   const decisions:Decision[]=[];
+  let inspection:Decision|undefined;
   for (const [action,a] of actions.entries()) {
     const roll=results.find(r=>r.playerId===a.playerId);
     const task=authoredCheck(plan,areaId,a.text);
@@ -146,6 +188,16 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
     }
     if (a.plannedCheck || task || investigationChallenge(plan,areaId,a.text) ||
         plan.mainStory.milestones.some(m=>m.skillChallenges?.some(c=>matchesAction(a.text,[c.trigger,...c.commands ?? []])))) return;
+    if (results.length===0 && /^(lift|raise) /i.test(a.text)) {
+      // Secondary citations can recover ordinary readings only. Keep the
+      // covered discovery in the update's single explicit fact slot.
+      if (inspection) return;
+      const single=sharedInspection(plan,area,snapshot,{...round,actions:[a]},[names[action]]);
+      if (!single) return;
+      inspection={outcome:{action,status:"resolved",quote:single.text},fact:single.prompt.story.fact,prompt:single.prompt};
+      decisions.push(inspection);
+      continue;
+    }
     const survey=surveyRequest(a.text);
     const key=inspectionKey(a.text);
     if (!key && !survey && interpret(a.text).verb!=="ask") return;
@@ -166,7 +218,7 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
     if (!results.length && !replies.length) return pairedObservations(plan,areaId,memory,actions,names,audience);
     return;
   }
-  const primary=replies[0] ?? decisions.find(d=>d.fact) ?? decisions.find(d=>d.prompt);
+  const primary=inspection ?? replies[0] ?? decisions.find(d=>d.fact) ?? decisions.find(d=>d.prompt);
   if (!primary?.prompt || decisions.filter(d=>!d.fact && d.prompt).length>1) return;
   for (const d of decisions) {
     if (!d.fact || d===primary) continue;

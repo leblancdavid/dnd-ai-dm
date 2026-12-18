@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { NewCampaignSchema, PREPARED_ADVENTURES, encounterMonsters, type SkillCheckRound } from "@dnd/shared";
+import { CampaignPlaySchema, NewCampaignSchema, PREPARED_ADVENTURES, encounterMonsters, type SkillCheckRound } from "@dnd/shared";
+import { benchmarkParty, BENCHMARK_PARTY } from "../src/combat-benchmark-party";
+import { localProposal } from "../src/story-local";
+import { assessTurn, commitTurn } from "../src/story-replay";
 import { reviewCampaignEncounters } from "../src/campaign-encounter-review";
 import { campaignLobby } from "../src/campaign-lobby";
 import { loadAdventure } from "../src/prepared-adventure";
@@ -77,6 +80,69 @@ test("each discovery branch has five reachable outcomes and only its own consequ
       }
     }
   }
+});
+
+test("one or several players can inspect a covered feature with one witnessed finding", async()=>{
+  const generated=await generateScenario(brief);
+  const {plan}=generated;
+  const area=plan.areas.find(a=>a.id==="guildhall")!;
+  const inspection=area.observations!.find(o=>o.subjects.includes("loose cover"))!;
+  const party=benchmarkParty(2,3,BENCHMARK_PARTY);
+  const witnesses=party.map(h=>h.playerId!);
+  const view={areaId:area.id,location:area.name,witnesses};
+  const progress=campaignLobby(brief,generated).play.progress!;
+  progress.currentAreaId=area.id;
+  for(const reverse of [true,false]) {
+    const memory=emptyMemory();
+    const labels=[inspection.commands![0],"Read the work tags"];
+    if (reverse) labels.reverse();
+    const actions=party.map((h,i)=>({characterId:h.id,playerId:h.playerId!,actionId:`seat-${i}`,text:labels[i]}));
+    const round={actions,party:true,results:[]};
+    trackActions(memory,area.name,round,undefined,undefined,false,false,witnesses,party.map(h=>h.name));
+    const proposal=localProposal({...round,area,memory,party,plan,settled:new Set(),battleWon:false,puzzleScene:false});
+    assert.ok(proposal?.kind==="decision");
+    const turn={plan,progress,memory,party,view,round,stages:[],victory:false,privateTurn:false,
+      text:proposal.text,update:proposal.prompt.story,question:proposal.prompt.question};
+    assert.ok(assessTurn(turn).accepted);
+    const saved=commitTurn(turn,true);
+    for (const o of [inspection,area.observations!.find(o=>o.kind==="read")!])
+      assert.deepEqual(saved.ledger?.find(l=>l.quote===o.finding)?.witnesses,witnesses);
+  }
+  for(const label of inspection.commands!) for(const count of [1,2]) {
+    const memory=emptyMemory();
+    const actions=party.slice(0,count).map((h,i)=>({characterId:h.id,playerId:h.playerId!,
+      actionId:`turn-${i}`,text:label+".",...(i===0 && {suggestionIndex:0,plannedCheck:null})}));
+    const round={actions,party:true,results:[]};
+    trackActions(memory,area.name,round,undefined,undefined,false,false,witnesses,party.map(h=>h.name));
+    const proposal=localProposal({...round,area,memory,party,plan,settled:new Set(),battleWon:false,puzzleScene:false});
+    assert.ok(proposal?.kind==="decision",label);
+    const turn={plan,progress,memory,party,view,round,stages:[],victory:false,privateTurn:false,
+      text:proposal.text,update:proposal.prompt.story,question:proposal.prompt.question};
+    const verdict=assessTurn(turn);
+    assert.ok(verdict.accepted,JSON.stringify(verdict));
+    const saved=CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(commitTurn(turn,true))))!;
+    assert.equal(saved.actions?.filter(a=>a.status==="resolved").length,count);
+    assert.deepEqual(saved.ledger?.filter(l=>l.quote===inspection.finding).map(l=>l.witnesses),[witnesses]);
+    assert.equal(saved.custody?.length ?? 0,0);
+  }
+});
+
+test("a free reset and new preview remain one reversible operation, with no implied commitment",async()=>{
+  const {plan}=await generateScenario(brief);
+  const p=plan.preparation!.puzzles[0];
+  const state={index:0,setting:"Test the left socket",completedSteps:0};
+  const move=(text:string)=>preparedMove(plan,p.areaId,text,new Set(),[state]);
+  const expected=move("Lift the peg and place it in the middle socket");
+  assert.equal(expected?.reposition,"lift");
+  assert.equal(expected?.kind,"progress");
+  for(const text of ["Lift the peg, place it in the middle socket, and inspect the preview light.",
+    "Lift the peg, then place it in the middle socket to preview its light on the glass strip."]) {
+    assert.deepEqual(move(text),expected);
+    assert.equal(preparedMove(plan,p.areaId,text,new Set()),undefined);
+    assert.equal(preparedMove(plan,p.areaId,text,new Set(),[{...state,locked:true}]),undefined);
+    assert.equal(move(text.slice(0,-1)+" if safe."),undefined);
+  }
+  assert.equal(move("Lift the peg, place it in the middle socket, and inspect the furnace."),undefined);
 });
 
 test("every socket can be reset; a wrong commitment locks the board but leaves a priced exit",async()=>{

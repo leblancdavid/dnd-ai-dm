@@ -171,6 +171,20 @@
             ]
           },
           {
+            "kind": "test",
+            "commands": [
+              "Lift the loose cover beneath the cooling rack and inspect the service channel",
+              "Lift the cooling rack’s loose cover and inspect the channel beneath it",
+              "Lift the loose cover and inspect what lies beneath it",
+              "Lift the loose cover and inspect the service channel",
+              "Lift the cover and inspect the channel"
+            ],
+            "subjects": ["loose cover", "service channel"],
+            "finding": "The service channel runs north to the founder’s workshop. A white crust lines its sides, just like the film on the cooling rack.",
+            "question": "Where do you follow the trail of white dust?",
+            "suggestions": ["Read the work tags", "Travel to Founder's Workshop"]
+          },
+          {
             "kind": "read",
             "commands": [
               "Read the work tags",

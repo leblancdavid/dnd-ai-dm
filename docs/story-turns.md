@@ -355,6 +355,18 @@ repair cannot restore service. `inspectionCitation` can retain that complete
 finding while excluding unrelated narration. A failed inspection or an
 actual request to perform the repair needs its own evidence.
 
+For a loose surface that can be lifted briefly to see underneath, put the
+complete two-step command in a local `test` observation. Name the surface
+in `subjects`. Prose in `geography.concealed` alone cannot establish that
+lifting it is safe. `sharedInspection` in `story-round.ts` requires a unique
+command and checks the pre-turn state. Identical requests share a finding
+with credit for each actor. An independent reading gets its own citation.
+The test records a discovery only: it cannot grant access, move inventory,
+or leave a barrier open. Use a checked action or mechanism for those effects.
+See the covered feature and tent flap tests in `prepared-adventure.test.ts`
+and `story-replay.test.ts`. The socket reset test separately checks that
+inspecting the preview after repositioning never commits a choice.
+
 If a correction ends without a decision, `interruptedExchange` in
 `story-round.ts` can preserve two separate paragraphs: one recorded failure
 and one explicitly unanswered question. It resubmits the original evidence

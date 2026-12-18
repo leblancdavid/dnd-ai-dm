@@ -300,6 +300,37 @@ test("a correction keeps the other seat's receipt and cannot give one action two
   assert.deepEqual(turn.missing(t.text,t.update),[]);
 });
 
+test("joint inspection needs an exact, available and unopposed reversible test",()=>{
+  const t=snapshot("opening").before;
+  const {plan,view,party}=t;
+  const area=plan.areas.find(a=>a.id===view.areaId)!;
+  const text="Raise the tent flap and examine the tracks";
+  const test={kind:"test" as const,commands:[text],subjects:["tent flap","tracks"],
+    finding:"Two sets of tracks run uphill into the pines.",question:"Which trail do you follow?",
+    suggestions:["Follow the tracks","Check the camp"]};
+  area.observations=[test];
+  const names=party.map(p=>p.name);
+  const actions=party.map((h,i)=>({actionId:`s${i}`,text,playerId:h.playerId!}));
+  const round:SkillCheckRound={actions,party:true,results:[]};
+  const memory=emptyMemory();
+  const attempt=()=>informationRound(plan,area.id,memory,round,names,view.witnesses);
+  const batch=attempt()!;
+  assert.ok(batch);
+  const turn={...t,memory,round,text:batch.text,update:batch.prompt.story,question:batch.prompt.question};
+  assert.ok(assessTurn(turn).accepted);
+  assert.equal(assessTurn({...turn,text:"The tracks are visible."}).accepted,false);
+  actions[1].text+=" and take the tent";
+  assert.equal(attempt(),undefined);
+  actions[1].text=text;
+  area.observations=[{...test,requires:"The ranger gives permission."}];
+  assert.equal(attempt(),undefined);
+  area.observations=[test,{...test}];
+  assert.equal(attempt(),undefined);
+  area.observations=[test];
+  memory.world=[{subject:"tent flap",quote:"The tent flap is locked.",witnesses:view.witnesses,history:[]}];
+  assert.equal(attempt(),undefined);
+});
+
 test("mixed information turns use only pre-turn knowledge and preserve each discovery on reload",()=>{
   const t=snapshot("opening").before;
   const {plan,view,party}=t;
