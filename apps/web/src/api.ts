@@ -42,6 +42,7 @@ import type {
   CombatTravelInput,
   StoryDetail,
   StoryLanguage,
+  PlayerExperience,
   StoryPage,
   TableState,
   TakeFeatInput,
@@ -262,6 +263,11 @@ export const api = {
   setStoryLanguage: (token: string, storyLanguage: StoryLanguage) =>
     request<CampaignPlayView>(
       "/api/table/story-language", { method: "PATCH", body: JSON.stringify({ storyLanguage }) }, token,
+    ),
+
+  setPlayerExperience: (token: string, playerExperience: PlayerExperience) =>
+    request<CampaignPlayView>(
+      "/api/table/player-experience", { method: "PATCH", body: JSON.stringify({ playerExperience }) }, token,
     ),
 
   setDisruptiveActions: (token: string, disruptiveActions: DisruptiveActions) =>

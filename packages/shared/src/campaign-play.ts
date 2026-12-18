@@ -661,6 +661,11 @@ export type PartyScenes = z.infer<typeof PartyScenesSchema>;
 export const SessionStatusSchema = z.enum(["lobby", "active", "paused"]);
 export type SessionStatus = z.infer<typeof SessionStatusSchema>;
 
+export const PlayerExperienceSchema = z.enum(["beginner", "intermediate"]);
+export type PlayerExperience = z.infer<typeof PlayerExperienceSchema>;
+export const DEFAULT_PLAYER_EXPERIENCE: PlayerExperience = "intermediate";
+export const PLAYER_EXPERIENCE_LABELS = { beginner: "Beginner", intermediate: "Intermediate" } satisfies Record<PlayerExperience, string>;
+
 export const CampaignDifficultySchema = z.enum(["story", "standard", "challenging"]);
 export type CampaignDifficulty = z.infer<typeof CampaignDifficultySchema>;
 export const DEFAULT_CAMPAIGN_DIFFICULTY: CampaignDifficulty = "standard";
@@ -703,6 +708,7 @@ export const CampaignSessionSchema = z.object({
   streamMode: z.boolean().optional(),
   dmOnlyNarration: z.boolean().optional(),
   difficulty: CampaignDifficultySchema.optional(),
+  playerExperience: PlayerExperienceSchema.optional(),
   decisionTimeSeconds: DecisionTimeSecondsSchema.optional(),
   decisionLeaderLimit: DecisionLeaderLimitSchema.optional(),
   storyDetail: StoryDetailSchema.optional(),

@@ -258,6 +258,7 @@ interface Props {
   characterLabel?: (actor: Combatant) => string;
   disabled: boolean;
   planning: boolean;
+  focused: boolean;
   hasPlan: boolean;
   shortcut?: { action: string };
   onAction: (input: CombatActionInput, onError: (message: string) => void) => Promise<boolean>;
@@ -267,7 +268,7 @@ interface Props {
 }
 
 export default function CombatActionsPanel({
-  character, party, combat: liveCombat, characterLabel, disabled: locked, planning, hasPlan, shortcut,
+  character, party, combat: liveCombat, characterLabel, disabled: locked, planning, focused, hasPlan, shortcut,
   onAction: performAction, onTargetPreview, onViewEncounter, rollResult,
 }: Props) {
   const combat = useMemo(() => planning ? {
@@ -296,6 +297,7 @@ export default function CombatActionsPanel({
   const [enterFrenzy, setEnterFrenzy] = useState(false);
   const [category, setCategory] = useState<typeof categories[number]>("Attacks");
   const [allActions, setAllActions] = useState(false);
+  const showAdvanced = !focused || allActions;
   const [selectionId, setSelectionId] = useState("");
   const [potionTarget, setPotionTarget] = useState("");
   const [readyTrigger, setReadyTrigger] = useState("");
@@ -781,10 +783,11 @@ export default function CombatActionsPanel({
     setPushZone("");
   };
 
-  const selectCategory = (item: typeof categories[number]) => {
-    if (item === category) return;
+  const selectCategory = (item: typeof categories[number], action?: string) => {
+    if (item === category && !action) return;
     setCategory(item);
-    chooseAction(item === "Bonus actions" ? "" : item === "Spells" ? spells[0]?.key ?? "" : item === "Support & items" ? "help" : "attack");
+    chooseAction(action ?? (item === "Bonus actions" ? "" : item === "Spells" ? (focused ? "" : spells[0]?.key ?? "")
+      : item === "Support & items" ? "help" : "attack"));
   };
 
   if (shortcut && shortcut !== appliedShortcut) {
@@ -945,8 +948,65 @@ export default function CombatActionsPanel({
     );
   }
 
+  const secondWind = <DescribedAction helpName="Second Wind" description={classAbilityHelp.secondWind(character.level)}
+    disabled={disabled || bonusUsed || !injured || supplies.secondWindSpent} onClick={() => onAction({ kind: "second-wind", turnId: turn.id })}>
+    {supplies.secondWindSpent ? "Second Wind (rest to restore)" : "Second Wind (bonus action)"}
+  </DescribedAction>;
+  const rageAction = <DescribedAction helpName={actor?.rage ? "End Rage" : "Rage"}
+    description={actor?.rage ? "End your rage and its bonuses early as a bonus action." : classAbilityHelp.rage(character.level)}
+    disabled={disabled || bonusUsed || (!actor?.rage && rageRemaining === 0)}
+    onClick={actor?.rage ? () => onAction({ kind: "end-rage", turnId: turn.id }) : startRage}>
+    {actor?.rage ? "End Rage (bonus action)" : `Rage (bonus action · ${Number.isFinite(rageRemaining) ? rageRemaining : "unlimited"} left)`}
+  </DescribedAction>;
+  const hasSpellActions = knownSpells.length > 0 || hasSustainedSpells || hasBattlefieldSpells || hasFormSpell ||
+    activeFormSpell || canUseWish || Boolean(actor?.concentration?.sustained) || (focused && canCastRevivify);
+  const focusedLabels: Partial<Record<(typeof categories)[number], string>> = {
+    Attacks: "Attack", Spells: "Cast a spell", "Defense & movement": zone ? "Movement" : "Defend",
+  };
+  const showEscape = category === "Defense & movement" || !showAdvanced;
+  const showActionPicker = showAdvanced || category !== "Attacks" || martialArts || choice !== "attack";
+  const usesSpellSlot = Boolean(spell && spell.level > 0 && !arcanum && !atWill);
+  const slotInCastingOptions = !showAdvanced && usesSpellSlot && (slots.length > 1 || (noSlot && slots.length > 0));
+  const hasCastingModifiers = metamagicOptions.length > 0 || familiars.length > 0;
+  const spellSlotPicker = usesSpellSlot && <label className="field">
+    <span>Spell slot</span>
+    <select disabled={setupDisabled || !slots.length} value={slotLevel ?? ""} onChange={(event) => {
+      const level = Number(event.target.value);
+      setChosenSlot(level);
+      if (groupSpell) setGroupSelections((previous) => previous.slice(0, spellTargetCount(groupSpell, character.level, level)));
+    }}>
+      {noSlot && <option value="">{slots.length ? "Choose a spell slot" : "No remaining slots"}</option>}
+      {slots.map((level) => <option key={level} value={level}>Level {level} ({remainingSlots(character, level)} left)</option>)}
+    </select>
+  </label>;
+  const castingModifiers = <>
+    {spell && familiars.length > 0 && <label className="field">
+      <span>Deliver touch spell</span>
+      <select value={familiar?.id ?? ""} disabled={setupDisabled} onChange={(event) => {
+        const id = event.target.value;
+        setFamiliarChoice(id ? { turnId: turn.id, spell: spell.key, id } : undefined);
+      }}>
+        <option value="">Touch the target yourself</option>
+        {familiars.map(({ id, name }) => <option key={id} value={id}>{name} (uses its reaction)</option>)}
+      </select>
+    </label>}
+    {baseSpell && metamagicOptions.length > 0 && <label className="field">
+      <span>Metamagic</span>
+      <select value={metamagic ?? ""} disabled={setupDisabled} onChange={(event) => {
+        const option = MetamagicSchema.safeParse(event.target.value).data;
+        setMetamagic(option ? { turnId: turn.id, spell: baseSpell.key, option } : undefined);
+      }}>
+        <option value="">None</option>
+        {metamagicOptions.map(option => <option key={option} value={option} disabled={!canUseMetamagic(character, baseSpell, option)}>
+          {METAMAGIC[option].name} ({option === "twinned" ? "points by slot level" : `${METAMAGIC[option].cost} ${METAMAGIC[option].cost === 1 ? "point" : "points"}`})
+        </option>)}
+      </select>
+    </label>}
+  </>;
+
   return (
-     <form className="combat-actions combat-turn-panel" onSubmit={submit} aria-label={planning ? "Turn plan" : "Combat actions"}>
+     <form className="combat-actions combat-turn-panel" data-focused={focused || undefined}
+       onSubmit={submit} aria-label={planning ? "Turn plan" : "Combat actions"}>
       <div className="combat-turn-content">
       <header className="combat-action-status">
         <div>
@@ -966,15 +1026,16 @@ export default function CombatActionsPanel({
           <dd>{turn.whirlwind && whirlwindTargets.length ? "Whirlwind in progress" :
             turn.volley && volleyCenters.length ? "Volley in progress" : actionStatus(turn.action, attacksLeft)}</dd>
         </div>
-        <div data-spent={Boolean(bonusUsed && turn.flurryStrikes !== 1)}>
+         {(showAdvanced || hasBonusOptions || ["fighter", "barbarian", "bard"].includes(character.className)) &&
+         <div data-spent={Boolean(bonusUsed && turn.flurryStrikes !== 1)}>
           <dt>Bonus action</dt>
           <dd>{turn.flurryStrikes === 1 ? "1 Flurry strike left" : bonusUsed ? "Spent" : "Available"}</dd>
-        </div>
-        <div data-spent={Boolean(zone && !movement)}>
+         </div>}
+         {(showAdvanced || zone) && <div data-spent={Boolean(zone && !movement)}>
           <dt>Movement</dt>
           <dd>{zone ? `${movement} ft left` : "No map"}</dd>
-        </div>
-        {turn.actionSurged && (
+         </div>}
+         {turn.actionSurged && (
           <div data-spent={Boolean(turn.surgeAction && surgeAttacksLeft <= 0)}>
             <dt>Action Surge</dt>
             <dd>{actionStatus(turn.surgeAction, surgeAttacksLeft)}</dd>
@@ -983,15 +1044,18 @@ export default function CombatActionsPanel({
         {turn.hasted && <div data-spent={!hasteAction}><dt>Haste</dt><dd>{hasteAction ? "Extra action ready" : "Spent"}</dd></div>}
       </dl>
       <div className="combat-categories" role="group" aria-label="Action category">
-         {categories.filter((item) => allActions || item === category || (item === "Spells"
-             ? knownSpells.length > 0 || hasSustainedSpells || hasBattlefieldSpells || hasFormSpell || activeFormSpell || canUseWish || Boolean(actor?.concentration?.sustained)
-           : quickCategories.includes(item))).map((item) => (
+          {categories.filter((item) => allActions || item === category ||
+            (item === "Spells" ? hasSpellActions : quickCategories.includes(item))).map((item) => (
           <button key={item} type="button" className="ghost-button"
             id={item === "Defense & movement" ? movementCategoryId : undefined}
-            aria-pressed={category === item} onClick={() => selectCategory(item)}>{item}</button>
+            aria-pressed={category === item} onClick={() => selectCategory(item)}>
+            {(!showAdvanced && focusedLabels[item]) || item}
+          </button>
         ))}
-         {!planning && <button type="button" className="ghost-button" aria-expanded={allActions}
-           onClick={() => setAllActions((shown) => !shown)}>{allActions ? "Fewer actions" : "All actions"}</button>}
+          {(!planning || focused) && <button type="button" className="ghost-button" aria-expanded={allActions}
+            onClick={() => setAllActions((shown) => !shown)}>
+            {allActions ? "Fewer actions" : focused ? "More actions" : "All actions"}
+          </button>}
       </div>
       <label className="field combat-category-picker">
         <span>Action category</span>
@@ -1006,7 +1070,20 @@ export default function CombatActionsPanel({
            </optgroup>}
         </select>
       </label>
-      {bonusCategory && (
+       {!showAdvanced && !planning && !classCategory && !bonusCategory && !bonusUsed && <>
+         {character.className === "fighter" && injured && !supplies.secondWindSpent && secondWind}
+         {character.className === "barbarian" && !actor?.rage && rageRemaining > 0 && (
+           frenzyChoice || relentlessChoice
+             ? <button type="button" className="ghost-button" onClick={() => selectCategory("Class abilities")}>Rage options</button>
+             : rageAction
+         )}
+       </>}
+       {!showAdvanced && !planning && actionAvailable && allies.length > 0 && category !== "Support & items" && (
+         <button type="button" className="ghost-button" onClick={() => selectCategory("Support & items", "stabilize")}>
+           Help a dying ally
+         </button>
+       )}
+       {bonusCategory && (
         <p className="small muted combat-bonus-hint">
           {turn.flurryStrikes === 1 ? "Finish Flurry of Blows without spending another bonus action."
             : bonusUsed ? "Your bonus action has been spent this turn."
@@ -1061,7 +1138,7 @@ export default function CombatActionsPanel({
              onClick={() => onAction({ kind: "attack", turnId: turn.id, targetId: pounceTarget.id, pounce: true })}>
              Pounce: bite {pounceTarget.name} · bonus action
            </button>}
-         {category === "Attacks" && actor && !actor.wildShape && supplies.equipment?.startingKit &&
+          {showAdvanced && category === "Attacks" && actor && !actor.wildShape && supplies.equipment?.startingKit &&
           <details className="combat-action-fields" onToggle={event => setShowWeapons(event.currentTarget.open)}>
             <summary>Change weapons · {turn.objectInteractionUsed ? "free interaction used" : "free interaction available"}</summary>
             {showWeapons && <>
@@ -1092,7 +1169,7 @@ export default function CombatActionsPanel({
               })}
             </>}
           </details>}
-         {category === "Attacks" && !actor?.wildShape && supplies.equipment && versatileDamage(actor?.pactWeapon ?? supplies.equipment.weapon) &&
+          {showAdvanced && category === "Attacks" && !actor?.wildShape && supplies.equipment && versatileDamage(actor?.pactWeapon ?? supplies.equipment.weapon) &&
            !supplies.equipment.shield && !supplies.equipment.offhand && (
            <button type="button" className="ghost-button" disabled={disabled || Boolean(actor?.pactWeapon && actor.antimagicSuppressed) ||
              Boolean(heldTarget && !(actor?.pactWeaponTwoHanded ?? supplies.equipment.twoHandedGrip))}
@@ -1101,7 +1178,7 @@ export default function CombatActionsPanel({
              {(actor?.pactWeaponTwoHanded ?? supplies.equipment.twoHandedGrip) ? "Switch to one hand" : "Use both hands"} · no action
           </button>
         )}
-        {category === "Attacks" && <details className="combat-action-fields">
+         {showAdvanced && category === "Attacks" && <details className="combat-action-fields">
          <summary>Ready a weapon attack</summary>
          {actor?.readiedAttack && <p className="small">Waiting for: {actor.readiedAttack.trigger}</p>}
           {readyTriggerField}
@@ -1111,7 +1188,7 @@ export default function CombatActionsPanel({
            Ready attack
          </button>
         </details>}
-         {!planning && category === "Spells" && spell && !atWill && ReadiedSpellKeySchema.safeParse(spell.key).success &&
+          {showAdvanced && !planning && category === "Spells" && spell && !atWill && ReadiedSpellKeySchema.safeParse(spell.key).success &&
           <details className="combat-action-fields">
             <summary>Ready selected spell</summary>
               <p className="small">Cast {spell.name} now and hold it with concentration. Choose {spellUsesZones(spell) ? "a zone"
@@ -1210,7 +1287,8 @@ export default function CombatActionsPanel({
           Release {heldTarget.name}
         </button>
       )}
-      {category === "Defense & movement" && actor && netTargets(combat, actor).map((victim) => (
+       {showEscape && actor && netTargets(combat, actor).filter(({ id }) =>
+         category === "Defense & movement" || id === actor.id).map((victim) => (
         <div className="combat-action-buttons" key={victim.id}>
           <span className="small">{victim.name} · Restrained by net ({victim.net?.hp}/5 HP)</span>
           <button type="button" className="ghost-button" disabled={disabled || !actionAvailable}
@@ -1224,12 +1302,12 @@ export default function CombatActionsPanel({
           </button>}
         </div>
       ))}
-      {category === "Defense & movement" && swallower && actor && <div className="combat-action-buttons">
+       {showEscape && swallower && actor && <div className="combat-action-buttons">
         <span className="small">Swallowed by {swallower.name}</span>
         {swallower.hp === 0 && <button type="button" className="ghost-button" disabled={disabled || remainingMovement(combat, actor) < 5}
           onClick={() => onAction({ kind: "exit-swallowed", turnId: turn.id })}>Climb out · 5 ft, exit prone</button>}
       </div>}
-      {category === "Defense & movement" && monsterGrapple && !monsterGrapple.swallowed && (
+       {showEscape && monsterGrapple && !monsterGrapple.swallowed && (
         <div className="combat-action-buttons">
           <span className="small">{monsterGrapple.engulfed ? "Escape Engulf" : "Escape grapple"} · uses an action</span>
           <button className="ghost-button" type="button" disabled={disabled || !actionAvailable}
@@ -1548,12 +1626,7 @@ export default function CombatActionsPanel({
             })}
         </div>
       )}
-      {character.className === "fighter" && (
-        <DescribedAction helpName="Second Wind" description={classAbilityHelp.secondWind(character.level)}
-          disabled={disabled || bonusUsed || !injured || supplies.secondWindSpent} onClick={() => onAction({ kind: "second-wind", turnId: turn.id })}>
-          {supplies.secondWindSpent ? "Second Wind (rest to restore)" : "Second Wind (bonus action)"}
-        </DescribedAction>
-      )}
+       {character.className === "fighter" && secondWind}
       {character.className === "barbarian" && (
         <div className="combat-action-fields">
         {frenzyChoice}
@@ -1563,12 +1636,7 @@ export default function CombatActionsPanel({
             onClick={() => onAction({ kind: "intimidating-presence", turnId: turn.id, targetId: target.id, extend })}>
             {extend ? "Extend Intimidating Presence" : "Intimidating Presence"} · {enemyLabels.get(target.id) ?? target.name} (action)
           </button>)}
-        <DescribedAction helpName={actor?.rage ? "End Rage" : "Rage"}
-          description={actor?.rage ? "End your rage and its bonuses early as a bonus action." : classAbilityHelp.rage(character.level)}
-          disabled={disabled || bonusUsed || (!actor?.rage && rageRemaining === 0)}
-          onClick={actor?.rage ? () => onAction({ kind: "end-rage", turnId: turn.id }) : startRage}>
-          {actor?.rage ? "End Rage (bonus action)" : `Rage (bonus action · ${Number.isFinite(rageRemaining) ? rageRemaining : "unlimited"} left)`}
-        </DescribedAction>
+         {rageAction}
         </div>
       )}
       {character.className === "bard" && (
@@ -1593,7 +1661,7 @@ export default function CombatActionsPanel({
          <div className="combat-movement">
            <h3>Movement</h3>
            <p className="muted small">{zone && `${zone.name} · `}{movement} ft left</p>
-           {!planning && zone && <details className="combat-action-fields">
+            {showAdvanced && !planning && zone && <details className="combat-action-fields">
              <summary>Ready movement</summary>
              {actor?.readiedMove && <p className="small">Waiting for: {actor.readiedMove.trigger}</p>}
              {readyTriggerField}
@@ -1685,7 +1753,8 @@ export default function CombatActionsPanel({
       >
         Dodge (action)
       </DescribedAction>}
-       {!planning && (category === "Defense & movement" || (bonusCategory && bonusHide)) && <div className="combat-action-buttons">
+        {!planning && (bonusCategory || showAdvanced || canHide) &&
+          (category === "Defense & movement" || (bonusCategory && bonusHide)) && <div className="combat-action-buttons">
         {actor && isThief(character, 9) && <label className="small">
           <input type="checkbox" checked={Boolean(supremeSneak)} disabled={disabled || !!turn.supremeSneak || !canSupremeSneak(combat, actor)}
             onChange={event => setSneakTurn(event.target.checked ? turn.id : undefined)} />
@@ -1747,17 +1816,19 @@ export default function CombatActionsPanel({
          {actor && category === "Spells" && canUseWish && <WishControl character={character} actor={actor}
            combat={combat} disabled={disabled} onAction={onAction} />}
          {combat.timeStop?.casterId === actor?.id && combat.timeStop && <p className="small">Time Stop: {combat.timeStop.turns} extra turns left, including this one.</p>}
-        {actor?.grapple && !swallower && category === "Defense & movement" && hasFreedomOfMovement(actor) &&
+         {actor?.grapple && !swallower && showEscape && hasFreedomOfMovement(actor) &&
          <button type="button" className="ghost-button" disabled={disabled}
            onClick={() => onAction({ kind: "freedom-escape", turnId: turn.id })}>Escape grapple (5 ft)</button>}
          {category === "Spells" && !knownSpells.length && !canCastRevivify && !hasSustainedSpells && !hasBattlefieldSpells &&
            !hasFormSpell && !activeFormSpell && !canUseWish && !actor?.concentration?.sustained && <p className="muted small">
         {actor?.wildShape ? "Revert from Wild Shape before casting a spell." : "No prepared combat spells."}
       </p>}
-       {(showTargetPicker || (category === "Spells" && blockedSpells.length > 0)) && <section className="combat-action-setup" aria-label="Action setup">
+        {(showTargetPicker || (category === "Spells" && (blockedSpells.length > 0 || (focused && spells.length > 0)))) &&
+          <section className="combat-action-setup" aria-label="Action setup">
         <div className="combat-action-fields combat-action-picker">
-        <label className="field">
-          <span>{bonusCategory ? "Bonus spell or strike" : category === "Spells" ? "Spell" : "Action"}</span>
+         {!showActionPicker && <p className="small"><strong>{weapon.name}</strong></p>}
+         {showActionPicker && <label className="field">
+           <span>{bonusCategory ? "Bonus spell or strike" : category === "Spells" ? "Spell" : "Action"}</span>
             <select disabled={setupDisabled} value={choice} onChange={(event) => chooseAction(event.target.value)}>
              {category === "Spells" && !spell && !blockedSpells.some(({ key }) => key === choice) && <option value={choice}>Choose a spell</option>}
               {bonusCategory && <option value="">Choose a bonus spell or strike</option>}
@@ -1779,12 +1850,11 @@ export default function CombatActionsPanel({
                   </option>
                 )}
               </>}
-              {category === "Attacks" && <>
-             <option value="shove">Shove · replaces one attack</option>
-              <option value="grapple" disabled={Boolean(heldTarget || supplies.equipment?.shield || supplies.equipment?.offhand)}>
-                Grapple · {heldTarget || supplies.equipment?.shield || supplies.equipment?.offhand ? "requires a free hand" : "replaces one attack"}
-             </option>
-             </>}
+              {category === "Attacks" && (showAdvanced || shove) && <option value="shove">Shove · replaces one attack</option>}
+              {category === "Attacks" && (showAdvanced || grapple) &&
+               <option value="grapple" disabled={Boolean(heldTarget || supplies.equipment?.shield || supplies.equipment?.offhand)}>
+                 Grapple · {heldTarget || supplies.equipment?.shield || supplies.equipment?.offhand ? "requires a free hand" : "replaces one attack"}
+              </option>}
              {category === "Support & items" && <>
              <option value="help">Help · give an ally advantage</option>
              {(allies.length > 0 || stabilize) && <option value="stabilize">Stabilize · Wisdom (Medicine) DC 10</option>}
@@ -1801,29 +1871,14 @@ export default function CombatActionsPanel({
                 .filter((candidate) => !bonusCategory || candidate.castingTime === "bonus action")
                 .map((candidate) => <option key={candidate.key} value={candidate.key} disabled>{candidate.name} · blocked by Silence</option>)}
              </select>
-          </label>
-           {spell && familiars.length > 0 && <label className="field">
-             <span>Deliver touch spell</span>
-             <select value={familiar?.id ?? ""} disabled={setupDisabled} onChange={event => {
-               const id = event.target.value;
-               setFamiliarChoice(id ? { turnId: turn.id, spell: spell.key, id } : undefined);
-             }}>
-               <option value="">Touch the target yourself</option>
-               {familiars.map(({ id, name }) => <option key={id} value={id}>{name} (uses its reaction)</option>)}
-             </select>
            </label>}
-           {baseSpell && metamagicOptions.length > 0 && <label className="field">
-            <span>Metamagic</span>
-            <select value={metamagic ?? ""} disabled={setupDisabled} onChange={event => {
-              const option = MetamagicSchema.safeParse(event.target.value).data;
-              setMetamagic(option ? { turnId: turn.id, spell: baseSpell.key, option } : undefined);
-            }}>
-              <option value="">None</option>
-              {metamagicOptions.map(option => <option key={option} value={option} disabled={!canUseMetamagic(character, baseSpell, option)}>
-                 {METAMAGIC[option].name} ({option === "twinned" ? "points by slot level" : `${METAMAGIC[option].cost} ${METAMAGIC[option].cost === 1 ? "point" : "points"}`})
-              </option>)}
-            </select>
-          </label>}
+          {allActions ? castingModifiers : spell && (hasCastingModifiers || slotInCastingOptions) && (
+            <details key={spell.key} className="combat-action-fields">
+              <summary>Casting options{metamagic ? ` · ${METAMAGIC[metamagic].name}` : ""}{familiar ? ` · ${familiar.name}` : ""}</summary>
+              {castingModifiers}
+              {slotInCastingOptions && spellSlotPicker}
+            </details>
+          )}
          {usesTargetForm && <>
           {metamagic === "careful" && spell && (origin || groupSpell) && <fieldset>
             <legend>Careful Spell · {carefulIds.length}/{carefulLimit} chosen</legend>
@@ -1863,7 +1918,10 @@ export default function CombatActionsPanel({
          {spell && (
            <div className="combat-spell-summary rule-help-row" aria-live="polite">
              <p className="small muted">
-                {spell.level ? `Level ${spell.level}` : "Cantrip"} · Range: {spell.range}
+                 {spell.level ? `Level ${spell.level}` : "Cantrip"} · Range: {spell.range}
+                 {!showAdvanced && usesSpellSlot && (slotLevel
+                   ? ` · Level ${slotLevel} slot (${remainingSlots(character, slotLevel)} left)`
+                   : noSlot && (slots.length ? " · Choose a spell slot" : " · No remaining slots"))}
                 {atWill && " · At will (no slot)"}
                 {metamagic === "twinned" && !noSlot && ` · ${metamagicCost(metamagic, slotLevel ?? 0)} sorcery point${metamagicCost(metamagic, slotLevel ?? 0) === 1 ? "" : "s"}`}
                 {spell.key === "bane" && thiefOfFiveFates && " · Thief of Five Fates (once per long rest)"}
@@ -1879,22 +1937,8 @@ export default function CombatActionsPanel({
           The selected celestials, elementals, fey, and fiends are away from their home plane.
         </label>}
         {arcanum && <p className="small">Mystic Arcanum · {arcanum === "available" ? "1 use" : "spent until your next long rest"}</p>}
-         {spell && spell.level > 0 && !arcanum && !atWill && (
-          <label className="field">
-            <span>Spell slot</span>
-             <select disabled={setupDisabled || !slots.length} value={slotLevel ?? ""} onChange={(event) => {
-              const level = Number(event.target.value);
-              setChosenSlot(level);
-              if (groupSpell) setGroupSelections((previous) => previous.slice(0, spellTargetCount(groupSpell, character.level, level)));
-            }}>
-               {noSlot && <option value="">{slots.length ? "Choose a spell slot" : "No remaining slots"}</option>}
-              {slots.map((level) => (
-                <option key={level} value={level}>Level {level} ({remainingSlots(character, level)} left)</option>
-              ))}
-            </select>
-          </label>
-        )}
-        {(choice === "attack" || frenzy) && canBeReckless && !turn.weaponAttacks && !turn.frenzyAttacked && (
+         {showAdvanced && spellSlotPicker}
+         {(showAdvanced || reckless) && (choice === "attack" || frenzy) && canBeReckless && !turn.weaponAttacks && !turn.frenzyAttacked && (
           <div className="rule-help-row">
             <label>
                <input type="checkbox" checked={reckless} disabled={setupDisabled || !budget.ok}
@@ -2236,7 +2280,7 @@ export default function CombatActionsPanel({
         {dice && <p className="roll-preview small" id={dicePreviewId}><strong>Dice:</strong> {dice}</p>}
         </>}
       </section>}
-       {!planning && actor && <details className="combat-enemies">
+        {showAdvanced && !planning && actor && <details className="combat-enemies">
         <summary>Browse actions by enemy</summary>
         <CombatEnemyOptions character={character} combat={combat} actor={actor} enemyLabels={enemyLabels}
           disabled={disabled}

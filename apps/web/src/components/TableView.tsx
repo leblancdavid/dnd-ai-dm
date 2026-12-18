@@ -5,10 +5,13 @@ import {
   CampaignDifficultySchema,
   DEFAULT_CAMPAIGN_DIFFICULTY,
   DEFAULT_DISRUPTIVE_ACTIONS,
+  DEFAULT_PLAYER_EXPERIENCE,
   DEFAULT_SPLIT_SCENE_TURNS,
   DEFAULT_STORY_DETAIL,
   DEFAULT_STORY_LANGUAGE,
   DisruptiveActionsSchema,
+  PLAYER_EXPERIENCE_LABELS,
+  PlayerExperienceSchema,
   SKILL_LABELS,
   STORY_LANGUAGE_LABELS,
   shortRestWindow,
@@ -172,6 +175,10 @@ export default function TableView({ session, onLeave }: Props) {
   const [promptPreference, setPromptPreference] = useState<{ key: string; open: boolean } | null>(null);
   const [targetPreview, setTargetPreview] = useState<CombatTargetPreview | null>(null);
   const [turnPlan, setTurnPlan] = useState<{ key: string; open: boolean } | null>(null);
+  const combatViewKey = "lorekeeper.combatView";
+  const [combatView, setCombatView] = useState(() => {
+    try { return localStorage.getItem(combatViewKey); } catch { return null; }
+  });
   const [actionShortcut, setActionShortcut] = useState<{ key: string; action: string } | null>(null);
   const [transcriptDrawer, setTranscriptDrawer] = useState<{
     view: "live" | "archive";
@@ -742,6 +749,8 @@ export default function TableView({ session, onLeave }: Props) {
   const needsDeathSave = current?.kind === "pc" && isDying(current);
   const withdrew = combat?.combatants.some(({ id, withdrawn }) => id === myCharacter?.id && withdrawn);
   const { session: campaignSession, openingArea } = state.play;
+  const playerExperience = campaignSession.playerExperience ?? DEFAULT_PLAYER_EXPERIENCE;
+  const focusedCombat = combatView === "focused" || (combatView !== "full" && playerExperience === "beginner");
   const difficulty = campaignSession.difficulty ?? DEFAULT_CAMPAIGN_DIFFICULTY;
   const { heroDcModifier, monsterDamagePercent, monsterTactics } = CAMPAIGN_DIFFICULTIES[difficulty];
   const streamMode = isDm && Boolean(campaignSession.streamMode);
@@ -1968,7 +1977,8 @@ export default function TableView({ session, onLeave }: Props) {
                        party={state.characters}
                        combat={combat}
                        characterLabel={showPlayerNames ? characterLabel : undefined}
-                       planning={!hasCombatTurn}
+                        planning={!hasCombatTurn}
+                        focused={focusedCombat}
                        hasPlan={hasTurnPlan}
                        shortcut={actionShortcut?.key === heroTurnKey ? actionShortcut : undefined}
                        disabled={combatInputDisabled || sending || Boolean(pendingReaction || pendingAttack)}
@@ -2078,6 +2088,36 @@ export default function TableView({ session, onLeave }: Props) {
 
         <section id="view-Settings" role="tabpanel" aria-labelledby="tab-Settings" hidden={tab !== "Settings"} className="table-panels">
           <AppearanceSettings canStream={isDm} />
+          <section className="panel">
+            <header className="panel-head"><h2>Combat display</h2></header>
+            {isDm && <label className="field">
+              <span>Player experience</span>
+              <select value={playerExperience} disabled={busy || resolving || connection !== "live"}
+                onChange={(event) => {
+                  const experience = PlayerExperienceSchema.parse(event.target.value);
+                  void runControl(() => api.setPlayerExperience(session.token, experience));
+                }}>
+                {PlayerExperienceSchema.options.map((level) => (
+                  <option key={level} value={level}>{PLAYER_EXPERIENCE_LABELS[level]}</option>
+                ))}
+              </select>
+              <small>Sets the starting combat view for players who follow the campaign default.</small>
+            </label>}
+            <label className="field">
+              <span>My combat view</span>
+              <select value={combatView === "focused" || combatView === "full" ? combatView : "campaign"}
+                onChange={(event) => {
+                  const view = event.target.value;
+                  setCombatView(view);
+                  try { localStorage.setItem(combatViewKey, view); } catch { /* Session only */ }
+                }}>
+                <option value="campaign">Campaign default ({playerExperience === "beginner" ? "Focused" : "Full"})</option>
+                <option value="focused">Focused</option>
+                <option value="full">Full</option>
+              </select>
+              <small>Focused puts common actions first. More actions opens the full set. This preference applies in this browser.</small>
+            </label>
+          </section>
           <section className="panel">
             <header className="panel-head"><h2>Character names</h2></header>
             <label className="field">

@@ -2391,11 +2391,11 @@ button:disabled {
     margin-bottom: 8px;
   }
 
-  .combat-categories {
+  .combat-turn-panel:not([data-focused]) .combat-categories {
     display: none;
   }
 
-  .combat-category-picker.field {
+  .combat-turn-panel:not([data-focused]) .combat-category-picker.field {
     display: flex;
     margin-bottom: 0;
   }

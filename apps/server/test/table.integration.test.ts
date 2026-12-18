@@ -1779,7 +1779,7 @@ describe("campaign plans and session decisions", () => {
     }
 
     const levelRange = { min: 3, max: 7 };
-    const created = await api("POST", "/api/campaigns", { body: { ...brief, length: "medium", levelRange } });
+    const created = await api("POST", "/api/campaigns", { body: { ...brief, length: "medium", levelRange, playerExperience: "beginner" } });
     assert.equal(created.status, 200);
     const host = created.body as SessionResponse;
     const join = async (name: string, level: number) => {
@@ -1831,6 +1831,7 @@ describe("campaign plans and session decisions", () => {
     assert.equal(imported.status, 201);
     const restored = (imported.body as SessionResponse).state;
     assert.equal(restored.play.entryLevel, 5);
+    assert.equal(restored.play.session.playerExperience, "beginner");
     assert.deepEqual(restored.characters.find(({ level }) => level === 5)?.supplies, lateSupplies);
     const beforeRest = await table(host.token);
     const { buildTools } = await import("../src/tools");
@@ -1843,6 +1844,7 @@ describe("campaign plans and session decisions", () => {
     const restarted = await table(late);
     assert.ok(restarted.characters.every(({ supplies }) => supplies?.lastLongRestMinute === undefined));
     assert.equal(restarted.play.entryLevel, 3);
+    assert.equal(restarted.play.session.playerExperience, "beginner");
     assert.deepEqual(restarted.characters.map(({ level }) => level).sort(), [3, 5]);
   });
 
@@ -1921,6 +1923,7 @@ describe("campaign plans and session decisions", () => {
           ...previousBackup.play,
           session: {
             ...previousBackup.play.session,
+            playerExperience: undefined,
             decision: { ...request, id: decision.id },
           },
           plan: {
@@ -1936,6 +1939,7 @@ describe("campaign plans and session decisions", () => {
     });
     assert.equal(previous.status, 201);
     assert.equal((previous.body as SessionResponse).state.plan?.preparation, undefined);
+    assert.equal((previous.body as SessionResponse).state.play.session.playerExperience, undefined);
 
     const resumed = await status("active");
     assert.equal(resumed.status, 200);
@@ -1944,6 +1948,7 @@ describe("campaign plans and session decisions", () => {
       status: "active",
       number: 2,
       storyLanguage: "adult",
+      playerExperience: "intermediate",
       decisionLeaderLimit: DEFAULT_DECISION_LEADER_LIMIT,
       decision,
     });

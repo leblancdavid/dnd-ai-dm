@@ -18,7 +18,8 @@ export function campaignLobby(input:z.output<typeof NewCampaignSchema>, {scenari
   };
   const play:CampaignPlay={
     plan,
-    session:{number:1,status:"lobby",decision:null,storyLanguage:input.storyLanguage,decisionLeaderLimit:input.decisionLeaderLimit},
+    session:{number:1,status:"lobby",decision:null,storyLanguage:input.storyLanguage,decisionLeaderLimit:input.decisionLeaderLimit,
+      playerExperience:input.playerExperience},
     pendingOpening:["**The world**",scenario.worldIntroduction,"**Opening scene**",scenario.openingScene]
       .join("\n\n")+openingHookSeparator+scenario.openingHook,
     ...(scenario.openingDecision && {openingDecision:scenario.openingDecision}),

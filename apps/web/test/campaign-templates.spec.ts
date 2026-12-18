@@ -15,13 +15,16 @@ test("a prepared one-off opens a fresh table at the selected level without sendi
   await expect(page.getByLabel("Target session duration")).toHaveCount(0);
   await page.getByLabel("Character level").selectOption("4");
   await page.getByLabel("Minimum players").fill("3");
+  await page.getByLabel("Player experience").selectOption("beginner");
   const creating=page.waitForRequest(req=>new URL(req.url()).pathname==="/api/campaigns" && req.method()==="POST");
   await page.getByRole("button",{name:"Load adventure"}).click();
   const payload=(await creating).postDataJSON();
-  expect(payload).toMatchObject({preparedAdventure:"remembered-glass",levelRange:{min:4,max:4},partyRange:{min:3,max:4}});
+  expect(payload).toMatchObject({preparedAdventure:"remembered-glass",levelRange:{min:4,max:4},partyRange:{min:3,max:4},playerExperience:"beginner"});
   expect(payload).not.toHaveProperty("premise");
   expect(payload).not.toHaveProperty("blueprint");
   await expect(page.getByRole("heading",{name:"Waiting room"})).toBeVisible();
+  await page.getByRole("tab", { name: "Settings" }).click();
+  await expect(page.getByLabel("Player experience")).toHaveValue("beginner");
 });
 
 test("campaign setup keeps template spoilers hidden while sending the full brief", async ({ page }) => {

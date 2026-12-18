@@ -54,6 +54,7 @@ import {
   SplitSceneTurnsSchema,
   StoryDetailSchema,
   StoryLanguageSchema,
+  PlayerExperienceSchema,
   SKILL_LABELS,
   playerToolEvent,
   SendMessageSchema,
@@ -3508,12 +3509,12 @@ app.post("/api/table/story/restart", async (request, reply) => {
     return reply.code(409).send({ error: "This campaign has no saved opening scene to restart from." });
   }
 
-  const { streamMode, dmOnlyNarration, difficulty, decisionTimeSeconds, decisionLeaderLimit, splitSceneTurns, storyDetail, storyLanguage, disruptiveActions, manualInitiative, storyRun = 1 } = play.session;
+  const { streamMode, dmOnlyNarration, difficulty, decisionTimeSeconds, decisionLeaderLimit, splitSceneTurns, storyDetail, storyLanguage, disruptiveActions, manualInitiative, playerExperience, storyRun = 1 } = play.session;
   const progress = campaignProgress(play);
   const startingQuest = progress.quests[0];
   const restarted: CampaignPlay = {
     plan: play.plan,
-    session: { number: 1, storyRun: storyRun + 1, status: "lobby", decision: null, streamMode, dmOnlyNarration, difficulty, decisionTimeSeconds, decisionLeaderLimit, splitSceneTurns, storyDetail, storyLanguage, disruptiveActions, manualInitiative },
+    session: { number: 1, storyRun: storyRun + 1, status: "lobby", decision: null, streamMode, dmOnlyNarration, difficulty, decisionTimeSeconds, decisionLeaderLimit, splitSceneTurns, storyDetail, storyLanguage, disruptiveActions, manualInitiative, playerExperience },
     pendingOpening: openingWithParty(opening.content, []),
     openingDecision: play.openingDecision ?? legacyOpeningDecision(opening.content),
   };
@@ -3644,6 +3645,22 @@ app.patch("/api/table/story-language", async (request, reply) => {
   const { storyLanguage } = z.object({ storyLanguage: StoryLanguageSchema }).parse(request.body);
   const play = getCampaignPlay(auth.campaign.id);
   play.session.storyLanguage = storyLanguage;
+  commitPlayUpdate(auth.campaign.id, play, []);
+  return playView(play, auth.player.id, auth.player.role);
+});
+
+app.patch("/api/table/player-experience", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") {
+    return reply.code(403).send({ error: "Only the host can change the campaign's player experience setting." });
+  }
+  if (resolving.has(auth.campaign.id)) {
+    return reply.code(409).send({ error: "Wait for the current action to resolve before changing this setting." });
+  }
+  const { playerExperience } = z.object({ playerExperience: PlayerExperienceSchema }).parse(request.body);
+  const play = getCampaignPlay(auth.campaign.id);
+  play.session.playerExperience = playerExperience;
   commitPlayUpdate(auth.campaign.id, play, []);
   return playView(play, auth.player.id, auth.player.role);
 });

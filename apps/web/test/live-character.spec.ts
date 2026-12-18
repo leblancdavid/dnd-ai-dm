@@ -26,6 +26,102 @@ test("the host can choose a story language when creating a campaign and change i
   await expect(language).toHaveValue("youth");
 });
 
+test("campaign experience sets the combat view without restricting a fighter's actions", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A guard post", tone: "heroic", playerExperience: "beginner" },
+  }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Guard" },
+  }));
+  const hostHeaders = { authorization: `Bearer ${host.token}` };
+  const headers = { authorization: `Bearer ${player.token}` };
+  expect(player.state.play.session.playerExperience).toBe("beginner");
+  expect((await request.patch("/api/table/player-experience", { headers, data: { playerExperience: "intermediate" } })).status()).toBe(403);
+  const backup = await json(await request.get("/api/table/export", { headers: hostHeaders }));
+  const copy = await json<SessionResponse>(await request.post("/api/campaigns/import", { data: backup }));
+  expect(copy.state.play.session.playerExperience).toBe("beginner");
+
+  await json(await request.post("/api/table/characters", {
+    headers, data: { name: "Guard", className: "fighter", ancestry: "Human" },
+  }));
+  await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
+  await json(await request.post("/api/table/combat/start", {
+    headers: hostHeaders, data: {
+      monsters: [{ kind: "ogre", count: 1 }], surprise: { heroIds: [], monsterIndices: [0] },
+    },
+  }));
+  await openTable(page, player);
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  const more = actions.getByRole("button", { name: "More actions", exact: true });
+  await expect(more).toBeVisible();
+  await expect(actions.getByText("Ready a weapon attack", { exact: true })).toHaveCount(0);
+  await expect(actions.getByRole("combobox", { name: "Action", exact: true })).toHaveCount(0);
+  await more.click();
+  await expect(actions.getByRole("button", { name: "Class abilities", exact: true })).toBeVisible();
+  await expect(actions.getByText("Ready a weapon attack", { exact: true })).toBeVisible();
+  await expect(actions.getByRole("option", { name: /Shove/ })).toBeAttached();
+  await actions.getByRole("button", { name: "Fewer actions", exact: true }).click();
+
+  await json(await request.patch("/api/table/player-experience", { headers: hostHeaders, data: { playerExperience: "intermediate" } }));
+  await expect(more).toHaveCount(0);
+  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.getByLabel("My combat view").selectOption("focused");
+  await page.reload();
+  await page.getByRole("tab", { name: "Story", exact: true }).click();
+  await expect(more).toBeVisible();
+  const strike = page.waitForResponse((response) =>
+    response.url().endsWith("/api/table/combat/actions") && response.request().postDataJSON()?.kind === "attack");
+  await actions.getByRole("button", { name: "Roll attack", exact: true }).click();
+  expect((await strike).ok()).toBe(true);
+});
+
+test("a sorcerer can use Metamagic from Focused combat", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A training ground", tone: "heroic", playerExperience: "beginner" },
+  }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Ada" },
+  }));
+  const headers = { authorization: `Bearer ${player.token}` };
+  const hostHeaders = { authorization: `Bearer ${host.token}` };
+  const hero = await json<Character>(await request.post("/api/table/characters", {
+    headers, data: { name: "Ada", className: "sorcerer", ancestry: "Human" },
+  }));
+  await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
+  const trained = await json<Character>(await request.post(`/api/table/characters/${hero.id}/xp`, {
+    headers: hostHeaders, data: { amount: 900 },
+  }));
+  await json(await request.post(`/api/table/characters/${hero.id}/supplies`, {
+    headers, data: { kind: "metamagic", option: "distant", revision: trained.supplies?.revision ?? 0 },
+  }));
+  await json(await request.post(`/api/table/characters/${hero.id}/prepared-spells`, {
+    headers, data: { spells: ["magic_missile"] },
+  }));
+  await json(await request.post("/api/table/combat/start", {
+    headers: hostHeaders, data: {
+      layout: "close-quarters", monsters: [{ kind: "ogre", count: 1 }], surprise: { heroIds: [], monsterIndices: [0] },
+    },
+  }));
+  await openTable(page, player);
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  await actions.getByRole("button", { name: "Cast a spell", exact: true }).click();
+  const spell = actions.getByRole("combobox", { name: "Spell", exact: true });
+  await expect(spell).toHaveValue("");
+  await spell.selectOption("magic_missile");
+  await expect(actions.getByText(/Level 1 slot \(/)).toBeVisible();
+  const metamagic = actions.getByRole("combobox", { name: "Metamagic", exact: true });
+  await expect(metamagic).toBeHidden();
+  await actions.locator("summary").filter({ hasText: /^Casting options$/ }).click();
+  await metamagic.selectOption("distant");
+  const cast = page.waitForResponse((response) =>
+    response.url().endsWith("/api/table/combat/actions") && response.request().postDataJSON()?.spell === "magic_missile");
+  await actions.getByRole("button", { name: "Cast & roll 3 darts", exact: true }).click();
+  expect((await cast).ok()).toBe(true);
+  const after = await json<TableState>(await request.get("/api/table", { headers }));
+  expect(after.characters.find(({ id }) => id === hero.id)?.supplies?.sorceryPointsSpent).toBe(1);
+});
+
 test("the host can set a one-off duration and review its pacing", async ({ page }) => {
   await page.goto("/#/dm/new");
   const length = page.getByLabel("Campaign length");
@@ -1186,9 +1282,9 @@ for (const spell of ["slow", "mass_cure_wounds"] as const) {
   });
 }
 
-test("Shield against a monster's Magic Missile is still offered after reloading", async ({ page, request }) => {
+test("Focused combat still offers Shield against a monster's Magic Missile after reloading", async ({ page, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
-    data: { setting: "A hag on the far side of a causeway", tone: "heroic" },
+    data: { setting: "A hag on the far side of a causeway", tone: "heroic", playerExperience: "beginner" },
   }));
   const player = await json<SessionResponse>(await request.post("/api/join", {
     data: { code: host.state.campaign.joinCode, name: "Ada" },

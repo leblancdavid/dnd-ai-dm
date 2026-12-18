@@ -7,6 +7,7 @@ import {
   DEFAULT_DECISION_LEADER_LIMIT,
   DEFAULT_ONE_OFF_HOURS,
   DEFAULT_PARTY_RANGE,
+  DEFAULT_PLAYER_EXPERIENCE,
   DEFAULT_STORY_LANGUAGE,
   MAX_CAMPAIGN_PLAYERS,
   MAX_CHARACTER_LEVEL,
@@ -15,6 +16,8 @@ import {
   ONE_OFF_HOURS,
   PREPARED_ADVENTURES,
   OneOffHoursSchema,
+  PLAYER_EXPERIENCE_LABELS,
+  PlayerExperienceSchema,
   STORY_LANGUAGE_LABELS,
   StoryLanguageSchema,
   type CampaignCreationStage,
@@ -125,6 +128,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
   const [startingLevel, setStartingLevel] = useState(String(DEFAULT_CAMPAIGN_LEVEL_RANGE.min));
   const [finalLevel, setFinalLevel] = useState<string | null>(null);
   const [storyLanguage, setStoryLanguage] = useState(DEFAULT_STORY_LANGUAGE);
+  const [playerExperience, setPlayerExperience] = useState(DEFAULT_PLAYER_EXPERIENCE);
   const [minPlayers, setMinPlayers] = useState(String(DEFAULT_PARTY_RANGE.min));
   const [maxPlayers, setMaxPlayers] = useState(String(DEFAULT_PARTY_RANGE.max));
   const [decisionLeaderLimit, setDecisionLeaderLimit] = useState(String(DEFAULT_DECISION_LEADER_LIMIT));
@@ -220,6 +224,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
         length,
         oneOffHours: length === "one-off" ? oneOffHours : undefined,
         storyLanguage:prepared ? "adult" : storyLanguage,
+        playerExperience,
         decisionLeaderLimit: decisionLeaderLimit === "" ? "all" : Number(decisionLeaderLimit),
         partyRange,
         levelRange,
@@ -375,6 +380,19 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
             {length === "one-off"
               ? "Every new character starts at this level."
               : "New characters begin at the starting level. Their entry level rises as the party completes story acts, reaching the final level for the finale."}
+          </p>
+
+          <label className="field">
+            <span>Player experience</span>
+            <select value={playerExperience} disabled={creating} aria-describedby="player-experience-help"
+              onChange={(event) => setPlayerExperience(PlayerExperienceSchema.parse(event.target.value))}>
+              {PlayerExperienceSchema.options.map((level) => (
+                <option key={level} value={level}>{PLAYER_EXPERIENCE_LABELS[level]}</option>
+              ))}
+            </select>
+          </label>
+          <p id="player-experience-help" className="muted small">
+            Beginner starts players in Focused combat view. Intermediate starts them in Full view. Players can switch views at any time.
           </p>
 
           {!prepared && <>

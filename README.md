@@ -328,6 +328,11 @@ device, `npm start` serves the built app at `http://127.0.0.1:8787`.
    size if the group is outside the configured range. Only the active hero's owner can
    submit an action. Enemy turns resolve automatically; the host can still
    advance turns or end the fight.
+   **Player experience** in campaign setup or **Settings → Combat display**
+   sets the default: Beginner opens Focused combat, Intermediate opens Full.
+   Focused puts common actions first; **More actions** reveals the complete
+   picker. Pending rolls and reactions still appear when needed. Players can
+   override the display under **My combat view** in their own browser.
 6. If a player changes devices, they join with the table code plus their recovery
    code. The old device is disconnected and a fresh token/code pair is issued.
 7. Sessions are remembered per browser tab, so one device can hold both a host
