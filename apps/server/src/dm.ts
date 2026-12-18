@@ -46,13 +46,13 @@ import { adjacentExits, confrontationGuidance, publicPayoff, revealedExit, revis
 import { authoredCheck, compoundInspection, preparedBenefits, heroStatus, inspectionMethod, inspectionSubject, investigationChallenge, recordedOutcomes, accessChallenge, stabilizationTarget } from "./story-benefits";
 import { helpAndAsk, inspectionCitation } from "./story-intent";
 import { canFinishByNote, checkStoryUpdate, decisionStorySchema, expandEvidence, outcomesSchema, recallScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
-import { availableRoutes, clarificationDecision, openAction, pendingBattlePuzzle, pendingDecision, settledPuzzles, superseded, withdrawIntent } from "./story-state";
+import { availableRoutes, openAction, pendingBattlePuzzle, pendingDecision, settledPuzzles, superseded, withdrawIntent } from "./story-state";
 import {beforeBattle,preparation,preparationClarification} from "./story-readiness";
 import { actorMention, objectivePassage, command, followThrough, introductionQuestion, introExchange, subjectMatch, thwarted, matchesAction, objectiveCommand, interpret, witnessedResult, spokenQuestion, resemblesObjective, words } from "./story-intent";
 import { bypassDecision, inspectControls, inspectPreview, keyClarification, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, puzzleQuestion, relatedRecollection, selectorTerms, socketClarification, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, sharedServing, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
 import { climaxArea, heardPuzzleFacts, localContacts, preparedObservation, puzzleLead, questionLead, requestedServing, witnessedReplies } from "./story-director";
-import { informationRound, proofFor } from "./story-round";
+import { deferredOutcomes, informationRound, proofFor, unansweredRound } from "./story-round";
 import { rosterView } from "./story-roster";
 import { preparedPassageGrant, unavailableStations } from "./story-route";
 import { inputDecision } from "./story-puzzles";
@@ -286,8 +286,11 @@ export async function runDmTurn(args: SkillActions & {
           args.skillActions.map(a=>a.text),args.skillActions.map(a=>a.playerId)) &&
           !uncoveredActions(args.skillActions,context.party,batch.text,batch,args.memory).length) {
         onEvent({type:"text",value:batch.text});
-        const answer=await ask.execute({playerId:null,question:"Do you take the open route or stay here a little longer?",
-          suggestions:["Check the way ahead","Look around"],suggestionChecks:[null,null],story:{outcomes:batch.outcomes}});
+        const answer=await ask.execute({playerId:null,question:batch.refused ?
+          "The way is still blocked. Do you confront the defenders or step back?" :
+          "Do you take the open route or stay here a little longer?",
+          suggestions:batch.refused ? ["Confront the opposition","Step back for now"] : ["Check the way ahead","Look around"],
+          suggestionChecks:[null,null],story:{outcomes:batch.outcomes}});
         if (answer.ok || !args.resetDraft?.()) return {text:batch.text,toolEvents:[],promptRejected:!answer.ok};
       }
     }
@@ -1293,6 +1296,23 @@ export async function runDmTurn(args: SkillActions & {
     return { text: fixSentenceSpacing(text.trim()), toolEvents, promptRejected, missingOutcome };
   };
 
+  // Some providers end the stream after a single rejection. Use the same
+  // recovery boundary as the retry limit, including the adapter's veto.
+  async function recoverUnanswered() {
+    if (args.plan?.length!=="one-off" || !local || !args.localCheck || args.scene || args.aftermath ||
+        args.conclusion || contested || context.combat?.active || toolEvents.length || args.preparedTest ||
+        args.recordedChecks?.length || !args.skillActions?.length || !offeredTools.ask_player) return;
+    const batch=unansweredRound(args.memory,local.name,context.party,args.skillActions);
+    if (!batch || !args.resetDraft?.()) return;
+    const ask=offeredTools.ask_player as {execute(input:unknown):Promise<{ok:boolean;error?:string}>};
+    text=batch.text;
+    onEvent({type:"text",value:text});
+    const response=await ask.execute(batch.prompt);
+    if (!response.ok) args.onToolRejection?.("ask_player",response.error ?? "Clarification rejected");
+    promptRejected=!response.ok;
+    return finish();
+  }
+
   for await (const raw of stream) {
     const part = raw as unknown as {
       type: string;
@@ -1622,19 +1642,10 @@ export async function runDmTurn(args: SkillActions & {
           // Never discard issued rolls, staged effects, or already released prose.
           if (replaceRejected && ++rejectedPrompts >= 2 && !toolEvents.length && !args.recordedChecks?.length &&
               !args.preparedTest && args.skillActions?.every(a => !a.plannedCheck && a.text.length <= 240) &&
-              offeredTools.ask_player && args.resetDraft?.()) {
+              offeredTools.ask_player) {
             const stations = args.plan?.preparation?.puzzles.filter((p,i) => p.areaId === local?.id && !unavailable.has(i));
             const puzzle = !conversation && stations?.length===1 && solo && /\b(?:clues?|hint|controls?|mechanism|puzzle)\b/i.test(solo.text)
               ? stations[0] : undefined;
-            const outcomes = args.skillActions.map((a,action) => {
-              const hero = context.party.find(h => h.id === a.characterId);
-              const name = hero ? characterNarrationName(hero,context.party) : "The hero";
-              const request = a.text.trim().replace(/[.!?]+$/,"");
-              return {action,status:"deferred",quote:`${name} pauses. The request “${request}” is still unresolved.`};
-            });
-            text = outcomes.map(o => o.quote).join("\n\n");
-            onEvent({type:"text",value:text});
-            const ask = offeredTools.ask_player as {execute(input:unknown):Promise<{ok:boolean;error?:string}>};
             const inspection = solo && /^(inspect|examine|study|check)$/.test(verb ?? "") &&
               solo.text.match(/^\w+ (?:the )?([\p{L} ’'-]{2,80})[.!]?$/u)?.[1];
             const pickup=solo && transfer(solo.text);
@@ -1645,13 +1656,19 @@ export async function runDmTurn(args: SkillActions & {
             const searches=!solo && args.skillActions.every(a=>/^(inspect|examine|search|study|read|check)$/.test(interpret(a.text).verb));
             const focus=searches && args.skillActions.map(a=>command(a.text).split(" for ")[0].replace(/^\w+ /,""))
               .find(s=>/^[\p{L} ’'-]{2,60}$/u.test(s) && !/^(surroundings|area|room)$/.test(s));
-            const owner=args.plan?.length==="one-off" && local && !args.scene && !contested &&
-              !puzzle && !item && !inspection && !focus && clarificationDecision(args.memory,local.name,
-                context.party.flatMap(h=>h.playerId ? [h.playerId] : []),args.skillActions,args.skillActions.map(a=>{
-                  const h=context.party.find(h=>h.id===a.characterId && h.playerId===a.playerId && heroStatus(h)==="standing");
-                  return h ? characterNarrationName(h,context.party) : "";
-                }));
-            const result = await ask.execute(owner ? {...owner,story:{outcomes}} : {playerId:solo?.playerId ?? null,
+            if (!puzzle && !item && !inspection && !focus) {
+              const recovery=await recoverUnanswered();
+              if (recovery) return recovery;
+            }
+            if (!args.resetDraft?.()) break;
+            const outcomes=deferredOutcomes(args.skillActions,args.skillActions.map(a=>{
+              const hero=context.party.find(h=>h.id===a.characterId && h.playerId===a.playerId);
+              return hero ? characterNarrationName(hero,context.party) : "The hero";
+            }));
+            text=outcomes.map(o=>o.quote).join("\n\n");
+            onEvent({type:"text",value:text});
+            const ask=offeredTools.ask_player as {execute(input:unknown):Promise<{ok:boolean;error?:string}>};
+            const result = await ask.execute({playerId:solo?.playerId ?? null,
               question:focus ? `Which detail of the ${focus} should you compare with what you already know?` :
                 item ? again ? `Do you search here for the ${item} or ask where to find it?` :
                 `Where are you looking for the ${item}?` :
@@ -1798,6 +1815,7 @@ export async function runDmTurn(args: SkillActions & {
       return {...result,text:quote,promptRejected:!response.ok};
     }
   }
+  if (result.promptRejected && rejectedPrompts===1) return await recoverUnanswered() ?? result;
   return result;
 }
 

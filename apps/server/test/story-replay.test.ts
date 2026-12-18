@@ -9,7 +9,7 @@ import { preparedPassage } from "../src/story-puzzles";
 import { recallScene, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "../src/story-memory";
 import { assessTurn, commitTurn, verifyReplay, type ReplayCase, type ReplayTurn } from "../src/story-replay";
 import { storyReport } from "../src/story-report";
-import { informationRound, inspectionProof } from "../src/story-round";
+import { informationRound, inspectionProof, unansweredRound } from "../src/story-round";
 import { challengeId, recordedOutcomes } from "../src/story-benefits";
 import { checkDisposition, clarificationDecision, emptyMemory, endingError, openAction, trackActions, withdrawIntent } from "../src/story-state";
 
@@ -51,6 +51,29 @@ test("a failed physical check survives a discarded draft and finishes without co
   assert.equal(after.actions![0].status,"failure");
   assert.equal(after.actions![0].check,roll.summary);
   assert.ok(!after.benefits?.length);
+});
+
+test("a rejected simultaneous draft can ask one owner while preserving both unresolved requests",()=>{
+  const t=snapshot("opening").before;
+  t.memory=emptyMemory();
+  const actions=t.party.map((h,i)=>({playerId:h.playerId!,characterId:h.id,actionId:`draft-${i}`,
+    text:i ? "Inspect the prints beside the path." : "Ask Mara where she saw the boat."}));
+  t.round={actions,party:true,results:[]};
+  submitStoryRound(t.plan,t.memory,t.view,t.party,t.round);
+  const recover=()=>unansweredRound(t.memory,t.view.location,t.party,actions);
+  const batch=recover()!;
+  t.text=batch.text;
+  t.update=batch.prompt.story;
+  t.question=batch.prompt.question;
+  assert.equal(assessTurn(t).accepted,true);
+  assert.equal(batch.prompt.playerId,actions[0].playerId);
+  const after=commitTurn(t,true);
+  assert.deepEqual(after.actions?.filter(openAction).map(a=>a.actionId),actions.map(a=>a.actionId));
+  t.memory.actions![1].check="Recorded";
+  assert.equal(recover(),undefined);
+  delete t.memory.actions![1].check;
+  t.memory.actions![1].witnesses=[actions[1].playerId];
+  assert.equal(recover(),undefined);
 });
 
 test("a clarification can be withdrawn by its owner without recommending the submitted settings",()=>{

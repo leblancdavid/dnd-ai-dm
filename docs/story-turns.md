@@ -82,6 +82,14 @@ A narrator can join two sources with a semicolon and follow them with a
 sensory detail. The full reading must match one public message; combining
 private readings across seats would leak evidence. See `story-key-bank.test.ts`.
 
+An invalid `ask_player` can be the provider's last tool call. Waiting for a
+second rejection left some rounds without a question. `dm.ts` can use
+`unansweredRound` in `story-round.ts` at stream end or at the retry limit.
+It needs the original public submissions and an adapter-approved draft
+reset. Revalidate the replacement through the same tool. A clarification
+keeps every request open and earns no fulfillment credit. The “rejected
+simultaneous draft” regression in `story-replay.test.ts` checks this boundary.
+
 ## Debugging a blocked journey
 
 Start at the turn that granted access. A later failed travel command often
@@ -150,8 +158,9 @@ classifies cited sentences, and negotiated passage still depends on the
 wording of the grant. Existing saves with an unknown destination remain
 unknown. A new sighting cannot restore someone who actually left.
 
-The local passage path covers a single successful persuasion check and
-compatible supporting appeals. Other negotiations still rely on the model
+The local passage path covers a single successful persuasion check with
+compatible supporting appeals, or independently bound failures for every
+speaker. Mixed outcomes still rely on the model
 and citation checks. A future commitment record should distinguish an offer,
 acceptance and fulfillment, including who witnessed each step. Any new
 persisted field needs a shared schema and tests for older saves, exports,

@@ -200,6 +200,32 @@ playtesting ask what the players feared would happen, which choice changed
 their odds and what the ending gave them credit for. Record answers before
 showing them simulation results.
 
+### Public matched ten: action recovery
+
+The same ten plan hashes, two-seat rosters, personalities, Standard difficulty
+and combat seeds were used on both revisions. All ten runs count, including
+children that exited unsuccessfully. The action totals differ because the
+players made different decisions and several runs stopped early.
+
+| Metric | `8c13dd1` | `4cde266` |
+| --- | ---: | ---: |
+| Valid turns | 282/289 | 161/166 |
+| Fulfilled submissions | 259/330 | 145/197 |
+| Unresolved routine requests | 4.35% | 5.77% |
+| Clean endings | 0/10 | 2/10 |
+| Victories / defeats / other | 4 / 1 / 5 | 4 / 1 / 5 |
+| Outstanding actions | 19 | 9 |
+| Critical continuity errors | 9 | 1 |
+| Forgotten promises / unsupported facts | 2 / 6 | 0 / 2 |
+| Median / p95 response (ms) | 4931 / 10469 | 4687 / 12017 |
+| Narration / coherence / pacing / agency / payoff (out of 5) | 3.3 / 3.1 / 2.2 / 2.8 / 2.3 | 3.6 / 3.8 / 2.5 / 3.4 / 2.7 |
+
+All five interruptions on `4cde266` lacked a validated next question.
+Two involved simultaneous requests. Listener coverage was incomplete, and
+one solve lacked supporting evidence. Shorter exposure limits what can be
+inferred from lower error counts. This run predates the ending changes in
+`ed49826`. A corrected replay cannot change these grades.
+
 `--restart` saves the
 play state and message history into a disposable SQLite database, exits the
 writer and reconnects each simulated seat in a fresh reader before resuming.

@@ -270,6 +270,18 @@ test("simultaneous appeals bind permission to the successful speaker through rel
   const names=["Ada","Ben"];
   const batch=preparedPassageGrant(plan,from,emptyMemory(),settled,round,names,witnesses)!;
   assert.deepEqual(batch.outcomes.map(o=>o.status),["success","resolved"]);
+  const demands=[{...actions[0],text:"Tell the workers the yard’s alarm has sounded and demand passage to the entrance."},actions[1]];
+  const failures=demands.map(a=>({...roll,playerId:a.playerId,success:false,challengeId:actionCheckId(plan,from,a,check)}));
+  const denied={...round,actions:demands,results:failures};
+  const refusal=preparedPassageGrant(plan,from,emptyMemory(),settled,denied,names,witnesses)!;
+  assert.equal(refusal.refused,true);
+  assert.deepEqual(refusal.outcomes.map(o=>o.status),["failure","failure"]);
+  assert.equal(passageDecision(terms,{...denied,results:[failures[1],failures[1]]},names,witnesses),undefined);
+  assert.equal(passageDecision(terms,{...denied,results:[roll,failures[1]]},names,witnesses),undefined);
+  const refused=emptyMemory();
+  trackActions(refused,"Warehouse Towpath",denied,refusal.outcomes,undefined,false,false,witnesses,names);
+  recordPassage(plan,refused,from,denied,witnesses,settled);
+  assert.equal(travelObstacle(plan,from,to,refused,settled)?.kind,"guard");
   for (const change of [{success:false},{playerId:"b"},{challengeId:null}])
     assert.equal(passageDecision(terms,{...round,results:[{...roll,...change}]},names,witnesses),undefined);
   assert.equal(passageDecision(terms,round,names,["a"]),undefined);
@@ -1256,6 +1268,13 @@ test("reversible tests, near miss, paid bypass and final press use the normal sa
   assert.deepEqual(heardPuzzleFacts(plan,0,memory,{...view,witnesses:["a","b"]},history),[]);
   const written=structuredClone(memory);
   const facts=heardPuzzleFacts(plan,0,memory,view,history);
+  const survey=`At the first, ${facts.map(f=>f.replace(/^The /,"a ").slice(0,-1)).join(", ")}, and instructions say the release breaks the seal.`;
+  joined.puzzles[0].clues=[survey];
+  assert.deepEqual(heard(survey),facts);
+  for (const changed of [survey.replace("first","second"),survey.replace(" says "," says perhaps ")]) {
+    joined.puzzles[0].clues=[changed];
+    assert.deepEqual(heard(changed),[]);
+  }
   const readings=facts.map(f=>f.replace(/^The (.+?) says (.+)$/,"Ada reads the $1 beside the controls: “$2”"));
   written.puzzles[0].clues=readings;
   const transcript=[{role:"assistant" as const,narration:readings}];
@@ -1279,7 +1298,19 @@ test("reversible tests, near miss, paid bypass and final press use the normal sa
   assert.equal(move(`Fully press the ${position} spring key.`)?.kind,"solved");
   for (const side of ["left","middle","right"]) {
     assert.deepEqual(move(`Fully depress the ${side} key.`),move(`Press the ${side} key`));
+    for (const verb of ["press","test"]) {
+      const request=`${verb} ${side}`;
+      const event=move(request)!;
+      assert.deepEqual(event,move(`${request} key`));
+      const attempt=puzzle.mechanics.moves![event.moves![0]].attempt;
+      const quote=preparedPassage(puzzle,event,"Ada") ?? `Ada ${attempt} ${event.quote}`;
+      assert.equal(checkStoryUpdate({puzzle:event,outcomes:[{action:0,status:"resolved",quote}]},
+        quote,plan,memory,view,[],party,[request],["a"]),null);
+    }
   }
+  plan.preparation!.puzzles.push(structuredClone(puzzle));
+  assert.equal(preparedMove(plan,"inn","press middle",new Set([1])),undefined);
+  plan.preparation!.puzzles.pop();
   const sweep="Lightly test each key and observe which pin moves.";
   const tests=move(sweep)!;
   const trace="Lightly test each key and trace its spring to identify the intake pin.";

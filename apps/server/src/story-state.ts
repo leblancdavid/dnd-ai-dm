@@ -676,7 +676,7 @@ export function clarificationDecision(memory:NarrativeMemory|undefined,location:
   const task=entry.steps?.[0]?.text ?? entry.intent;
   // Quoting a player's selection in either field can turn a clarification
   // into a recommendation. The opaque reference still targets this request.
-  if (/\b(?:left|middle|right)\b/i.test(entry.intent) && /\b(?:socket|key|pin|path|station|selector|peg)s?\b/i.test(entry.intent))
+  if (/\b(?:left|middle|right|low|high)\b/i.test(entry.intent) && /\b(?:socket|key|pin|path|station|selector|peg|bell|gong|note)s?\b/i.test(entry.intent))
     return {playerId:entry.playerId,question:`${name}, which single operation do you want to try first, or do you withdraw that request?`,
       suggestions:[withdrawal(entry,records,true)],suggestionChecks:[null]};
   const label=task.length>150 ? `${task.slice(0,147)}…` : task.replace(/[.!?]$/,"");

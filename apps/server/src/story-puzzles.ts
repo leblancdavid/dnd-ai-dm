@@ -1073,6 +1073,12 @@ function earlyGong(puzzle:Puzzle,index:number) {
 export function stationRequest(plan:CampaignPlan,index:number,text:string) {
   const puzzles=plan.preparation?.puzzles;
   const area=puzzles?.[index]?.areaId;
+  // A bare position can identify a key only when there is one device in
+  // the room. Resolve before filtering out completed or unavailable devices.
+  const short=text.trim().match(/^(press|test) (?:the )?(left|middle|right)[.!]?$/i);
+  if (short && area && puzzles?.[index]?.mechanics?.keyBank &&
+      puzzles.filter(p=>p.areaId===area).length===1)
+    return `${short[1]} the ${short[2]} key`;
   const qualified=command(text).match(/(?:^| )pull ([\p{L}\p{N} -]+?) handle\b/u);
   if (qualified && puzzles && area) {
     const targets=puzzles.filter(p=>p.areaId===area && controlNames(p).has(qualified[1]) &&

@@ -38,12 +38,17 @@ export const passageId = (encounter:number, actionId:string) => `passage:${encou
 
 // A supporting appeal is speech only. Never include payment, movement,
 // threats, a second task or a conditional offer in this local decision.
-function appeal(text: string, defenders: string) {
+function appeal(text: string, defenders: string, refusal=false) {
   const request = text.trim().replace(/[.!]$/, "");
   if (/\b(?:if|unless|until|only|instead|or|then|after|before|will|would|promise|pay|give|never|not|without)\b/i.test(request)) return;
   const direct = request.match(/^(ask|persuade) (?:the )?(\p{L}+) (?:for passage|to let (?:the party|us) (?:pass|through))$/iu);
   if (direct && direct[2].toLowerCase() === defenders)
     return direct[1].toLowerCase() === "ask" ? `asks the ${defenders} for passage` : `appeals to the ${defenders} for passage`;
+  // A named destination cannot authorize a grant on an inferred edge.
+  // A refusal leaves every exit unchanged.
+  const demand=refusal && request.match(/^tell (?:the )?(\p{L}+) (?:the )?(?:[\p{L}’'-]+ ){0,4}(?:warning|alarm|signal|bell) (?:has sounded|has rung|sounded|rang) and (?:ask for|demand) passage to (?:the )?(\p{L}+)$/iu);
+  if (demand && demand[1].toLowerCase()===defenders)
+    return `asks the ${defenders} for passage to the ${demand[2]}`;
   const warning = request.match(/^tell (?:the )?(\p{L}+) ((?:the )?(?:[\p{L}-]+ ){0,4}(?:warning|alarm|signal|bell) (?:has sounded|has rung|sounded|rang)) and (?:urgently )?(?:ask|urge) them to let (?:the party|us) (?:pass|through)(?: immediately| to (?:check on|help|aid|rescue) (?:the )?\p{L}+)?$/iu);
   if (warning && warning[1].toLowerCase() === defenders && !/\band\b/i.test(warning[2]))
     return `tells the ${defenders} ${warning[2]} and asks for passage`;
@@ -57,7 +62,7 @@ export function passageCheckId(plan: CampaignPlan, area: string, action: Action,
   if (!goal || /[?;"“”]|[.!]\s*\S/.test(reason)) return;
   const options = plan.encounters.flatMap((e,i) => {
     const terms = e.areaId === area && passageTerms(plan,i);
-    return terms && terms.defenders === goal[1] && appeal(action.text,terms.defenders) ? [terms] : [];
+    return terms && terms.defenders === goal[1] && appeal(action.text,terms.defenders,true) ? [terms] : [];
   });
   if (options.length !== 1) return;
   const id = passageId(options[0].encounter,action.actionId);
@@ -67,20 +72,24 @@ export function passageCheckId(plan: CampaignPlan, area: string, action: Action,
 export function passageDecision(terms: Terms, round: SkillCheckRound, actors: string[], witnesses: string[]) {
   const {actions,results} = round;
   const [roll] = results;
-  if (!round.party || round.followers?.length || results.length !== 1 || !roll.success || roll.skill !== "persuasion" ||
+  const refused=results.length===actions.length && results.every(r=>r.success===false && r.skill==="persuasion");
+  if (!round.party || !actions.length || round.followers?.length ||
+      !refused && (results.length !== 1 || !roll.success || roll.skill !== "persuasion") ||
       new Set(actions.map(a=>a.playerId)).size !== actions.length || new Set(actions.map(a=>a.actionId)).size !== actions.length) return;
   const owner = actions.findIndex(a=>a.playerId===roll.playerId);
   const id = actions[owner]?.actionId;
   if (!id || roll.challengeId !== passageId(terms.encounter,id)) return;
   const outcomes = [];
   for (const [action, entry] of actions.entries()) {
-    const attempt = appeal(entry.text, terms.defenders);
+    const attempt = appeal(entry.text, terms.defenders,refused);
+    if (refused && !results.some(r=>r.playerId===entry.playerId && entry.actionId &&
+        r.challengeId===passageId(terms.encounter,entry.actionId))) return;
     if (!entry.actionId || !actors[action] || !witnesses.includes(entry.playerId) || !attempt ||
-        entry.plannedCheck && (action !== owner || entry.plannedCheck.skill !== "persuasion")) return;
-    const response = action === owner ? "agree to let the party through" : "hear the request";
+        entry.plannedCheck && (!refused && action !== owner || entry.plannedCheck.skill !== "persuasion")) return;
+    const response = refused ? "refuse passage" : action === owner ? "agree to let the party through" : "hear the request";
     const quote = `${actors[action]} ${attempt}. The ${terms.defenders} ${response}.`;
     if (quote.length > 400) return;
-    outcomes.push({action, quote, status:action === owner ? "success" as const : "resolved" as const});
+    outcomes.push({action, quote, status:refused ? "failure" as const : action === owner ? "success" as const : "resolved" as const});
   }
-  return {outcomes, text:outcomes.map(o=>o.quote).join("\n\n")};
+  return {outcomes, refused, text:outcomes.map(o=>o.quote).join("\n\n")};
 }

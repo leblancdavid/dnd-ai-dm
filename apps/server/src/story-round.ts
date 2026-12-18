@@ -3,12 +3,34 @@ import { accessChallenge, authoredCheck, challengeId, heroStatus, investigationC
 import { observationSubject, pairedObservations, preparedObservation } from "./story-director";
 import { command, inspectionKey, interpret, matchesAction, objectiveCommand, surveyRequest } from "./story-intent";
 import type { StoryUpdate } from "./story-memory";
-import { checkDisposition, controlSnapshot, openAction, superseded } from "./story-state";
+import { checkDisposition, clarificationDecision, controlSnapshot, openAction, superseded } from "./story-state";
 import { characterNarrationName } from "./story-narration";
 
 type Outcome=NonNullable<StoryUpdate["outcomes"]>[number];
 type Prompt={question:string;suggestions:string[]};
 type Decision={outcome:Outcome;fact?:string;callback?:StoryUpdate["callback"];prompt?:Prompt};
+
+export function deferredOutcomes(actions:SkillCheckRound["actions"],names:string[]) {
+  return actions.map((a,action)=>({action,status:"deferred" as const,
+    quote:`${names[action]} pauses. The request “${a.text.trim().replace(/[.!?]+$/,"")}” is still unresolved.`}));
+}
+
+// Reconstruct from the original public submissions only. No text or effects
+// from the rejected proposal survive. The caller must still reset the draft
+// and submit this through the normal decision validator.
+export function unansweredRound(memory:NarrativeMemory|undefined, location:string, party:Character[],
+  actions:(SkillCheckRound["actions"][number] & {characterId:string})[]) {
+  if (!actions.length || actions.some(a=>a.text.length>240 || /[“”"\r\n]/.test(a.text))) return;
+  const witnesses=party.flatMap(h=>h.playerId ? [h.playerId] : []);
+  const names=actions.map(a=>{
+    const h=party.find(h=>h.id===a.characterId && h.playerId===a.playerId && heroStatus(h)==="standing");
+    return h ? characterNarrationName(h,party) : "";
+  });
+  const owner=clarificationDecision(memory,location,witnesses,actions,names);
+  if (!owner) return;
+  const outcomes=deferredOutcomes(actions,names);
+  return {text:outcomes.map(o=>o.quote).join("\n\n"),prompt:{...owner,story:{outcomes}}};
+}
 
 // Only the engine can supply this proof. A narrator's status, action number
 // or copy of a prepared fact alone is insufficient. Match the complete

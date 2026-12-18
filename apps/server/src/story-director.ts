@@ -522,9 +522,24 @@ export function heardPuzzleFacts(plan:CampaignPlan,index:number,memory:Narrative
   const [first,second]=[...prepared];
   const pair=prepared.size===2 && /^The .+ says .+\.$/.test(first) && /^The .+ says .+\.$/.test(second)
     ? `${first.slice(0,-1)}; the ${second.slice(4)}` : undefined;
+  // A survey of several stations can cite two sources inline. Accept only
+  // the two complete propositions in order, with a separate instruction
+  // clause. Never turn the rest of the survey into additional evidence.
+  const inline=pair && `${first.slice(4,-1)}, ${second.slice(4,-1)}, `;
+  const order=plan.oneOffRoute?.flatMap(b=>b.kind==="puzzle" && plan.preparation?.puzzles[b.index]?.areaId===view.areaId ? [b.index] : []);
   const recorded = new Set(local.flatMap(p=>p.clues.flatMap(line=>{
     if (superseded(memory,line)) return [];
     const facts = line.split(/(?<=[.!?][”"]?)\s+/);
+    const survey=inline && facts.length===1 && spoken.has(line) &&
+      line.match(/^At the (first|second|third|fourth)(?: station)?, (.+)$/u);
+    const sources=survey && survey[2].replace(/(^|, )(?:a|an|the) (?=[\p{L} -]+ says )/gu,"$1");
+    if (inline && survey && sources && order?.[["first","second","third","fourth"].indexOf(survey[1])]===index &&
+        sources.startsWith(inline) && /^and (?:the )?(?:instructions|directions) (?:say|explain|describe) /u.test(sources.slice(inline.length)) &&
+        !/\b(?:false|wrong|incorrect|forged|untrue|lie|lies|unreliable|misleading)\b/i.test(line)) {
+      spoken.add(first);
+      spoken.add(second);
+      return [first,second];
+    }
     const reading=facts[0].replace(/[*_`]/g,"");
     if (readings.some(lines=>lines.some(s=>s.replace(/[*_`]/g,"")===reading))) {
       const fact=[...prepared].find(f=>spokenReading(f,reading));
