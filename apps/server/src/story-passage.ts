@@ -1,0 +1,86 @@
+import type { CampaignPlan, SkillCheckRound } from "@dnd/shared";
+import { command } from "./story-intent";
+
+// Resolve one directed edge from the authored route, independent of which
+// puzzles have since been solved or which way the party entered the area.
+export function encounterExit(plan: CampaignPlan, encounter: number) {
+  const route = plan.oneOffRoute ?? [];
+  const from = plan.encounters[encounter]?.areaId;
+  const at = route.findIndex(b => b.kind === "combat" && b.index === encounter);
+  if (at < 0 || !from) return;
+  for (const beat of route.slice(at + 1)) {
+    const to = beat.kind === "puzzle" ? plan.preparation?.puzzles[beat.index]?.areaId : plan.encounters[beat.index]?.areaId;
+    if (!to || to === from) continue;
+    if (plan.routes.some(r => r.from === from && r.to === to || r.from === to && r.to === from))
+      return {encounter, from, to};
+    return;
+  }
+}
+
+// Compile only an unconditional alternative. Additional costs, promises,
+// target locations and ambiguous guards still require live adjudication.
+export function passageTerms(plan: CampaignPlan, encounter: number) {
+  if (plan.length !== "one-off" || encounter === plan.mainStory.climax?.encounterIndex) return;
+  const edge = encounterExit(plan, encounter);
+  if (!edge) return;
+  const alternatives = plan.encounters[encounter].alternatives;
+  // A later sentence can qualify an otherwise unconditional offer.
+  if (/\b(?:only|if|unless|until|provided|requires?|must|first|payment|pay|toll|promise|before|after)\b/i.test(alternatives)) return;
+  const alternative = alternatives.split(/,\s+or\s+|[.!;]/i)[0].trim();
+  const match = alternative.match(/^(?:persuade|ask) (?:the )?(\p{L}+s) to (?:open (?:the )?(?:barricade|gate|door|path|way|road)|allow passage|let (?:you|the party) (?:pass|through)|grant passage)$/iu);
+  if (match) return {...edge, defenders:match[1].toLowerCase()};
+}
+
+type Terms = NonNullable<ReturnType<typeof passageTerms>>;
+type Action = SkillCheckRound["actions"][number];
+
+export const passageId = (encounter:number, actionId:string) => `passage:${encounter}:${actionId}`;
+
+// A supporting appeal is speech only. Never include payment, movement,
+// threats, a second task or a conditional offer in this local decision.
+function appeal(text: string, defenders: string) {
+  const request = text.trim().replace(/[.!]$/, "");
+  if (/\b(?:if|unless|until|only|instead|or|then|after|before|will|would|promise|pay|give|never|not|without)\b/i.test(request)) return;
+  const direct = request.match(/^(ask|persuade) (?:the )?(\p{L}+) (?:for passage|to let (?:the party|us) (?:pass|through))$/iu);
+  if (direct && direct[2].toLowerCase() === defenders)
+    return direct[1].toLowerCase() === "ask" ? `asks the ${defenders} for passage` : `appeals to the ${defenders} for passage`;
+  const warning = request.match(/^tell (?:the )?(\p{L}+) ((?:the )?(?:[\p{L}-]+ ){0,4}(?:warning|alarm|signal|bell) (?:has sounded|has rung|sounded|rang)) and (?:urgently )?(?:ask|urge) them to let (?:the party|us) (?:pass|through)(?: immediately| to (?:check on|help|aid|rescue) (?:the )?\p{L}+)?$/iu);
+  if (warning && warning[1].toLowerCase() === defenders && !/\band\b/i.test(warning[2]))
+    return `tells the ${defenders} ${warning[2]} and asks for passage`;
+}
+
+// Bind at roll time while the actual check reason is available. A later
+// narration or an unrelated Persuasion success cannot create this binding.
+export function passageCheckId(plan: CampaignPlan, area: string, action: Action, reason: string) {
+  if (!action.actionId || plan.length !== "one-off") return;
+  const goal = command(reason).match(/^(?:persuade|convince|ask) (\p{L}+) to (?:let (?:you|us|party) (?:pass|through)|allow passage|open (?:road|gate|path|way|barricade))(?: after (?:[\p{L}-]+ ){0,3}(?:warning|alarm|signal|bell))?$/u);
+  if (!goal || /[?;"“”]|[.!]\s*\S/.test(reason)) return;
+  const options = plan.encounters.flatMap((e,i) => {
+    const terms = e.areaId === area && passageTerms(plan,i);
+    return terms && terms.defenders === goal[1] && appeal(action.text,terms.defenders) ? [terms] : [];
+  });
+  if (options.length !== 1) return;
+  const id = passageId(options[0].encounter,action.actionId);
+  if (id.length <= 80) return id;
+}
+
+export function passageDecision(terms: Terms, round: SkillCheckRound, actors: string[], witnesses: string[]) {
+  const {actions,results} = round;
+  const [roll] = results;
+  if (!round.party || round.followers?.length || results.length !== 1 || !roll.success || roll.skill !== "persuasion" ||
+      new Set(actions.map(a=>a.playerId)).size !== actions.length || new Set(actions.map(a=>a.actionId)).size !== actions.length) return;
+  const owner = actions.findIndex(a=>a.playerId===roll.playerId);
+  const id = actions[owner]?.actionId;
+  if (!id || roll.challengeId !== passageId(terms.encounter,id)) return;
+  const outcomes = [];
+  for (const [action, entry] of actions.entries()) {
+    const attempt = appeal(entry.text, terms.defenders);
+    if (!entry.actionId || !actors[action] || !witnesses.includes(entry.playerId) || !attempt ||
+        entry.plannedCheck && (action !== owner || entry.plannedCheck.skill !== "persuasion")) return;
+    const response = action === owner ? "agree to let the party through" : "hear the request";
+    const quote = `${actors[action]} ${attempt}. The ${terms.defenders} ${response}.`;
+    if (quote.length > 400) return;
+    outcomes.push({action, quote, status:action === owner ? "success" as const : "resolved" as const});
+  }
+  return {outcomes, text:outcomes.map(o=>o.quote).join("\n\n")};
+}

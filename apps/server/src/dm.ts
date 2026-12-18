@@ -54,7 +54,7 @@ import { clauses, conflict, permissionFor, permissionRequest, promisedCollection
 import { climaxArea, heardPuzzleFacts, localContacts, preparedObservation, puzzleLead, questionLead, requestedServing, witnessedReplies } from "./story-director";
 import { informationRound, proofFor } from "./story-round";
 import { rosterView } from "./story-roster";
-import { unavailableStations } from "./story-route";
+import { preparedPassageGrant, unavailableStations } from "./story-route";
 import { inputDecision } from "./story-puzzles";
 
 export interface DmTurnResult {
@@ -276,6 +276,20 @@ export async function runDmTurn(args: SkillActions & {
       if (pending?.plannedCheck && check && (await check.execute({characterId:pending.characterId,
           skill:pending.plannedCheck.skill,dc:pending.plannedCheck.dc,reason:pending.plannedCheck.reason})).ok)
         return {text:"",toolEvents:[]};
+    }
+    if (args.recordedChecks?.some(r=>r.challengeId?.startsWith("passage:")) && !args.battleWon &&
+        !args.memory?.actions?.some(a=>a.conflict && openAction(a))) {
+      const round={actions:args.skillActions,results:args.recordedChecks,party:true};
+      const batch=preparedPassageGrant(args.plan,local.id,args.memory,settled,round,names,audience);
+      if (batch && !checkStoryUpdate(batch,batch.text,args.plan,args.memory,
+          {areaId:local.id,location:local.name,witnesses:audience},[...settled],context.party,
+          args.skillActions.map(a=>a.text),args.skillActions.map(a=>a.playerId)) &&
+          !uncoveredActions(args.skillActions,context.party,batch.text,batch,args.memory).length) {
+        onEvent({type:"text",value:batch.text});
+        const answer=await ask.execute({playerId:null,question:"Do you take the open route or stay here a little longer?",
+          suggestions:["Check the way ahead","Look around"],suggestionChecks:[null,null],story:{outcomes:batch.outcomes}});
+        if (answer.ok || !args.resetDraft?.()) return {text:batch.text,toolEvents:[],promptRejected:!answer.ok};
+      }
     }
     if (!solo && args.memory && !args.battleWon && (args.recordedChecks?.length ?? 0)<args.skillActions.length) {
       const round={actions:args.skillActions,results:args.recordedChecks ?? [],party:true};

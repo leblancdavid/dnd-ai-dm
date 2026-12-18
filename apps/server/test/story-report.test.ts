@@ -294,6 +294,13 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
   const verifyGrant=()=>storyReport([negotiated.map((r,ordinal)=>JSON.stringify({...r,ordinal,
     runId:negotiated[0].runId,planHash:negotiated[0].planHash})).join("\n")]).metrics.cleanEndings;
   assert.equal(verifyGrant(),1);
+  negotiated[7].checks[0].challenge="passage:3:pass";
+  assert.equal(verifyGrant(),0);
+  negotiated[0].start.map.passageTerms=[{...path,encounter:3,defenders:"guards"}];
+  assert.equal(verifyGrant(),1);
+  negotiated[7].checks[0].challenge="passage:3:other";
+  assert.equal(verifyGrant(),0);
+  delete negotiated[7].checks[0].challenge;
   const local=structuredClone(negotiated);
   delete local[7].passage;
   local[0].start.map.localStations=[{encounter:3,station:1,prerequisite:0}];

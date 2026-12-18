@@ -1,5 +1,6 @@
 import type { CampaignPlan, CampaignProgress, Character, NarrativeMemory, SkillCheckRound, StoryStage } from "@dnd/shared";
-import { benefitError } from "./story-benefits";
+import { benefitError, challengeId } from "./story-benefits";
+import { passageCheckId } from "./story-passage";
 import { checkStoryUpdate, uncoveredActions, type StoryUpdate, type viewpoint } from "./story-memory";
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { preparedMove } from "./story-puzzles";
@@ -18,6 +19,12 @@ type Turn = {
   victory: boolean;
   allowInspection: boolean;
 };
+
+export function actionCheckId(plan: CampaignPlan, area: string, action: SkillCheckRound["actions"][number],
+  check: Parameters<typeof challengeId>[3]) {
+  return challengeId(plan,area,action.text,check) ??
+    (check.skill === "persuasion" ? passageCheckId(plan,area,action,check.reason) : undefined) ?? null;
+}
 
 export function actingNamesFor(round: SkillCheckRound | undefined, party: Character[]) {
   return (round?.actions ?? []).map(action => {

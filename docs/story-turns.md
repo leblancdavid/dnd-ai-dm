@@ -57,6 +57,49 @@ targets, missing receipts, commitment and retry.
 Run the [one-off evaluation](one-off-evaluation.md) and the workspace tests.
 Review changes to both acceptance and saved state before using a new baseline.
 
+## Debugging a blocked journey
+
+Start at the turn that granted access. A later failed travel command often
+just exposes a missing grant. In one simultaneous appeal, the successful
+hero's paragraph described the guards clearing a cart and the other hero's
+paragraph contained the invitation. Reading the whole scene made the outcome
+obvious, but neither action had both the check and the permission evidence.
+Combining arbitrary paragraphs could give one player credit for another
+player's roll.
+
+Check the acting seat, check result, action ID, witnessed outcome and
+`memory.passages` before and after reload. Then check the exact direction of
+the journey and any independent puzzle gate. A grant lets the party choose
+whether to cross. It grants no loot, moves nobody and leaves the defenders
+in place. A detour requires actual travel and does not open the guarded exit.
+
+### Which module to inspect
+
+1. `story-passage.ts` finds the next distinct connected area on the authored
+   route. `passageTerms` recognizes simple, unconditional alternatives such
+   as “Persuade the workers to open the gate.” A conditional bargain or a
+   request involving payment needs live adjudication.
+2. `story-adjudication.ts` binds the roll while the check reason is available.
+   Authored skill challenges take precedence. A recognized appeal uses
+   `passage:<encounter>:<actionId>` in the existing `challengeId` field.
+   Never infer this ID from a saved dice summary.
+3. `dm.ts` can render the successful appeal locally when the guard is the
+   active obstacle. `passageDecision` gives the permission sentence to the
+   successful speaker. Supporting appeals get their own acknowledgments.
+4. `story-route.ts` checks the cited evidence in `recordPassage` after the
+   round completes. `encounterPassage` validates the saved edge for both
+   battle selection and narration. `travelObstacle` checks puzzle locks
+   before defenders for live travel, simulated travel and exit hints.
+5. `story-report.ts` checks the trace against the starting map, submitted
+   action, roll, citation and audience. Older traces lack the structured
+   check ID and can only be checked against their recorded evidence.
+
+From `apps/server`, run
+`node --import tsx --test test/story-key-bank.test.ts test/story-report.test.ts`.
+The “simultaneous appeals” test covers reload and a separate puzzle lock.
+The report tests change the check ID and remove the authored terms to
+verify that the evaluator rejects unsupported grants.
+
 ## Remaining boundaries
 
 Some facts still depend on interpreting prose. For example, `locationEvidence`
@@ -64,11 +107,9 @@ classifies cited sentences, and negotiated passage still depends on the
 wording of the grant. Existing saves with an unknown destination remain
 unknown. A new sighting cannot restore someone who actually left.
 
-The next incremental change should give passage a structured proposal with
-the granting party, affected edge, witnesses, conditions and action ID.
-Validate it against the encounter and check result before narration. Use
-the same recorded grant for travel and confrontation decisions. Keep the
-actual traversal separate so permission alone cannot move people or cargo.
-Apply that pattern to commitments once passage has multi-turn regression
-coverage. Any new persisted field needs a shared schema and tests for older
-saves, exports, reconnects and restricted audiences.
+The local passage path covers a single successful persuasion check and
+compatible supporting appeals. Other negotiations still rely on the model
+and citation checks. A future commitment record should distinguish an offer,
+acceptance and fulfillment, including who witnessed each step. Any new
+persisted field needs a shared schema and tests for older saves, exports,
+reconnects and restricted audiences.

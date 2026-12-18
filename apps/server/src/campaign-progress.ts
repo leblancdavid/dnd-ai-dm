@@ -22,7 +22,7 @@ import { newId } from "./db";
 import { resolveExplorationConcentration } from "./exploration-spells";
 import { activateSceneWard } from "./construction-spells";
 import { activateTravelEffect } from "./travel-spells";
-import { guardedExit, passageGate, travelParty } from "./story-route";
+import { travelObstacle, travelParty } from "./story-route";
 import { settledPuzzles } from "./story-state";
 import { resolveInfluenceAction } from "./influence-spells";
 import { keepsPhysicalResult, resolveEnvironmentAction } from "./environment-spells";
@@ -124,9 +124,10 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
       if (!from || !area || !play.plan?.routes.some(samePath)) {
         return { ok: false, error: "Choose a destination connected to the party's current area." };
       }
-      if (passageGate(play.plan,from,to,settledPuzzles(play.narrative,current)))
+      const obstacle=travelObstacle(play.plan,from,to,play.narrative,settledPuzzles(play.narrative,current));
+      if (obstacle?.kind==="puzzle")
         return {ok:false,error:"The passage is still closed. Finish the mechanism or accept its bypass before travelling through."};
-      if (guardedExit(play.plan,from,to,play.narrative))
+      if (obstacle?.kind==="guard")
         return {ok:false,error:"The route ahead is still guarded. Resolve the encounter before travelling through."};
       const travelers=travelParty(party,command.carriedHeroIds);
       if ("error" in travelers) return {ok:false,error:travelers.error!};

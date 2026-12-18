@@ -14,7 +14,7 @@ import { benchmarkParty } from "./combat-benchmark-party";
 import { combatFallback } from "./combat-narration";
 import { runDmTurn } from "./dm";
 import { assessTurn, commitTurn, type ReplayTurn } from "./story-replay";
-import { actingNamesFor, bindDecision, mergeOutcomes, storyAdjudication } from "./story-adjudication";
+import { actionCheckId, actingNamesFor, bindDecision, mergeOutcomes, storyAdjudication } from "./story-adjudication";
 import { join } from "node:path";
 import { env } from "./env";
 import { mockScenario } from "./mock-scenario";
@@ -27,11 +27,12 @@ import { checkStoryUpdate, puzzlePromptError, rememberOpening, rememberScene, vi
 import { advanceDevelopments, blockAfterDeath, currentFact, decisionKey, emptyMemory, endingError, openAction, pendingBattlePuzzle, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, trackActions, victoryDecision, victoryInstruction, withdrawIntent, witnessTravel } from "./story-state";
 import { simulateBattle } from "./combat-simulation";
 import { closingTurn, pendingRelease, releaseDecision, unfinishedReminder } from "./story-state";
-import { battleHandoff, blockedStations, earlierBattles, guardedExit, localStation, moveCargo, passageGate, summonedAfter, travelParty } from "./story-route";
+import { battleHandoff, blockedStations, earlierBattles, localStation, moveCargo, travelObstacle, summonedAfter, travelParty } from "./story-route";
+import { passageTerms } from "./story-passage";
 import { encounterLayout, isMonsterKey } from "@dnd/rules-engine";
 import { adjacentExits, arrivalBrief, confrontationGuidance, obstacleDecision, roundBrief } from "./turn-brief";
 import { followThrough, objectiveCommand, repeatedState } from "./story-intent";
-import { authoredCheck, availableCover, challengeId, heroStatus, preparedBenefits, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
+import { authoredCheck, availableCover, heroStatus, preparedBenefits, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
 import {beforeBattle} from "./story-readiness";
 import { journalHash, restartStory } from "./story-restart";
 import { contradictsRoster, rosterView } from "./story-roster";
@@ -165,7 +166,8 @@ function emit(event:object) {
 if (autonomous) emit({start:{difficulty,scenario:scenario.title,seats:players.map(p=>p.id),heroes:party.map(h=>h.name),hours:plan.oneOffHours,level:playedLevel,
   encounters:[...earlierBattles(plan),plan.mainStory.climax!.encounterIndex],
   map:{opening:plan.openingAreaId,areas:plan.areas.map(({id,name})=>({id,name})),routes:plan.routes.map(({from,to})=>({from,to})),
-    encounters:plan.encounters.map(e=>e.areaId),localStations:earlierBattles(plan).flatMap(encounter=>{
+    encounters:plan.encounters.map(e=>e.areaId),passageTerms:earlierBattles(plan).flatMap(i=>passageTerms(plan,i) ?? []),
+    localStations:earlierBattles(plan).flatMap(encounter=>{
       const local=localStation(plan,encounter);
       return local ? [{encounter,...local}] : [];
     }),summons:earlierBattles(plan).flatMap(encounter=>{
@@ -423,7 +425,7 @@ async function* playtest(): AsyncGenerator<Beat> {
       exploration: goal === "open" && decisionsHere > 5 && unexplored.length && !threat &&
         !unexplored.some(e=>{
           const id=plan.areas.find(a=>a.name===e.name)!.id;
-          return passageGate(plan,area.id,id,completed) || guardedExit(plan,area.id,id,memory);
+          return travelObstacle(plan,area.id,id,memory,completed);
         })
         ? `You have spent ${decisionsHere-1} decisions here. If the opening errand is satisfied, explore a new exit now rather than invent more errands. Unvisited: ${unexplored.map(e => e.name).join(", ")}.` : undefined,
       battle:threat && !battleWon ? {
@@ -473,9 +475,9 @@ async function* playtest(): AsyncGenerator<Beat> {
       }
       const before = play.progress!;
       const id = plan.areas.find(a => a.name === exit.name)!.id;
-      const gate=passageGate(plan,area.id,id,completed);
-      if (gate || guardedExit(plan,area.id,id,memory)) {
-        const obstacle=gate ?? handover?.waiting;
+      const barrier=travelObstacle(plan,area.id,id,memory,completed);
+      if (barrier) {
+        const obstacle=barrier.puzzle ?? handover?.waiting;
         const site=obstacle && plan.areas.find(a=>a.id===obstacle.areaId && before.visitedAreaIds.includes(a.id));
         handoff=obstacle && site ? `The passage to ${exit.name} is still closed. What do you try at ${obstacle.title} in ${site.name}?`
           : early!==undefined ? `The way to ${exit.name} is still guarded. Do you confront the guards, try to negotiate or step back?`
@@ -900,7 +902,7 @@ for await (const beat of playtest()) {
               stabilizationTarget(party,submitted,scene.playerIds),check,result.check.success);
             if (stabilized) party[party.findIndex(h=>h.id===stabilized.id)]=stabilized;
             round.results.push({ playerId: submitted.playerId, skill: check.skill, success: result.check.success, summary: result.summary,
-              challengeId:challengeId(plan,beat.area,submitted.text,check) });
+              challengeId:actionCheckId(plan,beat.area,submitted,check) });
             roll = true;
             return null;
           }

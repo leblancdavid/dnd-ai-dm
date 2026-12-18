@@ -178,7 +178,7 @@ export function preparedBenefits(plan:CampaignPlan, area:string, actions:SkillCh
     if (!action || roll.success === undefined) return [];
     const id = roll.challengeId === undefined && action.plannedCheck
       ? challengeId(plan,area,action.text,action.plannedCheck) : roll.challengeId;
-    if (!id) return [];
+    if (!id?.startsWith("check:")) return [];
     const [,i,j] = id.split(":");
     const c = plan.mainStory.milestones[Number(i)]?.skillChallenges?.[Number(j)];
     if (!c || roll.skill !== c.check.skill || id !== challengeId(plan,area,action.text,c.check)) return [];

@@ -1,5 +1,6 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import { characterNarrationName } from "./story-narration";
+import { encounterExit, passageDecision, passageId, passageTerms } from "./story-passage";
 
 // Whole-party travel is one edge. A passenger needs explicit authorization
 // on this leg, even if the same group carried them on the previous one.
@@ -82,11 +83,12 @@ export function localStation(plan:CampaignPlan,index:number) {
 
 // Passage is evidence of access only. Neither a detour nor a grant removes
 // the defenders, exposes their equipment, or awards combat consequences.
-function passedEncounter(plan:CampaignPlan,memory:NarrativeMemory|undefined,index:number) {
+export function encounterPassage(plan:CampaignPlan,memory:NarrativeMemory|undefined,index:number) {
   const site=plan.encounters[index]?.areaId;
-  if (!site || !earlierBattles(plan).includes(index)) return false;
-  return !!memory?.passages?.some(p=>p.encounter===index && p.to!==site &&
-    (p.grant ? p.from===site && p.grant.witnesses.includes(p.grant.playerId) :
+  if (!site || !memory?.passages?.length || !earlierBattles(plan).includes(index)) return;
+  return memory.passages.find(p=>p.encounter===index && p.to!==site &&
+    (p.grant ? p.station===undefined && p.from===site && p.to===encounterExit(plan,index)?.to &&
+      p.grant.witnesses.includes(p.grant.playerId) :
       p.to===plan.encounters[plan.mainStory.climax!.encounterIndex]?.areaId &&
       (p.from!==site || p.station!==undefined && localStation(plan,index)?.station===p.station)) &&
     plan.routes.some(r=>r.from===p.from && r.to===p.to || r.to===p.from && r.from===p.to));
@@ -159,12 +161,9 @@ export function recordPassage(plan:CampaignPlan,memory:NarrativeMemory,area:stri
   if (index===undefined) return;
   const guard=plan.encounters[index];
   if (guard.areaId!==area) return;
-  const route=plan.oneOffRoute!;
-  const next=route.slice(route.findIndex(b=>b.kind==="combat" && b.index===index)+1)
-    .map(b=>b.kind==="puzzle" ? plan.preparation?.puzzles[b.index]?.areaId : plan.encounters[b.index]?.areaId)
-    .find(id=>id && id!==area);
-  const dest=plan.areas.find(a=>a.id===next);
-  if (!dest || !plan.routes.some(r=>r.from===area && r.to===next || r.to===area && r.from===next)) return;
+  const edge=encounterExit(plan,index);
+  const dest=edge && plan.areas.find(a=>a.id===edge.to);
+  if (!edge || !dest) return;
   for (const {playerId,text,actionId} of round.actions) {
     const action=memory.actions?.find(a=>a.actionId===actionId && a.playerId===playerId && a.intent===text);
     const rolls=round.results.filter(r=>r.playerId===playerId);
@@ -173,9 +172,11 @@ export function recordPassage(plan:CampaignPlan,memory:NarrativeMemory,area:stri
         !witnesses.includes(playerId) || !witnesses.every(id=>action.witnesses?.includes(id)) ||
         action.location!==plan.areas.find(a=>a.id===area)?.name) continue;
     const role=passageGrant(text,action.evidence,dest.name);
+    if (rolls[0].challengeId?.startsWith("passage:") &&
+        (rolls[0].challengeId!==passageId(index,actionId) || passageTerms(plan,index)?.defenders!==`${role?.toLowerCase()}s`)) continue;
     if (!role || !guard.alternatives.split(/[.!?;,]/).some(line=>!qualified(line) &&
         new RegExp(`^(?:persuade|ask) (?:the )?${role}s? to (?:open (?:the )?(?:barricade|gate|door|path|way|road)|allow passage|let (?:you|the party) (?:pass|through)|grant passage)\\b`,"iu").test(line.trim()))) continue;
-    (memory.passages??=[]).push({encounter:index,from:area,to:dest.id,grant:{actionId,playerId,quote:action.evidence,witnesses}});
+    (memory.passages??=[]).push({...edge,grant:{actionId,playerId,quote:action.evidence,witnesses:[...witnesses]}});
     return;
   }
 }
@@ -184,7 +185,7 @@ export function recordDetour(plan:CampaignPlan,memory:NarrativeMemory,from:strin
   const climax=plan.mainStory.climax;
   if (!climax || plan.encounters[climax.encounterIndex]?.areaId!==to ||
       !plan.routes.some(r=>r.from===from && r.to===to || r.to===from && r.from===to) ||
-      guardedExit(plan,from,to,memory) || passageGate(plan,from,to,settled)) return;
+      travelObstacle(plan,from,to,memory,settled)) return;
   const index=battleHandoff(plan,memory,settled)?.index;
   if (index===undefined || to===plan.encounters[index].areaId) return;
   if (from===plan.encounters[index].areaId) {
@@ -200,9 +201,10 @@ export function recordDetour(plan:CampaignPlan,memory:NarrativeMemory,from:strin
 // meant to go only when it leads to one adjacent downstream route location.
 function exitGuard(plan:CampaignPlan,from:string,to:string,memory?:NarrativeMemory) {
   const route=plan.oneOffRoute ?? [];
-  for (const [position,beat] of route.entries()) {
+  for (const beat of route) {
     if (beat.kind!=="combat" || memory?.defeatedEncounters?.includes(beat.index)) continue;
-    if (passedEncounter(plan,memory,beat.index) && memory?.passages?.some(p=>p.encounter===beat.index && p.grant && p.from===from && p.to===to)) continue;
+    const access=encounterPassage(plan,memory,beat.index);
+    if (access?.grant && access.from===from && access.to===to) continue;
     const encounter=plan.encounters[beat.index];
     const passage=encounter?.prep?.aftermath.split(/(?<=[.!?])\s+/)[0] ?? "";
     if (encounter?.areaId!==from || qualified(passage)) continue;
@@ -210,9 +212,7 @@ function exitGuard(plan:CampaignPlan,from:string,to:string,memory?:NarrativeMemo
     const refusal=/\b(?:refuse|deny) passage\b/i.test(encounter.prep?.trigger ?? "") &&
       /\b(?:guarding access|guarding the (?:way|passage|gate|door|path))\b/i.test(encounter.alternatives);
     if (!opening && !refusal || opening?.[1] && opening[1].toLowerCase()!==plan.areas.find(a=>a.id===to)?.name.toLowerCase().replace(/^the /,"")) continue;
-    const next=route.slice(position+1).map(b=>b.kind==="puzzle" ? plan.preparation?.puzzles[b.index]?.areaId :
-      plan.encounters[b.index]?.areaId).find(id=>id && id!==from);
-    if (next===to) return beat.index;
+    if (encounterExit(plan,beat.index)?.to===to) return beat.index;
   }
 }
 
@@ -220,13 +220,27 @@ export function guardedExit(plan:CampaignPlan,from:string,to:string,memory?:Narr
   return exitGuard(plan,from,to,memory)!==undefined;
 }
 
+export function travelObstacle(plan:CampaignPlan,from:string,to:string,memory:NarrativeMemory|undefined,settled:Set<number>) {
+  const puzzle=passageGate(plan,from,to,settled);
+  if (puzzle) return {kind:"puzzle" as const,puzzle};
+  const encounter=exitGuard(plan,from,to,memory);
+  if (encounter!==undefined) return {kind:"guard" as const,encounter};
+}
+
 export function guardedApproach(plan:CampaignPlan,area:string,memory:NarrativeMemory|undefined,settled:Set<number>) {
   const pending=nextBattle(plan,memory,settled);
   if (pending===undefined || plan.encounters[pending]?.areaId!==area) return;
-  const path=plan.routes.find(r=>(r.from===area || r.to===area) &&
-    !passageGate(plan,area,r.from===area ? r.to : r.from,settled) &&
-    exitGuard(plan,area,r.from===area ? r.to : r.from,memory)===pending);
-  if (path) return plan.encounters[pending];
+  const edge=encounterExit(plan,pending);
+  if (edge && travelObstacle(plan,area,edge.to,memory,settled)?.encounter===pending) return plan.encounters[pending];
+}
+
+export function preparedPassageGrant(plan:CampaignPlan,area:string,memory:NarrativeMemory|undefined,settled:Set<number>,
+  round:SkillCheckRound,actors:string[],witnesses:string[]) {
+  const index=nextBattle(plan,memory,settled);
+  if (index===undefined) return;
+  const terms=passageTerms(plan,index);
+  if (!terms || terms.from!==area || travelObstacle(plan,area,terms.to,memory,settled)?.encounter!==index) return;
+  return passageDecision(terms,round,actors,witnesses);
 }
 
 // A summoned group does not exist on site until its trigger fires. Bind
@@ -248,7 +262,7 @@ export function summonedAfter(plan:CampaignPlan,index:number) {
 export function battleHandoff(plan:CampaignPlan,memory:NarrativeMemory|undefined,settled:Set<number>,areaId?:string) {
   let station:number|undefined;
   for (const beat of plan.oneOffRoute ?? []) {
-    if (beat.kind==="combat" && !memory?.defeatedEncounters?.includes(beat.index) && !passedEncounter(plan,memory,beat.index)) {
+    if (beat.kind==="combat" && !memory?.defeatedEncounters?.includes(beat.index) && !encounterPassage(plan,memory,beat.index)) {
       if (beat.index===plan.mainStory.climax?.encounterIndex) return;
       const encounter=plan.encounters[beat.index];
       const summons=summonedAfter(plan,beat.index);

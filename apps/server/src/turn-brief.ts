@@ -12,7 +12,7 @@ import { command, directRequest, inspectionKey, interpret, objectiveCommand } fr
 import { challengeArea } from "./story-benefits";
 import { puzzleActionEvidence, writtenClue } from "./story-puzzles";
 import { characterNarrationName } from "./story-narration";
-import { blockedStations, guardedApproach, guardedExit, nextBattle, passageGate } from "./story-route";
+import { blockedStations, encounterPassage, guardedApproach, nextBattle, travelObstacle } from "./story-route";
 import { rosterView } from "./story-roster";
 import { clauses, interactions, transfer } from "./story-operations";
 import { oneOffDirection } from "./one-off";
@@ -93,7 +93,7 @@ export function revealedExit(plan:CampaignPlan,area:string,index:number,result:s
   if (matches.length!==1) return;
   const exit=matches[0];
   if (exit.id===area || exit.name.length>120 || !plan.routes.some(r=>r.from===area && r.to===exit.id || r.to===area && r.from===exit.id) ||
-      guardedExit(plan,area,exit.id,memory) || passageGate(plan,area,exit.id,new Set([...settled,index]))) return;
+      travelObstacle(plan,area,exit.id,memory,new Set([...settled,index]))) return;
   return exit;
 }
 
@@ -603,13 +603,16 @@ export function sceneBlueprint(plan: CampaignPlan, progress: Progress, scene?: P
       milestones: plan.mainStory.milestones.map((item, i) =>
         i === act || focus.has(item.areaId) ? item : { areaId: item.areaId, objective: item.objective }),
     },
-    encounters: plan.encounters.map((item, i) => memory?.defeatedEncounters?.includes(i) ? {areaId:item.areaId,defeated:true} :
-      memory?.passages?.some(p=>p.encounter===i) ? {areaId:item.areaId,defeated:false,
-        access:memory.passages.find(p=>p.encounter===i)?.grant ? "Party granted passage" : "Party went around this encounter"} :
-      waiting && i === plan.mainStory.climax?.encounterIndex
+    encounters: plan.encounters.map((item, i) => {
+      if (memory?.defeatedEncounters?.includes(i)) return {areaId:item.areaId,defeated:true};
+      const passage=encounterPassage(plan,memory,i);
+      if (passage) return {areaId:item.areaId,defeated:false,
+        access:passage.grant ? "Party granted passage" : "Party went around this encounter"};
+      return waiting && i === plan.mainStory.climax?.encounterIndex
       ? {areaId:item.areaId,waitingFor:waiting.title} : item.areaId === local?.id
       ? encounters[i] : { areaId: item.areaId, kind: item.kind, objective: item.objective, trigger: item.prep?.trigger,
-        monsterKeys: i === plan.mainStory.climax?.encounterIndex ? (encounters[i] as typeof item)?.monsterKeys : undefined }),
+        monsterKeys: i === plan.mainStory.climax?.encounterIndex ? (encounters[i] as typeof item)?.monsterKeys : undefined };
+    }),
     sideStories: plan.sideStories.filter(({ areaId }) => focus.has(areaId)),
     preparation: prep && {
       ...prep,

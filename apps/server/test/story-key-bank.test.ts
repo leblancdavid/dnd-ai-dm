@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { CampaignPlanSchema, CampaignPlaySchema, RULESET, type Character, type CampaignPlay } from "@dnd/shared";
 import { applyProgressCommand } from "../src/campaign-progress";
-import { battleHandoff, blockedStations, guardedExit, missingStationInput, nextBattle, passageGate, recordPassage, recordDetour } from "../src/story-route";
+import { battleHandoff, blockedStations, guardedExit, missingStationInput, nextBattle, passageGate, preparedPassageGrant, recordPassage, recordDetour, travelObstacle } from "../src/story-route";
 import { mockScenario } from "../src/mock-scenario";
 import { rehearsalPuzzles } from "../src/scenario";
 import { alternateEvidence, compileKeyBank, keyBankDraft } from "../src/story-key-bank";
@@ -10,6 +10,8 @@ import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions } 
 import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, unnamedControl, writtenClue } from "../src/story-puzzles";
 import { emptyMemory, recoveryDecision, trackActions, withdrawIntent } from "../src/story-state";
 import { applyRoundEffects } from "../src/story-effects";
+import { actionCheckId } from "../src/story-adjudication";
+import { passageDecision, passageTerms } from "../src/story-passage";
 import { heardPuzzleFacts, preparedObservation, puzzleLead } from "../src/story-director";
 import { arrivalBrief, obstacleDecision, revealedExit } from "../src/turn-brief";
 import { commitsChoice, inputDecision, inspectControls, keyClarification, lockedDecision, noteClarification, puzzleQuestion, socketClarification } from "../src/story-puzzles";
@@ -233,7 +235,7 @@ test("a partial tune cannot open a passage; a recorded battle exposes only the n
   assert.equal(missingStationInput(plan,fourth,new Set([first,second])),undefined);
 });
 
-test("a public grant or a travelled detour clears only the earlier handoff, never the final battle",()=>{
+function guardedRoute() {
   const brief={length:"one-off",oneOffHours:4,partyRange:{min:2,max:2}} as const;
   const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
   const [index,final]=plan.oneOffRoute!.filter(b=>b.kind==="combat").map(b=>b.index);
@@ -247,9 +249,54 @@ test("a public grant or a travelled detour clears only the earlier handoff, neve
   plan.encounters[index].prep!.aftermath="The path to the lock remains reachable.";
   for (const p of plan.preparation!.puzzles) p.areaId=to;
   const witnesses=["a","b"];
+  const settled=new Set([0,1,2,3]);
+  return {plan,index,final,origin,from,to,witnesses,settled};
+}
+
+test("simultaneous appeals bind permission to the successful speaker through reload",()=>{
+  const {plan,index,final,from,to,witnesses,settled}=guardedRoute();
+  const terms=passageTerms(plan,index)!;
+  assert.equal(passageTerms(plan,final),undefined);
+  const actions=[
+    {playerId:"a",actionId:"first",text:"Tell the workers the alarm has sounded and urge them to let us through immediately."},
+    {playerId:"b",actionId:"second",text:"Ask the workers for passage."},
+  ];
+  const check={skill:"persuasion" as const,dc:15,reason:"Convince the workers to let you through after the alarm."};
+  const challengeId=actionCheckId(plan,from,actions[0],check);
+  assert.equal(challengeId,`passage:${index}:first`);
+  assert.equal(actionCheckId(plan,from,actions[0],{...check,reason:"Convince the workers to share news."}),null);
+  const roll={playerId:"a",challengeId,skill:check.skill,success:true,summary:"Recorded"};
+  const round={party:true,actions,results:[roll]};
+  const names=["Ada","Ben"];
+  const batch=preparedPassageGrant(plan,from,emptyMemory(),settled,round,names,witnesses)!;
+  assert.deepEqual(batch.outcomes.map(o=>o.status),["success","resolved"]);
+  for (const change of [{success:false},{playerId:"b"},{challengeId:null}])
+    assert.equal(passageDecision(terms,{...round,results:[{...roll,...change}]},names,witnesses),undefined);
+  assert.equal(passageDecision(terms,round,names,["a"]),undefined);
+  assert.equal(passageDecision(terms,{...round,actions:[actions[0],{...actions[1],text:"Ask the workers for passage and pay them."}]},names,witnesses),undefined);
+  const memory=emptyMemory();
+  assert.equal(travelObstacle(plan,from,to,memory,settled)?.kind,"guard");
+  trackActions(memory,"Warehouse Towpath",round,batch.outcomes,undefined,false,false,witnesses,names);
+  recordPassage(plan,memory,from,round,witnesses,settled);
+  const saved=CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(memory)))!;
+  assert.equal(saved.passages?.[0].grant?.actionId,"first");
+  assert.equal(saved.defeatedEncounters,undefined);
+  assert.equal(nextBattle(plan,saved,settled),undefined);
+  assert.equal(travelObstacle(plan,from,to,saved,settled),undefined);
+  assert.equal(preparedPassageGrant(plan,from,saved,settled,round,names,witnesses),undefined);
+  plan.routes[0].description="The road opens only after puzzle 0 is solved or bypassed.";
+  assert.equal(travelObstacle(plan,from,to,saved,new Set())?.kind,"puzzle");
+  saved.passages![0].to="elsewhere";
+  assert.equal(travelObstacle(plan,from,to,saved,settled)?.kind,"guard");
+  assert.equal(nextBattle(plan,saved,settled),index);
+  plan.encounters[index].alternatives+=" The workers require payment first.";
+  assert.equal(passageTerms(plan,index),undefined);
+});
+
+test("a public grant or a travelled detour clears only the earlier handoff, never the final battle",()=>{
+  const {plan,index,final,origin,from,to,witnesses,settled}=guardedRoute();
   const text="Ask the workers to let the party through to help the barge crew.";
   const quote='Ben asks the workers to let the party through to help the barge crew. One worker lifts the spear from the gap. “All right. Edric told us to keep strangers away from the warehouse controls, but you can pass to the lock.”';
-  const settled=new Set([0,1,2,3]);
   const attempt=(line:string,success=true,heard=witnesses,intent=text)=>{
     const memory=emptyMemory();
     const round={actions:[{playerId:"b",actionId:"7-0",text:intent}],party:true,

@@ -366,8 +366,8 @@ import { resolveCombatRuling, suggestCombatRuling } from "./combat-ruling";
 import { runDmTurn, type CombatAftermath, type PartyDecisionResponse } from "./dm";
 import { arrivalBrief, obstacleDecision, roundBrief } from "./turn-brief";
 import { activePlayMs, setPlayClock } from "./one-off";
-import { availableCover, challengeId, heroStatus, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
-import { bindDecision, mergeOutcomes, storyAdjudication } from "./story-adjudication";
+import { availableCover, heroStatus, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
+import { actionCheckId, bindDecision, mergeOutcomes, storyAdjudication } from "./story-adjudication";
 import { blockAfterDeath, liveVictory, pendingRelease, releaseDecision, victoryInstruction, witnessTravel } from "./story-state";
 import { beforeBattle } from "./story-readiness";
 import { bindCustody } from "./story-operations";
@@ -3892,7 +3892,7 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
     const area = viewpoint(play.plan,campaignProgress(play).currentAreaId,[],play.session.partyScenes?.[0]).areaId;
     const continued = { ...round, results: [...round.results, { playerId,
       ...("tool" in check ? { tool: check.tool } : { skill: check.skill }), summary, success: result.check.success,
-      challengeId: skillCheck && play.plan && area && submission ? challengeId(play.plan,area,submission.text,skillCheck) : null }] };
+      challengeId: skillCheck && play.plan && area && submission ? actionCheckId(play.plan,area,submission,skillCheck) : null }] };
     if (round.actions.some(({ actionId }) => actionId)) {
       const location = viewpoint(play.plan, campaignProgress(play).currentAreaId, [], play.session.partyScenes?.[0]).location;
       trackActions(play.narrative ??= emptyMemory(), location, continued, undefined);

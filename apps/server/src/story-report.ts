@@ -35,7 +35,8 @@ const edge=z.object({from:line,to:line});
 const trace=z.array(z.object({runId:z.uuid(),planHash:z.string().regex(/^[a-f0-9]{64}$/),ordinal:count,
   start:z.object({difficulty:CampaignDifficultySchema.optional(),scenario:line,seats:heard,heroes:heard,revision:line,combatSeed:count,profile:line,composition:line,
     map:z.object({opening:line,areas:z.array(z.object({id:line,name:line})),routes:z.array(edge),encounters:heard,
-      localStations:z.array(z.object({encounter:count,station:count,prerequisite:count})).optional(),
+       passageTerms:z.array(edge.extend({encounter:count,defenders:line})).optional(),
+       localStations:z.array(z.object({encounter:count,station:count,prerequisite:count})).optional(),
       summons:z.array(z.object({encounter:count,station:count})).optional()}).optional(),
     encounters:z.array(count).min(1).optional(),hours:count.min(1).max(4),level:count.min(1).max(20)}).optional(),
   speech:z.object({content:line,privateTo:heard.optional(),publicQuestion:line.optional(),addressed:z.record(line,line)}).optional(),
@@ -44,7 +45,7 @@ const trace=z.array(z.object({runId:z.uuid(),planHash:z.string().regex(/^[a-f0-9
   saving:z.uuid().optional(),restored:z.uuid().optional(),stateHash:line.optional(),
   receipts:z.array(z.object({seat:line,digest:line})).optional(),
   startedMs:count.optional(),finishedMs:count.optional(),durationMs:count.optional(),requestTimes:z.array(count).optional(),
-  requests:count.optional(),validatedMs:count.nullable().optional(),checks:z.array(z.object({seat:line,skill:line,success:z.boolean()})).optional(),
+  requests:count.optional(),validatedMs:count.nullable().optional(),checks:z.array(z.object({seat:line,skill:line,success:z.boolean(),challenge:line.nullish()})).optional(),
   freeze:z.object({index:count,heard,hinted:z.boolean(),seats:z.array(z.object({seat:line,heard}))}).optional(),
   committed:count.optional(),settledStation:count.optional(),index:count.optional(),fight:line.optional(),
   finale:z.object({route:count,proof:z.object({actionId:line,playerId:line,quote:line})}).optional(),
@@ -217,10 +218,16 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
               to!==map.encounters[start.encounters.at(-1)!] || from===to) return;
         } else if (grant) {
           const j=r.submissions?.findIndex(s=>s.id===grant.actionId && s.seat===grant.playerId) ?? -1;
-          if (r.travel || !r.beat || from!==map.encounters[index] || j<0 || !same(grant.witnesses,start.seats) ||
-              !r.checks?.some(c=>c.seat===grant.playerId && c.skill==="persuasion" && c.success) ||
-              !r.outcomes?.some(o=>o.action===j && o.quote===grant.quote && o.status==="success") ||
-              !passageGrant(r.submissions![j].text,grant.quote,destination.name)) return;
+          const roll=r.checks?.find(c=>c.seat===grant.playerId);
+          if (r.travel || r.privateTo || !r.beat || from!==map.encounters[index] || j<0 || !same(grant.witnesses,start.seats) ||
+              roll?.skill!=="persuasion" || !roll.success ||
+              !r.outcomes?.some(o=>o.action===j && o.quote===grant.quote && o.status==="success")) return;
+          const role=passageGrant(r.submissions![j].text,grant.quote,destination.name);
+          if (!role) return;
+          if (roll.challenge?.startsWith("passage:") &&
+              (roll.challenge!==`passage:${index}:${grant.actionId}` ||
+               !map.passageTerms?.some(t=>t.encounter===index && t.from===from && t.to===to &&
+                 t.defenders===`${role.toLowerCase()}s`))) return;
         } else if (!r.travel || [from,to].includes(map.encounters[index]) || to!==map.encounters[start.encounters.at(-1)!]) return;
         encounter++;
       }
