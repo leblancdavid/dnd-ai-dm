@@ -57,6 +57,14 @@ reload. `pendingJourney` rechecks the receipt, witnesses and physical
 presence before `witnessTravel` consumes it on the next whole-party leg.
 Older witnessed acceptances still use the original dialogue checks.
 
+When the wording is unfamiliar, `journeyOptions` lists companions known
+to all seats and reachable adjacent places they have visited together.
+The DM can call `propose_journey` with an option index. The server checks
+the leg again and records `proposedJourney` on the deferred action. Only
+the owner's exact invitation with the same witnesses can resume that
+record. A proposal, a bare “yes” or travel alone cannot establish consent.
+The confirmation goes through ordinary invitation and consent checks.
+
 If the DM reports consent but the party arrives alone, inspect the accepted
 outcome, `nextJourney`, and the next leg separately. See `consent tool` in
 `chatgpt.integration.test.ts` and `a companion is bound` in `story-state.test.ts`.

@@ -763,6 +763,11 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         assert.equal(body.store, false);
         assert.equal(body.stream, true);
         assert.equal(body.temperature, undefined);
+        if (body.input[0]?.tools?.some((tool:{name:string})=>tool.name==="propose_journey")) {
+          assert.match(body.instructions,/propose_journey alone/);
+          return events({type:"response.completed",response:{output:[
+            {type:"function_call",name:"propose_journey",call_id:"proposal",arguments:'{"option":0}'}]}});
+        }
         if (body.input[0]?.tools?.some((tool:{name:string})=>tool.name==="agree_to_accompany")) {
           assert.match(body.instructions,/agree_to_accompany alone/);
           return events({type:"response.completed",response:{output:[
@@ -1420,23 +1425,62 @@ test("connects a local host, refreshes the plan token, and generates and narrate
       campaign:{...brief,id:hero.campaignId,joinCode:"LOCAL",summary:scenario.quest,
         createdAt:hero.createdAt,updatedAt:hero.createdAt},
       saveCharacter:()=>assert.fail(),saveCombat:()=>assert.fail(),appendSummary:()=>assert.fail()};
-    const actions=[{actionId:"invite",playerId:hero.playerId!,characterId:hero.id,text:"Ask Mara to cross with us now."}];
+    const actions=[{actionId:"invite",playerId:hero.playerId!,characterId:hero.id,text:"See whether Mara would join our outbound party."}];
     const witnesses=players.map(p=>p.id);
-    const memory=emptyMemory();
+    const memory=rememberScene(emptyMemory(),{areaId:to.id,location:to.name,witnesses},"The party examines the landing.");
+    memory.relationships=[{npc:0,facet:"knowledge",witnesses,quote:"Mara explains the crossing."}];
+    const {submitStoryRound}=await import("../src/story-adjudication");
+    const view={areaId:from.id,location:from.name,witnesses};
+    const submit=()=>submitStoryRound(plan,memory,view,party,{actions,party:true,results:[]});
+    submit();
     let draft="",calls=0;
+    let invitation="";
     const tools=buildTools(context,(input,_,story)=>{
-      assert.equal(input.suggestions[0],`Travel to ${to.name}`);
+      if (!invitation) {
+        assert.equal(input.playerId,hero.playerId);
+        invitation=input.suggestions[0];
+        assert.equal(invitation,`Ask Mara to accompany the party to ${to.name}`);
+        assert.equal(story?.outcomes?.[0].status,"deferred");
+      } else assert.equal(input.suggestions[0],`Travel to ${to.name}`);
       trackActions(memory,from.name,{party:true,actions,results:[]},story?.outcomes,undefined,false,false,witnesses,["Ada"],from.id,plan);
       return null;
     },true,{storyMemory:true,outgoingProse:()=>draft});
-    const result=await runDmTurn({context,plan,memory,tools,history:[],skillActions:actions,localCheck:true,
+    const run=()=>runDmTurn({context,plan,memory,tools,history:[],skillActions:actions,localCheck:true,
       progress:{currentAreaId:from.id,quests:[],revision:1,areas:[],paths:[],elapsedMinutes:0,exploration:[]},
       onRequest:()=>calls++,onEvent:e=>{if(e.type==="text") draft+=e.value; else assert.fail(e.type);}});
+    assert.deepEqual((await run()).toolEvents,[]);
     assert.equal(calls,1);
+    assert.equal(pendingJourney(plan,memory,from.id,witnesses),undefined);
+    assert.equal(memory.actions?.[0].proposedJourney?.to,to.id);
+    const {CampaignPlaySchema}=await import("@dnd/shared");
+    const {journeyOptions,resumeInvitation}=await import("../src/story-state");
+    const saved=CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(memory)))!;
+    const retry=(text:string,playerId=hero.playerId!,audience=witnesses)=>{
+      const a={...actions[0],actionId:"fresh",playerId,text};
+      resumeInvitation(plan,saved,from.id,party,audience,a);
+      return a.actionId;
+    };
+    assert.equal(retry("Yes"),"fresh");
+    assert.equal(retry(invitation,players[1].id),"fresh");
+    assert.equal(retry(invitation,hero.playerId!,[hero.playerId!]),"fresh");
+    assert.equal(retry(invitation),"invite");
+    saved.relationships![0].witnesses=[hero.playerId!];
+    assert.deepEqual(journeyOptions(plan,saved,from.id,party,new Set()),[]);
+    saved.relationships![0].witnesses=witnesses;
+    saved.scenes[0].witnesses=[hero.playerId!];
+    assert.deepEqual(journeyOptions(plan,saved,from.id,party,new Set()),[]);
+    draft="";
+    actions[0]={...actions[0],actionId:"confirm",text:invitation};
+    submit();
+    assert.equal(actions[0].actionId,"invite");
+    const result=await run();
+    assert.equal(calls,2);
     assert.deepEqual(result.toolEvents,[]);
     assert.equal(result.text,draft);
     assert.equal(pendingJourney(plan,memory,from.id,witnesses)?.to,to.id);
-    assert.equal(memory.relationships,undefined);
+    assert.equal(memory.actions?.length,1);
+    assert.equal(memory.actions?.[0].proposedJourney,undefined);
+    assert.ok(!memory.relationships.some(r=>r.facet==="location"));
   });
   await t.test("a gateway failure retries only the current packet once and preserves the roll",async()=>{
     const {streamWithChatGpt}=await import("../src/chatgpt-responses");

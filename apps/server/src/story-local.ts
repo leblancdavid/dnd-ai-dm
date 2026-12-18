@@ -7,7 +7,7 @@ import { characterNarrationName } from "./story-narration";
 import { clauses } from "./story-operations";
 import { informationRound, proofFor, type InspectionProof } from "./story-round";
 import { preparedPassageGrant, travelObstacle, travelParty } from "./story-route";
-import { journeyOffer, openAction, pendingDecision, preparedRelease, superseded, withdrawIntent } from "./story-state";
+import { journeyOffer, journeyOptions, openAction, pendingDecision, preparedRelease, proposedTripText, superseded, withdrawIntent } from "./story-state";
 
 type Action=SkillCheckRound["actions"][number] & {characterId:string};
 type LocalRound={
@@ -21,18 +21,28 @@ type Proposal=
 
 // The DM owns the NPC's decision. Only the server selects the requested
 // companion and leg, writes the receipt and offers travel as a separate act.
-export function accompaniment(turn:Omit<LocalRound,"puzzleScene"|"battleWon">) {
-  const {plan,area,memory,party,actions,results,settled}=turn;
+type TravelTurn=Omit<LocalRound,"puzzleScene"|"battleWon">;
+
+function invitationActor(turn:TravelTurn) {
+  const {plan,area,memory,party,actions,results}=turn;
   const [a]=actions;
   if (!memory || actions.length!==1 || !a.actionId || results.length || a.plannedCheck ||
       memory.actions?.some(m=>m.actionId===a.actionId && !openAction(m) || m.conflict && openAction(m))) return;
   const hero=party.find(h=>h.id===a.characterId && h.playerId===a.playerId);
-  if (!hero || heroStatus(hero)!=="standing") return;
+  if (!hero || heroStatus(hero)!=="standing" || authoredCheck(plan,area.id,a.text)) return;
   const witnesses=party.flatMap(h=>h.playerId ? [h.playerId] : []);
   const actor=characterNarrationName(hero,party);
+  return {actor,witnesses,a,memory};
+}
+
+export function accompaniment(turn:TravelTurn) {
+  const {plan,area,party,actions,settled}=turn;
+  const context=invitationActor(turn);
+  if (!context) return;
+  const {actor,witnesses,a,memory}=context;
   const offer=journeyOffer(plan,memory,area.id,actor,a.text,witnesses);
   if (!offer || travelObstacle(plan,area.id,offer.trip.to,memory,settled) || travelParty(party).error ||
-      authoredCheck(plan,area.id,a.text) || party.some(h=>h.name.split(" ")[0]===offer.person)) return;
+      party.some(h=>h.name.split(" ")[0]===offer.person)) return;
   const {quote,person,destination,trip}=offer;
   const story:StoryUpdate={outcomes:[{action:0,status:"resolved",quote}]};
   const view={areaId:area.id,location:area.name,witnesses};
@@ -41,6 +51,27 @@ export function accompaniment(turn:Omit<LocalRound,"puzzleScene"|"battleWon">) {
   return {trip,person,destination,text:quote,prompt:{playerId:null,
     question:`Do you travel to ${destination} with ${person} now, or stay here?`,
     suggestions:[`Travel to ${destination}`,"Stay here"],suggestionChecks:[null,null],story}};
+}
+
+// A semantic match proposed by the DM is weaker than a verified invitation.
+// Re-read the current options by identity and ask the owner to confirm.
+export function clarifyJourney(turn:TravelTurn,choice:{npc:number;from:string;to:string}) {
+  const {plan,area,party,actions,settled}=turn;
+  const context=invitationActor(turn);
+  if (!context || choice.from!==area.id) return;
+  const {actor,witnesses,a,memory}=context;
+  const leg=journeyOptions(plan,memory,area.id,party,settled).find(o=>o.npc===choice.npc && o.to===choice.to);
+  if (!leg || memory.actions?.some(m=>m.actionId===a.actionId &&
+      (m.check || m.pendingCommand || m.steps?.some(s=>s.done) || m.proposedJourney))) return;
+  const {npc,from,to}=leg;
+  const text=proposedTripText(actor,leg);
+  const story:StoryUpdate={outcomes:[{action:0,status:"deferred",quote:text,proposedJourney:{npc,from,to}}]};
+  const view={areaId:area.id,location:area.name,witnesses};
+  if (checkStoryUpdate(story,text,plan,memory,view,[...settled],party,[a.text],[a.playerId]) ||
+      uncoveredActions(actions,party,text,story,memory).length) return;
+  return {text,prompt:{playerId:a.playerId,
+    question:`${actor}, do you mean to ask ${leg.person} to accompany the party to ${leg.destination}? Confirm just that invitation or clarify your request.`,
+    suggestions:[leg.request],suggestionChecks:[null],story}};
 }
 
 // A matching roll for a partner confirms the offer, never its result for

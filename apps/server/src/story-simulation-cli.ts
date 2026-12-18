@@ -226,6 +226,7 @@ if (!generated) {
 type Beat = {
   area: string; title: string; acts: [number, string, string][];
   plannedChecks?: SkillCheckRound["actions"][number]["plannedCheck"][];
+  choiceSources?: ("suggestion"|"custom"|"no-options")[];
   question: string; update?: StoryUpdate; absent?: number; privateSeat?:number; forbidden?: RegExp; required?: RegExp; victory?: boolean;
 };
 const promise = "Mara promises Ada a boat.";
@@ -440,9 +441,10 @@ async function* playtest(): AsyncGenerator<Beat> {
         ? "If someone is present, ask one question privately. The group will reunite immediately afterwards." : undefined,
       table:privacyDiagnostic ? undefined : "All actions are shared. Speak openly; there is no private DM channel." });
     const player = await playerChoice(system,prompt);
+    const choiceSource=(action:string)=>choices.includes(action) ? "suggestion" : choices.length ? "custom" : "no-options";
     journalSpeech();
     const siteObservations=routeFocus(plan,memory,viewpoint(plan,area.id,party),step)?.observations;
-    emit({ turn: i, hero: party[seat].name, seatId:players[seat].id, player,
+    emit({ turn: i, hero: party[seat].name, seatId:players[seat].id, player,choiceSource:choiceSource(player.action),
       progression:{...progressionTrace(step,area.id),siteObservations} });
     playerDecisions++;
     decisionsByKind[player.kind] = (decisionsByKind[player.kind] ?? 0)+1;
@@ -666,7 +668,7 @@ async function* playtest(): AsyncGenerator<Beat> {
       const localSystem=system+" Another hero is also acting. Choose one public local investigation or conversation (kind act).";
       const other=await playerChoice(localSystem,secondPrompt);
       if (other.kind==="act" && (!privacyDiagnostic || !privateRequest(other.action))) {
-        emit({turn:++i,hero:party[partner].name,seatId:players[partner].id,player:other});
+        emit({turn:++i,hero:party[partner].name,seatId:players[partner].id,player:other,choiceSource:choiceSource(other.action)});
         playerDecisions++;
         decisionsByKind.act++;
         participation[partner]++;
@@ -676,6 +678,7 @@ async function* playtest(): AsyncGenerator<Beat> {
     }
     for (const [who,action] of acts) append(`${party[who].name} proposes: ${action}`,false,aside ? [players[seat].id] : undefined);
     yield { area: area.id, title: `autonomous ${i}`, acts, question: "", victory: battleWon,privateSeat:aside ? seat : undefined,
+      choiceSources:acts.map(([,action])=>choiceSource(action)),
       plannedChecks:acts.map(([,action])=>choices.includes(action) ?
         decision?.suggestionChecks?.[decision.suggestions.indexOf(action)] : undefined) };
     if (aside) {
@@ -1063,7 +1066,8 @@ for await (const beat of playtest()) {
     settledStation:accepted && (update.puzzle?.kind==="solved" || update.puzzle?.kind==="bypassed") ? update.puzzle.index : undefined,
     passage:memory.passages?.find(p=>p.grant && actions.some(a=>a.actionId===p.grant!.actionId)),
     startedMs,finishedMs,requestTimes,privateTo,hintIndex:update.puzzle?.hint ? update.puzzle.index : undefined,
-    submissions:actions.map((a,j)=>({id:a.actionId,seat:a.playerId,text:beat.acts[j][1],planned:!!a.plannedCheck})),
+    submissions:actions.map((a,j)=>({id:a.actionId,seat:a.playerId,text:beat.acts[j][1],planned:!!a.plannedCheck,
+      choiceSource:beat.choiceSources?.[j]})),
     tokens: usageReports ? { inputTokens, outputTokens, usageReports } : null,
     validatedMs, durationMs, ...(packetCharacters.length && {packetCharacters}),
     ...(guideUsage.length && {guideUsage}),

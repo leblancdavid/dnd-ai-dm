@@ -18,7 +18,8 @@ for (const file of files) {
       const here=t.view.areaId;
       const shared=t.party.every(h=>!h.playerId || t.view.witnesses.includes(h.playerId));
       const preview=here && shared && !t.privateTurn ? dmGuide({...t,here,settled:settledPuzzles(t.memory,t.progress)}) : undefined;
-      console.log(JSON.stringify({file,guide:preview?.snapshot,characters:preview?.instructions.length}));
+      console.log(JSON.stringify({file,guide:preview?.snapshot,characters:preview?.instructions.length,
+        journeyOptions:preview?.journeys.map(({npc,to})=>({npc,to}))}));
     }
     if (explain) {
       const {plan,memory,progress,view,victory}=replay.before;

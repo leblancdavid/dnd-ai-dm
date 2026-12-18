@@ -42,7 +42,7 @@ test("release report weights by turn and refuses duplicated runs or missing seat
 
 test("invalid, incomplete and truncated runs stay in the action denominator without credit for rejected drafts",()=>{
   const turn={beat:"joint",live:true,durationMs:8000,requests:2,validatedMs:8000,
-    submissions:[{seat:"a"},{seat:"b"}],outcomes:[{action:0,status:"resolved"},{action:1,status:"blocked"}]};
+    submissions:[{seat:"a",choiceSource:"suggestion"},{seat:"b",choiceSource:"custom"}],outcomes:[{action:0,status:"resolved"},{action:1,status:"blocked"}]};
   const failed=JSON.parse(adventure([8000],0).split("\n").at(-1)!);
   Object.assign(failed,{termination:"invalid-turn",reachedEnding:false});
   Object.assign(failed.performance,{submissions:2,fulfillmentRate:1,refused:0,outcomesByStatus:{resolved:2}});
@@ -54,6 +54,9 @@ test("invalid, incomplete and truncated runs stay in the action denominator with
   ].map(rows=>rows.map(r=>JSON.stringify(r)).join("\n"));
   const {metrics,simulationPassed}=storyReport(logs);
   assert.equal(metrics.submissions,9);
+  assert.deepEqual(metrics.byChoiceSource.suggestion,{submissions:4,fulfilled:1,rejected:1,refused:0});
+  assert.deepEqual(metrics.byChoiceSource.custom,{submissions:4,fulfilled:1,rejected:1,refused:1});
+  assert.equal(metrics.byChoiceSource.unknown.submissions,1);
   assert.equal(metrics.adventures,2);
   assert.equal(metrics.missingSummaries,1);
   assert.equal(metrics.fulfilled,3);

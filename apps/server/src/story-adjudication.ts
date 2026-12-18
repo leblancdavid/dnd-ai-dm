@@ -6,7 +6,7 @@ import { characterNarrationName, storyNarration } from "./story-narration";
 import { preparedMove, resumeOperation } from "./story-puzzles";
 import { inspectionProof } from "./story-round";
 import { unavailableStations } from "./story-route";
-import { checkDisposition, decisionKey, objectiveError, openAction, recoveryDecision, settledPuzzles, trackActions } from "./story-state";
+import { checkDisposition, decisionKey, objectiveError, openAction, recoveryDecision, resumeInvitation, settledPuzzles, trackActions } from "./story-state";
 import { obstacleDecision, stalledDecision } from "./turn-brief";
 
 type Turn = {
@@ -40,6 +40,8 @@ export function submitStoryRound(plan: Turn["plan"], memory: NarrativeMemory, vi
   party: Character[], round: SkillCheckRound) {
   if (round.results.length) throw new Error("Cannot resubmit a recorded roll.");
   for (const action of round.actions) resumeOperation(plan,memory,view,action);
+  if (plan && view.areaId && round.actions.length===1 && !round.followers?.length)
+    resumeInvitation(plan,memory,view.areaId,party,view.witnesses,round.actions[0]);
   trackActions(memory,view.location,round,undefined,undefined,false,false,view.witnesses,actingNamesFor(round,party));
 }
 

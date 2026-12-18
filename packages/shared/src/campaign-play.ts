@@ -1511,6 +1511,7 @@ const narrativeMemory = z.object({
     status: ActionStatusSchema, evidence: memoryLine.optional(), check: memoryLine.optional(),
     release:z.object({areaId:key,actor:memoryLine,target:memoryLine}).optional(),
     nextJourney:z.object({npc:entryIndex,from:key,to:key,actor:memoryLine}).optional(),
+    proposedJourney:z.object({npc:entryIndex,from:key,to:key}).optional(),
     pendingCommand: detail.optional(), fulfilledBy:key.optional(),
     controlSnapshot:z.string().regex(/^[a-f0-9]{64}$/).optional(),
     repeatedDeferral:z.literal(true).optional(),

@@ -4,7 +4,7 @@ import { campaignConclusion, campaignProgress, type CampaignPlay, type CampaignP
 import type { StoryUpdate } from "./story-memory";
 import { npcPresence } from "./story-presence";
 import { publicAftermath } from "./one-off";
-import { recordDetour } from "./story-route";
+import { recordDetour, travelObstacle, travelParty } from "./story-route";
 import { preparations,readyRoute } from "./story-readiness";
 import { preparedSequence, command, completed, completedIntent, directRequest, interpret, matchesAction, objectiveCommand, subjectMatch, checkSetback, witnessedResult, confirmsVerb, causalResult, followThrough, helpAndAsk, nonEvent, thwarted } from "./story-intent";
 import { clauses, contestedActions, deliveryTarget, permissionRequest, reciprocal, recordTransfer, servingQuote, sharedServing, stepEvidence, transfer, transferEvidence } from "./story-operations";
@@ -500,24 +500,83 @@ export function journeyOffer(plan:CampaignPlan,memory:NarrativeMemory,from:strin
   const name=request?.[1] ?? arrange?.[1] ?? cross?.name;
   if (!name) return;
   const place=request?.[2] ?? arrange?.[2] ?? cross?.place;
-  const people=plan.npcs.filter(n=>command(n.name.split(" ")[0])===command(name));
+  const npc=plan.npcs.findIndex(n=>command(n.name.split(" ")[0])===command(name));
   const places=plan.areas.filter(a=>place ? command(a.name)===command(place) :
     plan.routes.some(r=>r.from===from && r.to===a.id || r.to===from && r.from===a.id));
-  if (people.length!==1 || places.length!==1 || command(actor)===command(name) ||
-      /\b(?:hidden|missing|absent|opposing|dead|disguised)\b/i.test(people[0].role)) return;
-  const npc=plan.npcs.indexOf(people[0]),to=places[0].id;
-  const presence=npcPresence(plan,memory,npc);
-  if (from===to || presence.areaId!==from || !presence.available || !presence.witnessedBy(witnesses) ||
-      !plan.routes.some(r=>r.from===from && r.to===to || r.from===to && r.to===from) ||
-      memory.world?.some(f=>wordsIn(f.subject,name) && /\b(?:location|availability)\b/i.test(f.subject)) ||
-      memory.custody?.some(c=>[command(name),command(people[0].name)].includes(command(c.holder))) ||
-      plan.preparation?.developments?.some((d,i)=>d.npc===npc &&
-        !memory.developments?.some(e=>e.index===i && e.shown))) return;
-  const person=people[0].name.split(" ")[0],destination=places[0].name;
+  if (places.length!==1) return;
+  const leg=companionLeg(plan,memory,from,npc,places[0].id,witnesses);
+  if (!leg || command(actor)===command(name)) return;
+  const {person,destination,to}=leg;
   const unarmed=!!request?.[3];
   const quote=`${actor} asks ${person} to accompany the party to ${destination}. ${person} says, “I will come${unarmed ? " unarmed" : ""} with you.”`;
   if (quote.length>400 || qualifiedJourney.test(quote) || superseded(memory,quote)) return;
   return {trip:{npc,from,to,actor},person,destination,quote,unarmed,legacy:!!request};
+}
+
+// Physical eligibility is independent of both the model's interpretation
+// and the wording of an invitation. Recheck it when consuming consent.
+function companionLeg(plan:CampaignPlan,memory:NarrativeMemory,from:string,npc:number,to:string,witnesses:string[]) {
+  const candidate=plan.npcs[npc],destination=plan.areas.find(a=>a.id===to)?.name;
+  if (!candidate || !destination || !witnesses.length || plan.length!=="one-off" ||
+      /\b(?:hidden|missing|absent|opposing|dead|disguised)\b/i.test(candidate.role)) return;
+  const person=candidate.name.split(" ")[0],name=command(person);
+  if (!name || plan.npcs.filter(n=>command(n.name.split(" ")[0])===name).length!==1) return;
+  const presence=npcPresence(plan,memory,npc);
+  if (from===to || presence.areaId!==from || !presence.available || !presence.witnessedBy(witnesses) ||
+      !plan.routes.some(r=>r.from===from && r.to===to || r.from===to && r.to===from) ||
+      memory.world?.some(f=>wordsIn(f.subject,person) && /\b(?:location|availability)\b/i.test(f.subject)) ||
+      memory.custody?.some(c=>[name,command(candidate.name)].includes(command(c.holder))) ||
+      plan.preparation?.developments?.some((d,i)=>d.npc===npc &&
+        !memory.developments?.some(e=>e.index===i && e.shown))) return;
+  return {npc,from,to,person,destination};
+}
+
+// A model may propose only journeys the whole table already knows about.
+// A proposed leg is never an agreement or permission to travel.
+export function journeyOptions(plan:CampaignPlan,memory:NarrativeMemory|undefined,from:string,party:Character[],settled:Set<number>) {
+  const seats=party.flatMap(h=>h.playerId ? [h.playerId] : []);
+  if (!memory || !seats.length || plan.length!=="one-off" || travelParty(party).error) return [];
+  const shared=(ids:string[])=>seats.every(id=>ids.includes(id));
+  const exits=plan.areas.filter(a=>a.id!==from &&
+    plan.routes.some(r=>r.from===from && r.to===a.id || r.to===from && r.from===a.id) &&
+    plan.areas.filter(b=>command(b.name)===command(a.name)).length===1 &&
+    memory.scenes.some(s=>s.location===a.name && shared(s.witnesses)) &&
+    !travelObstacle(plan,from,a.id,memory,settled));
+  return plan.npcs.flatMap((_,npc)=>{
+    if (!memory.relationships?.some(r=>r.npc===npc && shared(r.witnesses) && !superseded(memory,r.quote))) return [];
+    return exits.flatMap(({id})=>{
+      const leg=companionLeg(plan,memory,from,npc,id,seats);
+      if (!leg || party.some(h=>command(h.name.split(" ")[0])===command(leg.person))) return [];
+      const request=invitationRequest(leg);
+      return request.length<=160 && !qualifiedJourney.test(request) ? [{...leg,request}] : [];
+    });
+  });
+}
+
+export function proposedTripText(actor:string,leg:{person:string;destination:string}) {
+  return `${actor} pauses. No journey with ${leg.person} to ${leg.destination} has been agreed.`;
+}
+
+// The clarification replaces one owner's unstarted request. Always require
+// an explicit canonical invitation; "yes" and travel alone do not suffice.
+export function resumeInvitation(plan:CampaignPlan,memory:NarrativeMemory,from:string,party:Character[],
+  witnesses:string[],a:SkillCheckRound["actions"][number]) {
+  if (a.plannedCheck || !a.actionId || !witnesses.includes(a.playerId) ||
+      !party.every(h=>!h.playerId || witnesses.includes(h.playerId))) return;
+  const pending=memory.actions?.filter(m=>m.proposedJourney?.from===from && m.playerId===a.playerId &&
+    m.status==="deferred" && !m.check && !m.conflict && !m.pendingCommand && !m.steps?.some(s=>s.done) &&
+    m.witnesses?.length===witnesses.length && witnesses.every(id=>m.witnesses!.includes(id)));
+  if (!pending?.length) return;
+  const matches=pending.filter(m=>{
+    const {npc,to}=m.proposedJourney!;
+    const leg=companionLeg(plan,memory,from,npc,to,witnesses);
+    return leg && a.text===invitationRequest(leg);
+  });
+  if (matches.length===1) a.actionId=matches[0].actionId;
+}
+
+function invitationRequest(leg:{person:string;destination:string}) {
+  return `Ask ${leg.person} to accompany the party to ${leg.destination}`;
 }
 
 /** Consent authorizes just the next leg. No travel, delivery or conversation
@@ -979,6 +1038,9 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
       agreedJourney(plan,memory,areaId,actor,text,result.quote,witnesses);
     return [{ actionId, playerId, location, intent: text, status, witnesses: previous?.witnesses ?? witnesses,
       ...(journey && {nextJourney:journey}),
+      ...(status==="deferred" && result?.proposedJourney && areaId===result.proposedJourney.from &&
+        !combat && !simulated && !roll && !contested.has(i) && round.actions.length===1 &&
+        {proposedJourney:result.proposedJourney}),
       ...(target && actor && areaId && {release:{actor,areaId,target}}),
       ...(["pending","attempted","deferred","interrupted"].includes(status) && {
         controlSnapshot:previous?.controlSnapshot ?? controlSnapshot(memory)}),

@@ -321,6 +321,8 @@ export function storyReport(logs:string[]) {
   let simultaneous=0,privateTurns=0,reconnections=0;
   let badSources=0, matrixRuns=0, missingSnapshots=0, missingActions=0;
   let submissions=0, fulfilled=0, refused=0, rejected=0, omitted=0;
+  const bucket=()=>({submissions:0,fulfilled:0,rejected:0,refused:0});
+  const byChoiceSource={suggestion:bucket(),custom:bucket(),"no-options":bucket(),unknown:bucket()};
   let solo=0, invalidSolo=0, invalidSimultaneous=0, cleanEndings=0, adventures=0;
   for (const log of logs) {
     const initial = runs.length;
@@ -384,6 +386,12 @@ export function storyReport(logs:string[]) {
         if (malformed) { missingActions++; malformedRun=true; }
         for (let i=0;i<size;i++) {
           const status=invalid ? "rejected" : byAction.get(i) ?? "omitted";
+          const source:unknown=row.submissions[i]?.choiceSource;
+          const group=byChoiceSource[source==="suggestion" || source==="custom" || source==="no-options" ? source : "unknown"];
+          group.submissions++;
+          if (status==="resolved" || status==="success") group.fulfilled++;
+          if (status==="denied" || status==="blocked") group.refused++;
+          if (status==="rejected") group.rejected++;
           observed.set(status,(observed.get(status) ?? 0)+1);
           if (status==="resolved" || status==="success") fulfilled++;
           if (status==="denied" || status==="blocked") refused++;
@@ -528,6 +536,7 @@ export function storyReport(logs:string[]) {
   const violations = runs.reduce((sum,r)=>sum+Object.values(r.counts).reduce((a,b)=>a+b,0),0);
   const lowSeats = seats.filter(s=>s.assessment.clarity<4 || (s.assessment.solvability ?? 0)<4).length;
   const metrics = {
+    byChoiceSource,
     distinctPlans:plans.size,revisions:revisions.size,badSources,matrixRuns,missingSnapshots,missingActions,missingEvidence,
     simultaneous,privateTurns,reconnections,timingErrors,actionErrors,budgetErrors,
     submissions,fulfilled,refused,rejected,omitted,cleanEndings,cleanEndingRate:ratio(cleanEndings,adventures),

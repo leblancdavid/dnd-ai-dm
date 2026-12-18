@@ -2,7 +2,7 @@ import { z } from "zod";
 import { NpcFacetSchema, RecordQuestUpdateSchema, StoryStageSchema, storyNarrationParts, type CampaignPlan, type Character, type NarrativeMemory,
   type PartyScenes, type SkillCheckRound } from "@dnd/shared";
 import { characterNarrationName, storyNarration } from "./story-narration";
-import { controlSnapshot, currentFact, keyOf, meaningfulOutcome, openAction, pendingRelease, releaseRequest, releaseTarget, superseded } from "./story-state";
+import { controlSnapshot, currentFact, journeyOptions, keyOf, meaningfulOutcome, openAction, pendingRelease, proposedTripText, releaseRequest, releaseTarget, superseded } from "./story-state";
 import { inspectionPassage, inspectionPreview, isControlRequest, lockedKeys, locksBoard, needsStationInput, puzzleActionEvidence, puzzleTransition, socketPreview, stationRequest } from "./story-puzzles";
 import {preparationClarification} from "./story-readiness";
 import { blockedStations, missingStationInput } from "./story-route";
@@ -20,6 +20,7 @@ const hints = ["notice", "compare", "fallback"] as const;
 const label = z.string().trim().min(1).max(80);
 export const outcomesSchema = z.array(z.object({
   action: z.number().int().nonnegative(), quote,
+  proposedJourney:z.object({npc:index,from:label,to:label}).optional(),
   together: z.array(index).min(2).optional().describe("Only for joint work: all cooperating action indices, including this one."),
   status: z.enum(["success", "failure", "resolved", "blocked", "attempted", "deferred", "partial", "denied", "pending-effect", "abandoned"]),
 })).max(32);
@@ -69,7 +70,7 @@ export const decisionStorySchema = storyUpdateSchema.extend({
   developments: z.array(cited(storyUpdateSchema.shape.developments.unwrap().element)).max(4).optional(),
   complete: z.array(cited(storyUpdateSchema.shape.complete.unwrap().element)).max(16).optional(),
   settled: z.array(cited(storyUpdateSchema.shape.settled.unwrap().element)).optional(),
-  outcomes: z.array(outcomesSchema.element.extend({
+  outcomes: z.array(outcomesSchema.element.omit({proposedJourney:true}).extend({
     quote: reference,
   })).max(32).optional(),
 });
@@ -589,6 +590,19 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
   actorIds: (string | undefined)[] = [], proof?:InspectionProof) {
   const { callback, puzzle } = update;
   const spoken = storyNarration(text).join(" ");
+  for (const entry of update.outcomes ?? []) {
+    const leg=entry.proposedJourney;
+    if (!leg) continue;
+    const option=plan && leg.from===view.areaId && journeyOptions(plan,memory,leg.from,party,new Set(resolved))
+      .find(o=>o.npc===leg.npc && o.to===leg.to);
+    const hero=party.find(h=>h.playerId===actorIds[0]);
+    if (!option || entry.status!=="deferred" || entry.action!==0 || intents.length!==1 ||
+        !hero || entry.quote!==proposedTripText(characterNarrationName(hero,party),option) || spoken!==entry.quote ||
+        update.outcomes?.length!==1 || !actorIds[0] || !view.witnesses.includes(actorIds[0]) ||
+        !party.every(h=>!h.playerId || view.witnesses.includes(h.playerId)) ||
+        Object.keys(update).some(k=>k!=="outcomes" && update[k as keyof StoryUpdate]!==undefined))
+      return "Only propose a known companion and clear exit for a single shared clarification.";
+  }
   if (plan && intents.length) for (const {sources} of priorReadings(plan,memory,view,intents.join(" "))) {
     if (sources.some(source=>new RegExp(`\\b(?:no (?:confirmed|recorded|established) ${source}(?:[.,;!]| (?:among|at|here|in|is)\\b)|${source} (?:has |was )?never (?:been )?(?:seen|read|confirmed|recorded)\\b)`,"i").test(spoken)))
       return "The witnesses already read this source. Distinguish what it said from what it did not establish.";

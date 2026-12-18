@@ -51,10 +51,20 @@ node --import tsx src/story-replay-cli.ts --guide (Get-ChildItem $dir.FullName -
 `--guide` reconstructs the private starting snapshot for shared turns.
 Replay lacks the offered tool list, so omits proposed checks. It still
 verifies the saved result. It cannot measure how a model would respond.
+`metrics.byChoiceSource` splits local submissions by exact match to a
+visible suggestion, custom wording when options were visible, and actions
+with no options. Older logs are `unknown`. Count each simultaneous seat
+separately, including submissions on rejected turns. An exact text match
+does not prove a click; a custom response may still use suggested ideas.
+Travel and fights are separate player decisions.
+
 For live comparisons, count `guideUsage` characters and lookup topics,
 then compare `packetCharacters`, provider token counts, extra requests and
 latency on matched plans. `guideUsage.escort` events distinguish offering
-the consent tool from accepting or rejecting the resulting decision. Verify
+the consent tool (`offered`) from accepting or rejecting the resulting
+decision. `available` means a clarification tool was offered; `clarified`
+means the owner was asked to confirm, and `invalid` indicates a failed
+proposal check. Verify
 the companion's arrival separately on the next travel event. Local decisions
 have no guide cost.
 
