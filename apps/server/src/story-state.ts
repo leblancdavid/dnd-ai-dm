@@ -674,6 +674,11 @@ export function clarificationDecision(memory:NarrativeMemory|undefined,location:
   if (candidates.length!==actions.length) return;
   const {entry,name}=candidates.find(c=>c.entry.status==="deferred") ?? candidates[0];
   const task=entry.steps?.[0]?.text ?? entry.intent;
+  // Quoting a player's selection in either field can turn a clarification
+  // into a recommendation. The opaque reference still targets this request.
+  if (/\b(?:left|middle|right)\b/i.test(entry.intent) && /\b(?:socket|key|pin|path|station|selector|peg)s?\b/i.test(entry.intent))
+    return {playerId:entry.playerId,question:`${name}, which single operation do you want to try first, or do you withdraw that request?`,
+      suggestions:[withdrawal(entry,records,true)],suggestionChecks:[null]};
   const label=task.length>150 ? `${task.slice(0,147)}…` : task.replace(/[.!?]$/,"");
   const question=entry.status==="deferred"
     ? `${name}, “${label}” is still open. What would you change about your approach, or do you withdraw the request?`
@@ -833,13 +838,18 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
     const previous = records.find((entry) => entry.actionId === actionId);
     if (previous && !openAction(previous)) return [previous];
     const result = outcomes?.find(({ action }) => action === i);
+    // An absent result is not a fresh submission. A check for another
+    // seat or a discarded draft cannot erase work, costs or a pending effect.
+    const roll = round.results.find((entry) => entry.playerId === playerId);
+    if (previous && !result && (previous.pendingCommand || previous.status==="pending-effect" ||
+        previous.status==="partial" || previous.status==="deferred" && !combat && awaiting!==playerId && !roll && !simulated))
+      return [roll && !previous.check ? {...previous,check:roll.summary.slice(0,400)} : previous];
     if (previous?.status === "deferred" && result && previous.evidence !== result.quote) {
       for (const scene of memory.scenes) if (scene.location === location && scene.witnesses.includes(playerId) &&
           (!previous.witnesses || previous.witnesses.length === scene.witnesses.length &&
             scene.witnesses.every(id => previous.witnesses!.includes(id))))
         scene.deferred = scene.deferred?.filter(line => line !== previous.evidence);
     }
-    const roll = round.results.find((entry) => entry.playerId === playerId);
     const status = result?.status ?? (combat ? "interrupted" : awaiting === playerId && !roll ? "awaiting-roll"
       : simulated && !awaiting ? "resolved" : previous?.status === "deferred" ? "deferred" : "pending");
     const parts = clauses(text);
@@ -957,12 +967,17 @@ export function blockAfterDeath(play:CampaignPlay,party:Character[]) {
 }
 
 export function withdrawCheck(play: CampaignPlay) {
-  const check = play.session.decision?.skillCheck;
-  if (!check) return;
+  const decision=play.session.decision;
+  const check=decision?.skillCheck;
+  if (!check || !decision.playerId) return;
+  // The round includes other seats and possibly their completed rolls.
+  // Only the player addressed by the open prompt loses this attempt.
   for (const action of play.narrative?.actions ?? []) {
-    if (openAction(action) && check.round.actions.some(({ actionId }) => actionId === action.actionId)) {
+    if (action.playerId===decision.playerId && openAction(action) && !action.pendingCommand &&
+        action.status!=="pending-effect" && !action.check &&
+        check.round.actions.some(a=>a.playerId===action.playerId && a.actionId===action.actionId)) {
       action.status = "blocked";
-      action.evidence = "The pending check was withdrawn.";
+      action.evidence ??= "The pending check was withdrawn.";
     }
   }
 }

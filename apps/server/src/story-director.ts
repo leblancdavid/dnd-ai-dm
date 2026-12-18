@@ -533,9 +533,15 @@ export function heardPuzzleFacts(plan:CampaignPlan,index:number,memory:Narrative
         return [fact];
       }
     }
-    if (pair && facts.at(-1)===pair && !superseded(memory,pair) &&
-        (facts.length===1 || facts.length===2 && /^[\p{L} '-]+ reads the [^?!;“.]+\.$/u.test(facts[0])) &&
-        readings.some(lines=>lines.some((s,i)=>s===pair && (facts.length===1 || lines[i-1]===facts[0])))) {
+    // The reader may describe the pages after quoting both sources. Match
+    // the entire saved passage in one public message, including that suffix.
+    const start=/^[\p{L} '-]+ reads the [^?!;“.]+\.$/u.test(facts[0]) ? 1 : 0;
+    const joined=facts[start];
+    const suffix=facts.slice(start+1).join(" ");
+    const citation=(s:string)=>s.replace(/\b(serve|serves) the /g,"$1 ");
+    if (pair && joined && citation(joined)===citation(pair) && !superseded(memory,pair) &&
+        !/[?!;“”"]|\b(?:but|except|if|unless|not|false|wrong|mistaken|incorrect|lie|lies|forged|untrue|correction|instead|perhaps|might|unreliable)\b/i.test(suffix) &&
+        readings.some(lines=>lines.some((s,i)=>s===facts[0] && facts.every((f,j)=>lines[i+j]===f)))) {
       spoken.add(first);
       spoken.add(second);
       return [first,second];

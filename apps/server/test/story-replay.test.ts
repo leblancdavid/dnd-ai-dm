@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { CampaignPlaySchema, type SkillCheckRound } from "@dnd/shared";
 import { inspectionResult } from "../src/story-intent";
-import { bindDecision, mergeOutcomes, storyAdjudication } from "../src/story-adjudication";
+import { bindDecision, mergeOutcomes, storyAdjudication, submitStoryRound } from "../src/story-adjudication";
 import { compileKeyBank } from "../src/story-key-bank";
 import { preparedPassage } from "../src/story-puzzles";
 import { recallScene, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "../src/story-memory";
@@ -11,7 +11,7 @@ import { assessTurn, commitTurn, verifyReplay, type ReplayCase, type ReplayTurn 
 import { storyReport } from "../src/story-report";
 import { informationRound, inspectionProof } from "../src/story-round";
 import { challengeId, recordedOutcomes } from "../src/story-benefits";
-import { checkDisposition, emptyMemory, endingError, openAction, trackActions, withdrawIntent } from "../src/story-state";
+import { checkDisposition, clarificationDecision, emptyMemory, endingError, openAction, trackActions, withdrawIntent } from "../src/story-state";
 
 const fixture=(file:string)=>readFileSync(new URL(`fixtures/${file}`,import.meta.url),"utf8");
 const fixed:Pick<ReplayTurn,"plan"|"party"> & {turns:ReplayCase[]}=JSON.parse(fixture("story-state.json"));
@@ -23,6 +23,45 @@ function snapshot(title:string) {
 test("13 frozen adjudications preserve the entire saved narrative",()=>{
   assert.equal(new Set(fixed.turns.map(t=>t.title)).size,13);
   for (const {title} of fixed.turns) verifyReplay(snapshot(title));
+});
+
+test("a failed physical check survives a discarded draft and finishes without cover or another roll",()=>{
+  const t=snapshot("opening").before;
+  t.memory=emptyMemory();
+  const action={actionId:"clear",playerId:"player-2",text:"Clear the loose stone along the wall to prepare a sheltered approach.",
+    plannedCheck:{skill:"athletics" as const,dc:10,reason:"Clear the loose stone."}};
+  t.round={actions:[action],results:[],party:true};
+  submitStoryRound(t.plan,t.memory,t.view,t.party,t.round);
+  const roll={playerId:action.playerId,skill:"athletics" as const,summary:"Recorded failure",success:false,challengeId:null};
+  t.round.results.push(roll);
+  t.memory=CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(commitTurn(t,false))))!;
+  assert.equal(t.memory.actions![0].check,roll.summary);
+  assert.throws(()=>submitStoryRound(t.plan,t.memory,t.view,t.party,t.round));
+  const compile=(result:SkillCheckRound["results"][number])=>recordedOutcomes(t.plan,"inn",{actions:[action],results:[result]},["Ben"]);
+  assert.equal(compile({...roll,success:true}),undefined);
+  assert.equal(compile({...roll,playerId:"player-1"}),undefined);
+  assert.equal(compile({...roll,challengeId:"check:2:0"}),undefined);
+  const {outcomes}=compile(roll)!;
+  t.text=outcomes[0].quote;
+  t.update={outcomes};
+  t.question="How do you approach the wall now?";
+  assert.equal(assessTurn(t).accepted,true);
+  const after=commitTurn(t,true);
+  assert.equal(after.actions!.length,1);
+  assert.equal(after.actions![0].status,"failure");
+  assert.equal(after.actions![0].check,roll.summary);
+  assert.ok(!after.benefits?.length);
+});
+
+test("a clarification can be withdrawn by its owner without recommending the submitted settings",()=>{
+  const t=snapshot("opening").before;
+  const action={actionId:"choice",playerId:"player-1",text:"Set the station to elm in the middle socket and oak in the right socket."};
+  t.memory=emptyMemory();
+  submitStoryRound(t.plan,t.memory,t.view,t.party,{actions:[action],results:[],party:true});
+  const prompt=clarificationDecision(t.memory,t.view.location,t.view.witnesses,[action],["Ada"])!;
+  assert.doesNotMatch(JSON.stringify(prompt),/middle|right|elm|oak/i);
+  assert.equal(withdrawIntent(t.memory,"player-2",prompt.suggestions[0]),undefined);
+  assert.equal(withdrawIntent(t.memory,"player-1",prompt.suggestions[0]),action.actionId);
 });
 
 test("a named handle uses the saved setting, requires a physical receipt and commits exactly once",()=>{

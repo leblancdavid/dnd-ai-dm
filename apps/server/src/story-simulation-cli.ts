@@ -14,17 +14,17 @@ import { benchmarkParty } from "./combat-benchmark-party";
 import { combatFallback } from "./combat-narration";
 import { runDmTurn } from "./dm";
 import { assessTurn, commitTurn, type ReplayTurn } from "./story-replay";
-import { actionCheckId, actingNamesFor, bindDecision, mergeOutcomes, storyAdjudication } from "./story-adjudication";
+import { actionCheckId, bindDecision, mergeOutcomes, storyAdjudication, submitStoryRound } from "./story-adjudication";
 import { join } from "node:path";
 import { env } from "./env";
 import { mockScenario } from "./mock-scenario";
 import { generateScenario } from "./scenario";
-import { commitsChoice, preparedMove, preparedPassage, resumeOperation, writtenClue } from "./story-puzzles";
+import { commitsChoice, preparedMove, preparedPassage, writtenClue } from "./story-puzzles";
 import { branchEffects, climaxArea, combatChallenge, record, retireOpposition } from "./story-director";
 import { resolveSkillCheck } from "./exploration-checks";
 import { buildTools, type ToolContext } from "./tools";
 import { checkStoryUpdate, puzzlePromptError, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "./story-memory";
-import { advanceDevelopments, blockAfterDeath, currentFact, decisionKey, emptyMemory, endingError, openAction, pendingBattlePuzzle, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, trackActions, victoryDecision, victoryInstruction, withdrawIntent, witnessTravel } from "./story-state";
+import { advanceDevelopments, blockAfterDeath, currentFact, decisionKey, emptyMemory, endingError, openAction, pendingBattlePuzzle, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, victoryDecision, victoryInstruction, withdrawIntent, witnessTravel } from "./story-state";
 import { simulateBattle } from "./combat-simulation";
 import { closingTurn, pendingRelease, releaseDecision, unfinishedReminder } from "./story-state";
 import { battleHandoff, blockedStations, earlierBattles, localStation, moveCargo, travelObstacle, summonedAfter, travelParty } from "./story-route";
@@ -803,15 +803,13 @@ for await (const beat of playtest()) {
     characterId: party[actor].id, text, plannedCheck: autonomous ? beat.plannedChecks?.[j] : beat.title === "failed check"
       ? { skill: "athletics" as const, dc: 13, reason: "Climb wet stone" } : null }));
   const deferredIds = new Set(memory.actions?.filter(a=>a.status==="deferred").map(a=>a.actionId));
-  for (const action of actions) resumeOperation(plan,memory,view,action);
   const round: SkillCheckRound = { actions, results: [], party: true };
   const stages = autonomous ? campaignStoryStages(plan,play.progress!) : ["discovery" as const];
-  const actorNames = actingNamesFor(round,party);
+  submitStoryRound(plan,memory,view,party,round);
   const failedRoll = { playerId: (players[1] ?? players[0]).id, skill: "athletics" as const, success: false,
     summary: "Ben - Athletics check for climbing wet stone: 8 vs DC 13 — FAILURE" };
   if (!live && beat.title === "failed check") round.results.push(failedRoll);
   const hadPendingFinale=!!memory.finale?.proof && (!!memory.actions?.some(openAction) || !!pendingRelease(plan,memory));
-  trackActions(memory, view.location, round, undefined, undefined, false, false, view.witnesses,actorNames);
   const facts = beat.acts.map(([, , quote]) => quote);
   const start = performance.now();
   const requestTimes:number[]=[];

@@ -18,7 +18,10 @@ submitted actions and applying their consequences. Files below are in
 
 ## Order matters
 
-1. Build `storyAdjudication` from the state before narration. Use the same
+1. Call `submitStoryRound` once for new input. Match retries against the
+   existing action records before registering any seat. A roll continuation
+   or replay already has IDs; never submit it again.
+   Build `storyAdjudication` from the state before narration. Use the same
    state for simultaneous actions. After a roll, rebuild from the recorded
    result. An unsaved proposal cannot supply evidence for another action.
 2. `prepare()` can return a local physical move for one eligible action.
@@ -56,6 +59,28 @@ targets, missing receipts, commitment and retry.
 
 Run the [one-off evaluation](one-off-evaluation.md) and the workspace tests.
 Review changes to both acceptance and saved state before using a new baseline.
+
+## Debugging unfinished requests
+
+Follow the action ID through submission, roll, outcome and reload. A pending
+check stores the whole round. Withdrawing the second hero's check used to
+block the first hero's unfinished work too. `withdrawCheck` in `story-state.ts`
+uses the addressed seat and action ID. `trackActions` preserves partial steps
+and pending effects when a later draft provides no receipt. See “withdrawing a
+check” in `story-state.test.ts`.
+
+For a failed offered Athletics check, `recordedOutcomes` in `story-benefits.ts`
+can report a single unsuccessful physical attempt without granting cover or
+inventing a cost. Authored setbacks still take precedence. For a clarification
+about selected controls, use an opaque withdrawal reference: echoing the
+selection in a menu can look like the DM recommending an answer. Both paths
+have regressions in `story-replay.test.ts`.
+
+For “Compare the clues”, check both the saved puzzle notes and the public
+assistant messages. `heardPuzzleFacts` in `story-director.ts` requires both.
+A narrator can join two sources with a semicolon and follow them with a
+sensory detail. The full reading must match one public message; combining
+private readings across seats would leak evidence. See `story-key-bank.test.ts`.
 
 ## Debugging a blocked journey
 

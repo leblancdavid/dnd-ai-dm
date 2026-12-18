@@ -3,10 +3,10 @@ import { benefitError, challengeId } from "./story-benefits";
 import { passageCheckId } from "./story-passage";
 import { checkStoryUpdate, uncoveredActions, type StoryUpdate, type viewpoint } from "./story-memory";
 import { characterNarrationName, storyNarration } from "./story-narration";
-import { preparedMove } from "./story-puzzles";
+import { preparedMove, resumeOperation } from "./story-puzzles";
 import { inspectionProof } from "./story-round";
 import { unavailableStations } from "./story-route";
-import { checkDisposition, objectiveError, openAction, settledPuzzles } from "./story-state";
+import { checkDisposition, objectiveError, openAction, settledPuzzles, trackActions } from "./story-state";
 
 type Turn = {
   plan: CampaignPlan | null;
@@ -31,6 +31,15 @@ export function actingNamesFor(round: SkillCheckRound | undefined, party: Charac
     const hero = party.find(h => h.playerId === action.playerId);
     return hero ? characterNarrationName(hero, party) : "";
   });
+}
+
+// Match every retry against the same ledger before registering any new
+// submissions. Replay and check continuations already have their action IDs.
+export function submitStoryRound(plan: Turn["plan"], memory: NarrativeMemory, view: Turn["view"],
+  party: Character[], round: SkillCheckRound) {
+  if (round.results.length) throw new Error("Cannot resubmit a recorded roll.");
+  for (const action of round.actions) resumeOperation(plan,memory,view,action);
+  trackActions(memory,view.location,round,undefined,undefined,false,false,view.witnesses,actingNamesFor(round,party));
 }
 
 // One pass over the pre-turn state. Rebuild after a roll, never from the

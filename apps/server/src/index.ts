@@ -367,13 +367,13 @@ import { runDmTurn, type CombatAftermath, type PartyDecisionResponse } from "./d
 import { arrivalBrief, obstacleDecision, roundBrief } from "./turn-brief";
 import { activePlayMs, setPlayClock } from "./one-off";
 import { availableCover, heroStatus, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
-import { actionCheckId, bindDecision, mergeOutcomes, storyAdjudication } from "./story-adjudication";
+import { actionCheckId, bindDecision, mergeOutcomes, storyAdjudication, submitStoryRound } from "./story-adjudication";
 import { blockAfterDeath, liveVictory, pendingRelease, releaseDecision, victoryInstruction, witnessTravel } from "./story-state";
 import { beforeBattle } from "./story-readiness";
 import { bindCustody } from "./story-operations";
 import { consistencyError, puzzlePromptError, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "./story-memory";
 import { closingTurn, endingError, decisionKey, emptyMemory, openAction, pendingBattlePuzzle, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, victoryDecision, withdrawCheck } from "./story-state";
-import { preparedMove, preparedPassage, resumeOperation, writtenClue } from "./story-puzzles";
+import { preparedMove, preparedPassage, writtenClue } from "./story-puzzles";
 import { achieved, combatChallenge, linkEffects, preparedObservation, record, retireOpposition } from "./story-director";
 import { objectivePassage } from "./story-intent";
 import { env } from "./env";
@@ -4025,12 +4025,7 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
   if (actions.length) {
     const party = getCharacters(campaignId);
     const view = viewpoint(play.plan, campaignProgress(play).currentAreaId, party, play.session.partyScenes?.[0]);
-    for (const action of actions) resumeOperation(play.plan,play.narrative,view,action);
-    trackActions(play.narrative ??= emptyMemory(), view.location, { actions, party: group, results: [] }, undefined,
-      undefined, false, false, view.witnesses, actions.map(action => {
-        const hero = party.find(h => h.playerId === action.playerId);
-        return hero ? characterNarrationName(hero,party) : "";
-      }));
+    submitStoryRound(play.plan,play.narrative ??= emptyMemory(),view,party,{actions,party:group,results:[]});
   }
   const audience = play.session.partyScenes?.find(s => s.location === decision.scene)?.playerIds;
   if (audience) for (const message of messages) message.privateTo ??= audience;

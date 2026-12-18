@@ -13,7 +13,7 @@ import { causalResult, checkSetback, completedIntent, followThrough, helpExchang
 import { blockAfterDeath, liveVictory, objectiveError, preparedEnding, superseded, victoryDecision, witnessTravel } from "../src/story-state";
 import type { Character, CombatState } from "@dnd/shared";
 import { advanceDevelopments, availableRoutes, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, pendingBattlePuzzle, unverifiedEnding,
-  storyReminder, trackActions, withdrawIntent } from "../src/story-state";
+  storyReminder, trackActions, withdrawCheck, withdrawIntent } from "../src/story-state";
 import { spokenNames } from "../src/story-narration";
 import { missingSetting, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, resumeOperation, writtenClue } from "../src/story-puzzles";
 import { bindCustody, clauses, conflict, interactions, transfer, waitingHandoff, witnessedPickup } from "../src/story-operations";
@@ -109,6 +109,23 @@ test("a search for two record entries differs from inspecting two objects or tak
     assert.match(followThrough(`Check ${source} for the cart and its owner.`)!,/one written source/);
   assert.match(followThrough("Check the cart and its harness.")!,/both targets/);
   assert.doesNotMatch(followThrough("Check the register for the cart and take the seal.") ?? "",/one written source/);
+});
+
+test("withdrawing a check leaves the other seat's recorded roll and unfinished steps intact",()=>{
+  const narrative=emptyMemory();
+  const round:SkillCheckRound={party:true,actions:[{actionId:"first",playerId:"a",text:"Lift the bar and inspect the latch"},
+    {actionId:"second",playerId:"b",text:"Climb the rope"}],
+    results:[{playerId:"a",skill:"athletics",summary:"Recorded roll",success:true}]};
+  trackActions(narrative,"Bridge",round,undefined,"b",false,false,["a","b"]);
+  const first=narrative.actions![0];
+  first.status="partial";
+  first.steps![0].done=true;
+  first.evidence="Ada lifts the bar.";
+  const saved=structuredClone(first);
+  trackActions(narrative,"Bridge",round,undefined,"b");
+  withdrawCheck({narrative,session:{decision:{playerId:"b",skillCheck:{round}}}} as CampaignPlay);
+  assert.deepEqual(narrative.actions![0],saved);
+  assert.equal(narrative.actions![1].status,"blocked");
 });
 
 test("a rejected pair returns to the waiting owner without dropping the other seat or replaying work",()=>{

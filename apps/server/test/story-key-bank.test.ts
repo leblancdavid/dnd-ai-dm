@@ -1242,6 +1242,14 @@ test("reversible tests, near miss, paid bypass and final press use the normal sa
   const heard=(text:string)=>heardPuzzleFacts(plan,0,joined,view,[{role:"assistant",narration:[text]}]);
   assert.deepEqual(heard(line),heardPuzzleFacts(plan,0,memory,view,history));
   assert.deepEqual(heard(line.replace("; the ","; perhaps the ")),[]);
+  const extended=`${line} A breeze stirs the paper.`;
+  joined.puzzles[0].clues=[extended];
+  assert.equal(heard(extended).length,2);
+  assert.deepEqual(heard(line),[]);
+  const disputed=`${line} But both statements are false.`;
+  joined.puzzles[0].clues=[disputed];
+  assert.deepEqual(heard(disputed),[]);
+  joined.puzzles[0].clues=[line];
   assert.deepEqual(heardPuzzleFacts(plan,0,joined,view,[{role:"assistant",privateTo:["a"],narration:[line]}]),[]);
   joined.puzzles[0].clues=[line.replace("; the ","; perhaps the ")];
   assert.deepEqual(heard(line),[]);

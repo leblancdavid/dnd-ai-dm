@@ -1260,7 +1260,7 @@ export function resumeOperation(plan:CampaignPlan|null, memory:NarrativeMemory|u
   const expanded=!control && !routes?.length && area && command(text).match(/^(open|close|lift|inspect|examine) (\p{L}+(?: \p{L}+){1,2}) and ((?:call|look|listen|check|inspect|examine|read) [\p{L} ]+)$/u);
   const retry=expanded && area?.geography?.objects.split(/[,;.!]/).map(s=>command(s).replace(/^and /,""));
   const matches = memory.actions?.filter(a => {
-    if (a.playerId !== action.playerId || a.location !== view.location || a.conflict || a.check ||
+    if (a.playerId !== action.playerId || a.location !== view.location || a.conflict || a.check || a.pendingCommand ||
         !["attempted","deferred","interrupted"].includes(a.status) ||
         !a.witnesses || a.witnesses.length !== view.witnesses.length || !view.witnesses.every(id => a.witnesses!.includes(id)) ||
         a.steps?.some(s=>s.done) || snapshot && a.controlSnapshot && a.controlSnapshot!==snapshot) return false;

@@ -201,8 +201,26 @@ function incidentalSetback(line:string) {
  * tools: the recorded roll, authored consequence and acting seat travel together. */
 export function recordedOutcomes(plan:CampaignPlan,area:string,round:Pick<SkillCheckRound,"actions"|"results">,names:string[]) {
   const effects=preparedBenefits(plan,area,round.actions,round.results);
-  if (!effects.length || effects.length!==round.actions.length || effects.length!==round.results.length) return;
   const outcomes:NonNullable<StoryUpdate["outcomes"]>=[];
+  // An offered physical check can have no authored consequence. Its failure
+  // establishes only that this actor couldn't do the requested work.
+  const [action]=round.actions;
+  const [roll]=round.results;
+  if (round.actions.length===1 && round.results.length===1 && names[0] && action.actionId &&
+      roll.playerId===action.playerId && roll.success===false && roll.challengeId===null &&
+      roll.skill==="athletics" && action.plannedCheck?.skill===roll.skill &&
+      !authoredCheck(plan,area,action.text) && !interpret(action.text).condition &&
+      !/\b(?:and|or|then|unless|before|after|until|not|without|instead|while)\b/i.test(action.text)) {
+    const attempt=action.text.trim().match(/^(clear|brace|lift|steady|secure|repair|shift|raise|lower) ((?:the |a |an )[\p{L} ’'-]+)[.!]?$/iu);
+    if (attempt) {
+      const quote=`${names[0]} cannot ${attempt[1].toLowerCase()} ${attempt[2]}.`;
+      if (quote.length<=400) {
+        outcomes.push({action:0,status:"failure",quote});
+        return {outcomes,effects};
+      }
+    }
+  }
+  if (!effects.length || effects.length!==round.actions.length || effects.length!==round.results.length) return;
   const sameTask=round.actions.length===2 && effects[0].id===effects[1].id;
   if (sameTask && (effects[0].playerId===effects[1].playerId ||
       round.actions[0].text!==round.actions[1].text || !names[0] || !names[1] || names[0]===names[1])) return;
