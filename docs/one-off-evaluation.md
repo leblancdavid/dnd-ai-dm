@@ -288,6 +288,45 @@ Deaths and knockdowns are rates of battles with at least one such event.
 Timeouts stay in the denominator. This offline check does not change live
 encounters or the safety review. See [regressions](../apps/server/test/representative-combat.test.ts).
 
+### Prepared versus generated: first paired pilot
+
+On `a004d92`, compare the one-hour `remembered-glass` definition at level 4
+and party range 2–3 (`bf99480d`) with its frozen generated source, plan 020
+(`a1d1e6d4`). These are two versions of one story. Both use the same runtime.
+Preparation time is outside the measured turns. Use `--matrix --coverage
+--grade --seats --playable --restart`, alternating the two inputs five times
+in `STORY_PLAN_INPUTS`. With two casters, Standard, combat seed 53, mixed
+input and a 100-decision limit, each version sees each of five profiles once.
+Group whole children including `matrixRun` by plan hash before calling
+`storyReport`. Keep failed evidence in the denominator.
+
+| Metric | Prepared | Generated |
+| --- | ---: | ---: |
+| Valid turns | 82/82 | 85/85 |
+| Fulfilled submissions | 77/103 | 102/113 |
+| Fulfilled suggestions | 39/56 | 65/71 |
+| Unresolved routine | 4.8% | 1.4% |
+| Clean endings | 4/5 | 5/5 |
+| Unaided puzzle trials solved | 4/5 | 5/5 |
+| Narration / coherence | 3.4 / 4.2 | 4.0 / 4.4 |
+| Pacing / agency | 2.4 / 3.6 | 3.0 / 4.2 |
+| Median / p95 response | 3.85 / 10.63 s | 4.16 / 9.09 s |
+
+All ten children exited successfully and stayed within the simulated budget.
+One prepared run lacked verified evidence. Neither version recorded a critical
+continuity error. Both produced five defeats. A clean ending can be a defeat.
+The prepared roster substituted a flying sword for one of three homunculi.
+The same seed repeated a 15-round loss on one side and a 30-round loss on
+the other. A separate 100-seed check per roster (`simulateMatchup`, smart,
+seed 29011, fresh level-4 cleric and wizard, close quarters) gave 81% and
+76% wins respectively. Repeated fixed-seed defeats cannot estimate difficulty.
+
+This pilot gives no evidence of a play-quality advantage from the authored
+edits. Reviewers identified repeated deferrals of related actions such as
+lifting a cover to inspect a channel and resetting a peg to move it. Before
+expanding the library, test these cases and repeat with identical opposition
+across versions, multiple combat seeds and more than one party composition.
+
 ### Standard difficulty: matched ten baseline
 
 On the ten frozen plans from `80c4c28`, use `mixed` for 010–014 and `casters`
