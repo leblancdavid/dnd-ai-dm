@@ -235,10 +235,12 @@ test("story emphasis survives a restore and appears in Story, History, and Strea
     await expect(passage.locator(".story-mention-enemy")).toHaveText("Goblin");
   }
   await expectHighlights();
+  const storySize = await passage.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
   await page.getByRole("tab", { name: "History" }).click();
   await expectHighlights();
   await page.getByRole("button", { name: "Stream mode", exact: true }).click();
   await expectHighlights();
+  expect(await passage.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThan(storySize);
 });
 
 test("story accordions explain saved checks and notes in table language", async ({ page, request }) => {

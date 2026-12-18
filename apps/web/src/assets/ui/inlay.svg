@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">
+  <!-- Anchored at the four edges so the carving stays the same size on a wrapping label. -->
+  <defs>
+    <g id="cut">
+      <path d="M.5 9V5L5 .5h11M3 8V6l3-3h4" fill="none" stroke="black"/>
+      <path d="M1 1h2L1 3zM6 6l1.5-1.5L9 6 7.5 7.5z"/>
+    </g>
+    <g id="right"><use href="#cut" transform="scale(-1 1)"/></g>
+    <g id="bottom"><use href="#cut" transform="scale(1 -1)"/></g>
+    <g id="end"><use href="#cut" transform="scale(-1 -1)"/></g>
+  </defs>
+  <use href="#cut"/>
+  <use href="#right" x="100%"/>
+  <use href="#bottom" y="100%"/>
+  <use href="#end" x="100%" y="100%"/>
+</svg>

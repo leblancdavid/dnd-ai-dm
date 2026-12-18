@@ -1,16 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">
   <defs>
     <g id="corner" fill="none" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M1 21V8L8 1h13" stroke="#b38b52" />
-      <path d="M4 18V9l5-5h9" stroke="#8d704b" />
-      <path d="M5 15c0-4.5 4-6 6-6 3 0 4-2 4-4m-6 6c0-2 1.5-6 6-6M5 15c2 0 4-1 4-4" stroke="#c4a16d" />
-      <path d="m9 9 2-2 2 2-2 2Z" fill="#c4a16d" />
-      <circle cx="21" cy="1" r="1" fill="#b38b52" />
-      <circle cx="1" cy="21" r="1" fill="#b38b52" />
+      <path d="M1 21V8L8 1h13M4 18V9l5-5h9" stroke="black"/>
+      <path d="M5 15c0-4.5 4-6 6-6 3 0 4-2 4-4m-6 6c0-2 1.5-6 6-6M5 15c2 0 4-1 4-4" stroke="black"/>
+      <path d="m9 9 2-2 2 2-2 2Z" fill="black"/>
+      <circle cx="21" cy="1" r="1" fill="black"/>
+      <circle cx="1" cy="21" r="1" fill="black"/>
     </g>
+    <g id="edge">
+      <use href="#corner"/>
+      <path d="M23 1h12m-34 22v12" stroke="black" opacity=".55"/>
+      <path d="M12 12q9 0 12-6-1 7-12 6Zm0 0q0 9-6 12 7-1 6-12Z"/>
+    </g>
+    <g id="right"><use href="#edge" transform="scale(-1 1)"/></g>
+    <g id="bottom"><use href="#edge" transform="scale(1 -1)"/></g>
+    <g id="end"><use href="#edge" transform="scale(-1 -1)"/></g>
   </defs>
-  <use href="#corner" />
-  <use href="#corner" transform="translate(64 0) scale(-1 1)" />
-  <use href="#corner" transform="translate(0 64) scale(1 -1)" />
-  <use href="#corner" transform="translate(64 64) scale(-1 -1)" />
+  <use href="#edge"/>
+  <use href="#right" x="100%"/>
+  <use href="#bottom" y="100%"/>
+  <use href="#end" x="100%" y="100%"/>
 </svg>

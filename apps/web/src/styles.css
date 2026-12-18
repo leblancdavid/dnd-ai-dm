@@ -35,7 +35,6 @@
   --radius-sm: 8px;
   --shadow: 0 18px 44px light-dark(#60441624, #0007);
   --material-grain: url("./assets/ui/material-grain.svg");
-  --engraved-corners: url("./assets/ui/engraved-corners.svg");
   --printers-flourish: url("./assets/ui/printers-flourish.svg");
   --compass-rose: url("./assets/ui/compass-rose.svg");
   --chronicle-seal: url("./assets/ui/chronicle-seal.svg");
@@ -145,6 +144,35 @@
   --blue: #aad8df;
 }
 
+:root[data-theme="christmas-santa"] {
+  color-scheme: dark;
+  --bg: #28090f;
+  --bg-2: #391017;
+  --panel: #54141d;
+  --panel-2: #681823;
+  --panel-3: #81202c;
+  --recess: #300b12;
+  --line: #873d46;
+  --line-bright: #bf7770;
+  --text: #fff8ee;
+  --text-soft: #f8e5d9;
+  --muted: #e0bcb4;
+  --gold: #f4cf89;
+  --gold-bright: #ffe6ae;
+  --accent-start: #c62635;
+  --accent-end: #931223;
+  --accent-text: #fffaf2;
+  --ember: #ffb18e;
+  --blood: #ffaba9;
+  --green: #a8e2be;
+  --blue: #b9dff3;
+}
+
+:root[data-theme="christmas-santa"] :is(.topbar, .app-header) {
+  background: linear-gradient(180deg, #a31626, #7e101f);
+  --christmas-trim: #fff3dd;
+}
+
 :root[data-theme="christmas-light"] {
   color-scheme: light;
   --bg: #e6eee5;
@@ -173,7 +201,7 @@
 }
 :root[data-theme^="christmas"] .brand-mark > * { display: none; }
 :root[data-theme^="christmas"] :is(.topbar, .app-header) {
-  border-bottom: 3px solid #a23448;
+  border-bottom: 3px solid var(--christmas-trim, #a23448);
 }
 :root[data-theme^="christmas"] .hero::after {
   background:
@@ -429,16 +457,6 @@ button:disabled {
   position: relative;
 }
 
-:is(.hero, .form-card, .role-card, .campaign-card, .empty-card, .story-column, .sheet-head)::before {
-  content: "";
-  position: absolute;
-  inset: var(--frame-inset);
-  border: 22px solid transparent;
-  border-image: var(--engraved-corners) 22;
-  z-index: 1;
-  pointer-events: none;
-}
-
 :is(.hero, .form-card, .role-card, .campaign-card, .empty-card, .story-column)::after {
   content: "";
   position: absolute;
@@ -447,6 +465,242 @@ button:disabled {
   border-radius: 6px;
   pointer-events: none;
 }
+
+/* The outer frame, panel corners and small controls share the palette's ink.
+   Keep the fine carving out of compact layouts and high-contrast mode. */
+@media (min-width: 961px) and (forced-colors: none) {
+  :root {
+    --radius-sm: 5px;
+    --engraved-corners: url("./assets/ui/engraved-corners.svg");
+    --inlay: url("./assets/ui/inlay.svg");
+    /* 4px inset + 9px carving + 5px between the diamond and the content. */
+    --panel-padding: 18px;
+    --control-padding: 16px;
+    --bevel-light: color-mix(in srgb, var(--panel) 45%, white);
+    --bevel-dark: color-mix(in srgb, var(--text) 12%, transparent);
+  }
+
+  :where(.panel, .primary-button, .send-button, .ghost-button, .theme-picker,
+    .table-tabs button, .sheet-quick-card, .creator-review, .combat-turn-panel,
+    .wiki-sections a, .wiki-nav a, .wiki-filters) {
+    position: relative;
+  }
+
+  :is(.hero, .form-card, .role-card, .campaign-card, .empty-card, .sheet-head, .scene-illustration)::before {
+    content: "";
+    position: absolute;
+    inset: var(--frame-inset, 5px);
+    background: var(--role-ink, var(--gold));
+    mask: var(--engraved-corners) center / 100% 100% no-repeat;
+    opacity: .78;
+    z-index: 1;
+    pointer-events: none;
+  }
+  .landing .hero::before, .scene-illustration::before { background: #fad698; }
+
+  .story-column::before,
+  :where(.panel, .sheet-quick-card, .creator-review, .combat-turn-panel,
+      .wiki-sections a, .wiki-nav a[aria-current], .wiki-filters,
+      .primary-button:not(.small-button), .send-button, .theme-picker,
+      .table-tabs button[aria-selected="true"],
+      .ghost-button:not(.small-button, .icon-toggle, .encounter-jump, :disabled))::after {
+    content: "";
+    position: absolute;
+    inset: 3px;
+    background: var(--gold);
+    mask: var(--inlay) center / 100% 100% no-repeat;
+    opacity: .42;
+    pointer-events: none;
+  }
+
+  :is(.panel, .sheet-quick-card, .creator-review, .combat-turn-panel)::after {
+    inset: 4px;
+    opacity: .7;
+  }
+  :is(.primary-button, .send-button)::after {
+    background: currentColor;
+    opacity: .72;
+  }
+  .ghost-button.danger::after { background: var(--blood); }
+  :is(.combat-categories, .decision-skip, .combat-enemy-list, .sheet-pinned-actions)
+    .ghost-button::after { content: none; }
+
+  :is(.table-tabs button[aria-selected="true"], .wiki-nav a[aria-current])::after {
+    opacity: .9;
+    bottom: 0;
+    clip-path: inset(0 0 50%);
+  }
+
+  .table-page .story-column { padding: 10px; }
+  .table-page .combat-turn-content,
+  .table-page .combat-submit { padding: 14px var(--panel-padding); }
+  .table-page .sheet-quick-card, .table-page .creator-review,
+  .reference-main .wiki-filters { padding: var(--panel-padding); }
+  .reference-main :is(.wiki-nav, .wiki-sections) a { padding: 10px var(--control-padding); }
+  .topbar .theme-picker, .header-actions .theme-picker { padding-left: var(--control-padding); }
+  .table-page .table-tabs button { padding-inline: var(--control-padding); }
+  .table-page .combat-submit .primary-button { padding-inline: var(--control-padding); }
+  .sheet .ability, .stat, .combat-turn-budget > div {
+    box-shadow: inset 0 2px var(--cover-edge), inset 0 -1px var(--bevel-dark);
+  }
+  .panel-head {
+    --panel-divider:
+      radial-gradient(circle, var(--gold) 1.5px, transparent 2px) bottom left / 5px 5px no-repeat,
+      linear-gradient(90deg, var(--gold-line), transparent) left 4px bottom 2px / calc(100% - 4px) 1px no-repeat;
+  }
+  .field :is(input:not([type="checkbox"], [type="radio"]), textarea, select):not(:focus),
+  .composer textarea:not(:focus) {
+    border-color: var(--gold-line);
+    box-shadow: inset 0 2px 5px var(--bevel-dark), inset 0 0 0 3px var(--recess),
+      inset 0 0 0 4px var(--cover-edge);
+  }
+  :is(.field, .theme-picker) select:not([multiple], [size]) {
+    --caret: var(--gold-bright);
+    appearance: none;
+    padding-right: 2.25rem;
+    background-image:
+      linear-gradient(45deg, transparent 49%, var(--caret) 50% 74%, transparent 75%),
+      linear-gradient(-45deg, transparent 49%, var(--caret) 50% 74%, transparent 75%),
+      linear-gradient(transparent, var(--gold-line) 35% 65%, transparent);
+    background-position: right 1.125rem center, right calc(1.125rem - 6px) center, right 2rem center;
+    background-size: 6px 6px, 6px 6px, 1px 65%;
+    background-repeat: no-repeat;
+    cursor: pointer;
+  }
+  :is(.field, .theme-picker) select:disabled { cursor: not-allowed; }
+  .field select:not(:disabled):hover { border-color: var(--gold); }
+  :is(.field, .theme-picker) option, .field optgroup { background: var(--panel); color: var(--text); }
+  :where(.chip, .mic-button, .ghost-button):not(:disabled, [aria-pressed="true"], .active, .chip-active) {
+    box-shadow: inset 0 1px color-mix(in srgb, var(--bevel-light) 18%, transparent),
+      inset 0 -2px var(--bevel-dark);
+  }
+  :is(.primary-button, .send-button, .ghost-button, .chip, .mic-button):active:not(:disabled) {
+    transform: translateY(1px);
+  }
+}
+
+@media (forced-colors: none) {
+  /* Keep a real select so form validation, keyboard navigation and typeahead
+     continue to work. The browser positions the open menu in the top layer. */
+  @supports (appearance: base-select) and selector(::picker(select)) {
+    select:not([multiple], [size]),
+    :is(.field, .theme-picker) select:not([multiple], [size]),
+    select:not([multiple], [size])::picker(select) {
+      appearance: base-select;
+    }
+    select:not([multiple], [size]) {
+      min-width: 0;
+      max-width: 100%;
+      align-items: center;
+      text-overflow: ellipsis;
+    }
+    @media (min-width: 961px) {
+      :is(.field, .theme-picker) select::picker-icon { display: none; }
+      .theme-picker:has(> svg) { min-width: 13.5rem; }
+    }
+    select:open { border-color: var(--gold); }
+    /* The icon and select share a single visible frame. Scope each anchor
+       so the theme and text-size menus can coexist in the stream header. */
+    .theme-picker {
+      anchor-name: --picker-frame;
+      anchor-scope: --picker-frame;
+    }
+    .theme-picker select { flex: 1 1 auto; }
+    .theme-picker select::picker(select) {
+      position-anchor: --picker-frame;
+      max-height: min(28rem, 60dvh);
+    }
+    select::picker(select) {
+      box-sizing: border-box;
+      /* Allow a narrow trigger to open a readable menu. Anchor centering
+         shifts it inward at the viewport edges, respecting the margins. */
+      position-area: block-end span-all;
+      position-try-fallbacks: flip-block;
+      justify-self: anchor-center;
+      width: max(anchor-size(width), 14rem);
+      min-width: 0;
+      margin: 5px 12px;
+      padding: 10px;
+      max-height: min(24rem, 48dvh);
+      max-width: calc(100vw - 24px);
+      overflow-y: auto;
+      background: var(--bound-page);
+      color: var(--text);
+      font: 1rem/1.4 var(--text-font);
+      letter-spacing: normal;
+      text-transform: none;
+      border: 1px solid var(--gold-line);
+      border-radius: var(--radius-sm);
+      box-shadow: inset 0 0 0 4px var(--panel), inset 0 0 0 5px var(--cover-edge), var(--shadow);
+      scroll-padding-block: 10px;
+    }
+    select:not([multiple], [size]) :is(option, optgroup) {
+      background: transparent;
+      color: inherit;
+    }
+    select:not([multiple], [size]) optgroup {
+      padding: 10px 0 3px;
+      border-top: 1px solid var(--gold-line);
+      color: var(--gold);
+      font: 600 .8rem/1.5 var(--ui-font);
+      letter-spacing: .05em;
+    }
+    select:not([multiple], [size]) option {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 12px;
+      min-height: 38px;
+      border: 1px solid transparent;
+      border-radius: 3px;
+      color: var(--text);
+      font: 1rem/1.4 var(--text-font);
+      letter-spacing: normal;
+      white-space: normal;
+      overflow-wrap: break-word;
+      word-break: normal;
+      cursor: pointer;
+    }
+    select:not([multiple], [size]) option::checkmark {
+      content: "";
+      flex: none;
+      width: 8px;
+      height: 8px;
+      transform: rotate(45deg);
+      background: var(--gold);
+      box-shadow: inset 0 0 0 2px var(--panel), 0 0 0 1px var(--gold);
+    }
+    select:not([multiple], [size]) option:checked {
+      background: var(--gold-dim);
+      border-color: var(--gold-line);
+      color: var(--gold-bright);
+      font-weight: 700;
+    }
+    select:not([multiple], [size]) option:enabled:is(:hover, :focus-visible) {
+      background: var(--panel-3);
+      border-color: var(--gold);
+      outline: none;
+    }
+    select:not([multiple], [size]) option:disabled {
+      color: var(--muted);
+      cursor: not-allowed;
+    }
+    .theme-picker select:not([multiple], [size]) option {
+      font-family: var(--ui-font);
+      font-size: .875rem;
+      gap: 8px;
+      padding-inline: 7px;
+    }
+    @media (pointer: coarse) {
+      select:not([multiple], [size]) option { min-height: 44px; }
+    }
+  }
+}
+
+input:is([type="checkbox"], [type="radio"], [type="range"]), progress {
+  accent-color: var(--accent-end);
+}
+summary::marker { color: var(--gold); }
 
 .form-main {
   display: flex;
@@ -572,10 +826,9 @@ button:disabled {
   justify-content: center;
   gap: 8px;
   padding: 11px 20px;
-  font-size: 0.78125rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
   color: var(--accent-text);
   background: var(--material-grain), linear-gradient(180deg, var(--accent-start), var(--accent-end));
   border-color: color-mix(in srgb, var(--accent-end) 76%, var(--text));
@@ -598,10 +851,10 @@ button:disabled {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 9px 15px;
-  font-size: 0.75rem;
+  padding: 9px var(--control-padding, 15px);
+  font-size: 0.8125rem;
   font-weight: 600;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.01em;
   color: var(--text-soft);
   background: transparent;
   border-color: var(--line-bright);
@@ -641,7 +894,17 @@ button:disabled {
 
 .small-button {
   padding: 7px 12px;
-  font-size: 0.6875rem;
+  font-size: 0.8125rem;
+}
+
+.session-actions .small-button {
+  padding: 8px 16px;
+  font-size: .875rem;
+  border-radius: 5px;
+}
+
+.primary-button.small-button {
+  box-shadow: inset 0 1px #fff3, 0 2px 4px var(--gold-dim);
 }
 
 .chip {
@@ -852,11 +1115,11 @@ button:disabled {
 .landing .topbar {
   padding-inline: max(32px, (100% - 1152px) / 2);
 }
-.rules-link { display: inline-flex; align-items: center; gap: 8px; }
+.rules-link { text-decoration: none; }
 .landing .brand-name { font: 500 1.6rem "Cinzel", var(--serif); letter-spacing: .06em; }
 .landing .brand-tag { margin: 0; letter-spacing: .28em; }
 .landing .brand-mark { width: 45px; height: 50px; }
-.landing .theme-picker select { field-sizing: content; padding: 10px 8px 10px 0; }
+.landing .theme-picker select { padding-block: 10px; }
 .landing .theme-picker { padding-left: 12px; }
 
 .hero {
@@ -1230,7 +1493,7 @@ button:disabled {
   flex-direction: column;
   gap: 10px;
   min-width: 0;
-  padding: 24px 24px 20px 30px;
+  padding: 26px 26px 26px 30px;
   background:
     linear-gradient(var(--cover-edge), var(--cover-edge)) var(--spine-inset) center / 1px calc(100% - 48px) no-repeat,
     linear-gradient(90deg, var(--gold-dim), transparent 28px),
@@ -1476,7 +1739,17 @@ button:disabled {
 }
 
 .table-page-stream .message-dm .rich-text {
-  font-size: clamp(1.125rem, calc(1.6vw * var(--text-scale)), 1.625rem);
+  font-size: clamp(1.25rem, calc(1.8vw * var(--text-scale)), 1.8125rem);
+  line-height: 1.6;
+  max-width: 60ch;
+}
+
+.table-page-stream .message-line {
+  font-size: clamp(1.0625rem, calc(1.45vw * var(--text-scale)), 1.5rem);
+}
+
+.table-page-stream .message-author {
+  font-size: .8125rem;
 }
 
 .table-page-stream .combatant {
@@ -3295,7 +3568,7 @@ button.encounter-token[aria-pressed="true"] {
 
 .message-author {
   font-family: var(--ui-font);
-  font-size: 0.65625rem;
+  font-size: 0.71875rem;
   font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -3320,17 +3593,45 @@ button.encounter-token[aria-pressed="true"] {
   letter-spacing: 0.12em;
 }
 
+.message-dm .rich-text,
+.message-user .message-line {
+  color: color-mix(in srgb, var(--text) 78%, light-dark(black, white));
+  font-weight: 500;
+  letter-spacing: .008em;
+  overflow-wrap: anywhere;
+}
+
+/* On light paper a thin highlight separates the letters from their ink
+   shadow. Use the theme's ink so the shadow follows the paper tint. */
+@media (forced-colors: none) {
+  :root {
+    --paper-shadow: light-dark(color-mix(in srgb, var(--text) 21%, transparent), transparent);
+  }
+  .message-dm .rich-text, .message-user .message-line, .message-author {
+    text-shadow: 0 1px 1px light-dark(#fffc, #000b), 0 .08em .1em var(--paper-shadow);
+  }
+  :is(.form-card, .campaign-card, .panel-head, .sheet-head, .decision-question-row) :is(h1, h2, h3) {
+    text-shadow: 0 1px light-dark(#fffc, transparent), 0 .06em .09em var(--paper-shadow);
+  }
+}
+
 .message-dm .rich-text {
   max-width: 66ch;
-  color: var(--text);
   font-size: 1.03125rem;
   line-height: 1.68;
 }
 
 .message-dm:where(:not(.message-combat)) .rich-text {
-  font-size: 1.125rem;
-  line-height: 1.72;
+  font-size: 1.1875rem;
+  line-height: 1.68;
 }
+
+.message-dm .rich-text strong {
+  color: inherit;
+  font-weight: 700;
+}
+
+.message-dm .rich-text em { color: inherit; }
 
 .player-story-layout:not(.player-story-reading) .player-transcript .story-byline {
   margin-bottom: 5px;
@@ -3425,8 +3726,6 @@ button.encounter-token[aria-pressed="true"] {
   position: absolute;
   inset: 5px;
   pointer-events: none;
-  border: 22px solid transparent;
-  border-image: var(--engraved-corners) 22;
   box-shadow: 0 0 0 1px #d9af7280, 0 0 0 5px #1d141c3d;
 }
 
@@ -3482,26 +3781,39 @@ button.encounter-token[aria-pressed="true"] {
   color: var(--text-soft);
 }
 
+:is(.story-mention-hero, .story-mention-npc, .story-mention-enemy, .story-mention-object) {
+  --ink-edge: color-mix(in srgb, currentColor 52%, transparent);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
 .story-mention-hero {
   color: var(--gold-bright);
   font-weight: 700;
+  background: linear-gradient(90deg, transparent, var(--ink-edge) 25% 75%, transparent)
+    bottom / 100% 1px no-repeat;
 }
 
 .story-mention-npc {
   color: var(--blue);
   font-style: italic;
+  background: radial-gradient(circle, var(--ink-edge) .7px, transparent 1px)
+    left bottom / .25em 2px repeat-x;
 }
 
 .story-mention-enemy {
   color: var(--blood);
   font-weight: 600;
+  background: linear-gradient(110deg, transparent 4%, var(--ink-edge) 4% 96%, transparent 96%)
+    bottom / 100% .1em no-repeat;
 }
 
 .story-mention-object {
   color: var(--gold-bright);
   background: var(--gold-dim);
+  padding: .02em .18em;
+  box-shadow: inset 0 0 0 1px var(--cover-edge);
   border-radius: 0.18em;
-  box-decoration-break: clone;
 }
 
 .rich-text code {
@@ -3534,9 +3846,8 @@ button.encounter-token[aria-pressed="true"] {
 }
 
 .message-line {
-  font-size: 0.9375rem;
+  font-size: 1rem;
   line-height: 1.55;
-  color: var(--text-soft);
   white-space: pre-wrap;
 }
 
@@ -4167,10 +4478,9 @@ button.encounter-token[aria-pressed="true"] {
   align-items: center;
   gap: 6px;
   padding: 9px 18px;
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
   color: var(--accent-text);
   background: linear-gradient(180deg, var(--accent-start), var(--accent-end));
 }
@@ -4193,7 +4503,7 @@ button.encounter-token[aria-pressed="true"] {
   border-top-color: var(--gold-line);
   border-radius: 5px;
   box-shadow: inset 0 0 0 3px var(--bg-2), inset 0 0 0 4px var(--cover-edge);
-  padding: 15px;
+  padding: var(--panel-padding, 15px);
 }
 
 .panel + .panel {
@@ -4207,7 +4517,7 @@ button.encounter-token[aria-pressed="true"] {
   gap: 10px;
   margin-bottom: 10px;
   padding-bottom: 7px;
-  background: linear-gradient(90deg, var(--gold-line), var(--cover-edge) 50%, transparent) left bottom / 100% 1px no-repeat;
+  background: var(--panel-divider, linear-gradient(90deg, var(--gold-line), var(--cover-edge) 50%, transparent) left bottom / 100% 1px no-repeat);
 }
 
 .panel-head h2,

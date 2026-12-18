@@ -28,6 +28,11 @@ Playwright trace when the browser test fails.
 Build the web client before running Playwright. Rebuilding while the suite
 is running can remove files the test server is serving and cause a 404.
 `character-builder.spec.ts` checks the beginner defaults and saved theme.
+`appearance.spec.ts` checks the Christmas Tree and Santa choices and the
+picker alignment. Browsers with CSS `base-select` center menus over their
+controls, shifting them near screen edges. Forced colors and unsupported
+browsers use the native picker. Keep the `christmas` storage
+key for the green Tree palette so existing preferences survive the rename.
 The phone and campaign experience tests in `live-character.spec.ts` check
 touch navigation, selecting between two similar enemies without a map,
 and reaching advanced actions. The live character sheets test selects an

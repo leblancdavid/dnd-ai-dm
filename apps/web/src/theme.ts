@@ -5,7 +5,8 @@ export const themes = {
   feywood: "Feywood · Dark",
   moonstone: "Moonstone · Dark",
   rosekeep: "Rosekeep · Light",
-  christmas: "Christmas · Dark",
+  christmas: "Christmas Tree · Dark",
+  "christmas-santa": "Christmas Santa · Dark",
   "christmas-light": "Christmas · Light",
 } as const;
 
