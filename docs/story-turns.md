@@ -80,6 +80,21 @@ seat, roll, audience, exit and successful citation. A worker hearing the
 warning alone gives no permission. Recheck `travelObstacle` after committing
 the round. See `a shared warning` in `story-key-bank.test.ts`.
 
+When one appeal succeeds and another fails, `passageDecision` checks each
+roll against its own action ID. It keeps the original action indices and
+speaks the grant last. Only the successful speaker can supply the passage
+receipt. For other Persuasion successes, cite the sentence establishing the
+concession separately from any refusal on a different matter. See the
+simultaneous appeals and persuasion retry tests in `story-key-bank.test.ts`.
+
+In a room with a spring-key station and a socket board, “Examine the controls”
+can establish the two devices without selecting one. The named inspections
+then use the ordinary single-device validation. `chatgpt.integration.test.ts`
+checks that the survey gives away no position and that each follow-up records
+the correct clue. For musical devices, `story-puzzles.ts` treats “high-note
+bell” and “high bell” alike while preserving the difference between a test
+and a commitment.
+
 When a station is solved, `remainingControls` in `story-progression.ts`
 recomputes the next prerequisite with that station settled. If it is the
 only available device in the same room, `dm.ts` can offer inspection before

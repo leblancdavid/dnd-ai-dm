@@ -8,7 +8,7 @@ import { rehearsalPuzzles } from "../src/scenario";
 import { alternateEvidence, compileKeyBank, keyBankDraft } from "../src/story-key-bank";
 import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions } from "../src/story-memory";
 import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, unnamedControl, writtenClue } from "../src/story-puzzles";
-import { emptyMemory, recoveryDecision, trackActions, withdrawIntent } from "../src/story-state";
+import { checkDisposition, emptyMemory, recoveryDecision, trackActions, withdrawIntent } from "../src/story-state";
 import { applyRoundEffects } from "../src/story-effects";
 import { climaxBlock, earlierEncounterHere, finaleHere, progressionQuestion, progressionTrace, remainingControls, storyProgression } from "../src/story-progression";
 import { actionCheckId } from "../src/story-adjudication";
@@ -395,6 +395,15 @@ test("a solved local device can lead to a single remaining prerequisite without 
   assert.equal(remainingControls(plan,memory,settled,to,0),undefined);
 });
 
+test("a persuasion retry separates the concession from an unrelated refusal",()=>{
+  const round={party:true,actions:[{playerId:"a",text:"Appeal to the captain for more time."}],
+    results:[{playerId:"a",skill:"persuasion" as const,success:true,summary:"Recorded"}]};
+  const check=(quote:string)=>checkDisposition(round,[{action:0,status:"success",quote}]);
+  const concession="Ada’s appeal wins the crew more time.";
+  assert.match(check(`${concession} The captain says, “I won’t let you open the gate.”`)!,/specific concession/);
+  assert.equal(check(concession),null);
+});
+
 test("a shared warning binds the actual speaker's persuasion check to the guarded road",()=>{
   const {plan,index,from,to,witnesses,settled}=guardedRoute();
   const actions=["demand they open the road immediately","ask them to clear the cart so we can secure the gate"]
@@ -437,6 +446,19 @@ test("simultaneous appeals bind permission to the successful speaker through rel
   const names=["Ada","Ben"];
   const batch=preparedPassageGrant(plan,from,emptyMemory(),settled,round,names,witnesses)!;
   assert.deepEqual(batch.outcomes.map(o=>o.status),["success","resolved"]);
+  const mixedActions=actions.map(a=>({...a,text:"Tell the workers the warning has reached the lock and ask them to let us through."}));
+  const mixedRolls=mixedActions.map((a,i)=>({...roll,playerId:a.playerId,success:i===0,
+    challengeId:actionCheckId(plan,from,a,{...check,reason:"Convince the workers to let you through after reporting the warning."})}));
+  const mixed={...round,actions:mixedActions,results:mixedRolls.reverse()};
+  const result=passageDecision(terms,mixed,names,witnesses)!;
+  assert.deepEqual(result.outcomes.map(o=>o.status),["success","failure"]);
+  assert.equal(checkDisposition(mixed,result.outcomes,names),null);
+  assert.ok(result.text.endsWith(result.outcomes[0].quote));
+  const granted=emptyMemory();
+  trackActions(granted,"Warehouse Towpath",mixed,result.outcomes,undefined,false,false,witnesses,names);
+  recordPassage(plan,granted,from,mixed,witnesses,settled);
+  assert.equal(granted.passages?.[0].grant?.actionId,"first");
+  assert.equal(passageDecision(terms,{...mixed,results:mixedRolls.map(r=>({...r,challengeId:roll.challengeId}))},names,witnesses),undefined);
   const demands=[{...actions[0],text:"Tell the workers the yard’s alarm has sounded and demand passage to the entrance."},actions[1]];
   const failures=demands.map(a=>({...roll,playerId:a.playerId,success:false,challengeId:actionCheckId(plan,from,a,check)}));
   const denied={...round,actions:demands,results:failures};
@@ -738,9 +760,10 @@ test("a musical exchange commits the first note, persists the second-stage lock 
     assert.ok(preparedPassage(puzzle,ring,"Iris"));
     for (const request of [`Strike the ${pitch}-pitch bell to commit the opening call.`,
       `Commit the ${pitch}-pitch bell as the opening call.`,`Try to strike the ${pitch} bell with its clapper.`,
-      `Strike the ${pitch} bell firmly with its mallet.`,`Ring the ${pitch} note on the bell.`])
+      `Strike the ${pitch} bell firmly with its mallet.`,`Ring the ${pitch} note on the bell.`,`Ring the ${pitch}-note bell.`])
       assert.deepEqual(move(request),ring,request);
     assert.equal(move(`Ring the ${pitch} note on the bell only if safe.`),undefined);
+    assert.equal(move(`Ring the ${pitch}-note bell if safe.`),undefined);
     assert.equal(move(`Strike the ${pitch} bell with its mallet and test the gong.`),undefined);
     assert.deepEqual(move(`Say "test" with the ${pitch} pitch and bell.`),move(`Test the ${pitch} bell`));
     assert.deepEqual(move(`Safely test the ${pitch} bell.`),move(`Test the ${pitch} bell`));

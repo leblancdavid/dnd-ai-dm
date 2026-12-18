@@ -59,7 +59,7 @@ function appeal(text: string, defenders: string, refusal=false) {
   const demand=refusal && request.match(/^tell (?:the )?(\p{L}+) (?:the )?(?:[\p{L}’'-]+ ){0,4}(?:warning|alarm|signal|bell) (?:has sounded|has rung|sounded|rang) and (?:ask for|demand) passage to (?:the )?(\p{L}+)$/iu);
   if (demand && demand[1].toLowerCase()===defenders)
     return `asks the ${defenders} for passage to the ${demand[2]}`;
-  const warning = request.match(/^tell (?:the )?(\p{L}+) ((?:the )?(?:[\p{L}-]+ ){0,4}(?:warning|alarm|signal|bell) (?:has sounded|has rung|sounded|rang)) and (?:urgently )?(?:ask|urge) them to let (?:the party|us) (?:pass|through)(?: immediately| to (?:check on|help|aid|rescue) (?:the )?\p{L}+)?$/iu);
+  const warning = request.match(/^tell (?:the )?(\p{L}+) ((?:the )?(?:[\p{L}-]+ ){0,4}(?:warning|alarm|signal|bell) (?:has sounded|has rung|sounded|rang|has reached the \p{L}+)) and (?:urgently )?(?:ask|urge) them to let (?:the party|us) (?:pass|through)(?: immediately| to (?:check on|help|aid|rescue) (?:the )?\p{L}+)?$/iu);
   if (warning && warning[1].toLowerCase() === defenders && !/\band\b/i.test(warning[2]))
     return `tells the ${defenders} ${warning[2]} and asks for passage`;
 }
@@ -68,7 +68,7 @@ function appeal(text: string, defenders: string, refusal=false) {
 // narration or an unrelated Persuasion success cannot create this binding.
 export function passageCheckId(plan: CampaignPlan, area: string, action: Action, reason: string) {
   if (!action.actionId || plan.length !== "one-off") return;
-  const goal = command(reason).match(/^(?:persuade|convince|ask) (\p{L}+) to (?:let (?:you|us|party) (?:pass|through)|allow passage|(?:open|clear) (?:road|gate|path|way|barricade))(?: after (?:[\p{L}-]+ ){0,3}(?:warning|alarm|signal|bell))?$/u);
+  const goal = command(reason).match(/^(?:persuade|convince|ask) (\p{L}+) to (?:let (?:you|us|party) (?:pass|through)|allow passage|(?:open|clear) (?:road|gate|path|way|barricade))(?: after (?:reporting )?(?:[\p{L}-]+ ){0,3}(?:warning|alarm|signal|bell))?$/u);
   if (!goal || /[?;"“”]|[.!]\s*\S/.test(reason)) return;
   const options = plan.encounters.flatMap((e,i) => {
     const terms = e.areaId === area && passageTerms(plan,i);
@@ -81,25 +81,29 @@ export function passageCheckId(plan: CampaignPlan, area: string, action: Action,
 
 export function passageDecision(terms: Terms, round: SkillCheckRound, actors: string[], witnesses: string[]) {
   const {actions,results} = round;
-  const [roll] = results;
-  const refused=results.length===actions.length && results.every(r=>r.success===false && r.skill==="persuasion");
+  const rolls=new Map(results.map(r=>[r.playerId,r]));
+  const winners=results.filter(r=>r.success);
+  const refused=!winners.length;
   if (!round.party || !actions.length || round.followers?.length ||
-      !refused && (results.length !== 1 || !roll.success || roll.skill !== "persuasion") ||
+      rolls.size!==results.length || winners.length>1 ||
+      (refused || results.length>1) && results.length!==actions.length ||
+      results.some(r=>r.skill!=="persuasion" || typeof r.success!=="boolean" ||
+        !actions.some(a=>a.playerId===r.playerId && a.actionId && r.challengeId===passageId(terms.encounter,a.actionId))) ||
       new Set(actions.map(a=>a.playerId)).size !== actions.length || new Set(actions.map(a=>a.actionId)).size !== actions.length) return;
-  const owner = actions.findIndex(a=>a.playerId===roll.playerId);
-  const id = actions[owner]?.actionId;
-  if (!id || roll.challengeId !== passageId(terms.encounter,id)) return;
   const outcomes = [];
   for (const [action, entry] of actions.entries()) {
+    const roll=rolls.get(entry.playerId);
     const attempt = appeal(entry.text, terms.defenders,refused);
-    if (refused && !results.some(r=>r.playerId===entry.playerId && entry.actionId &&
-        r.challengeId===passageId(terms.encounter,entry.actionId))) return;
     if (!entry.actionId || !actors[action] || !witnesses.includes(entry.playerId) || !attempt ||
-        entry.plannedCheck && (!refused && action !== owner || entry.plannedCheck.skill !== "persuasion")) return;
-    const response = refused ? "refuse passage" : action === owner ? "agree to let the party through" : "hear the request";
+        entry.plannedCheck && (!roll || entry.plannedCheck.skill !== "persuasion")) return;
+    const response = !roll ? "hear the request" : roll.success ? "agree to let the party through" :
+      refused ? "refuse passage" : `refuse ${actors[action]}’s appeal`;
     const quote = `${actors[action]} ${attempt}. The ${terms.defenders} ${response}.`;
     if (quote.length > 400) return;
-    outcomes.push({action, quote, status:refused ? "failure" as const : action === owner ? "success" as const : "resolved" as const});
+    outcomes.push({action,quote,status:!roll ? "resolved" as const : roll.success ? "success" as const : "failure" as const});
   }
-  return {outcomes, refused, text:outcomes.map(o=>o.quote).join("\n\n")};
+  // Keep action indices stable but narrate the grant last, so an individual's
+  // failed attempt cannot revoke permission obtained by a companion.
+  const spoken=[...outcomes].sort((a,b)=>Number(a.status==="success")-Number(b.status==="success"));
+  return {outcomes, refused, text:spoken.map(o=>o.quote).join("\n\n")};
 }

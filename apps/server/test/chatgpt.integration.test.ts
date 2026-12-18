@@ -355,6 +355,25 @@ test("a prepared inspection and eligible post-battle command open validated deci
   const board=compileKeyBank({areaId:view.areaId,title:"The Water Peg",device:"sockets",sources:"correspondence",
     target:"water",other:"wind",third:"fire",purpose:"open the sluice",result:"The sluice opens.",
     bypass:"Cut the chain",cost:"The chain falls into the stream."});
+  const keys=compileKeyBank({areaId:view.areaId,title:"The spring station",
+    target:"reed",other:"stone",third:"flame",purpose:"unlock the door",result:"The door opens.",
+    bypass:"Cut the cord",cost:"The cord snaps."});
+  plan.preparation!.puzzles=[keys,board];
+  for (const [text,expected] of [["Examine the controls",undefined],["Inspect the spring keys",0],["Inspect the sockets and handle",1]] as const) {
+    actions[0].text=text;
+    draft="";
+    memory=emptyMemory();
+    const response=await runDmTurn({context,history:[],plan,tools,memory,localCheck:true,skillActions:actions,
+      progress:{currentAreaId:view.areaId,quests:[],revision:3,areas:[],paths:[],elapsedMinutes:10,exploration:[]},
+      onRequest:()=>assert.fail(`Unexpected provider request: ${text}`),
+      onEvent:e=>{if(e.type==="text") draft+=e.value;}});
+    assert.equal(response.promptRejected,false,text);
+    assert.equal(memory.puzzles[0]?.index,expected);
+    if (expected===undefined) {
+      assert.match(draft,/spring keys.*sockets and a handle/);
+      assert.doesNotMatch(draft,/left|middle|right|reed|water/);
+    }
+  }
   for (const text of ["Examine the controls","Read the letter","Place the peg in the middle socket and inspect the glass strip's light.",
     "Place the Water Peg in the middle socket and inspect the glass-strip preview.",
     "Place the peg in the right socket to preview its light on the glass strip.",

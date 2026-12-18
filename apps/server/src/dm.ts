@@ -480,8 +480,26 @@ export async function runDmTurn(args: SkillActions & {
     }
     if (puzzleScene && !test && !objective && hero && heroStatus(hero) === "standing" && ask &&
         args.localCheck && !solo.plannedCheck && !args.progress?.explorationSpells?.length) {
-      const controls = args.plan?.preparation?.puzzles.flatMap((p,i) =>
+      const available = args.plan?.preparation?.puzzles.flatMap((p,i) =>
         p.areaId === local?.id && !unavailable.has(i) ? [p] : []) ?? [];
+      const pair=available.length===2 && available.some(p=>p.mechanics?.keyBank && /\bspring keys\b/i.test(p.setup)) &&
+        available.some(p=>p.mechanics?.socketBoard && /\bhandle\b/i.test(p.setup));
+      // A general survey establishes the devices, never a setting. The
+      // subsequent named inspection must still pick exactly one device.
+      if (pair && !args.scene && /^(?:inspect|examine|study|check) (?:the )?controls[.!]?$/i.test(solo.text.trim()) &&
+          !args.memory?.mechanisms?.some(m=>available.includes(args.plan!.preparation!.puzzles[m.index])) &&
+          !args.memory?.world?.some(f=>/\b(?:key|keys|handle|peg|socket|controls)\b/i.test(f.subject)) &&
+          !args.memory?.scenes.some(s=>s.location===local?.name && s.danger) &&
+          !args.memory?.actions?.some(a=>a.conflict && openAction(a))) {
+        const quote=`${characterNarrationName(hero,context.party)} examines the controls. One station has spring keys. The other has sockets and a handle.`;
+        onEvent({type:"text",value:quote});
+        const answer=await ask.execute({playerId:null,question:"Which do you examine more closely, the spring keys or the sockets and handle?",
+          suggestions:["Inspect the spring keys","Inspect the sockets and handle"],suggestionChecks:[null,null],
+          story:{outcomes:[{action:0,status:"resolved",quote}]}});
+        if (answer.ok || !args.resetDraft?.()) return {text:quote,toolEvents:[],promptRejected:!answer.ok};
+      }
+      const controls=pair && /^(?:inspect|examine|study|check) (?:the )?(?:spring keys|sockets and handle)[.!]?$/i.test(solo.text.trim())
+        ? available.filter(p=>inspectControls(p,solo.text,characterNarrationName(hero,context.party))) : available;
       const controlIndex = controls.length === 1 ? args.plan!.preparation!.puzzles.indexOf(controls[0]) : -1;
       const physical = args.memory?.mechanisms?.find(m => m.index === controlIndex);
       const audience = args.scene?.playerIds ?? context.party.flatMap(h => h.playerId ? [h.playerId] : []);

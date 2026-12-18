@@ -365,6 +365,7 @@ function operation(intent: string, puzzle: Puzzle) {
     intent=intent.replace(/^(?:try to|attempt to|continue trying to|(?:continue|complete) the attempt to) (?=(?:strike|ring|test) )/i,"")
       .replace(/^continue (strik|ring|test)ing /i,(_,stem)=>`${stem.toLowerCase()==="strik" ? "strike" : stem} `)
       .replace(/^((?:ring|strike|test) )(?:the )?(low|middle|high) (?:note|pitch) on (?:the )?(bell|gong)\b/i,"$1$2 $3")
+      .replace(/^((?:ring|strike|test) (?:the )?(?:low|middle|high))[ -]note (bell|gong)[.!]?$/i,"$1 $2")
       .replace(/^((?:ring|strike) (?:the )?(?:low|middle|high)(?:[ -]pitch(?:ed)?)? (?:bell|gong)) firmly(?= (?:as|for|to commit|with its) )/i,"$1")
       .replace(/^((?:ring|strike) (?:the )?(?:low|middle|high)(?:[ -]pitch(?:ed)?)? (?:bell|gong)) with its mallet[.!]?$/i,"$1");
   }
