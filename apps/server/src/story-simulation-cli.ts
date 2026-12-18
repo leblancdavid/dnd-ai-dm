@@ -23,7 +23,8 @@ import { commitsChoice, preparedMove, preparedPassage, resumeOperation, writtenC
 import { branchEffects, climaxArea, combatChallenge, record, retireOpposition } from "./story-director";
 import { checkStoryUpdate, puzzlePromptError, rememberOpening, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
 import { advanceDevelopments, blockAfterDeath, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, objectiveError, openAction, pendingBattlePuzzle, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, trackActions, victoryDecision, victoryInstruction, withdrawIntent, witnessTravel } from "./story-state";
-import { buildTools, resolveSkillCheck, type ToolContext } from "./tools";
+import { resolveSkillCheck } from "./exploration-checks";
+import { buildTools, type ToolContext } from "./tools";
 import { simulateBattle } from "./combat-simulation";
 import { closingTurn, pendingRelease, releaseDecision, unfinishedReminder } from "./story-state";
 import { battleHandoff, blockedStations, earlierBattles, guardedExit, localStation, moveCargo, passageGate, summonedAfter, travelParty, unavailableStations } from "./story-route";

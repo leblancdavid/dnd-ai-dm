@@ -7,6 +7,7 @@ import { z } from "zod";
 import { characterSupplies } from "@dnd/shared";
 import { turnTools } from "../src/turn-brief";
 import { buildSystemPrompt } from "../src/prompt";
+import type { ExplorationCheckRequests } from "../src/exploration-checks";
 import type {
   Campaign,
   Character,
@@ -168,7 +169,7 @@ interface Harness {
 
 function harness(
   party: Character[],
-  options: {
+  options: ExplorationCheckRequests & {
     actingId?: string | null;
     combat?: CombatState | null;
     difficulty?: ToolContext["difficulty"];
@@ -215,6 +216,8 @@ function harness(
       preparedRosters: options.preparedRosters,
       climaxRosters: options.climaxRosters,
       freePlayCasterIds: options.freePlayCasterIds,
+      stageSkillCheck: options.stageSkillCheck,
+      stageToolCheck: options.stageToolCheck,
     }),
     party: () => currentParty,
     combat: () => currentCombat,
@@ -229,7 +232,7 @@ it("applies ranger training to qualifying checks and limits it to distinct picks
   const terrain = useSupplies(enemy.target, { kind: "favored-terrain", revision: 1, terrain: "forest" });
   assert.ok(terrain.ok);
   assert.equal(useSupplies(terrain.target, { kind: "favored-terrain", revision: 2, terrain: "swamp" }).ok, false);
-  const { resolveSkillCheck } = await import("../src/tools");
+  const { resolveSkillCheck } = await import("../src/exploration-checks");
   const check = { skill: "survival", dc: 15, reason: "Track the dragon through the forest" } as const;
   const baseline = resolveSkillCheck(terrain.target, check);
   const favored = resolveSkillCheck(terrain.target, {
@@ -368,6 +371,28 @@ it("uses Indomitable Might on Strength skill and tool checks only", async (t) =>
   const tool = { ...check, available: true, tool: "Smith’s tools" };
   assert.match((await run(tools, "tool_check", { ...tool, ability: "str" })).summary ?? "", /SUCCESS/);
   assert.match((await run(tools, "tool_check", { ...tool, ability: "dex" })).summary ?? "", /FAILURE/);
+});
+
+it("exposes requested checks only when the table can stage them and blocks immediate rolls", async (t) => {
+  const hero = makeCharacter("rogue", "scout");
+  const settings = { actingId: hero.id };
+  const immediate = harness([hero], settings).tools;
+  assert.equal(immediate.request_skill_check, undefined);
+  assert.equal(immediate.request_tool_check, undefined);
+
+  const stageSkillCheck = t.mock.fn(() => null);
+  const stageToolCheck = t.mock.fn(() => null);
+  const { tools } = harness([hero], { ...settings, stageSkillCheck, stageToolCheck });
+  const skill = { skill: "investigation", dc: 12, reason: "examine the lock" };
+  const tool = { tool: "Thieves’ tools", ability: "dex", available: true, dc: 14, reason: "pick the lock" };
+  const changedCircumstances = "The lock has a second tumbler.";
+
+  assert.equal((await run(tools, "ability_check", skill)).ok, false);
+  assert.equal((await run(tools, "tool_check", tool)).ok, false);
+  assert.equal((await run(tools, "request_skill_check", { ...skill, characterId: hero.id })).ok, true);
+  assert.equal((await run(tools, "request_tool_check", { ...tool, characterId: hero.id, changedCircumstances })).ok, true);
+  assert.deepEqual(stageSkillCheck.mock.calls.map(({ arguments: args }) => args), [[hero.id, skill, undefined]]);
+  assert.deepEqual(stageToolCheck.mock.calls.map(({ arguments: args }) => args), [[hero.id, tool, changedCircumstances]]);
 });
 
 it("uses tool proficiency and Reliable Talent without stacking a skill", async (t) => {

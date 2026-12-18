@@ -20,11 +20,11 @@ import {
 import { armorImposesStealthDisadvantage, favoredEnemyAdvantage, inspirationAtMinute, skillCheckModifier } from "@dnd/rules-engine";
 import { playerExplorationSpell } from "./combat-view";
 import { getCharacterById, getCharacters, getPlayerById, getPlayers } from "./db";
+import { toolCheckOptions } from "./exploration-checks";
 import { encounterHeroWards } from "./exploration-spells";
 import { hasGlibness } from "./influence-spells";
 import { activeEnhancement } from "./recovery-spells";
 import { storyReminder } from "./story-state";
-import { toolCheckOptions } from "./tools";
 import { passWithoutTraceBonus } from "./travel-spells";
 
 export function rosterIds(players: Player[]) {
