@@ -5,7 +5,8 @@ import { characterNarrationName, storyNarration } from "./story-narration";
 import { controlSnapshot, currentFact, keyOf, meaningfulOutcome, openAction, pendingRelease, releaseTarget, superseded } from "./story-state";
 import { inspectionPassage, inspectionPreview, isControlRequest, lockedKeys, locksBoard, puzzleActionEvidence, puzzleTransition, socketPreview, stationRequest } from "./story-puzzles";
 import {preparationClarification} from "./story-readiness";
-import { blockedStations } from "./story-route";
+import { blockedStations, missingStationInput } from "./story-route";
+import { needsStationInput } from "./story-puzzles";
 import { actorMention, preparedSequence, subjectMatch, command, thwarted, checkSetback, causalResult, matchesAction, objectiveCommand, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence, introductionQuestion, introExchange, executesUnconfirmed, nonEvent } from "./story-intent";
 import { climaxArea, direct, localContacts, observationSubject, oppositionAt, record, requestedServing } from "./story-director";
 import { helpAndAsk, helpExchange } from "./story-intent";
@@ -893,6 +894,8 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
   const physical = memory?.mechanisms?.find(({ index }) => index === puzzle.index);
   if (physical?.outcome || resolved.includes(puzzle.index) || records.some(({ outcome }) => outcome)) return "That puzzle is already settled. Continue from its consequences.";
   const prepared = plan.preparation.puzzles[puzzle.index];
+  if (needsStationInput(prepared,puzzle) && missingStationInput(plan,puzzle.index,new Set(resolved)))
+    return "The required input has not been made yet. Leave the controls unchanged and explain what is missing.";
   if (physical?.locked && puzzle.kind!=="bypassed" && puzzle.kind!=="clue")
     return "The saved mechanism is locked. Only the prepared bypass with explicit payment can move it.";
   if (puzzle.moves?.length && spoken.replace(puzzle.quote,"").split(/(?<=[.!?])\s+/).some(line =>
@@ -1077,6 +1080,13 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
     // An optional note about an already-local speaker can cite their whole
     // reply. It is not a departure, nor a change in anyone's availability.
     const prior=next.relationships?.find(r=>r.npc===entry.npc && r.facet==="location");
+    // A location citation without travel used to overwrite the last known
+    // location with undefined. Keep a witnessed introduction or gesture as
+    // a sighting; ignore a mismatched NPC index rather than moving anyone.
+    const first=name && words(name)[0];
+    const identifies=(text:string)=>!!(name && first && (actorMention(text,name) ||
+      actorMention(text,first) && plan?.npcs.filter(n=>words(n.name)[0]===first).length===1));
+    if (name && entry.facet==="location" && !identifies(entry.quote)) continue;
     if (name && plan && view.areaId && (prior ? prior.areaId : plan.npcs[entry.npc].areaId)===view.areaId &&
         (entry.facet==="location" || entry.facet==="availability") &&
         !next.relationships?.some(r=>r.npc===entry.npc && r.facet==="availability" && r.availability!=="present")) {
@@ -1084,16 +1094,17 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
       const line=command(narration);
       // A witnessed interaction with an already-present NPC is not travel.
       // Ignore direction words in dialogue and incidental "from" phrases.
-      const first=words(name)[0];
-      const named=actorMention(narration,name) || actorMention(narration,first) &&
-        plan.npcs.filter(n=>words(n.name)[0]===first).length===1;
+      const named=identifies(narration);
       const present=named && (entry.quote!==narration ||
         /\b(?:finds?|sees?|spots?|meets?)\b/i.test(narration) && /\b(?:at|beside|by|near|here)\b/i.test(narration));
-      const speech=entry.quote!==narration && [command(name),first].some(n=>line.startsWith(n+" ") &&
+      const speech=entry.quote!==narration && [command(name),words(name)[0]].some(n=>line.startsWith(n+" ") &&
         /^(?:says|answers|replies|whispers|lowers (?:his|her|their) voice(?: over [\p{L} ]+)?)$/u.test(line.slice(n.length+1)));
-      if (speech || (present || dialogueHere(entry.quote,[command(name),first])) &&
+      const sighting=entry.facet==="location" && !arrival(entry.quote,name) &&
+        (named || actorMention(entry.quote,name) && /[“"]I(?:['’]m| am) /i.test(entry.quote));
+      const movement=narration.replace(/\b(?:before|as) it falls\b/gi,"");
+      if (speech || (sighting || present || dialogueHere(entry.quote,[command(name),words(name)[0]])) &&
           !/\b(?:not|never|no longer|missing|nowhere|away|elsewhere|outside|left|absent|departed|unconscious|dying|killed|fled|disappeared|vanished|lost|last seen)\b/i.test(narration) &&
-          !/\b(?:leaves?|depart\w*|exits?|goes|walks?|moves?|heads?|returns?|flees?|runs?|vanishes|disappears?|dies|dead|gone|absent|unavailable|falls?|collapses?|carried|taken|led)\b/i.test(narration)) {
+          !/\b(?:leaves?|depart\w*|exits?|goes|walks?|moves?|heads?|returns?|flees?|runs?|vanishes|disappears?|dies|dead|gone|absent|unavailable|falls?|collapses?|carried|taken|led|travels?|rides?|crosses|sails?|boards?)\b/i.test(movement)) {
         record(next,view,"personal",`sighting:${entry.npc}:${entry.facet}:${entry.hero ?? "party"}`,entry.quote);
         continue;
       }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CampaignDifficultySchema } from "@dnd/shared";
 import { followThrough } from "./story-intent";
 import { journalHash } from "./story-restart";
 import { passageGrant } from "./story-route";
@@ -6,6 +7,7 @@ import { passageGrant } from "./story-route";
 const count = z.number().int().nonnegative();
 const score = z.number().int().min(1).max(5);
 const summary = z.object({
+  difficulty:CampaignDifficultySchema.optional(),
   turns:count, playerDecisions:count, partySize:count.positive(), reachedEnding:z.boolean(),
   scenario:z.string(), planHash:z.string().optional(),profile:z.string(), composition:z.string(), combatSeed:count,
   termination:z.string(), withinBudget:z.boolean().optional(), counts:z.record(z.string(),count),
@@ -31,7 +33,7 @@ const line=z.string().trim().min(1);
 const heard=z.array(line).min(1);
 const edge=z.object({from:line,to:line});
 const trace=z.array(z.object({runId:z.uuid(),planHash:z.string().regex(/^[a-f0-9]{64}$/),ordinal:count,
-  start:z.object({scenario:line,seats:heard,heroes:heard,revision:line,combatSeed:count,profile:line,composition:line,
+  start:z.object({difficulty:CampaignDifficultySchema.optional(),scenario:line,seats:heard,heroes:heard,revision:line,combatSeed:count,profile:line,composition:line,
     map:z.object({opening:line,areas:z.array(z.object({id:line,name:line})),routes:z.array(edge),encounters:heard,
       localStations:z.array(z.object({encounter:count,station:count,prerequisite:count})).optional(),
       summons:z.array(z.object({encounter:count,station:count})).optional()}).optional(),
@@ -50,7 +52,7 @@ const trace=z.array(z.object({runId:z.uuid(),planHash:z.string().regex(/^[a-f0-9
   turn:count.optional(),seatId:line.optional(),player:z.object({action:line,kind:line,destination:z.string().nullish()}).optional(),
   beat:line.optional(),text:line.optional(),submissions:z.array(z.object({id:line,seat:line,text:line,planned:z.boolean()})).optional(),
   outcomes:z.array(z.object({action:count,quote:line,status:line})).optional(),
-  battle:line.optional(),encounterIndex:count.optional(),rounds:count.optional(),combatSeed:count.optional(),
+  battle:line.optional(),difficulty:CampaignDifficultySchema.optional(),encounterIndex:count.optional(),rounds:count.optional(),combatSeed:count.optional(),
   exchanges:heard.optional(),transitions:z.array(z.object({actor:line,target:line,before:count,after:count,reaction:z.boolean()})).optional(),
   turns:z.union([count,z.array(z.object({hero:line,round:count,changes:z.array(line)}))]).optional(),
   contributions:z.array(z.object({hero:line,turns:count,hp:count})).optional(),
@@ -68,7 +70,7 @@ const trace=z.array(z.object({runId:z.uuid(),planHash:z.string().regex(/^[a-f0-9
 function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof summary>) {
   const start=data?.[0]?.start;
   if (!data || !start || start.scenario!==run.scenario || start.profile!==run.profile ||
-      start.composition!==run.composition || start.combatSeed!==run.combatSeed ||
+      start.composition!==run.composition || start.combatSeed!==run.combatSeed || start.difficulty!==run.difficulty ||
       new Set(start.heroes).size!==run.partySize || start.heroes.length!==run.partySize ||
       new Set(start.seats).size!==run.partySize || start.seats.length!==run.partySize) return;
   if (run.targetMinutes!==start.hours*60 || run.level!==start.level) return;
@@ -129,6 +131,7 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
       stopped=true;
     }
     if (r.player) {
+      if (battle==="defeat") return;
       if (r.turn!==decisions++ || !r.seatId || !start.seats.includes(r.seatId)) return;
       if (acting.size && (r.player.kind!=="act" || acting.has(r.seatId))) return;
       if (r.player.kind==="act") acting.add(r.seatId);
@@ -223,6 +226,7 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
       }
     }
     if (r.battle) {
+      if (r.battle==="defeat" && r.contributions?.some(c=>c.hp>0)) return;
       if (map && map.encounters[r.encounterIndex!]!==location) return;
       if (map && start.encounters) {
         while (encounter<start.encounters.length-1) {
@@ -242,7 +246,7 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
       if (battle || start.encounters?.[encounter]!==r.encounterIndex ||
           !r.rounds || !r.seatId || !r.fight || data[i-1]?.player?.kind!=="fight" ||
           data[i-1].seatId!==r.seatId || submitted.get(r.seatId)!==r.fight ||
-          r.combatSeed!==run.combatSeed || r.contributions?.length!==run.partySize ||
+          r.combatSeed!==run.combatSeed || r.difficulty!==run.difficulty || r.contributions?.length!==run.partySize ||
           !start.heroes.every(hero=>r.contributions!.some(c=>c.hero===hero)) ||
           !r.contributions.some(c=>c.turns) || !["victory","defeat"].includes(r.battle)) return;
       encounter++;
@@ -259,7 +263,8 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
           "End the quest in failure" : r.ending==="abandoned" ? "Abandon the quest" : undefined;
         if (concession!==command || run.termination!==r.ending || !r.text.includes(r.checkpoint.evidence)) return;
       } else if (r.ending==="completed" ? battle!=="victory" || r.checkpoint.route===undefined || run.termination!=="completed" :
-          r.ending!=="failed" || battle!=="defeat" || run.termination!=="defeat") return;
+          r.ending!=="failed" || battle!=="defeat" || run.termination!=="defeat" ||
+          r.finale || r.checkpoint.route!==undefined || !r.text.includes(r.checkpoint.evidence)) return;
       const proof=r.finale?.proof;
       const result=proof && results.get(proof.actionId);
       if (r.ending==="completed" && (!result || !proof || r.finale?.route!==r.checkpoint.route ||
@@ -295,6 +300,8 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
 export function storyReport(logs:string[]) {
   const runs:z.infer<typeof summary>[] = [];
   const reviews:z.infer<typeof review>[] = [];
+  const endingReviews=new Map<string,z.infer<typeof review>[]>();
+  const battles:{difficulty:string;rating:string;firstRoundWin:boolean}[]=[];
   const samples:z.infer<typeof beat>[] = [];
   const seats:z.infer<typeof listener>[] = [];
   let incomplete = 0, missingReviews = 0, missingListeners = 0, failedTrials = 0;
@@ -334,6 +341,8 @@ export function storyReport(logs:string[]) {
         finished=false;
       }
       if (!row.matrixRun && !row.profiles) rows.push(row);
+      if (row.battle && ["easy","pressured","close","deadly","unresolved"].includes(row.rating))
+        battles.push({difficulty:row.difficulty ?? "unrecorded",rating:row.rating,firstRoundWin:row.battle==="victory" && row.rounds===1});
       if (row.beat) {
         const sample=beat.parse(row);
         const size=Array.isArray(row.submissions) ? row.submissions.length : 0;
@@ -402,6 +411,7 @@ export function storyReport(logs:string[]) {
         const run = summary.parse(row);
         const events=trace.safeParse(rows).data;
         verified=verifiedTrace(events,run);
+        if (run.termination==="defeat" && row.battleWon!==false) verified=undefined;
         if (events?.[0]?.start) {
           const start=events[0].start;
           const session=events.find(r=>r.sessionEndMs!==undefined);
@@ -446,13 +456,18 @@ export function storyReport(logs:string[]) {
             p.refused<0 || !Number.isFinite(p.fulfillmentRate) || p.fulfillmentRate<0 ||
             p.fulfillmentRate+p.refused/p.submissions>1.000001) { missingActions++; malformedRun=true; }
         const audit=reviewed ? reviews.at(-1) : undefined;
+        if (unique && audit && run.reachedEnding) {
+          const group=endingReviews.get(run.termination) ?? [];
+          group.push(audit);
+          endingReviews.set(run.termination,group);
+        }
         if (unique && !malformedRun && turns===run.turns && !row.gradingError &&
             run.reachedEnding && !run.performance.openActions && !row.failures && audit &&
             !observed.has("rejected") && !observed.has("omitted") && !Object.values(run.counts).some(Boolean) &&
             audit.criticalContinuityErrors?.length===0 &&
             audit.unsupportedFacts?.length===0 && audit.unpaidPromises?.length===0 && audit.spoilers?.length===0 &&
             ["completed","defeat","failed","partial","abandoned"].includes(run.termination)) cleanEndings++;
-        configurations.add(JSON.stringify([run.planHash ?? run.scenario,run.profile,run.composition,run.combatSeed,run.partySize]));
+        configurations.add(JSON.stringify([run.planHash ?? run.scenario,run.profile,run.composition,run.combatSeed,run.partySize,run.difficulty]));
         runs.push(run);
         if (turns !== run.turns || row.gradingError || row.failures>0 ||
             run.termination==="completed" && row.battleWon!==true) incomplete++;
@@ -489,7 +504,7 @@ export function storyReport(logs:string[]) {
         if (!finished || source.status!==0 || source.dirty!==false || !/^[a-f0-9]{40}$/.test(source.revision ?? "") ||
             source.error || source.signal || !run || source.planHash!==run.planHash || source.profile!==run.profile ||
             source.partySize!==run.partySize || source.level!==run.level || source.hours*60!==run.targetMinutes ||
-            Number(source.seed)!==run.combatSeed || source.composition!==run.composition) badSources++;
+            Number(source.seed)!==run.combatSeed || source.composition!==run.composition || source.difficulty!==run.difficulty) badSources++;
         if (source.revision) revisions.add(source.revision);
         finished = false;
       }
@@ -498,8 +513,8 @@ export function storyReport(logs:string[]) {
   }
   const n = samples.length;
   const ratio = (a:number,b:number) => b ? a/b : null;
-  const average = (key:Exclude<keyof z.infer<typeof review>,"criticalContinuityErrors"|"unpaidPromises"|"spoilers"|"unsupportedFacts">) => {
-    const scores = reviews.flatMap(r=>r[key] ?? []);
+  const average = (key:Exclude<keyof z.infer<typeof review>,"criticalContinuityErrors"|"unpaidPromises"|"spoilers"|"unsupportedFacts">,group=reviews) => {
+    const scores = group.flatMap(r=>r[key] ?? []);
     return ratio(scores.reduce((sum,r)=>sum+r,0),scores.length);
   };
   const total = (key:"unresolvedRoutine"|"routineActions"|"openActions") => runs.reduce((sum,r)=>sum+r.performance[key],0);
@@ -512,6 +527,20 @@ export function storyReport(logs:string[]) {
     solo,invalidSolo,invalidSimultaneous,
     fulfillment:ratio(fulfilled,submissions),refusal:ratio(refused,submissions),
     victories:ratio(runs.filter(r=>r.reachedEnding && r.termination==="completed").length,adventures),
+    endingQuality:Object.fromEntries([...endingReviews].map(([outcome,group])=>[outcome,{
+      reviewed:group.length,agency:average("agency",group),payoff:average("payoff",group),
+      fairness:average("fairness",group),engagement:average("engagement",group),pacing:average("pacing",group),
+    }])),
+    byDifficulty:[...CampaignDifficultySchema.options,"unrecorded"].flatMap(difficulty=>{
+      const group=runs.filter(r=>(r.difficulty ?? "unrecorded")===difficulty);
+      const defeats=group.filter(r=>r.reachedEnding && r.termination==="defeat").length;
+      const victories=group.filter(r=>r.reachedEnding && r.termination==="completed").length;
+      const fights=battles.filter(b=>b.difficulty===difficulty);
+      return group.length ? [{difficulty,summaries:group.length,victories,defeats,
+        ratedFights:fights.length,firstRoundWins:fights.filter(f=>f.firstRoundWin).length,
+        ratings:Object.fromEntries(["easy","pressured","close","deadly","unresolved"].map(key=>[key,fights.filter(f=>f.rating===key).length])),
+        otherOrIncomplete:group.length-victories-defeats,defeatShareOfDecided:ratio(defeats,victories+defeats)}] : [];
+    }),
     adventures,missingSummaries:adventures-runs.length, distinctConfigurations:configurations.size, incomplete, missingReviews, missingListeners, violations,
     validation:ratio(samples.filter(s=>s.validatedMs!==null).length,n),
     localOrSingle:ratio(samples.filter(s=>s.requests<2).length,n),
@@ -540,8 +569,9 @@ export function storyReport(logs:string[]) {
       (["scenario","profile","composition","combatSeed","partySize","level"] as const).every(key=>new Set(runs.map(r=>r[key])).size>1),
     validation:(metrics.validation ?? 0)>=.995 && !violations,
     routine:!actionErrors && (metrics.unresolvedRoutine ?? 1)<.01 && !missingActions && (metrics.fulfillment ?? 0)>=.8 && (metrics.refusal ?? 1)<.1,
-    conclusions:!budgetErrors && (metrics.cleanEndingRate ?? 0)>=.95 && (metrics.victories ?? 0)>=.5 && (metrics.simulatedWithinBudget ?? 0)>=.9 && !metrics.unfinishedEndings,
+    conclusions:!budgetErrors && (metrics.cleanEndingRate ?? 0)>=.95 && (metrics.simulatedWithinBudget ?? 0)>=.9 && !metrics.unfinishedEndings,
     quality:!metrics.criticalContinuityErrors && !metrics.forgottenPromises && !metrics.unsupportedFacts &&
+       Object.values(metrics.endingQuality).every(group=>[group.fairness,group.engagement,group.pacing].every(n=>n!==null && n>=4)) &&
        [metrics.engagement,metrics.participation,metrics.uncertainty].every(n=>n===null || n>=4) &&
        (metrics.narration ?? 0)>=4.5 && (metrics.coherence ?? 0)>=4.5 &&
       (metrics.npcConsistency ?? 0)>=4 && (metrics.pacing ?? 0)>=4 &&

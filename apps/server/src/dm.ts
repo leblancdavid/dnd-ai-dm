@@ -42,7 +42,7 @@ import { correctionInstructions, streamWithChatGpt } from "./chatgpt-responses";
 import { npcNameCandidates } from "./npc-names";
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { sceneCuePrefix, sceneCueStream } from "./scene-cue";
-import { adjacentExits, publicPayoff, revealedExit, revisitedChecks, sceneBlueprint, scenePacket, turnBrief, turnTools, witnessedCast } from "./turn-brief";
+import { adjacentExits, confrontationGuidance, publicPayoff, revealedExit, revisitedChecks, sceneBlueprint, scenePacket, turnBrief, turnTools, witnessedCast } from "./turn-brief";
 import { authoredCheck, compoundInspection, preparedBenefits, heroStatus, inspectionMethod, inspectionSubject, investigationChallenge, recordedOutcomes, accessChallenge, stabilizationTarget } from "./story-benefits";
 import { helpAndAsk, inspectionCitation } from "./story-intent";
 import { canFinishByNote, checkStoryUpdate, decisionStorySchema, expandEvidence, outcomesSchema, recallScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
@@ -55,6 +55,7 @@ import { climaxArea, heardPuzzleFacts, localContacts, preparedObservation, puzzl
 import { informationRound, proofFor } from "./story-round";
 import { rosterView } from "./story-roster";
 import { unavailableStations } from "./story-route";
+import { inputDecision } from "./story-puzzles";
 
 export interface DmTurnResult {
   text: string;
@@ -584,15 +585,20 @@ export async function runDmTurn(args: SkillActions & {
           if (saved?.locked || saved && !audience.every(id=>saved.witnesses?.includes(id))) return [];
           const actor=characterNarrationName(hero,context.party);
           const clarification=socketClarification(p,solo.text,actor) ??
-            (!saved?.completedSteps && !lockedKeys(p,saved?.setting) && keyClarification(p,solo.text,actor));
+            (!saved?.completedSteps && !saved?.outcome && (noteClarification(p,solo.text,actor) ??
+              (!lockedKeys(p,saved?.setting) && keyClarification(p,solo.text,actor))));
           return clarification ? [clarification] : [];
         }) : [];
-      const blocked = prices.length===1 ? prices[0] : corrections.length===1 ? corrections[0] : controlIndex>=0 && audience.includes(solo.playerId) &&
+      const material=local && args.plan && audience.includes(solo.playerId) &&
+        !args.memory?.scenes.some(s=>s.location===local.name && s.danger) &&
+        !args.memory?.actions?.some(a=>a.conflict && openAction(a)) &&
+        inputDecision(args.plan,local.id,solo.text,characterNarrationName(hero,context.party),settled,unavailable,args.memory?.mechanisms);
+      const blocked = material || (prices.length===1 ? prices[0] : corrections.length===1 ? corrections[0] : controlIndex>=0 && audience.includes(solo.playerId) &&
         (!physical || audience.every(id=>physical.witnesses?.includes(id))) &&
         (lockedDecision(controls[0],solo.text,characterNarrationName(hero,context.party),physical?.setting,physical?.locked) ??
           bypassDecision(controls[0],solo.text,characterNarrationName(hero,context.party),physical?.completedSteps) ??
           (!physical?.locked && !physical?.completedSteps && !args.memory?.scenes.some(s=>s.location===local?.name && s.danger)
-            ? noteClarification(controls[0],solo.text,characterNarrationName(hero,context.party)) : undefined));
+            ? noteClarification(controls[0],solo.text,characterNarrationName(hero,context.party)) : undefined)));
       if (blocked) {
         const {quote,question,suggestions} = blocked;
         onEvent({type:"text",value:quote});
@@ -1172,6 +1178,7 @@ export async function runDmTurn(args: SkillActions & {
       "After narrating a concrete advance use ask_player.story.milestone, or record_story_checkpoint without a decision. The storyStages above follow mainStory.milestones. Only advance beyond the recorded stage:",
       "lead: the party has acted on a concrete lead toward the act's objective. discovery: the pivotal clue or an equivalent breakthrough is established. climax: the party has reached the act's decisive confrontation or choice. resolved: the objective's outcome has been settled in play, including an alternate or failed ending.",
        "For the final act, give the outcome room to land. First show the immediate result and weave in a brief account of how the heroes' key actions led to it. Tie the result back to the original stakes: show what they restored, prevented, or lost. If a fight only cleared the way for a consequential choice, hand that choice back before closing. If the objective was already settled, give the payoff without reopening it.",
+       "On confirmed defeat, show where the attempt fell short without blaming the players. Preserve any real difference they made, even if small. Respect each hero's recorded fate. Never invent a rescue, consolation prize or hidden victory.",
        "Then narrate a short epilogue in a separate closing paragraph. Mark the passage of time and return to a person, place, or promise from earlier play. Show a concrete consequence of the outcome in their life. When it fits, pay off both the public stakes and a personal thread. Close on an image, action, or line of dialogue that feels earned. Leave the heroes' futures and unresolved conditions as established; avoid a new hook.",
        "Only conclude via record_story_checkpoint: resolved, questStatus completed (requires an eligible route index if prepared), failed, abandoned or partial (main goal lost but something saved), text quoted from the outcome naming the route's distinctive object or consequence, and epilogue from the closing paragraph. No ask_player at an ending. Never announce victory without evidence.",
     ].join("\n") : "",
@@ -1202,12 +1209,14 @@ export async function runDmTurn(args: SkillActions & {
     puzzleScene && !args.preparedTest ? "For a clue cite the zero-based spoken paragraph number in puzzle.quote. Only physical operations require exact prepared responses." : "",
     preparedResult && `If the action succeeds, use exactly this standalone paragraph and cite the whole paragraph as its resolved outcome: ${JSON.stringify(preparedResult)}. Add no embellishments to it. If an obstacle remains, describe it and mark blocked instead. Never invent another prerequisite or reintroduce defeated opposition.`,
     conversation && "Establish who is present. Record an arrival in npcs.location. Let the speaker answer the actual question in their own words. On a return visit, carry forward their last answer and show what has changed. Vary gestures; skip repeated scenery. Tie promises, favors, grudges and trust to the responsible hero ID. Distinguish an offer from acceptance and a promised trip from arrival.",
-    args.plan?.length==="one-off" && !payoff && "Read aloud: lead with the attempt and its visible result. Let one precise sound, texture or gesture show why it matters. Leave room for the players to interpret clues. End the handoff with a concrete choice the heroes can act on here.",
+    args.plan?.length==="one-off" && !payoff && !args.conclusion && "Read aloud: lead with the attempt and its visible result. Let one precise sound, texture or gesture show why it matters. Leave room for the players to interpret clues. When handing play back, offer a concrete choice the heroes can act on here.",
+    args.plan?.length==="one-off" && offeredTools.start_combat && !args.aftermath && !context.combat?.active &&
+      `Before a confrontation: ${confrontationGuidance(context.difficulty)}`,
     routine && solo ? "One short paragraph. Open with a concrete 8–12 word sentence naming the hero and object. Then give the finding or reply. Cite story.outcomes:[{action:0,status:'resolved',quote:0}]. For collection start with 'Hero takes the item.' using the real names and omit world. Defer anything unconfirmed." :
       args.recordOutcomes ? "Name each hero AND object in a separate short paragraph. For all ask_player.story evidence except puzzle use paragraph numbers starting at ZERO, not sentence numbers. A single paragraph means 0 everywhere. Example outcomes:[{action:0,status:'resolved',quote:0}],fact:0. Omit optional notes unless lasting. Use exact excerpts for shared or long passages and separate record tools. Roll status exactly success/failure. Otherwise resolved=finished, denied=refused, partial=incomplete gain, blocked=unmet prerequisite or trigger, pending-effect=paid bypass with pendingCommand only, attempted/deferred=unfinished, abandoned=explicit withdrawal. Never mark an ineffective objective resolved. Include exact requiredResult or negotiatedResult in that hero's paragraph when earned." : "",
     !routine && "Speak for listeners: name the cause before the effect, replacing vague pronouns with people or objects. Anchor a transition in the last witnessed change and one new landmark. Give the whole earned benefit of a check. A failure should narrow the possibilities or expose a cost. Only the acting seat confirms a choice.",
     recordStoryCheckpoint && "Only at an authorized ending: settle the objective's fate, including on failure or retreat. Use the prepared consequences to show what the people at risk actually gain or lose. Tie the difference to witnessed choices, costs and promises. End with one changed routine rather than leaving the danger about to happen. Never invent a rescue or replay the climax.",
-    payoff && "Use only established names. Avoid claims about who was first. A saved resource stays at its last witnessed location unless a recorded delivery moved it. Describe who can use it there, not an assumed journey.",
+    payoff && "Show what made this victory possible. Connect a specific choice, clue or sacrifice to the result it earned. Give credit to the right hero. If they made the danger easy through preparation, honor that advantage. Use only established names. A saved resource stays at its last witnessed location unless a recorded delivery moved it.",
     args.battleWon && "The fight is over. A defeated opponent cannot resume their pre-battle actions. Recorded choices, costs and current physical states override descriptive setup, including on return visits.",
     offeredTools.ask_player && "Every suggestion must work as a complete spoken action. Never offer instructions to specify, name or describe an unspecified choice. Ask for that detail in the question instead.",
     puzzleScene && "Deliver observations without drawing the conclusion. Never identify the winning setting in narration, dialogue, questions or suggestions before the players choose it. Offer a safe test, a source or an open question.",

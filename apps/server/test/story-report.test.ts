@@ -161,6 +161,48 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
     return rows.map(row=>JSON.stringify(row)).join("\n");
   });
   assert.equal(storyReport(logs).simulationPassed,true);
+  // Keep the same decisions, but open the gate before confronting the guard.
+  // The heroes lose the fight; what they accomplished still matters.
+  function lost(log:string) {
+    const rows=log.split("\n").map(line=>JSON.parse(line));
+    const fight=rows.splice(6,3);
+    const battle=fight[1];
+    battle.battle="defeat";
+    battle.rating="deadly";
+    battle.transitions=battle.contributions.map((c:{hero:string;hp:number})=>{
+      c.hp=0;
+      return {actor:"Guard",target:c.hero,before:2,after:0,reaction:false};
+    });
+    battle.exchanges=battle.transitions.map((t:{target:string})=>`During Guard’s turn, ${t.target} falls.`);
+    const at=rows.findIndex(r=>r.ending);
+    const ending=rows[at];
+    delete ending.finale;
+    ending.text=rows[at+1].speech.content="The guard holds the tower. The families escape through the open gate.";
+    ending.ending=ending.quest="failed";
+    ending.checkpoint={stage:"resolved",evidence:"The guard holds the tower."};
+    rows.splice(at,0,...fight.slice(0,2),...battle.exchanges.map((content:string)=>({speech:{content,addressed:{}}})));
+    const run=rows.find(r=>r.termination);
+    Object.assign(run,{termination:"defeat",battleWon:false,difficulty:"challenging"});
+    rows[0].start.difficulty=battle.difficulty=rows.at(-1).matrixRun.difficulty=run.difficulty;
+    let turn=0;
+    rows.slice(0,-1).forEach((r,ordinal)=>{
+      Object.assign(r,{ordinal,runId:run.runId,planHash:run.planHash});
+      if (r.player) r.turn=turn++;
+    });
+    return rows.map(r=>JSON.stringify(r)).join("\n");
+  }
+  const mixed=logs.map((log,i)=>i>=40 ? lost(log) : log);
+  const report=storyReport(mixed);
+  assert.equal(report.metrics.victories,.4);
+  assert.equal(report.metrics.endingQuality.defeat.reviewed,60);
+  assert.equal(report.metrics.byDifficulty.find(g=>g.difficulty==="challenging")?.ratings.deadly,60);
+  assert.equal(report.simulationPassed,true);
+  const loss=mixed[40];
+  assert.equal(storyReport([loss.replace('"difficulty":"challenging"','"difficulty":"story"')]).metrics.cleanEndings,0);
+  assert.equal(storyReport([loss.replace('"hp":0','"hp":1')]).metrics.cleanEndings,0);
+  assert.equal(storyReport([loss.replace('"evidence":"The guard holds the tower."','"evidence":"Invented."')]).metrics.cleanEndings,0);
+  mixed[40]=loss.replace('"payoff":5','"payoff":2');
+  assert.equal(storyReport(mixed).checks.quality,false);
   // A legacy private transcript still validates independently for each seat,
   // but it cannot certify a release with private actions disabled.
   const legacy=logs[1].split("\n").map(line=>JSON.parse(line));
@@ -304,7 +346,7 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
   }
 });
 
-test("replays cannot certify mixed builds, all defeats or hinted-only attempts",()=>{
+test("replays cannot certify mixed builds, unsupported defeats or hinted-only attempts",()=>{
   const logs=Array.from({length:100},(_,i)=>{
     const rows=adventure([250],0).split("\n").map(s=>JSON.parse(s));
     Object.assign(rows[1].review,{criticalContinuityErrors:[],unpaidPromises:[]});

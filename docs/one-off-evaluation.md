@@ -112,11 +112,13 @@ npm run report:story -- "$env:TEMP\coverage.jsonl" "$env:TEMP\matrix.jsonl"
 
 Certification requires matching child metadata, successful exits, one clean
 revision, all four durations, multiple levels and 100 distinct parsed plan hashes.
-The logs must also show simultaneous submissions, a restricted turn and a
+The logs must also show simultaneous submissions and a
 successful restart with the original seats. Flags alone do not prove coverage.
 Replays use the saved minimum entry level. The diagnostic thresholds are
-at least 80% fulfilled submissions, below 10% refused, at least 50% victories
-and 95% legitimate conclusions. The puzzle gate requires precommit evidence
+at least 80% fulfilled submissions, below 10% refused and 95% legitimate
+conclusions. Victory frequency is diagnostic. Check `endingQuality` separately
+for each outcome so strong victories cannot mask frustrating defeats.
+The puzzle gate requires precommit evidence
 for each listener and at least one unaided trial per two runs overall.
 
 Keep the original JSONL ordering. Each child starts with its revision, plan
@@ -148,6 +150,53 @@ participation, engagement and uncertainty, even when no defects are found.
 
 Private player-to-DM actions are disabled for all tables. Release runs require
 zero `privateTurns`. Keep `--private` for separate simulator privacy diagnostics.
+Set `STORY_DIFFICULTY` to `story`, `standard` (default) or `challenging`.
+Compare matching plans, heroes, profiles and seeds across the three settings.
+`byDifficulty` separates defeats from voluntary endings and incomplete games.
+Its decided denominator includes only victories and defeats. Check missing
+summaries and interruptions before interpreting it. Older unlabeled runs stay
+unrecorded. A mixed sample of different adventures cannot establish the effect
+of difficulty.
+
+For a repeatable offline comparison from `apps/server`, run:
+
+```powershell
+node --import tsx src/story-difficulty-cli.ts mixed:010.json casters:020.json
+```
+
+This runs 500 trials per setting for each prepared finale. Set `STORY_PARTY_SIZE`,
+`STORY_COMBAT_SEED` and `STORY_TRIALS` to vary the study. The same party, layout,
+opponents and random seeds are used at all three difficulties. The report flags
+individual matchups against the existing encounter targets. A nonzero exit
+indicates an outlier, insufficient confidence or an inverted defeat trend.
+Inspect Standard's pressured wins, close calls, first-round wins and timeouts.
+These fresh-party trials exclude earlier resource use, earned cover and live
+roster adjustments. They cannot establish how satisfying a victory feels.
+
+### Standard difficulty: matched ten baseline
+
+On the ten frozen plans from `80c4c28`, use `mixed` for 010–014 and `casters`
+for 020–024, two heroes at the minimum level, 500 trials each and seed 27419.
+The simulator uses the same smart policy in every trial. This is a diagnostic
+sample of ten encounters, even though each was played many times.
+
+| Setting | Victory | Defeat | Timeout | Pressured win | Close win |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Story | 99.44% | 0.44% | 0.12% | 80.54% | 2.08% |
+| Standard | 97.24% | 2.22% | 0.54% | 76.94% | 4.88% |
+| Challenging | 96.16% | 3.30% | 0.54% | 72.14% | 9.04% |
+
+The last two columns are shares of all trials. The simulator counts meaningful
+resource use or damage as pressure. That includes spending abilities early.
+Check the decisions and player feedback alongside these numbers.
+
+Standard failed the matchup screen. `a1d1e6d` lost 80 of 500 fights and timed
+out 27 times, while `0f98631` recorded only 29.6% pressured wins. `fde34ef`
+and `80d9a52` also missed confidence targets for hero survival. During human
+playtesting ask what the players feared would happen, which choice changed
+their odds and what the ending gave them credit for. Record answers before
+showing them simulation results.
+
 `--restart` saves the
 play state and message history into a disposable SQLite database, exits the
 writer and reconnects each simulated seat in a fresh reader before resuming.

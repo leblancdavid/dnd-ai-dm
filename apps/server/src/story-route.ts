@@ -123,6 +123,12 @@ export function passageGrant(intent:string,quote:string,destination:string) {
   if (!request || qualified(intent) || qualified(quote.replace(/\byou may pass\b/gi,"you can pass")) ||
       /\b(?:only|provided|first|instead|refuses?|denies|pretends?|imagines?|jokes?|lies|recalls?|withdraws?)\b/i.test(quote)) return;
   const role=request[1];
+  // A guard can direct the party through an existing gap. Bind the
+  // gesture and explicit invitation to the same speaker and receipt.
+  const direction=quote.match(/(?:^|[.!] )the (\p{L}+) (?:nods and )?(?:motions|gestures|points) (?:toward|to|at) (?:a|the) (?:gap|opening|passage)(?: (?:beside|between|in|by) the [\p{L}-]+)?\. [“"](?:all right\. )?(?:go (?:on )?through|pass through)(?: and help them(?: down| up| out)?)?[.!][”"]$/iu);
+  if (direction && direction[1].toLowerCase()===role.toLowerCase() &&
+      !/[?]|\b(?:but|until|before|after|unless|or|wait|stop|except|locked|blocked|closed|still|later|instead|pretend|imagine|dream|suppose|remember)\b/i.test(`${intent} ${quote}`) &&
+      !/[“”"]/.test(quote.slice(0,direction.index))) return role;
   // A narrator's direct report of permission is as binding as quoted
   // dialogue. Reject reported hopes, conditions and conflicting barriers.
   if (!/[“”"?]|\b(?:or|before|after|until|but|except|blocked|locked|still|later|pretend|imagine|hope|dream|suppose|claim|predict|expect|promise|remember)\w*\b/i.test(quote) &&
@@ -263,6 +269,28 @@ export function battleHandoff(plan:CampaignPlan,memory:NarrativeMemory|undefined
 export function nextBattle(plan:CampaignPlan,memory:NarrativeMemory|undefined,settled:Set<number>) {
   const battle=battleHandoff(plan,memory,settled);
   return battle?.waiting ? undefined : battle?.index;
+}
+
+// A station may be visible and safe to preview before its input exists.
+// Require explicit creation and transformation of the same local object.
+export function missingStationInput(plan:CampaignPlan,index:number,settled:Set<number>) {
+  if (plan.length!=="one-off" || settled.has(index)) return;
+  const target=plan.preparation?.puzzles[index];
+  const result=target?.mechanics?.proof?.result ?? "";
+  const input=result.match(/^The ([\p{L}-]+) (?:becomes|is converted into|is transformed into) (?:a|an|the) /iu)?.[1];
+  if (!target || !input || qualified(result) || !new RegExp(`^To (?:prepare|convert|process|transform|transfer|finish|seal) the ${input}\\b`,"iu")
+    .test(target.mechanics?.orientation ?? "")) return;
+  const creates=new RegExp(`^(?:a|an|the) (?:[\\p{L}-]+ ){0,2}${input} (?:forms|is created|is produced|is formed)\\b`,"iu");
+  const route=plan.oneOffRoute ?? [];
+  const at=route.findIndex(b=>b.kind==="puzzle" && b.index===index);
+  if (at<1) return;
+  const sources=route.slice(0,at).filter(b=>{
+    const p=b.kind==="puzzle" && plan.preparation?.puzzles[b.index];
+    const effect=p && p.mechanics?.proof?.result;
+    return p && p.areaId===target.areaId && effect && !qualified(effect) && creates.test(effect) &&
+      (p.mechanics?.moves ?? []).filter(m=>m.effect==="bypass").every(m=>!qualified(m.response) && creates.test(m.response));
+  });
+  if (sources.length===1 && !settled.has(sources[0].index)) return input.toLowerCase();
 }
 
 // Co-located stations can have distinct prerequisites. A battle gates the

@@ -1604,9 +1604,13 @@ test("a private speech citation cannot move a local witness or publish their rep
   }
   const leaves='Mara says goodbye and leaves for the coast.';
   for (const sighting of ['Ada finds Mara at the weighing table, beside the scales.',
+    `The woman answers, “I'm ${plan.npcs[0].name}.”`,
+    'Mara grips the rail as water rattles below.',
+    'Ada catches the stack before it falls. Mara says, “Thank you.”',
     'Mara brushes grain from her sleeve and says, “Bring the next sack.”']) {
     const seen=rememberScene(memory,view,sighting,{npcs:[{npc:0,facet:"location",quote:sighting}]},[],plan);
     assert.equal(seen.relationships?.length ?? 0,0);
+    assert.equal(checkStoryUpdate({},'Mara replies, “Of course.”',plan,seen,view,[]),null);
   }
   const gone=rememberScene(memory,view,leaves,{npcs:[{npc:0,facet:"location",quote:leaves}]},[],plan);
   assert.match(checkStoryUpdate({},'Mara says, “Good morning.”',plan,gone,view,[])!,/arrival/);

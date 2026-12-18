@@ -1,6 +1,7 @@
 import type { CampaignPlan, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
 import { controlSnapshot, keyOf } from "./story-state";
+import { missingStationInput } from "./story-route";
 import { command, directRequest, inspectionKey, interpret, words, nonEvent, thwarted, objectiveCommand, surveyRequest } from "./story-intent";
 
 type Puzzle = NonNullable<CampaignPlan["preparation"]>["puzzles"][number];
@@ -186,7 +187,8 @@ export function socketClarification(puzzle:Puzzle,intent:string,actor:string) {
 export function noteClarification(puzzle:Puzzle,intent:string,actor:string) {
   const gentle=intent.trim().match(/^(?:gently|lightly|softly) (?:strike|ring) (?:the )?(low|middle|high) bell(?: while (?:keeping|staying) clear of the raised dampers)?[.!]?$/i);
   const tune=intent.trim().replace(/^play (?:the )?(?:signal )?notes in (?:the )?order:? ([\w, ]+?)[.!]?$/i,"play $1 notes");
-  if ((!gentle && !/^play (?:the )?(?:low|middle|high)(?:,? (?:then |and )?(?:low|middle|high)){2} notes?(?: on (?:the )?(?:signal )?instruments)?[.!]?$/i.test(tune)) ||
+  const sequence=/^play (?:(?:the )?(?:low|middle|high)(?: note)?,? (?:then |and )?){2}(?:the )?(?:low|middle|high) notes?(?: on (?:the )?(?:(?:signal )?instruments|bells and gongs))?[.!]?$/i;
+  if ((!gentle && !sequence.test(tune)) ||
       puzzle.mechanics?.steps?.length!==2 || !/\bfirst and last calls\b/i.test(puzzle.mechanics.orientation ?? "")) return;
   const moves=puzzle.mechanics.moves ?? [];
   for (const pitch of ["low","middle","high"]) {
@@ -1068,7 +1070,7 @@ export function stationRequest(plan:CampaignPlan,index:number,text:string) {
   if (order[["first","second","third","fourth"].indexOf(match[2].toLowerCase())]===index) return match[1];
 }
 
-export function preparedMove(plan: CampaignPlan | null, areaId: string | null, request: string,
+function candidateMove(plan: CampaignPlan | null, areaId: string | null, request: string,
   settled: Set<number>, mechanisms: { index: number; completedSteps?: number; setting?:string; locked?:boolean }[] = []) {
   if (!areaId || !plan?.preparation) return;
   const candidates: Event[] = [];
@@ -1138,6 +1140,44 @@ export function preparedMove(plan: CampaignPlan | null, areaId: string | null, r
     });
   });
   return candidates.length === 1 ? candidates[0] : undefined;
+}
+
+// The same operation needs its input on a wrong setting too. Otherwise
+// asking to operate an empty device would reveal the correct position.
+export function needsStationInput(puzzle:Puzzle,event:Event) {
+  if (commitsChoice(puzzle,event)) return true;
+  const steps=puzzle.mechanics?.steps;
+  const last=steps?.at(-1);
+  return !!last && !!event.moves?.some(i=>{
+    const move=puzzle.mechanics?.moves?.[i];
+    return move && move.at===steps!.length-1 &&
+      command(move.action).split(" ")[0]===command(last).split(" ")[0];
+  });
+}
+
+export function preparedMove(...args:Parameters<typeof candidateMove>) {
+  const [plan,,,settled]=args;
+  const event=candidateMove(...args);
+  if (event && plan && needsStationInput(plan.preparation!.puzzles[event.index],event) &&
+      missingStationInput(plan,event.index,settled)) return;
+  return event;
+}
+
+export function inputDecision(plan:CampaignPlan,area:string,request:string,actor:string,
+  settled:Set<number>,unavailable:Set<number>,mechanisms:NarrativeMemory["mechanisms"]) {
+  if (!plan.preparation?.puzzles.some((p,i)=>p.areaId===area && !unavailable.has(i) &&
+      missingStationInput(plan,i,settled))) return;
+  const event=candidateMove(plan,area,request,unavailable,mechanisms);
+  if (!event || !needsStationInput(plan.preparation.puzzles[event.index],event)) return;
+  const input=missingStationInput(plan,event.index,settled);
+  if (!input || request.length>250) return;
+  const action=request.trim().replace(/[.!]$/,"");
+  const pause=/^pull (?:the )?handle$/i.test(action) ? `${actor} cannot pull the handle yet.` :
+    `${actor} pauses. The request “${action}” is blocked.`;
+  const quote=`${pause} There is no ${input} to work on. The settings stay as they were.`;
+  if (quote.length>400) return;
+  return {quote,question:`How do you want to make the ${input} first?`,
+    suggestions:["Examine the other station","Look around"]};
 }
 
 /** Generic story notes cannot execute a control, including a handle whose
