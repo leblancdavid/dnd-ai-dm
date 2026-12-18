@@ -30,7 +30,7 @@ import { closingTurn, pendingRelease, releaseDecision, unfinishedReminder } from
 import { blockedStations, earlierBattles, localStation, moveCargo, travelObstacle, summonedAfter, travelParty } from "./story-route";
 import { passageTerms } from "./story-passage";
 import { encounterLayout, isMonsterKey } from "@dnd/rules-engine";
-import { adjacentExits, arrivalBrief, confrontationGuidance, roundBrief } from "./turn-brief";
+import { adjacentExits, arrivalBrief, confrontationGuidance, roundBrief, routeFocus } from "./turn-brief";
 import { followThrough, objectiveCommand, repeatedState } from "./story-intent";
 import { authoredCheck, availableCover, heroStatus, preparedBenefits, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
 import { earlierEncounterHere, finaleHere, pendingBattlePuzzle, progressionQuestion, progressionTrace, settledPuzzles, storyProgression, waitingFor } from "./story-progression";
@@ -441,7 +441,9 @@ async function* playtest(): AsyncGenerator<Beat> {
       table:privacyDiagnostic ? undefined : "All actions are shared. Speak openly; there is no private DM channel." });
     const player = await playerChoice(system,prompt);
     journalSpeech();
-    emit({ turn: i, hero: party[seat].name, seatId:players[seat].id, player, progression:progressionTrace(step,area.id) });
+    const siteObservations=routeFocus(plan,memory,viewpoint(plan,area.id,party),step)?.observations;
+    emit({ turn: i, hero: party[seat].name, seatId:players[seat].id, player,
+      progression:{...progressionTrace(step,area.id),siteObservations} });
     playerDecisions++;
     decisionsByKind[player.kind] = (decisionsByKind[player.kind] ?? 0)+1;
     if (player.kind !== "fight") consecutiveBlockedFights = 0;

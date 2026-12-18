@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { verifyReplay, type ReplayCase } from "./story-replay";
 import { progressionTrace, settledPuzzles, storyProgression } from "./story-progression";
 import { audiencePace } from "./one-off";
+import { routeFocus } from "./turn-brief";
 
 const explain=process.argv.includes("--progression");
 const files=process.argv.slice(2).filter(arg=>arg!=="--progression");
@@ -15,7 +16,8 @@ for (const file of files) {
       const settled=settledPuzzles(memory,progress);
       const step=storyProgression(plan,memory,settled,view.areaId,victory);
       const {quietTurns,looping}=audiencePace(memory,view.witnesses);
-      console.log(JSON.stringify({file,...progressionTrace(step,view.areaId),settled:[...settled],quietTurns,looping}));
+      const siteObservations=routeFocus(plan,memory,view,step)?.observations;
+      console.log(JSON.stringify({file,...progressionTrace(step,view.areaId),settled:[...settled],quietTurns,looping,siteObservations}));
     }
     verifyReplay(replay);
   } catch (error) {

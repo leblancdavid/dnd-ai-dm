@@ -1,6 +1,6 @@
 import {
   ExplorationSpellCastSchema, type CampaignDifficulty, type CampaignPlan, type CampaignPlayView, type Character,
-  type NarrativeMemory, type PartyScenes, type SkillCheckRound,
+  type NarrativeMemory, type PartyScenes, type RequestDecisionInput, type SkillCheckRound,
 } from "@dnd/shared";
 import { atWillInvocationSpells, bookRituals, characterSpells, hasEyesOfTheRuneKeeper } from "@dnd/rules-engine";
 import { z } from "zod";
@@ -99,11 +99,41 @@ export function revealedExit(plan:CampaignPlan,area:string,index:number,result:s
 }
 
 const landmark=/^(?:stair|stairs|gate|door|doorway|bridge|passage|entrance|controls|crossing|archway|path|threshold)$/;
+const approachThreshold=6;
+
+// Conversations can advance the story without settling access. Derive this
+// signal from distinct shared receipts at the active site, across visits.
+// A destination must be both authored and repeatedly heard. Never copy the
+// trigger, opposition or a private instruction into the public question.
+export function routeFocus(plan:CampaignPlan,memory:NarrativeMemory|undefined,
+  view:ReturnType<typeof viewpoint>,step:ReturnType<typeof storyProgression>) {
+  if (step.phase!=="route-battle" || step.areaId!==view.areaId || !view.witnesses.length ||
+      !memory?.actions || memory.finale || !plan.areas.some(a=>a.id===step.areaId && a.name===view.location) ||
+      plan.areas.filter(a=>a.name===view.location).length!==1) return;
+  const encounter=plan.encounters[step.encounter];
+  const trigger=command(encounter.prep?.trigger ?? "");
+  const setup=command(encounter.setup);
+  const mentions=(text:string,place:string)=>` ${text} `.includes(` ${place} `);
+  const places=new Set<string>();
+  for (const match of encounter.objective.matchAll(/\bthe ((?:[\p{L}-]+ ){0,2}(?:house|gate|door|bridge|crossing|stair|stairs|passage|entrance|controls|barricade|tower|hall|yard|path|platform))\b/giu)) {
+    const place=command(match[1]);
+    if (mentions(trigger,place) && mentions(setup,place)) places.add(place);
+  }
+  const heard=new Set<string>();
+  for (const a of memory.actions) {
+    if (a.location!==view.location || !a.evidence || !["resolved","success","denied","blocked"].includes(a.status) ||
+        !view.witnesses.every(id=>a.witnesses?.includes(id)) || superseded(memory,a.evidence)) continue;
+    heard.add(command(a.evidence));
+  }
+  const [place]=places;
+  const witnessed=places.size===1 && [...heard].filter(line=>mentions(line,place)).length>=2;
+  return {observations:heard.size,place:witnessed ? place : undefined,seen:(quote:string)=>heard.has(command(quote))};
+}
 
 // Offer a way to act on a shared observation. The encounter selects the
 // relevant place, but cannot introduce a person, grant access or start combat.
 export function stalledDecision(plan:CampaignPlan,memory:NarrativeMemory|undefined,view:ReturnType<typeof viewpoint>,
-  settled:Set<number>,story:StoryUpdate) {
+  settled:Set<number>,story:StoryUpdate,prompt?:RequestDecisionInput) {
   const {areaId,witnesses}=view;
   const outcome=story.outcomes?.[0];
   if (!memory || !areaId || !witnesses.length || memory.finale || plan.length!=="one-off" ||
@@ -112,9 +142,19 @@ export function stalledDecision(plan:CampaignPlan,memory:NarrativeMemory|undefin
   // Offer once per quiet stretch. New evidence resets the existing counter;
   // a declined invitation must not become the next loop.
   const {quietTurns,trail}=audiencePace(memory,witnesses);
-  if (quietTurns!==3 || trail[0]!==areaId) return;
+  if (trail[0]!==areaId) return;
   const step=storyProgression(plan,memory,settled,areaId);
   if (step.phase!=="route-battle") return;
+  const focus=routeFocus(plan,memory,view,step);
+  const place=focus?.place;
+  if (focus?.observations===approachThreshold && place && outcome.status==="resolved" && !focus.seen(outcome.quote) &&
+      prompt && prompt.suggestions.length<4 && ![prompt.question,...prompt.suggestions].some(s=>command(s).includes(place))) {
+    const question=`${prompt.question} You could also approach the ${place}.`;
+    const option=`Approach the ${place}`;
+    if (question.length<=500 && option.length<=160)
+      return {question,suggestions:[...prompt.suggestions,option],suggestionChecks:[...prompt.suggestions.map(()=>null),null]};
+  }
+  if (quietTurns!==3) return;
   const site=plan.areas.find(a=>a.id===step.areaId);
   if (!site || plan.areas.filter(a=>a.name===site.name).length!==1) return;
   const recent=memory.actions?.filter(a=>a.location===site.name && a.evidence &&
@@ -484,6 +524,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
     ? plan.mainStory.climax?.requiredBattle : undefined;
   const roster=pressure && party.length ? rosterView(plan,plan.mainStory.climax!.encounterIndex,party.length) : undefined;
   const guard=area && guardedApproach(plan,area.id,memory,settled);
+  const focus=!scene && battleWon===false && routeFocus(plan,memory,view,step);
   const settledHere = [...settled].some(i => plan.preparation?.puzzles[i]?.areaId === view.areaId);
   const stations=direction && witnessedStations(plan,memory,view.witnesses,party);
   // Supply the authored finding for a descriptive request without treating
@@ -544,6 +585,9 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
       transition: priorArea && priorArea !== view.location ? `Bridge from ${priorArea} to ${view.location} with one physical landmark. Account for belongings and unfinished work.` : undefined,
       guardedApproach:guard && {objective:guard.objective,trigger:guard.prep?.trigger,
         direction:"This is a guarded crossing before the climax. Negotiation can reveal motives or improve preparations. Do not promise passage for an invented errand, pledge or check. If refused, offer confrontation, preparation or retreat. Wait for the party to act."},
+      unresolvedApproach:focus && focus.observations>=approachThreshold && step.phase==="route-battle" ? {
+        trigger:plan.encounters[step.encounter].prep?.trigger, witnessedPlace:focus.place,
+        direction:"Resolve the submitted action first. Honor earned concessions and preparation. Check the trigger against what the party actually does. If still talking in circles, offer a different approach based on shared observations. Respect a choice to disengage. Never reveal the trigger or start a fight for asking."} : undefined,
       pressure: pressure && { opposition: roster?.opposition ?? pressure.opposition, opponentCount:roster?.opponentCount,
         escalation: escalated ? "Already happened. Keep its effects." : pressure.escalation,
         priorRefusal:refusal && {proposal:refusal.intent,answer:refusal.evidence},

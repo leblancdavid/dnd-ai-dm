@@ -85,6 +85,17 @@ The invitation is deliberately narrow: declining it must leave the players
 free to keep exploring. Test `a stalled party` in `story-key-bank.test.ts`
 and the local planning, audience and deferral cases in `story-replay.test.ts`.
 
+`routeFocus` separately counts distinct, current results heard by everyone
+at the active route encounter's site. It reads the saved action ledger across
+visits. This is a measure of activity at that site; older actions can predate
+the encounter. Only `storyProgression` determines whether access is unsettled.
+After six such results the private brief reminds the narrator to check the
+trigger and respect concessions. At exactly six, an ordinary shared question
+with room can also retain its options and add an approach to a landmark named
+in the objective, setup and trigger and heard in two distinct results. No
+private trigger text goes into that option. See `an unresolved encounter`
+in `story-key-bank.test.ts`.
+
 ## Testing a failure
 
 Start with the original submission, pre-turn state, checks and witnesses.

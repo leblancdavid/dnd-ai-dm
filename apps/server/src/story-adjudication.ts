@@ -112,7 +112,7 @@ export function storyAdjudication(turn: Turn) {
         input.playerId===null && !input.responders && !input.timed && !input.suggestionAudiences &&
         !input.suggestionChecks?.some(Boolean)) {
       const obstacle=obstacleDecision(plan,memory,view,settled,actions[0].text,story.outcomes[0]);
-      const guide=obstacle ?? stalledDecision(plan,memory,view,settled,{...draft.prior,...story});
+      const guide=obstacle ?? stalledDecision(plan,memory,view,settled,{...draft.prior,...story},input);
       if (guide && decisionKey(guide.question)!==draft.previous) {
         input={...input,...guide};
         redirect=obstacle ? "obstacle" : "stalled";

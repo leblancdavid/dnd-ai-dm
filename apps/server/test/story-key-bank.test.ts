@@ -14,7 +14,7 @@ import { climaxBlock, earlierEncounterHere, finaleHere, progressionQuestion, pro
 import { actionCheckId } from "../src/story-adjudication";
 import { passageDecision, passageTerms } from "../src/story-passage";
 import { heardPuzzleFacts, preparedObservation, puzzleLead } from "../src/story-director";
-import { arrivalBrief, obstacleDecision, revealedExit, stalledDecision } from "../src/turn-brief";
+import { arrivalBrief, obstacleDecision, revealedExit, routeFocus, stalledDecision, turnBrief } from "../src/turn-brief";
 import { commitsChoice, inputDecision, inspectControls, keyClarification, lockedDecision, noteClarification, puzzleQuestion, socketClarification } from "../src/story-puzzles";
 
 const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third:"drain",
@@ -260,6 +260,48 @@ function guardedRoute() {
   const settled=new Set([0,1,2,3]);
   return {plan,index,final,origin,from,to,witnesses,settled};
 }
+
+test("an unresolved encounter survives detours and discoveries without replacing the party's options",()=>{
+  const {plan,index,from,to,witnesses,settled}=guardedRoute();
+  const encounter=plan.encounters[index];
+  encounter.objective="Get through the yard to the signal tower.";
+  encounter.setup="The watch protects the signal tower. A hidden archer waits above.";
+  encounter.prep!.trigger="The party tries to enter the signal tower.";
+  const memory=emptyMemory();
+  const view={areaId:from,location:"Warehouse Towpath",witnesses};
+  memory.pace=[{witnesses,quietTurns:0,streak:1,beat:"discovery",trail:[from,to,from]}];
+  memory.actions=["Rain falls on the signal tower.","A rope hangs from the signal tower.",
+    "The road is clear.","The watch answers.","A bell rings.","The cart stops."].map((evidence,i)=>({
+      actionId:String(i),playerId:"a",location:view.location,intent:"Look around",evidence,status:"resolved",witnesses}));
+  const step=storyProgression(plan,memory,settled,from);
+  const focus=()=>routeFocus(plan,memory,view,step);
+  const story={outcomes:[{action:0,status:"resolved" as const,quote:"Ada reads the letter."}]};
+  const prompt={question:"What do you ask?",playerId:null,suggestions:["Ask about the letter"]};
+  const follow=()=>stalledDecision(plan,memory,view,settled,story,prompt);
+  const before=structuredClone(memory);
+  assert.deepEqual(follow()?.suggestions,["Ask about the letter","Approach the signal tower"]);
+  assert.doesNotMatch(JSON.stringify(follow()),/archer|enter|hidden/);
+  assert.deepEqual(memory,before);
+  assert.equal(prompt.suggestions.length,1);
+  const progress={currentAreaId:from,areas:plan.areas,paths:plan.routes,revision:0,travelledPaths:[],elapsedMinutes:0,
+    exploration:[],quests:[]};
+  const party=witnesses.map(playerId=>({playerId})) as Character[];
+  const brief=()=>turnBrief(plan,progress,undefined,memory,party,false);
+  assert.match(brief(),/unresolvedApproach/);
+  assert.equal(stalledDecision(plan,memory,view,settled,{...story,fact:"A new clue."},prompt),undefined);
+  assert.equal(stalledDecision(plan,memory,view,settled,story,{...prompt,suggestions:["One","Two","Three","Four"]}),undefined);
+  memory.actions![0].witnesses=["a"];
+  assert.equal(follow(),undefined);
+  assert.doesNotMatch(brief(),/unresolvedApproach/);
+  memory.actions![0].witnesses=witnesses;
+  memory.actions!.push({...memory.actions![1],actionId:"retry"});
+  assert.equal(focus()?.observations,6);
+  memory.actions!.push({...memory.actions![1],actionId:"seven",evidence:story.outcomes[0].quote});
+  assert.equal(follow(),undefined);
+  memory.defeatedEncounters=[index];
+  assert.doesNotMatch(brief(),/unresolvedApproach/);
+  assert.equal(follow(),undefined);
+});
 
 test("a stalled party gets one witnessed approach without moving, exposing a guard or skipping a check",()=>{
   const {plan,index,from,to,witnesses,settled}=guardedRoute();

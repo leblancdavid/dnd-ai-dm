@@ -77,6 +77,11 @@ unresolved. At the encounter site, recent dialogue may mention a landmark
 without establishing a threat. Check both the phase history and witnessed
 evidence before attributing a stall to a missing warning.
 
+`siteObservations` counts distinct shared results at the current unresolved
+route encounter site, including earlier visits. Compare it with `quietTurns`:
+zero quiet turns and six site observations can warrant a change in approach.
+It counts results, not rounds. A repeated citation only counts once.
+
 ## Live evaluation
 
 `report:story` counts every submission on logged turns, even in a failed run or
