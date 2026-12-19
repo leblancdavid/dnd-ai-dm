@@ -90,6 +90,13 @@ doesn't authorize the control. The existing battle and proof gates still
 apply. `preparedEnding` checks the current party for deaths among the public
 witnesses; an earlier fall alone does not justify a memorial.
 
+If the narrator cites just the first sentence of a checked action followed
+by an inspection, `expandEvidence` can recover the unique complete actor
+paragraph. It must pass the usual validation. If the response ends with
+an explicitly unresolved second inspection, `interruptedExchange` can keep
+the complete first result and ask the other owner to continue or withdraw.
+Neither a successful die alone nor an unspoken second step suffices.
+
 When a replay fails, describe the missing capability without proper names,
 locations or quoted commands. For example, “a group can travel with a
 guide after a witnessed preparation and explicit agreement” applies to

@@ -1,7 +1,7 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import { accessChallenge, authoredCheck, challengeId, heroStatus, investigationChallenge, recordedOutcomes } from "./story-benefits";
 import { observationSubject, pairedObservations, preparedObservation } from "./story-director";
-import { actorMention, command, inspectionKey, interpret, matchesAction, nonEvent, objectiveCommand, subjectMatch, surveyRequest, words } from "./story-intent";
+import { actorMention, command, completedIntent, inspectionKey, interpret, matchesAction, nonEvent, objectiveCommand, subjectMatch, surveyRequest, words } from "./story-intent";
 import type { StoryUpdate } from "./story-memory";
 import { checkDisposition, clarificationDecision, controlSnapshot, openAction, superseded, unverifiedEnding } from "./story-state";
 import { characterNarrationName } from "./story-narration";
@@ -32,13 +32,13 @@ export function unansweredRound(memory:NarrativeMemory|undefined, location:strin
   return {text:outcomes.map(o=>o.quote).join("\n\n"),prompt:{...owner,story:{outcomes}}};
 }
 
-// A correction may end with a narrated setback and an explicitly unanswered
-// question. Keep both paragraphs verbatim. Only the question can be retried.
+// A correction may stop after a checked action and an explicitly unanswered
+// request. Keep both paragraphs verbatim. Only the second task can be retried.
 export function interruptedExchange(memory:NarrativeMemory,location:string,party:Character[],
   actions:Parameters<typeof unansweredRound>[3],results:SkillCheckRound["results"],text:string) {
   const [roll]=results;
   const quotes=text.trim().split(/\n\s*\n/);
-  if (actions.length!==2 || quotes.length!==2 || results.length!==1 || roll.success!==false ||
+  if (actions.length!==2 || quotes.length!==2 || results.length!==1 || roll.success===undefined ||
       roll.challengeId || nonEvent(text) || /[“”"]/.test(text)) return;
   const names=actions.map(a=>{
     const hero=party.find(h=>h.id===a.characterId && h.playerId===a.playerId && heroStatus(h)==="standing");
@@ -49,21 +49,50 @@ export function interruptedExchange(memory:NarrativeMemory,location:string,party
   for (const [action,a] of actions.entries()) {
     const quote=quotes[action].trim();
     const record=memory.actions?.find(r=>r.actionId===a.actionId);
-    if (!names[action] || !quote.startsWith(`${names[action]} `) || quote.length>400 ||
+    const inspection=quote.startsWith(`${names[action]}’s inspection of `) || quote.startsWith(`${names[action]}'s inspection of `);
+    if (!names[action] || !names[1-action] || !inspection && !quote.startsWith(`${names[action]} `) || quote.length>400 ||
         actorMention(quote,names[1-action]) || !subjectMatch(a.text,quote) ||
         !record || record.playerId!==a.playerId || record.location!==location || record.intent!==a.text ||
-        record.status!=="pending" || record.conflict || record.steps?.length || record.pendingCommand || record.evidence ||
+        record.status!=="pending" || record.conflict || record.steps?.some(s=>s.done) || record.pendingCommand || record.evidence ||
         record.check && (a.playerId!==roll.playerId || record.check!==roll.summary.slice(0,400)) ||
         party.some(h=>h.playerId && !record.witnesses?.includes(h.playerId))) return;
     if (a.playerId===roll.playerId) {
-      if (a.plannedCheck?.skill!==roll.skill || !/\b(?:fails?|cannot|blocked|refuses?|spots?|stops?|slips?)\b/i.test(quote)) return;
-      outcomes.push({action,status:"failure",quote});
+      if (inspection || a.operation) return;
+      if(roll.success) {
+        // Preserve the complete physical result, never infer a follow-up
+        // inspection from the die or award a whole batch for one object.
+        const request=a.text.match(/^(?:I )?(catch|steady|lift) and (inspect|examine) ((?:an?|the) [\p{L} -]+)[.!]?$/iu);
+        if(!request || a.plannedCheck && a.plannedCheck.skill!==roll.skill ||
+            !["sleightOfHand","athletics","acrobatics"].includes(roll.skill ?? "") ||
+            record.steps?.length!==2 || /\b(?:and|or|then|if|before|after)\b/i.test(request[3])) return;
+        const verb=({catch:"catches",steady:"steadies",lift:"lifts"} as Record<string,string>)[request[1].toLowerCase()];
+        const start=`${names[action]} ${verb} ${request[3]}`;
+        if(!quote.startsWith(start) || !/^[ .,!]/.test(quote.slice(start.length)) ||
+            !new RegExp(`\\b${request[2]}s\\b`,"i").test(quote.slice(start.length)) ||
+            !completedIntent(`${request[2]} ${request[3]}`,quote,names[action])) return;
+        outcomes.push({action,status:"success",quote});
+      } else {
+        if (record.steps?.length || a.plannedCheck?.skill!==roll.skill ||
+            !/\b(?:fails?|cannot|blocked|refuses?|spots?|stops?|slips?)\b/i.test(quote)) return;
+        outcomes.push({action,status:"failure",quote});
+      }
     } else {
       const [request,remaining,...extra]=quote.split(/(?<=[.!?])\s+/);
-      if (a.plannedCheck!==null || !/^ask /i.test(a.text) || extra.length || !remaining ||
+      if(record.steps?.length || a.operation || a.plannedCheck) return;
+      if(inspection) {
+        const subject=quote.match(/ inspection of ([\p{L} -]+) is still to be resolved[.!]$/u)?.[1];
+        if(!subject || !/^inspect /i.test(a.text) || !command(subject) ||
+            !words(command(subject)).every(w=>words(a.text).includes(w))) return;
+      } else if (a.plannedCheck!==null || !/^ask /i.test(a.text) || extra.length || !remaining ||
           command(request)!==`${command(names[action])} ${command(a.text).replace(/^ask /,"asks ")}` ||
           !/^(?:the (?:request|question) remains? (?:unanswered|unresolved)|whether [\p{L} ’',-]+ remains? uncertain)[.!]$/iu.test(remaining)) return;
       decision=clarificationDecision(memory,location,party.flatMap(h=>h.playerId?[h.playerId]:[]),[a],[names[action]]);
+      if (decision && inspection && /^inspect (?:the |an? )?[\p{L} ’'-]{2,110}[.!]?$/iu.test(a.text) &&
+          !interpret(a.text).clarify && !/\b(?:left|right|middle|high|low|and|or|then|unless|if)\b/i.test(a.text)) {
+        decision.question=`${names[action]}, your inspection is still open. Do you want to continue it or withdraw the request?`;
+        decision.suggestions.unshift(a.text);
+        decision.suggestionChecks.unshift(null);
+      }
       outcomes.push({action,status:"deferred",quote});
     }
   }

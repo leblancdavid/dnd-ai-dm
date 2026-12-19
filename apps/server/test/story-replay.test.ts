@@ -8,7 +8,7 @@ import { localProposal } from "../src/story-local";
 import { dmGuide } from "../src/dm-guide";
 import { compileKeyBank } from "../src/story-key-bank";
 import { preparedPassage } from "../src/story-puzzles";
-import { recallScene, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "../src/story-memory";
+import { expandEvidence, recallScene, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "../src/story-memory";
 import { assessTurn, commitTurn, verifyReplay, type ReplayCase, type ReplayTurn } from "../src/story-replay";
 import { storyReport } from "../src/story-report";
 import { informationRound, inspectionProof, interruptedExchange, sharedRequest, unansweredRound } from "../src/story-round";
@@ -365,6 +365,42 @@ test("a narrated failed check leaves a simultaneous unanswered question with its
   t.text=`${second}\n\n${first}`;
   assert.equal(recover(),undefined);
   t.text=`${first}\n\n${second.replace("unanswered","answered")}`;
+  assert.equal(recover(),undefined);
+});
+
+test("a checked catch and inspection survives an unanswered second inspection",()=>{
+  const t=snapshot("opening").before;
+  t.memory=emptyMemory();
+  const [a,b]=t.party;
+  const actions=[{actionId:"catch",playerId:a.playerId!,characterId:a.id,text:"Catch and inspect a rolling bottle."},
+    {actionId:"look",playerId:b.playerId!,characterId:b.id,text:"Inspect the bottles for a mark."}];
+  const roll={playerId:a.playerId!,skill:"sleightOfHand" as const,success:true,summary:"Sleight of Hand succeeded."};
+  t.round={actions,party:true,results:[]};
+  submitStoryRound(t.plan,t.memory,t.view,t.party,t.round);
+  t.round.results.push(roll);
+  const prefix=`${a.name} catches a rolling bottle.`;
+  const first=`${prefix} She inspects the glass and finds a crack.`;
+  const second=`${b.name}’s inspection of the bottles is still to be resolved.`;
+  t.text=`${first}\n\n${second}`;
+  const recover=()=>interruptedExchange(t.memory,t.view.location,t.party,actions,[roll],t.text);
+  const decision=recover()!;
+  assert.equal(decision.playerId,b.playerId);
+  assert.equal(decision.suggestions[0],actions[1].text);
+  t.question=decision.question;
+  t.update=decision.story;
+  assert.equal(assessTurn(t).accepted,true);
+  const saved=commitTurn(t,true);
+  assert.deepEqual(saved.actions?.filter(openAction).map(a=>a.actionId),["look"]);
+  assert.equal(saved.actions?.find(a=>a.actionId==="catch")?.check,roll.summary);
+  const evidence=expandEvidence({outcomes:[{action:0,status:"success",quote:prefix}]},t.text,
+    actions.map((x,i)=>({name:t.party[i].name,text:x.text})));
+  assert.equal(evidence?.outcomes?.[0].quote,first);
+  t.text=`${prefix}\n\n${second}`;
+  assert.equal(recover(),undefined);
+  t.text=`${first}\n\n${second.replace("bottles","doors")}`;
+  assert.equal(recover(),undefined);
+  t.text=`${first}\n\n${second}`;
+  roll.success=false;
   assert.equal(recover(),undefined);
 });
 

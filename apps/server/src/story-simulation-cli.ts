@@ -88,7 +88,8 @@ const profiles = {
   disruptive: "Challenge assumptions, refuse an offered route or try an unexpected legal approach.",
   cooperative: "Build on your teammate's discoveries, honor promises and share credit.",
 };
-const profile = z.enum(["impatient","cautious","curious","disruptive","cooperative"]).parse(process.env.STORY_PROFILE ?? "cooperative");
+const profileSchema=z.enum(["impatient","cautious","curious","disruptive","cooperative"]);
+const profile = profileSchema.parse(process.env.STORY_PROFILE ?? "cooperative");
 const parties = { martial:["fighter","rogue"], mixed:["fighter","wizard"], casters:["cleric","wizard"] } as const;
 const partyChoice = z.enum(["martial","mixed","casters"]);
 const composition = partyChoice.parse(process.env.STORY_PARTY ?? "martial");
@@ -116,6 +117,7 @@ if (prepareOnly) {
 }
 const languageOf=(source:unknown)=>z.object({storyLanguage:StoryLanguageSchema.optional()}).parse(source).storyLanguage ?? storyLanguage;
 const narrationLanguage=languageOf(generated ?? {});
+const scenarioDigest=(source:unknown)=>createHash("sha256").update(JSON.stringify(ScenarioSchema.parse(source))).digest("hex");
 if (matrix) {
   // Give every profile a fresh memory and the same immutable starting plan.
   // Child processes never need a table database or an exported player save.
@@ -124,7 +126,7 @@ if (matrix) {
   const plans = process.env.STORY_PLAN_INPUTS?.split(";").map(path => readFileSync(path,"utf8")) ??
     [generated ? JSON.stringify({...generated,storyLanguage}) : ""];
   const compositions = (process.env.STORY_PARTIES ?? composition).split(",").map(value => partyChoice.parse(value.trim()));
-  const profilesList=Object.keys(profiles);
+  const profilesList=process.env.STORY_PROFILES?.split(",").map(s=>profileSchema.parse(s.trim())) ?? Object.keys(profiles);
   const configurations=sizes.flatMap(count=>seeds.flatMap(seed=>compositions.flatMap(roster=>
     profilesList.map(personality=>({count,seed,roster,personality})))));
   const balanced=process.argv.includes("--coverage");
@@ -141,7 +143,8 @@ if (matrix) {
     });
   });
   const manifest=schedule.map(({input,source,count,seed,roster,personality,runId})=>({
-      runId,inputMode,profile:personality,seed,composition:roster,partySize:count,difficulty,
+      runId,inputMode,profile:personality,seed,composition:roster,partySize:count,difficulty,goal,
+      scenarioHash:input ? scenarioDigest(JSON.parse(input).scenario) : undefined,
       decisionLimit,storyLanguage:input ? languageOf(JSON.parse(input)) : narrationLanguage,
       graderModel:process.env.STORY_GRADER_MODEL,
       flags:["--grade","--benchmark","--playable","--seats","--private","--restart","--intent-audit","--repeat-grade"].filter(flag=>process.argv.includes(flag)),
@@ -190,7 +193,8 @@ let ordinal=0;
 function emit(event:object) {
   console.log(JSON.stringify(autonomous ? {runId,planHash,ordinal:ordinal++,...event} : event));
 }
-if (autonomous) emit({start:{inputMode,difficulty,scenario:scenario.title,seats:players.map(p=>p.id),heroes:party.map(h=>h.name),hours:plan.oneOffHours,level:playedLevel,
+if (autonomous) emit({start:{inputMode,difficulty,goal,scenarioHash:generated ? scenarioDigest(scenario) : undefined,
+  scenario:scenario.title,seats:players.map(p=>p.id),heroes:party.map(h=>h.name),hours:plan.oneOffHours,level:playedLevel,
   evaluation:{version:3,mode:env.dmMode,configuredModel:env.model,storyLanguage:narrationLanguage,decisionLimit,intentAudit,repeatGrade,
     playerOverride:process.env.STORY_PLAYER_MODEL ?? null,graderOverride:process.env.STORY_GRADER_MODEL ?? null},
   encounters:[...earlierBattles(plan),plan.mainStory.climax!.encounterIndex],

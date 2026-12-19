@@ -4,6 +4,7 @@ import {randomUUID} from "node:crypto";
 import { storyReport } from "../src/story-report";
 import {compareScheduled,scheduledResults} from "../src/story-comparison";
 import {auditCounts} from "../src/story-intent-audit";
+import { journalHash } from "../src/story-restart";
 
 test("a fair failure can be correct; ambiguous and missing independent judgments remain unknown",()=>{
   const expected=[{ref:"0:0",suggestion:true},{ref:"1:0",suggestion:false}];
@@ -19,7 +20,6 @@ test("a fair failure can be correct; ambiguous and missing independent judgments
     assert.equal(missing.unknownSuggestions,1);
   }
 });
-import { journalHash } from "../src/story-restart";
 
 test("paired comparisons keep unstarted and failed children and reject changed settings",()=>{
   const trial={runId:randomUUID(),planHash:"a".repeat(64),profile:"curious",composition:"mixed",
@@ -35,6 +35,10 @@ test("paired comparisons keep unstarted and failed children and reject changed s
   assert.throws(()=>compareScheduled(baseline,baseline),/Unmatched/);
   assert.throws(()=>compareScheduled(baseline,scheduledResults([{...other,seed:"53"}],"")),/Unmatched/);
   assert.throws(()=>scheduledResults([{...trial,inputMode:"custom"}],failed),/mismatched/);
+  assert.throws(()=>scheduledResults([trial],JSON.stringify({runId:trial.runId,planHash:trial.planHash,
+    start:{profile:"disruptive"}})+"\n"+failed),/settings/);
+  assert.throws(()=>scheduledResults([{...trial,goal:"abandoned"}],failed),/mismatched/);
+  assert.throws(()=>scheduledResults([{...trial,scenarioHash:"c".repeat(64)}],failed),/mismatched/);
 });
 
 function adventure(durations:number[],unresolved:number) {

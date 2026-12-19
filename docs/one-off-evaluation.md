@@ -1049,6 +1049,15 @@ The comparison requires distinct run IDs and identical ordered conditions.
 It cannot compare changed authored content with a different plan hash.
 Report individual revisions separately for release checks.
 
+`STORY_PROFILES` accepts an ordered comma-separated list. Repeat a name
+to schedule independent runs with identical settings, e.g.
+`STORY_PROFILES=curious,curious,curious` without `--coverage`. The default
+still schedules all five profiles. `--coverage` selects one configuration
+per input, so one plan alone takes only the first profile. New manifests
+also bind the opening scenario and requested ending. Child start events
+must agree with the declared settings. Compare old and new manifest formats
+separately.
+
 Consistency now includes medians and population standard deviations within
 and between repeated plans. Each repeated plan has equal weight. Singletons
 still contribute to the ordinary session statistics. Mixed profiles, parties
@@ -1114,6 +1123,11 @@ judged correct). The four-seat level-4 Challenging custom run failed:
 8/11 adjudications judged correct, a repeated deferral for a control with
 its stated purpose, and a missing death acknowledgment. Keep this failure
 in the denominator. Each probe used a different composition and seed.
+
+The matched custom retry on `e3a939f` failed earlier, on a compound catch
+and inspection alongside another inspection. The original control request
+passed against its captured state after the fix. The second failure motivated
+the checked catch regression in `story-replay.test.ts`.
 
 Round 39 (`58c1e28`, previous ten generated inputs) yielded seven verified
 game endings, five clean endings, 266/326 fulfilled submissions and five

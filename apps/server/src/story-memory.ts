@@ -167,6 +167,21 @@ export function expandEvidence(note: z.infer<typeof decisionStorySchema>, draft:
         });
         if ((quote.length>400 || distinct) && own.length===1 && supports(own[0].line)) quote=own[0].line;
       }
+      // A short citation can omit a second operation the same actor actually
+      // performed. Recover only a unique, complete paragraph and submit it
+      // to all ordinary ordering, check and consequence validators below.
+      if (reference===undefined && quote && entry.status==="success" && supports(quote)) {
+        const parts=clauses(actor.text);
+        if(parts.length===2 && /^(inspect|examine)\b/i.test(parts[1])) {
+          const excerpt=quote;
+          const containing=paragraphs.filter(line=>line.startsWith(excerpt));
+          const [full]=containing;
+          if(containing.length===1 && full.length<=400 && full.startsWith(`${actor.name} `) &&
+              !actors.some(other=>other!==actor && actorMention(full,other.name)) &&
+              !nonEvent(full) && !thwarted(full) && parts.every(part=>completedIntent(part,full,actor.name)))
+            quote=full;
+        }
+      }
       if (reference === undefined && quote && !supports(quote)) {
         // Dialogue often omits the speaker or object named in the lead-in.
         // Widen only a verbatim excerpt in one uniquely attributable paragraph.

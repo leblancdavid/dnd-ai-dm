@@ -9,6 +9,8 @@ const trial=z.object({
   hours:z.number().int().positive(),difficulty:label,inputMode:label,decisionLimit:z.number().int().positive(),
   storyLanguage:label.optional(),mode:label,model:label,playerModel:label.optional(),graderModel:label.optional(),
   flags:z.array(label),
+  goal:z.enum(["open","abandoned","failed","partial"]).optional(),
+  scenarioHash:z.string().regex(/^[a-f0-9]{64}$/).optional(),
 });
 type Trial=z.infer<typeof trial>;
 function key({runId,...settings}:Trial) {
@@ -34,6 +36,20 @@ export function scheduledResults(manifest:unknown,log:string) {
     if(row.runId) {
       active??=row.runId;
       if(active!==row.runId || seen.has(row.runId)) throw new Error("Interleaved children");
+      const planned=ids.get(row.runId)!;
+      if(row.planHash!==planned.planHash) throw new Error("Event plan mismatch");
+      if(row.start) {
+        const s=row.start,e=s.evaluation;
+        if(s.profile!==planned.profile || s.composition!==planned.composition || s.seats?.length!==planned.partySize ||
+            s.inputMode!==planned.inputMode || s.combatSeed!==Number(planned.seed) || s.difficulty!==planned.difficulty ||
+            s.level!==planned.level || s.hours!==planned.hours || s.scenarioHash!==planned.scenarioHash ||
+            s.goal!==planned.goal || e?.decisionLimit!==planned.decisionLimit || e.mode!==planned.mode ||
+            e.configuredModel!==planned.model || e.storyLanguage!==planned.storyLanguage ||
+            (e.playerOverride ?? undefined)!==planned.playerModel || (e.graderOverride ?? undefined)!==planned.graderModel ||
+            !!e.intentAudit!==planned.flags.includes("--intent-audit") || !!e.repeatGrade!==planned.flags.includes("--repeat-grade"))
+          throw new Error("Child settings differ from schedule");
+        revisions.add(s.revision);
+      }
     }
     if(!row.matrixRun) continue;
     const recorded=trial.parse(row.matrixRun);
