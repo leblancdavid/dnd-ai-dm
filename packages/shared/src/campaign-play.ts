@@ -223,6 +223,7 @@ export const CampaignBlueprintSchema = z.object({
     description: detail,
     arrivals: z.object({ first: detail, peaceful: detail, urgent: detail, setback: detail, changed: detail }).optional(),
     movingItems:z.object({
+      portable:z.literal(true).optional().describe("A successful individual catch leaves a portable story object with the catcher."),
       singular:key,plural:key,direction:key,destination:key,
       source:key.optional(),topics:z.array(key).max(8).optional(),hazard:key.optional(),
       motion:z.string().min(10).max(140).optional(),concealed:z.string().min(10).max(100).optional(),

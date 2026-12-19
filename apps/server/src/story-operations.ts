@@ -278,9 +278,18 @@ export function permissionFor(memory:NarrativeMemory|undefined,actor:string,text
   return valid?.length===1 ? valid[0] : undefined;
 }
 
+// The infinitive describes the recipient's intended use. It is not proof
+// that they have already opened the item.
+export function openingHandoff(text:string) {
+  const match=text.trim().match(/^(?:agree and )?hand ([\p{L}'’-]+) the ([\p{L}-]+) to open[.!]?$/iu);
+  if(match && !/^(?:it|them|him|her|me|us|over|someone|anyone|the)$/i.test(match[1]))
+    return {recipient:command(match[1]),item:command(match[2]),action:`Hand the ${match[2]} to ${match[1]}`};
+}
+
 export function transfer(text:string) {
   if (interception(text)) return;
-  const first = directRequest(promisedCollection(text)?.collection ?? clauses(text)[0]);
+  const handoff=openingHandoff(text);
+  const first = handoff?.action ?? directRequest(promisedCollection(text)?.collection ?? clauses(text)[0]);
   if (interpret(first).clarify || /[.!]\s*\S/.test(first)) return;
   const recipientFirst = first.match(/^(?:I )?(?:hand|give|pass|lend|return|sell) ([\p{Lu}][\p{L}'’-]+(?: [\p{L}'’-]+)?) ((?:the|a|an|one of the|my) .+)$/iu);
   const direct = recipientFirst && !/^(?:the|a|an|my|over|one)$/i.test(recipientFirst[1]) &&

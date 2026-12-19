@@ -119,6 +119,8 @@ test("distinct moving objects get separate checks without awarding the whole res
   const generated=await generateScenario(christmas);
   const {plan}=generated,area=plan.areas[0];
   const party=benchmarkParty(2,3,BENCHMARK_PARTY),witnesses=party.map(h=>h.playerId!);
+  party[0].name="Ada";
+  party[1].name="Ben";
   const progress=campaignLobby(christmas,generated).play.progress!;
   const view={areaId:area.id,location:area.name,witnesses};
   for(const [singular,plural,direction] of [["parcel","parcels","uphill"],["bottle","bottles","downstream"]]) {
@@ -187,6 +189,44 @@ test("distinct moving objects get separate checks without awarding the whole res
       const saved=commitTurn(turn,true);
       assert.equal(saved.branchResults?.length ?? 0,0);
       assert.equal(saved.actions?.filter(a=>a.check).length,2);
+      assert.deepEqual(saved.custody?.map(c=>[c.item,c.holderId,c.objectId,c.areaId,c.owner]) ?? [],
+        [left,right].flatMap((caught,i)=>caught?[[singular,party[i].id,`prop:act-${i}`,undefined,undefined]]:[]));
+      assert.equal(commitTurn(turn,false).custody?.length ?? 0,0);
+      if(!left && right) {
+        const actions=[{...round.actions[1],characterId:party[1].id,actionId:"give",text:`Agree and hand Ada the ${singular} to open.`}];
+        const handRound={actions,party:true,results:[]};
+        trackActions(saved,area.name,handRound,undefined,undefined,false,false,witnesses,["Ben"]);
+        const propose=()=>localProposal({plan,area,memory:saved,party,actions,results:[],settled:new Set(),battleWon:false,puzzleScene:false});
+        assert.equal(propose(),undefined);
+        saved.actions!.push({actionId:"waiting",playerId:witnesses[0],status:"deferred",location:area.name,witnesses,
+          intent:`Open the caught ${singular} and inspect its contents.`});
+        const hand=propose();
+        assert.ok(hand?.kind==="decision");
+        assert.equal(hand.prompt.playerId,witnesses[0]);
+        assert.ok(!hand.text.includes(area.movingItems!.inside));
+        const next={...turn,memory:saved,round:handRound,text:hand.text,update:hand.prompt.story,question:hand.prompt.question};
+        assert.ok(assessTurn(next).accepted);
+        const moved=commitTurn(next,true);
+        assert.equal(moved.custody?.[0].holderId,party[0].id);
+        assert.equal(moved.actions?.find(a=>a.actionId==="waiting")?.status,"deferred");
+        actions[0].text=`Agree and hand Ada the ${singular} to open if she pays.`;
+        assert.equal(propose(),undefined);
+      }
+      if(left && !right) {
+        const text=`Hand the ${singular} to Ben.`,quote=`Ada hands the ${singular} to Ben.`;
+        const destination=plan.areas[1];
+        const handoff={...turn,memory:JSON.parse(JSON.stringify(saved)),text:quote,
+          view:{...view,location:destination.name,areaId:destination.id},
+          progress:{...progress,currentAreaId:destination.id},
+          round:{party:true,results:[],actions:[{...round.actions[0],actionId:"handoff",text}]},
+          update:{outcomes:[{action:0,status:"resolved" as const,quote}]},question:"What do you examine next?"};
+        const verdict=assessTurn(handoff);
+        assert.ok(verdict.accepted,JSON.stringify(verdict));
+        const moved=commitTurn(handoff,true);
+        assert.equal(moved.custody?.length,1);
+        assert.equal(moved.custody?.[0].holderId,party[1].id);
+        assert.equal(moved.custody?.[0].objectId,"prop:act-0");
+      }
     }
     assert.equal(batch([`Follow the ${direction}-moving ${plural} and inspect their destination.`,
       `Inspect the ${plural} sliding ${direction} for a cause or clue.`]).propose()?.kind,"decision");

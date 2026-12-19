@@ -4,8 +4,8 @@ import { localContacts, preparedObservation } from "./story-director";
 import { command, fasteningPassage, interpret, matchesAction, words } from "./story-intent";
 import { checkStoryUpdate, uncoveredActions, type StoryUpdate } from "./story-memory";
 import { characterNarrationName } from "./story-narration";
-import { movingRequest, openingQuestionsOnly } from "./moving-items";
-import { clauses, equipmentOffer, namedTool, permissionFor } from "./story-operations";
+import { caughtItemQuote, movingRequest, openingQuestionsOnly } from "./moving-items";
+import { clauses, equipmentOffer, namedTool, openingHandoff, permissionFor } from "./story-operations";
 import { puzzleQuestion, socketDecision, writtenClue } from "./story-puzzles";
 import { informationRound, proofFor, type InspectionProof } from "./story-round";
 import { blockedStations, preparedPassageGrant, travelObstacle, travelParty } from "./story-route";
@@ -122,14 +122,10 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
       outcomes.push({action,status:"resolved",quote});
       continue;
     }
-    const {verb,target,purpose}=request;
     const roll=results.find(r=>r.playerId===a.playerId);
     if(!roll) return {kind:"check",check:{...check,characterId:a.characterId}};
-    const subject=verb==="open" ? target.replace(/^an? /,"the ") : `the ${singular}`;
-    const caught=target.startsWith("the ") ? target : `one ${singular}`;
-    const finish=verb ? `. ${hero} ${verb}s ${subject}${purpose}. ${verb==="open"?items.inside:items.outside}` : `${purpose}.`;
-    const quote=roll.success ? `${hero} catches ${caught}${finish}` :
-      `${hero} cannot catch ${target}. It slips past, out of reach.`;
+    const quote=roll.success ? caughtItemQuote(items,hero,request) :
+      `${hero} cannot catch ${request.target}. It slips past, out of reach.`;
     outcomes.push({action,status:roll.success?"success":"failure",quote});
   }
   if(outcomes.some(o=>o.quote.length>400) || checkDisposition({actions,results,party:true},outcomes,names)) return;
@@ -376,6 +372,31 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
   }
   if (solo && memory && !solo.plannedCheck && !results.length) {
     if (!danger && !conflict && !solo.operation && solo.actionId && !authoredCheck(plan,area.id,solo.text)) {
+      const handoff=openingHandoff(solo.text);
+      if(handoff && area.id===plan.openingAreaId && area.movingItems?.portable && area.movingItems.singular===handoff.item &&
+          memory.actions?.some(a=>a.actionId===solo.actionId && a.status==="pending" && a.intent===solo.text &&
+            a.playerId===solo.playerId && a.location===area.name && !a.check && !a.evidence) &&
+          !puzzleScene && !battleWon && !memory.finale && !memory.world?.some(f=>command(f.subject)===handoff.item)) {
+        const held=memory.custody?.filter(c=>c.item===handoff.item);
+        const receivers=cast.filter(h=>h.playerId!==solo.playerId && command(characterNarrationName(h,party))===handoff.recipient);
+        const waiting=memory.actions?.filter(a=>a.playerId===receivers[0]?.playerId && a.status==="deferred" &&
+          a.location===area.name && !a.check && !a.conflict && !a.steps?.some(s=>s.done) &&
+          a.witnesses?.length===witnesses.length && witnesses.every(id=>a.witnesses!.includes(id)) &&
+          [`open the ${handoff.item}`,`open the caught ${handoff.item}`].some(prefix=>
+            [prefix,`${prefix} and inspect its contents`].includes(a.intent.trim().replace(/[.!]$/,"").toLowerCase())));
+        if(receivers.length===1 && waiting?.length===1 && held?.length===1 && held[0].holderId===solo.characterId &&
+            held[0].mode==="possession" && !held[0].permission && !held[0].quantity &&
+            witnesses.every(id=>held[0].witnesses.includes(id)) &&
+            memory.actions?.some(a=>`prop:${a.actionId}`===held[0].objectId && a.status==="success" &&
+              a.evidence===held[0].quote && a.check && /^catch (?!and open )/i.test(a.intent))) {
+          const who=characterNarrationName(receivers[0],party);
+          const quote=`${names[0]} hands the ${handoff.item} to ${who}. ${names[0]} agrees that ${who} may open it.`;
+          const story:StoryUpdate={outcomes:[{action:0,status:"resolved",quote}]};
+          if(valid(quote,story)) return {kind:"decision",text:quote,prompt:{playerId:receivers[0].playerId,
+            question:`${who}, do you open the ${handoff.item} now?`,
+            suggestions:[waiting[0].intent,`Keep the ${handoff.item} closed`],suggestionChecks:[null,null],story}};
+        }
+      }
       const tool=namedTool(memory,party,solo.text);
       if (tool && tool.holderId===tool.owner.id && tool.owner.playerId && tool.owner.playerId!==solo.playerId &&
           !interpret(solo.text).condition && !interpret(solo.text).excluded &&

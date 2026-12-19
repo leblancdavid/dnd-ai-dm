@@ -10,6 +10,16 @@ type Request=
 
 const normalize=(s:string)=>s.trim().replace(/[.!]$/,"").replace(/’/g,"'").toLowerCase();
 
+// The adjudicator and custody writer must agree on the entire result,
+// including whether the hero actually opened the object.
+export function caughtItemQuote(items:Supply,hero:string,request:Extract<Request,{kind:"catch"}>) {
+  const {verb,target,purpose}=request;
+  const subject=verb==="open" ? target.replace(/^an? /,"the ") : `the ${items.singular}`;
+  const caught=target.startsWith("the ") ? target : `one ${items.singular}`;
+  const finish=verb ? `. ${hero} ${verb}s ${subject}${purpose}. ${verb==="open"?items.inside:items.outside}` : `${purpose}.`;
+  return `${hero} catches ${caught}${finish}`;
+}
+
 // Public information requests leave the first physical opportunity open.
 // Do not extend that permission to favors, mixed operations or prior rolls.
 export function openingQuestionsOnly(area:Area,memory:NarrativeMemory,submitted:Set<string|undefined>,audience:string[]) {

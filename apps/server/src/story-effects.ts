@@ -4,6 +4,7 @@ import { branchEffects } from "./story-director";
 import type { StoryUpdate, viewpoint } from "./story-memory";
 import { bindCustody, equipmentOffer, permissionFor } from "./story-operations";
 import { command } from "./story-intent";
+import { caughtItemQuote, movingRequest } from "./moving-items";
 import { savePreparation } from "./story-readiness";
 import { recordPassage } from "./story-route";
 import { trackActions } from "./story-state";
@@ -26,6 +27,29 @@ type RoundEffects = {
   awaiting?: string;
   mock?: boolean;
 };
+
+function saveCaughtItems(next:NarrativeMemory,turn:RoundEffects) {
+  const {plan,round,view,actors,outcomes,party}=turn;
+  if(!round || !outcomes || turn.phase!=="complete" || !turn.sharedArea || turn.mock || turn.battleWon ||
+      plan?.length!=="one-off" || view.areaId!==plan.openingAreaId || next.finale ||
+      next.branchResults?.length || next.custody?.length) return;
+  const items=plan.areas.find(a=>a.id===view.areaId)?.movingItems;
+  if(!items?.portable) return;
+  for(const [i,a] of round.actions.entries()) {
+    const actor=actors[i];
+    const result=outcomes.find(o=>o.action===i);
+    const entry=next.actions?.find(r=>r.actionId===a.actionId);
+    if(!actor || !a.actionId || a.plannedCheck || !view.witnesses.includes(a.playerId) ||
+        party.filter(h=>h.playerId===a.playerId).length!==1 ||
+        result?.status!=="success" || entry?.status!=="success" || entry.conflict || entry.evidence!==result.quote ||
+        !round.results.some(r=>r.playerId===a.playerId && r.challengeId===null && r.skill===items.check.skill &&
+          r.success && entry.check===r.summary.slice(0,400))) continue;
+    const request=movingRequest(items,view.location,a.text);
+    if(request?.kind!=="catch" || result.quote!==caughtItemQuote(items,actor,request)) continue;
+    next.custody=[...next.custody ?? [],{item:items.singular,mode:"possession",holder:command(actor),
+      objectId:`prop:${a.actionId}`,witnesses:view.witnesses,quote:result.quote}];
+  }
+}
 
 // Mutates only the working narrative. A partial round can retain completed
 // actions and custody but cannot confer passage, benefits or branch effects.
@@ -65,6 +89,7 @@ export function applyRoundEffects(next: NarrativeMemory, turn: RoundEffects) {
         }
       }
     }
+    saveCaughtItems(next,turn);
     bindCustody(next, party, plan, view.areaId, next.custody?.filter(c => !prior.includes(c)));
   }
   if (!plan || phase !== "complete") return;

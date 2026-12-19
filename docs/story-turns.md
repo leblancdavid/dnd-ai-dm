@@ -125,6 +125,14 @@ one object with an optional inspection or opening. Request a separate
 Sleight of Hand check per catcher.
 Only an actual successful opening reveals the contents. A missed object
 slips out of reach. Keep the group rescue and its later payoff separate.
+With `portable: true`, `applyRoundEffects` records a separate story object
+per successful catcher. This requires the matching roll and the exact
+`caughtItemQuote` for that action. It establishes possession without
+assigning ownership or changing combat inventory. Existing plans without
+the flag keep their previous behavior. A handoff to a waiting reader
+transfers the same object ID. The recipient still chooses whether to open
+it. The parcel and bottle regression checks persistence across a JSON
+round trip and a change of location, both seat outcomes, and consent.
 Other earlier actions, particular contested objects, other operations and
 unsupported checks need normal adjudication. The prepared adventure
 regression covers every pair of die outcomes with parcels and bottles.

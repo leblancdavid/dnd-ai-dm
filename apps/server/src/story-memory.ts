@@ -12,7 +12,7 @@ import { climaxArea, direct, localContacts, observationSubject, oppositionAt, re
 import { caughtObjectFinding, helpAndAsk, helpExchange } from "./story-intent";
 import type { InspectionProof } from "./story-round";
 import { unavailableCover } from "./story-roster";
-import { accessInspection, equipmentOffer, namedTool, permissionFor, permissionRequest, promisedCollection, witnessedOffer } from "./story-operations";
+import { accessInspection, equipmentOffer, namedTool, openingHandoff, permissionFor, permissionRequest, promisedCollection, witnessedOffer } from "./story-operations";
 import { ambiguousCustody, clauses, conflict, custodyLabel, interception, narratedTransfer, nonPossessive, permitsTransfer, receivedFrom, reciprocal, sharedServing, transfer, transferEvidence, witnessedInterception } from "./story-operations";
 
 import { groupEvidence, groupTravelSchema, saveGroup } from "./story-transport";
@@ -467,6 +467,8 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
   // An explicit first transfer can finish before a second action. Only the
   // first clause supplies an object; it never authorizes a second transfer.
   const transfersRequested = intents.map(intent => {
+    const handoff=openingHandoff(intent);
+    if(handoff) return interpret(handoff.action);
     const promised=promisedCollection(intent);
     if (promised) return interpret(promised.collection);
     const parsed = interpret(intent);
