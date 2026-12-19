@@ -12,13 +12,13 @@ import { reviewCampaignEncounters } from "../src/campaign-encounter-review";
 import { campaignLobby } from "../src/campaign-lobby";
 import { agreedTravel } from "../src/story-journey";
 import { preparedObservation } from "../src/story-director";
-import { checkStoryUpdate, rememberScene } from "../src/story-memory";
+import { checkStoryUpdate, puzzlePromptError, rememberScene } from "../src/story-memory";
 import { loadAdventure } from "../src/prepared-adventure";
 import { generateScenario } from "../src/scenario";
 import { achieved, applyFollowUps, branchEffects } from "../src/story-director";
 import { objectivePassage } from "../src/story-intent";
 import { pendingBattlePuzzle } from "../src/story-progression";
-import { bypassDecision, locksBoard, preparedMove, preparedPassage, requestsControl, socketDecision, solvedMoves } from "../src/story-puzzles";
+import { bypassDecision, locksBoard, preparedMove, preparedPassage, requestsControl, socketDecision, solvedMoves, writtenClue } from "../src/story-puzzles";
 import { blockAfterDeath, emptyMemory, endingError, preparedEnding, recoveryDecision, trackActions, victoryDecision, withdrawIntent } from "../src/story-state";
 
 const [entry]=PREPARED_ADVENTURES;
@@ -309,6 +309,40 @@ test("simultaneous public questions have one answer; already read leads leave th
   }
 });
 
+test("two readers can steady a public notice without transferring it",async()=>{
+  const generated=await generateScenario(christmas);
+  const {plan}=generated,area=plan.areas[0],party=benchmarkParty(2,3,BENCHMARK_PARTY);
+  const witnesses=party.map(h=>h.playerId!),view={areaId:area.id,location:area.name,witnesses};
+  const progress=campaignLobby(christmas,generated).play.progress!;
+  const source=area.observations!.find(o=>o.steadyToRead)!;
+  for(const [subject,hazard] of [["delivery list","icing"],["ferry timetable","river"]]) {
+    source.subjects=[subject];
+    source.steadyToRead={hazard};
+    if(hazard==="river") source.finding="The ferry timetable shows a crossing at noon.";
+    const memory=emptyMemory();
+    const texts=[`Grab the flapping ${subject} and read it aloud.`,`Grab and read the ${subject} before it falls into the ${hazard}.`];
+    const actions=party.map((h,i)=>({characterId:h.id,playerId:h.playerId!,actionId:`seat-${i}`,text:texts[i]}));
+    const round={actions,party:true,results:[]};
+    const propose=()=>localProposal({actions,results:[],area,memory,party,plan,settled:new Set(),battleWon:false,puzzleScene:false});
+    actions[1].text=texts[1].replace(hazard,"fire");
+    assert.equal(propose(),undefined);
+    actions[1].text=texts[1];
+    source.requires="The keeper unlocks it.";
+    assert.equal(propose(),undefined);
+    delete source.requires;
+    trackActions(memory,area.name,round,undefined,undefined,false,false,witnesses,party.map(h=>h.name));
+    const proposal=propose();
+    assert.ok(proposal?.kind==="decision");
+    const turn={plan,progress,memory,party,view,round,stages:[],victory:false,privateTurn:false,
+      text:proposal.text,update:proposal.prompt.story,question:proposal.prompt.question};
+    assert.ok(assessTurn(turn).accepted);
+    const saved=commitTurn(turn,true);
+    assert.equal(saved.actions?.filter(a=>a.status==="resolved").length,2);
+    assert.equal(saved.custody?.length ?? 0,0);
+    assert.equal(assessTurn({...turn,text:turn.text+" Ada pockets it."}).accepted,false);
+  }
+});
+
 test("a shared puzzle reading delivers just the requested sources without moving the controls",async()=>{
   const generated=await generateScenario(christmas);
   const {plan}=generated,area=plan.areas.find(a=>a.id==="tower")!;
@@ -545,6 +579,28 @@ test("a bypass starts a confrontation without advertising the solve benefit",asy
   assert.equal(roster().approach!.leverage,"The screen falls.");
   memory.mechanisms[1].witnesses=witnesses.slice(0,1);
   assert.equal(roster().approach!.leverage,"");
+});
+
+test("a safe light test and a clue reading leave the socket deduction to the players",async()=>{
+  const {plan}=await generateScenario(christmas),p=plan.preparation!.puzzles[0];
+  const area=plan.areas.find(a=>a.id===p.areaId)!;
+  const move=(text:string)=>preparedMove(plan,area.id,text,new Set());
+  const preview=move("Place the peg in the left socket to test its light.");
+  assert.equal(preview?.kind,"test");
+  assert.deepEqual(preview,move("Place the peg in the left socket"));
+  assert.equal(move("Place the peg in the left socket to test its light if safe."),undefined);
+  const intent="Inspect the songbook and tag for the bells socket clue.";
+  const clue=writtenClue(p,intent,"Ada")!;
+  assert.ok(clue?.quote);
+  assert.equal(writtenClue(p,intent.replace("bells","imaginary"),"Ada"),undefined);
+  const validate=(suffix:string)=>checkStoryUpdate({puzzle:{index:0,kind:"clue",quote:clue.quote}},
+    clue.quote+suffix,plan,emptyMemory(),{areaId:area.id,location:area.name,witnesses:["a"]},[],[],[],[]);
+  assert.equal(validate(" Which options can you rule out?"),null);
+  assert.match(validate(" Together, the two clues rule out those sockets for the bells.")!,/eliminate options/);
+  assert.match(validate(" You can cross off left and middle.")!,/eliminate options/);
+  const prompt=(question:string)=>puzzlePromptError(plan,area.id,emptyMemory(),[],question,[]);
+  assert.equal(prompt("Which two options can you rule out?"),undefined);
+  assert.match(prompt("Can you rule out left and middle?")!,/eliminating options/);
 });
 
 test("a free reset and new preview remain one reversible operation, with no implied commitment",async()=>{

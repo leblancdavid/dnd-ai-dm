@@ -1214,6 +1214,18 @@ incorrect and one unclear, narration 4.33, payoff 4.33 and 9915 ms p95.
 Clean conclusions can coexist with unnecessary deferrals. Two games
 missed public opening observations, prompting the scoped brief regression.
 
+On `78c4508` all eight four-seat games reached verified endings and solved
+unaided. The five mixed-input profiles (level 3 Standard, seed 42) finished
+cleanly with 57/57 valid and correct submissions, 52/52 executable selections,
+narration 4.4 and payoff 5. The three custom impatient repeats (level 4
+martial Challenging, seed 53) had two clean endings, 29/33 correct and
+valid submissions, narration 3.67 and payoff 4. One clean game still had
+poor pacing after two readers tried to grab the same list. In another,
+the narrator eliminated two sockets for the players. Replaying 663 saved
+Christmas turns after tightening validation changes two verdicts: this
+explicit elimination and the earlier unrecorded control move. Keep both
+original grades.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,

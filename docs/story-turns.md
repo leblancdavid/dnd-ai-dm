@@ -145,6 +145,16 @@ to the same unconditional arrival observation. Keep each reader's receipt
 and say the finding once. See the basket and sack tests in
 `prepared-adventure.test.ts`.
 
+For a loose public notice, `steadyToRead` authorizes two simultaneous
+readers to steady it in place. Both must ask to grab and read that notice.
+`informationRound` checks the authored hazard, access and custody before
+issuing the joint receipt. The validator regenerates that receipt; changed
+narration, taking the notice away or another hazard require adjudication.
+
+For a three-way socket board with two written clues, leave the elimination
+to the players. `story-memory.ts` checks narration and prompts for explicit
+elimination of a pair. This catches common formulations, not every paraphrase.
+
 An inspection of an object and a detail at its edge can use one finding
 when the authored command and both subject aliases match at the same site.
 See the marble basin regression in `prepared-adventure.test.ts`.

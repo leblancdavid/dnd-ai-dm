@@ -364,7 +364,9 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
     if ((route || request && request.mode !== "use" || plan?.preparation?.branches?.some(b => matchesAction(intent,b.commands))) &&
         !assertedEvidence(spoken,entry.quote))
       return "Cite the full, unique sentence stating the completed operation, including its context. Do not cite a prediction or a fragment.";
-    if (actor && request && request.mode !== "use" && !sharedLine) {
+    const steadyReading=entry.together && entry.quote===spoken.trim() &&
+      proof?.(entry,intent,actorIds[entry.action],"steadyToRead");
+    if (actor && request && request.mode !== "use" && !sharedLine && !steadyReading) {
       if (request.verb==="lend" && intents.length===1 && plan?.length==="one-off" && memory && view?.areaId && hero?.playerId &&
           (equipmentOffer(memory,party,hero.playerId,intent,view.witnesses,plan,view.areaId) ||
             memory.custody?.some(c=>c.item===request.item && c.permission?.loanActionId)))
@@ -565,6 +567,14 @@ export function canFinishByNote(a:SavedAction,plan:CampaignPlan|null,view:View,p
     plan?.mainStory.climax?.routes?.some(r => r.objective && objectiveCommand(part,r.objective)));
 }
 
+// Removing two choices gives away a three-way deduction even in a leading question.
+function eliminatesPair(text:string) {
+  return text.split(/(?<=[.!?])\s+/).some(line=>
+    /\b(?:rule[sd]? out|eliminates?|exclude[sd]?|can cross off)\b/i.test(line) &&
+    (/\b(?:those|these|both) (?:sockets|positions|options|choices)\b/i.test(line) ||
+      new Set(line.toLowerCase().match(/\b(?:left|middle|right)\b/g)).size===2));
+}
+
 /** Never single out a solution in a handoff. A menu listing every possible
  * position is neutral; a lone recommended answer isn't. */
 export function puzzlePromptError(plan:CampaignPlan|null|undefined,area:string|null|undefined,
@@ -579,6 +589,8 @@ export function puzzlePromptError(plan:CampaignPlan|null|undefined,area:string|n
     const moves=p.mechanics?.moves?.filter(m=>m.at===at && m.effect!=="bypass") ?? [];
     const answer=moves.find(m=>m.effect==="advance");
     if (!answer) continue;
+    if (p.mechanics?.socketBoard && p.writtenSources?.length===2 && [question,...suggestions].some(eliminatesPair))
+      return "Ask what the clues tell the players without eliminating options.";
     // Preview and advance can have different verbs for equivalent positions.
     // Compare the entire set of controls, not just the winning verb.
     if (p.mechanics?.socketBoard || !at && p.mechanics?.keyBank) {
@@ -661,6 +673,10 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
     for (const [index,p] of (plan.preparation?.puzzles ?? []).entries()) {
       if (p.areaId!==view.areaId || resolved.includes(index) || !p.mechanics?.moves ||
           puzzle?.index===index && !["clue","test"].includes(puzzle.kind)) continue;
+      // Eliminating both alternatives solves a three-way puzzle just as
+      // surely as naming the winner. Keep the two source facts separate.
+      if(p.mechanics.socketBoard && p.writtenSources?.length===2 && eliminatesPair(spoken))
+        return "Give the written clues verbatim. Do not eliminate options or draw the conclusion for the players.";
       const step=p.mechanics.steps?.[memory?.mechanisms?.find(m=>m.index===index)?.completedSteps ?? 0];
       if (!step || intents.some(t=>command(t)===command(step))) continue;
       const instruction=command(step);
@@ -840,8 +856,8 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
     // An exact jointly authored inspection already proved both operations.
     // Its sensory details need not repeat the object's name in each sentence.
     if (hero && !puzzle && parts.length===2 && entry.status==="resolved" && entry.together &&
-        /^(?:examine|inspect) .+ and lift its /i.test(intent) && entry.quote===spoken.trim() &&
-        proof?.(entry,intent,playerId)) continue;
+        entry.quote===spoken.trim() && proof?.(entry,intent,playerId,
+          /^(?:examine|inspect) .+ and lift its /i.test(intent) ? undefined : "steadyToRead")) continue;
     if (parts.length > 1 && !puzzle) {
       if (hero && parts.length===2 && /^ask\b/i.test(command(parts[0])) &&
           /\bwhile (?:catching|steadying|holding|bracing)\b/i.test(intent) && entry.status!=="partial" &&

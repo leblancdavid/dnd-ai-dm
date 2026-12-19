@@ -67,7 +67,7 @@ const square={
     {kind:"ask",publicIntroduction:true,subjects:["Pip","postmaster"],commands:["Ask Pip about the star","Ask Pip what needs attention","Ask Pip about the lights"],
       finding:"Pip says, “I heard a sneeze from the tower. Then every light flew up the blue tube. Nell built it. Try her toy shop!”",
       question:"Will you check the list or visit Nell?",suggestions:["Read the delivery list","Travel to Toy Shop"]},
-    {kind:"read",subjects:["delivery list","list"],commands:["Read the delivery list","Inspect the list"],
+    {kind:"read",subjects:["delivery list","list"],commands:["Read the delivery list","Inspect the list"],steadyToRead:{hazard:"icing"},
       finding:"The list shows one last load for the Toy Shop: a whole sack of tickle feathers. Nell signed for it just before the lights went out.",
       question:"Who can tell you about that last delivery?",suggestions:["Ask Pip about the star","Travel to Toy Shop"]},
   ],

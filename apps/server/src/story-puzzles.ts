@@ -375,7 +375,7 @@ function operation(intent: string, puzzle: Puzzle) {
         intent=`${chain[1]} then pull the handle`;
     }
     // A named hypothesis never selects the socket or confirms its service.
-    const trial=intent.match(/^((?:place|put|move|insert|set) (?:the )?peg (?:in|into|to) (?:the )?(left|middle|right) socket) to (?:preview it|test (?:the )?(\p{L}+) setting)[.!]?$/iu);
+    const trial=intent.match(/^((?:place|put|move|insert|set) (?:the )?peg (?:in|into|to) (?:the )?(left|middle|right) socket) to (?:preview it|test (?:its|the) light|test (?:the )?(\p{L}+) setting)[.!]?$/iu);
     if (trial && puzzle.mechanics.socketBoard.reset==="free" &&
         (!trial[3] || circuits(puzzle)?.some(label=>label.toLowerCase()===trial[3].toLowerCase())) &&
         puzzle.mechanics.moves?.some(m=>!m.at && !m.locksUntilBypass &&
@@ -903,7 +903,7 @@ export function writtenClue(puzzle:Puzzle,intent:string,actor:string) {
   const tune=puzzle.writtenSources && /\b(?:tune|pitch)\b/i.test(puzzle.mechanics?.orientation ?? "") &&
     puzzle.mechanics?.moves?.some(m=>/^ring (?:low|middle|high) bell$/.test(command(m.action)));
   const request = command(intent).replace(/ for (?:(?:lost )?tune s )?(?:pitch|note|call) order$/u,
-    suffix=>tune ? "" : suffix).replace(/ for (?:clues to )?(\p{L}+) socket(?: assignment| clues)?$/u,
+    suffix=>tune ? "" : suffix).replace(/ for (?:clues? to )?(\p{L}+) socket(?: assignment| clues?)?$/u,
     (suffix,target)=>socket && socket===target ? "" : suffix);
   const read=request.match(/^(?:read|inspect|study|examine|check) (?:both )?([\p{L} ]+?)( aloud)?(?: (?:beside|in|near|at) ([\p{L} ]+)| for clues(?: (?:identifying|to) (\p{L}+) key)?| to (?:identify|locate|find) (\p{L}+) key)?$/u);
   if (read) {

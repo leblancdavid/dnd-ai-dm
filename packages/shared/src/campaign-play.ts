@@ -231,6 +231,7 @@ export const CampaignBlueprintSchema = z.object({
     }).optional().describe("First public turn only. Enough separate, freely openable moving objects for each hero. One catch never rescues the whole group."),
     observations: z.array(z.object({
       kind: z.enum(["inspect","read","ask","collect","test"]).optional(),
+      steadyToRead:z.object({hazard:key}).optional().describe("A flapping public notice that two readers can steady in place without taking it."),
       publicIntroduction:z.literal(true).optional().describe("Only an opening witness's unconditional public answer."),
       publicReply:z.literal(true).optional().describe("An unconditional local witness account, without terms or state changes."),
       onArrival:z.literal(true).optional().describe("Offer the first public command when the party first enters."),

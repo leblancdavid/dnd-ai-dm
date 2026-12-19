@@ -112,7 +112,7 @@ export function interruptedExchange(memory:NarrativeMemory,location:string,party
 // Only the engine can supply this proof. A narrator's status, action number
 // or copy of a prepared fact alone is insufficient. Match the complete
 // rendered receipt, including actor, attempt and outcome, on each use.
-export type InspectionProof=(entry:Outcome,text:string,playerId?:string)=>boolean;
+export type InspectionProof=(entry:Outcome,text:string,playerId?:string,operation?:"steadyToRead")=>boolean;
 
 export function inspectionProof(plan:CampaignPlan|null,view:{areaId?:string|null;witnesses:string[]},
   memory:NarrativeMemory|undefined,round:SkillCheckRound|undefined,party:Character[]):InspectionProof|undefined {
@@ -130,7 +130,8 @@ export function proofFor(batch:ReturnType<typeof informationRound>,round:SkillCh
     const expected=batch.prompt.story.outcomes?.find(o=>o.action===index);
     return {playerId,text,status:expected?.status,quote:expected?.quote};
   });
-  return (entry,text,playerId)=>{
+  return (entry,text,playerId,operation)=>{
+    if(operation && (!("steadyToRead" in batch) || !batch.steadyToRead)) return false;
     const r=receipts[entry.action];
     return !!r && r.playerId===playerId && r.text===text && r.status===entry.status && r.quote===entry.quote;
   };
@@ -219,6 +220,21 @@ function exteriorTest(area:Area,request:string) {
 // A reversible test may explicitly pair lifting a surface with looking
 // underneath. Keep the submitted wording in the receipt for both steps.
 // No lasting change to the surface, possession or access is implied.
+function jointReading(area:Area,requests:string[]) {
+  if(requests.length!==2) return;
+  const matches=area.observations?.filter(o=>{
+    if(o.kind!=="read" || !o.steadyToRead || o.requires) return false;
+    const subject=normalize(o.subjects[0]),hazard=normalize(o.steadyToRead.hazard);
+    if(![subject,hazard].every(s=>/^[\p{L} -]+$/u.test(s) && !interpret(s).clarify)) return false;
+    const labels=[subject,`flapping ${subject}`];
+    return requests.every(text=>labels.some(label=>[""," aloud"].some(aloud=>
+      ["",` before it falls into the ${hazard}`].some(deadline=>
+        text===`grab the ${label} and read it${aloud}${deadline}` ||
+        text===`grab and read the ${label}${aloud}${deadline}`))));
+  });
+  if(matches?.length===1) return matches[0];
+}
+
 function sharedInspection(plan:CampaignPlan,area:Area,memory:NarrativeMemory,
   round:SkillCheckRound,names:string[]) {
   const {actions}=round;
@@ -228,17 +244,20 @@ function sharedInspection(plan:CampaignPlan,area:Area,memory:NarrativeMemory,
   // authorizes that finding; never borrow the result of a deeper search.
   const lift=!parts && request.match(/^(lift|raise) (the [\p{L} '-]+)$/u);
   const exterior=actions.length>1 && !parts && !lift ? exteriorTest(area,request) : undefined;
-  const surface=parts ?? lift ?? (exterior && request.match(/^(examine|inspect) (.+)$/u));
+  const requests=actions.map(a=>normalize(a.text));
+  const notice=jointReading(area,requests);
+  const surface=notice ? ["","steady",notice.subjects[0]] : parts ?? lift ?? (exterior && request.match(/^(examine|inspect) (.+)$/u));
   if (!surface ||
-      round.results.length || actions.some(a=>a.plannedCheck || a.operation || normalize(a.text)!==request) ||
+      round.results.length || actions.some(a=>a.plannedCheck || a.operation || !notice && normalize(a.text)!==request) ||
       memory.scenes.some(s=>s.location===area.name && s.danger) ||
       memory.developments?.some(d=>plan.preparation?.developments?.[d.index]?.areaId===area.id && !d.shown)) return;
-  const options=exterior ? [exterior.test] : area.observations?.filter(o=>o.commands && (parts ? sameInspection(area,parts,o.commands) :
+  const options=notice ? [notice] : exterior ? [exterior.test] : area.observations?.filter(o=>o.commands && (parts ? sameInspection(area,parts,o.commands) :
     !interpret(request).clarify && o.commands.some(c=>normalize(c)===request) &&
     o.subjects.some(s=>command(s)===command(surface[2]))));
-  if (options?.length!==1 || options[0].kind!=="test" || options[0].requires) return;
+  if (options?.length!==1 || !notice && options[0].kind!=="test" || options[0].requires) return;
   const {subjects,finding,question,suggestions}=options[0];
-  const steps=exterior?.steps ?? (parts ? [`${parts[1]} ${parts[2]}`,`${parts[3]} ${parts[4]}`] : [request]);
+  const steps=notice ? [...requests,`grab the ${subjects[0]}`,`read the ${subjects[0]}`] :
+    exterior?.steps ?? (parts ? [`${parts[1]} ${parts[2]}`,`${parts[3]} ${parts[4]}`] : [request]);
   const relevant=(s:string)=>subjects.some(label=>words(command(label)).some(w=>words(command(s)).includes(w)));
   // An unrelated partial look stays on its owner's ledger. Never work
   // around an outstanding roll, a physical change or the same subject.
@@ -253,17 +272,19 @@ function sharedInspection(plan:CampaignPlan,area:Area,memory:NarrativeMemory,
         investigationChallenge(plan,area.id,text) || plan.mainStory.climax?.routes?.some(r=>r.objective && objectiveCommand(text,r.objective))) ||
       // The final look can share a subject with a standalone branch. It
       // earns only this observation; never perform a branch to gain access.
-      [request,...(exterior ? steps : [steps[0]])].some(text=>plan.preparation?.branches?.some(b=>
+      [request,...(exterior || notice ? steps : [steps[0]])].some(text=>plan.preparation?.branches?.some(b=>
         matchesAction(text,b.commands) || matchesAction(text,b.dispatch?.commands ?? [])))) return;
   const together=actions.length>1 ? actions.map((_,i)=>i) : undefined;
   const actors=together ? `${names.slice(0,-1).join(", ")} and ${names.at(-1)}` : names[0];
   const suffix=together ? "" : "s";
   const look=parts ? ` and ${parts[3]}${suffix} ${parts[4]}` : "";
-  const text=`${actors} ${surface[1]}${suffix} ${surface[2]}${look}. ${finding}`;
+  const text=notice ?
+    `${actors} steady the flapping ${subjects[0]} in place, clear of the ${notice.steadyToRead!.hazard}, and read it${requests.some(s=>s.includes(" aloud"))?" aloud":""}. ${finding}` :
+    `${actors} ${surface[1]}${suffix} ${surface[2]}${look}. ${finding}`;
   if (text.length>400) return;
   const outcomes=actions.map((_,action)=>({action,status:"resolved" as const,quote:text,...(together && {together})}));
   if (checkDisposition(round,outcomes,names)) return;
-  return {text,prompt:{playerId:null,question,suggestions,suggestionChecks:suggestions.map(()=>null),
+  return {text,steadyToRead:!!notice,prompt:{playerId:null,question,suggestions,suggestionChecks:suggestions.map(()=>null),
     story:{fact:finding,outcomes}}};
 }
 
