@@ -53,7 +53,7 @@ import { availableRoutes, openAction, pendingDecision, superseded } from "./stor
 import { preparation, preparationClarification } from "./story-readiness";
 import { finaleHere, remainingControls, settledPuzzles, storyProgression } from "./story-progression";
 import { actorMention, objectivePassage, command, followThrough, introductionQuestion, introExchange, subjectMatch, thwarted, matchesAction, objectiveCommand, interpret, witnessedResult, spokenQuestion, resemblesObjective, words } from "./story-intent";
-import { bypassDecision, comparisonQuestion, inspectControls, inspectPreview, keyClarification, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, puzzleQuestion, relatedRecollection, selectorTerms, socketClarification, socketDecision, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
+import { bypassDecision, compareHeardClues, comparisonQuestion, inspectControls, inspectPreview, keyClarification, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, puzzleQuestion, relatedRecollection, selectorTerms, socketClarification, socketDecision, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, sharedServing, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
 import { climaxArea, heardPuzzleFacts, localContacts, preparedObservation, puzzleLead, questionLead, requestedServing, witnessedReplies } from "./story-director";
 import { deferredOutcomes, interruptedExchange, sharedRequest, unansweredRound } from "./story-round";
@@ -581,7 +581,10 @@ export async function runDmTurn(args: SkillActions & {
         const device=source && args.memory?.mechanisms?.find(m=>m.index===source.index);
         const result=compareResult && device?.progress && device.witnesses && audience.every(id=>device.witnesses!.includes(id)) &&
           !superseded(args.memory,device.progress) && device.progress;
-        const quote = `${characterNarrationName(hero,context.party)} ${result ? `compares the result with the clues. ${result}` : "reviews the clues."} ${facts.join(" ")}`;
+        const compare=!compareResult && /^compare /i.test(solo.text.trim());
+        const contrast=compare && compareHeardClues(facts);
+        const reading=`${characterNarrationName(hero,context.party)} ${result ? `compares the result with the clues. ${result}` : compare ? "compares the clues." : "reviews the clues."} ${facts.join(" ")}`;
+        const quote=contrast && reading.length+1+contrast.length<=400 ? `${reading} ${contrast}` : reading;
         if (source && (!compareResult || result) && facts.length >= 2 && quote.length <= 400) {
           const lead = leadFor(source.index,quote);
           const station=args.plan.preparation!.puzzles[source.index];

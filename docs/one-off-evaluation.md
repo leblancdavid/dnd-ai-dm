@@ -1296,6 +1296,18 @@ the opening witness. Manual review also found one incorrect parcel
 destination that the automated review missed. This is one batch at one
 party composition and seed; retain batch 17 alongside it.
 
+Batch 19 (`6290b4e`, level 3, Standard, mixed party, seed 137) had
+20 verified endings, 19 clean, 20 unaided listener solves and no severe
+sessions. Mixed input across two, four and eight seats: 15/15 clean,
+166/167 correct and valid, 152/152 executable selections, narration 4.73,
+payoff 4.87, pacing 4.93, p95 83 ms. Custom at four seats: 4/5 clean,
+44/48 correct and valid, narration and payoff both 4.8, pacing 4.4,
+p95 6967 ms. One game carried deferred catches into the ending after
+a retry. The other misses involved watching instead of testing airflow
+and reciting clues without comparing them. Exercise the former with a
+live narrator; `compareHeardClues` can contrast two heard statements
+without eliminating alternatives for the players.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,

@@ -117,19 +117,22 @@ the repeated verb requirement. The ordinary inspection evidence and roll
 checks still apply. An adjective alone does not answer the search.
 
 An opening area can opt into `movingItems` for a supply of separate,
-freely openable objects. `movingItemRound` handles the first public round
-only. A player can follow the group, inspect it, or catch one object to
-inspect or open. Request a separate Sleight of Hand check per catcher.
+freely openable objects. `movingItemRound` handles the first physical
+round. `openingQuestionsOnly` also permits preceding resolved public
+questions in the same location with the same audience and no intervening
+physical changes. A player can follow the group, inspect it, or catch
+one object with an optional inspection or opening. Request a separate
+Sleight of Hand check per catcher.
 Only an actual successful opening reveals the contents. A missed object
 slips out of reach. Keep the group rescue and its later payoff separate.
-Earlier actions, particular contested objects, other operations and
+Other earlier actions, particular contested objects, other operations and
 unsupported checks need normal adjudication. The prepared adventure
 regression covers every pair of die outcomes with parcels and bottles.
 `moving-items.ts` binds the full target and distinguishes following a
 trail back to its source from watching where it goes. A listed topic
 can qualify a search; the finding still comes from the item, and a
 purpose cannot add a new operation, a condition or another person's help.
-`sceneBlueprint` omits the opening supply. For a relevant first-round
+`sceneBlueprint` omits the opening supply. For a relevant opening
 request `turnBrief` supplies its visible motion and destination, and
 only supplies the interior description for an explicit opening request.
 Asking whether a closed object has unusual contents reveals the exterior

@@ -188,6 +188,17 @@ export function puzzleQuestion(puzzle:Puzzle,step=0) {
     return "Do you test the footing from here or take a path? Choose left, middle or right.";
 }
 
+// Explain the contrast between an assignment and an exclusion without
+// supplying the remaining assignment. Only use the facts heard at the table.
+export function compareHeardClues(facts:string[]) {
+  if(facts.length!==2) return;
+  const clauses=facts.map(f=>f.match(/^The [\p{L} -]+ says the (left|middle|right) (socket|key) (plays|serves|cannot play|cannot serve) (?:the )?[\p{L}-]+\.$/u));
+  const [a,b]=clauses;
+  if(!a || !b || a[1]===b[1] || a[2]!==b[2] || a[3].startsWith("cannot")===b[3].startsWith("cannot")) return;
+  const verb=a[2]==="socket" && clauses.every(c=>c?.[3].includes("play")) ? "plays" : "controls";
+  return `One clue tells you what a ${a[2]} ${verb}. The other tells you what a different ${a[2]} cannot do.`;
+}
+
 // A request to compare evidence leaves the controls unchanged. If players
 // just declined the operating question, give them a deduction to discuss.
 export function comparisonQuestion(operation:string|undefined,previousKey?:string) {

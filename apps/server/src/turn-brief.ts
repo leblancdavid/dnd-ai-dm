@@ -14,6 +14,7 @@ import { challengeArea } from "./story-benefits";
 import { puzzleActionEvidence, solvedMoves, writtenClue } from "./story-puzzles";
 import { characterNarrationName } from "./story-narration";
 import { unansweredQuote } from "./story-round";
+import { openingQuestionsOnly } from "./moving-items";
 import { blockedStations, encounterPassage, guardedApproach, nextBattle, travelObstacle } from "./story-route";
 import { rosterView } from "./story-roster";
 import { clauses, interactions, transfer } from "./story-operations";
@@ -552,14 +553,14 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   // the retry without replaying a completed action or refilling a supply.
   const supply=area?.id===plan.openingAreaId && !scene && !battleWon && !memory?.finale &&
     !memory?.branchResults?.length && !memory?.custody?.length && !memory?.world?.length &&
-    !memory?.actions?.some(a=>{
+    (memory && openingQuestionsOnly(area,memory,submitted,view.witnesses) || !memory?.actions?.some(a=>{
       if(submitted.has(a.actionId)) return false;
       const hero=party.find(h=>h.playerId===a.playerId);
       return !hero || a.status!=="deferred" || a.location!==area.name || a.check || a.conflict ||
         a.steps?.some(s=>s.done) || a.witnesses?.length!==view.witnesses.length ||
         !view.witnesses.every(id=>a.witnesses!.includes(id)) ||
         a.evidence!==unansweredQuote(characterNarrationName(hero,party),a.intent);
-    }) && area.movingItems;
+    })) && area.movingItems;
   const openingItems=supply && actions.some(a=>[supply.singular,supply.plural].some(label=>
     ` ${command(a.text)} `.includes(` ${command(label)} `))) &&
     ![supply.outside,supply.arrival,supply.motion].some(s=>s && superseded(memory,s)) ? {
@@ -627,6 +628,8 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
           followUp:pressure ? "Honor existing concessions. A fixed limit stays fixed. Do not repeat gestures or invite another version of the same request." :
           "Honor the specific answer already given. Do not ask again for settled consent or extend it to another offer. An agreement does not move an object. If nothing changed, identify who can help or what evidence would change their mind."} : undefined,
       visibleFindingsIfExamined: findings?.length ? findings : undefined,
+      requestedTests:findings?.length && actions.some(a=>/\band (?:test|check|measure)\b/i.test(a.text)) ?
+        "If a hero asks to inspect and test, describe the test they actually perform and its observable result. Watching alone does not perform a test. If unsafe or impossible, explain why and leave that step open." : undefined,
       openingItems,
       availableLead: source && {lead:source.lead,suggestion:source.suggestion, direction:"After answering, offer this source if still unread or unheard. Never give its answer before the party consults it."},
       transition: priorArea && priorArea !== view.location ? `Bridge from ${priorArea} to ${view.location} with one physical landmark. Account for belongings and unfinished work.` : undefined,

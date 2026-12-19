@@ -4,7 +4,7 @@ import { localContacts, preparedObservation } from "./story-director";
 import { command, fasteningPassage, interpret, matchesAction, words } from "./story-intent";
 import { checkStoryUpdate, uncoveredActions, type StoryUpdate } from "./story-memory";
 import { characterNarrationName } from "./story-narration";
-import { movingRequest } from "./moving-items";
+import { movingRequest, openingQuestionsOnly } from "./moving-items";
 import { clauses, equipmentOffer, namedTool, permissionFor } from "./story-operations";
 import { puzzleQuestion, socketDecision, writtenClue } from "./story-puzzles";
 import { informationRound, proofFor, type InspectionProof } from "./story-round";
@@ -78,8 +78,8 @@ function requestCatch({plan,area,memory,actions,results}:LocalRound,names:string
     suggestionChecks:[null,null],story:{outcomes}}};
 }
 
-// Independent objects in the opening scene. The authored permission expires
-// after this round; a later visit cannot replenish them or repeat the catch.
+// Independent objects in the opening scene. The first physical round
+// spends the opportunity; a later visit cannot replenish the supply.
 function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:string[],witnesses:string[]):Proposal|undefined {
   const items=area.movingItems;
   if(!items || area.id!==plan.openingAreaId || !memory || memory.finale || items.check.skill!=="sleightOfHand" ||
@@ -87,7 +87,7 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
       new Set(actions.map(a=>a.playerId)).size!==actions.length ||
       new Set(actions.map(a=>a.actionId)).size!==actions.length ||
       new Set(results.map(r=>r.playerId)).size!==results.length ||
-      memory.actions?.length!==actions.length ||
+      !openingQuestionsOnly(area,memory,new Set(actions.map(a=>a.actionId)),witnesses) ||
       actions.some(a=>!a.actionId || a.operation || a.plannedCheck!==undefined || a.suggestionIndex!==undefined ||
         authoredCheck(plan,area.id,a.text) || !memory.actions?.some(r=>r.actionId===a.actionId &&
           r.playerId===a.playerId && r.intent===a.text && r.location===area.name &&
@@ -100,14 +100,14 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
       [items.outside,items.inside,items.arrival,items.motion,items.concealed].some(s=>s && superseded(memory,s))) return;
   const parsed=actions.map(a=>movingRequest(items,area.name,a.text));
   // Two people reaching for the nearest object may mean the same one.
-  if(parsed.filter(p=>p?.kind==="catch" && p.target.startsWith("the nearest ")).length>1) return;
+  if(parsed.filter(p=>p?.kind==="catch" && p.target.startsWith("the ")).length>1) return;
   if(parsed.some(p=>!p) || results.some(r=>r.skill!==check.skill || r.success===undefined || r.challengeId!==null ||
       !actions.some((a,i)=>a.playerId===r.playerId && parsed[i]?.kind==="catch"))) return;
   const motionReaders=parsed.filter(p=>p && "motion" in p && p.motion);
   const sharedExterior=parsed.length===2 && parsed.every(p=>p?.kind==="observe") && motionReaders.length===1;
   const details=items.motion?.split(/(?<=[.!?])\s+/) ?? [];
   const motion=(index:number)=>motionReaders.length===2 && actions.length===2 && details.length===2 ? details[index] : items.motion;
-  const exteriorSeen=parsed.some((p,i)=>p?.kind==="catch" && p.verb!=="open" &&
+  const exteriorSeen=parsed.some((p,i)=>p?.kind==="catch" && p.verb && p.verb!=="open" &&
     results.some(r=>r.playerId===actions[i].playerId && r.success));
   const outcomes:NonNullable<StoryUpdate["outcomes"]>=[];
   for(const [action,a] of actions.entries()) {
@@ -126,8 +126,9 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
     const roll=results.find(r=>r.playerId===a.playerId);
     if(!roll) return {kind:"check",check:{...check,characterId:a.characterId}};
     const subject=verb==="open" ? target.replace(/^an? /,"the ") : `the ${singular}`;
-    const caught=target.startsWith("the nearest ") ? target : `one ${singular}`;
-    const quote=roll.success ? `${hero} catches ${caught}. ${hero} ${verb}s ${subject}${purpose}. ${verb==="open"?items.inside:items.outside}` :
+    const caught=target.startsWith("the ") ? target : `one ${singular}`;
+    const finish=verb ? `. ${hero} ${verb}s ${subject}${purpose}. ${verb==="open"?items.inside:items.outside}` : `${purpose}.`;
+    const quote=roll.success ? `${hero} catches ${caught}${finish}` :
       `${hero} cannot catch ${target}. It slips past, out of reach.`;
     outcomes.push({action,status:roll.success?"success":"failure",quote});
   }

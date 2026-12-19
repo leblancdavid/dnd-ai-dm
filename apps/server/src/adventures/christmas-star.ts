@@ -99,7 +99,7 @@ const shop={
       question:"How do the feathers get up to the star?",suggestions:["Inspect the blue tube","Ask Nell about the goose"]},
     {kind:"inspect",onArrival:true,subjects:["blue tube","tube","feathers at the mouth of the blue tube"],
       commands:["Inspect the blue tube","Examine the tube","Inspect the blue tube and the feathers at its mouth"],
-      finding:"The blue tube has a label that reads: Release trapped light at the top of Star Tower. A feather shoots up the tube. The star sneezes and a spark flies after it.",
+      finding:"The blue tube has a label that reads: Release trapped light at the top of Star Tower. A cool draft pulls inward at the rim. A feather shoots up the tube. The star sneezes and a spark flies after it.",
       question:"Do you go to the tower or talk to Nell first?",suggestions:["Travel to Star Tower","Ask Nell about the goose"]},
     {kind:"read",onArrival:true,subjects:["toy manual","manual"],commands:["Read the toy manual","Read the manual"],
       finding:"The toy manual warns that a sneeze winds up the tin guards. The guards protect the light switches until their springs run down in battle.",

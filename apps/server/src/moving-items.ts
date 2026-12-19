@@ -1,14 +1,30 @@
-import type { CampaignPlan } from "@dnd/shared";
+import type { CampaignPlan, NarrativeMemory } from "@dnd/shared";
 
 type Area=CampaignPlan["areas"][number];
 type Supply=NonNullable<Area["movingItems"]>;
 type Request=
-  | {kind:"catch";verb:string;target:string;purpose:string}
+  | {kind:"catch";verb?:string;target:string;purpose:string}
   | {kind:"follow";inspection?:string;motion?:boolean;trail?:boolean;visual?:boolean}
   | {kind:"observe";source?:boolean;destination?:boolean;contents?:boolean;motion?:boolean}
   | {kind:"source"};
 
 const normalize=(s:string)=>s.trim().replace(/[.!]$/,"").replace(/’/g,"'").toLowerCase();
+
+// Public information requests leave the first physical opportunity open.
+// Do not extend that permission to favors, mixed operations or prior rolls.
+export function openingQuestionsOnly(area:Area,memory:NarrativeMemory,submitted:Set<string|undefined>,audience:string[]) {
+  const prior=memory.actions?.filter(a=>!submitted.has(a.actionId)) ?? [];
+  if(!prior.length) return true;
+  if(memory.world?.length || memory.developments?.length || memory.commitments?.length ||
+      memory.scenes.some(s=>s.location!==area.name || s.danger) ||
+      memory.relationships?.some(r=>r.facet!=="disclosed")) return false;
+  return prior.every(a=>a.location===area.name && a.status==="resolved" && a.evidence && !a.steps?.length &&
+    !a.check && !a.conflict && audience.includes(a.playerId) && a.witnesses?.length===audience.length &&
+    audience.every(id=>a.witnesses!.includes(id)) &&
+    /^ask [\p{L} ’'-]+? (?:what|where|how|why|whether|about) [\p{L} ’'-]+[.?!]?$/iu.test(a.intent.trim()) &&
+    !/\band (?!what |where |how |why |whether |about |the )/i.test(a.intent) &&
+    !/\b(?:then|while|before|after|catch|grab|take|open|stop|move|give|hand|help|bring|hold|carry|save|rescue|leave|travel)\b/i.test(a.intent));
+}
 
 /** A shortened retry can settle a deadline only when the same hero
  * demonstrably beat it. Never credit a different target or a second task. */
@@ -47,6 +63,16 @@ export function movingRequest(items:Supply,location:string,input:string):Request
       if(catchOne[2].startsWith(target) && purposes.includes(purpose))
         return {kind:"catch",verb:catchOne[1],target,purpose};
     }
+    return;
+  }
+  if(text.startsWith("catch ")) {
+    const target=text.slice(6);
+    if(single.includes(target) || target===`the ${singular} sliding toward ${normalize(items.destination)}`)
+      return {kind:"catch",target,purpose:""};
+    const deadline=target.match(/^(.+?) before it lands in the ([\p{L} -]+)$/u);
+    if(deadline && single.includes(deadline[1]) && items.hazard &&
+        [normalize(items.hazard),normalize(items.hazard).split(" ").at(-1)].includes(deadline[2]))
+      return {kind:"catch",target:deadline[1],purpose:` before it lands in the ${items.hazard}`};
     return;
   }
   const follow=text.match(/^follow the (.+)$/);

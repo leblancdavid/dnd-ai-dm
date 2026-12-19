@@ -19,7 +19,7 @@ import { generateScenario } from "../src/scenario";
 import { achieved, applyFollowUps, branchEffects } from "../src/story-director";
 import { objectivePassage } from "../src/story-intent";
 import { pendingBattlePuzzle } from "../src/story-progression";
-import { bypassDecision, locksBoard, preparedMove, preparedPassage, requestsControl, socketDecision, solvedMoves, writtenClue } from "../src/story-puzzles";
+import { bypassDecision, compareHeardClues, locksBoard, preparedMove, preparedPassage, requestsControl, socketDecision, solvedMoves, writtenClue } from "../src/story-puzzles";
 import { blockAfterDeath, emptyMemory, endingError, preparedEnding, recoveryDecision, trackActions, victoryDecision, withdrawIntent } from "../src/story-state";
 
 const [entry]=PREPARED_ADVENTURES;
@@ -101,6 +101,20 @@ test("the opening brief separates visible movement from unopened contents",async
   assert.ok(!brief("Catch and open a parcel.").includes(items.inside));
 });
 
+test("comparison contrasts heard evidence without naming a remaining option",()=>{
+  for(const [device,yes,no] of [["socket","plays","cannot play"],["key","serves","cannot serve"]]) {
+    const first=`The book says the left ${device} ${yes} the drum.`;
+    const second=`The tag says the middle ${device} ${no} the bells.`;
+    const contrast=compareHeardClues([first,second]);
+    assert.ok(contrast && contrast.includes(device));
+    assert.doesNotMatch(contrast,/left|middle|right|bells|drum/);
+    assert.equal(compareHeardClues([second,first]),contrast);
+    assert.equal(compareHeardClues([first]),undefined);
+    assert.equal(compareHeardClues([first,second.replace(no,yes)]),undefined);
+    assert.equal(compareHeardClues([first,second.replace("middle","left")]),undefined);
+  }
+});
+
 test("distinct moving objects get separate checks without awarding the whole rescue",async()=>{
   const generated=await generateScenario(christmas);
   const {plan}=generated,area=plan.areas[0];
@@ -109,7 +123,7 @@ test("distinct moving objects get separate checks without awarding the whole res
   const view={areaId:area.id,location:area.name,witnesses};
   for(const [singular,plural,direction] of [["parcel","parcels","uphill"],["bottle","bottles","downstream"]]) {
     if(singular==="bottle") area.movingItems={...area.movingItems!,singular,plural,direction,destination:"the mill",
-      source:"a raft by the bridge",topics:["the strange current"],motion:"A whirlpool is turning by the mill.",
+      source:"a raft by the bridge",topics:["the strange current"],motion:"A whirlpool is turning by the mill.",hazard:"cold water",
       concealed:"The frosted glass hides the contents.",
       outside:"A blue mark shows the miller's seal.",inside:"Inside is a rolled scrap of paper.",
       arrival:"The mill wheel is churning the water."};
@@ -123,6 +137,37 @@ test("distinct moving objects get separate checks without awarding the whole res
     };
     const first=`Catch and open a ${singular} from the stack sliding ${direction}.`;
     const second=`Catch and inspect one of the ${plural} sliding ${direction}.`;
+    const specific=`Catch the ${singular} sliding toward ${area.movingItems!.destination}.`;
+    const any=`Catch a ${singular} before it lands in the ${area.movingItems!.hazard!.split(" ").at(-1)}.`;
+    assert.equal(batch([specific,specific]).propose(),undefined);
+    assert.equal(batch([specific,`Catch a ${singular} before it lands in the fire.`]).propose(),undefined);
+    for(const success of [true,false]) {
+      const {propose,round,memory}=batch([specific,any]);
+      const prior={actionId:"prior",location:area.name,playerId:witnesses[0],witnesses,
+        status:"resolved" as const,intent:`Ask Jo what happened and where to reach the ${plural}.`,evidence:"Jo points uphill."};
+      memory.actions!.push(prior);
+      for(const [i,passed] of [success,!success].entries()) {
+        const check=propose();
+        assert.ok(check?.kind==="check" && check.check.characterId===party[i].id);
+        round.results.push({playerId:witnesses[i],skill:"sleightOfHand",success:passed,challengeId:null,summary:`Roll ${i}`});
+      }
+      const p=propose();
+      assert.ok(p?.kind==="decision");
+      assert.ok(!p.text.includes(area.movingItems!.inside));
+      const turn={plan,progress,memory,party,view,round,stages:[],victory:false,privateTurn:false,
+        text:p.text,update:p.prompt.story,question:p.prompt.question};
+      assert.ok(assessTurn(turn).accepted);
+      const saved=commitTurn(turn,true);
+      assert.equal(saved.actions?.filter(a=>a.check).length,2);
+      assert.equal(saved.branchResults?.length ?? 0,0);
+      prior.witnesses=witnesses.slice(1);
+      assert.equal(propose(),undefined);
+      prior.witnesses=witnesses;
+      prior.intent=`Ask Jo about the ${plural} and grab one.`;
+      assert.equal(propose(),undefined);
+      prior.intent=any;
+      assert.equal(propose(),undefined);
+    }
     for(const left of [true,false]) for(const right of [true,false]) {
       const {propose,round,memory}=batch([first,second]);
       for(const [i,success] of [left,right].entries()) {
