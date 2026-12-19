@@ -148,6 +148,34 @@ test("simultaneous public questions have one answer; already read leads leave th
   }
 });
 
+test("eight investigators hear each shared lead once and keep individual receipts",async()=>{
+  const generated=await generateScenario(christmas);
+  const {plan}=generated,area=plan.areas.find(a=>a.id==="shop")!;
+  const party=benchmarkParty(8,3,BENCHMARK_PARTY);
+  const witnesses=party.map(h=>h.playerId!),view={areaId:area.id,location:area.name,witnesses};
+  const progress=campaignLobby(christmas,generated).play.progress!;
+  progress.currentAreaId=area.id;
+  const memory=emptyMemory();
+  const actions=party.map((h,i)=>({characterId:h.id,playerId:h.playerId!,actionId:`seat-${i}`,
+    text:area.observations![i%3].commands![0]}));
+  const round={actions,party:true,results:[]};
+  const propose=()=>localProposal({...round,area,memory,party,plan,settled:new Set(),battleWon:false,puzzleScene:false});
+  const proposal=propose();
+  assert.ok(proposal?.kind==="decision");
+  const turn={plan,progress,memory,party,view,round,stages:[],victory:false,privateTurn:false,
+    text:proposal.text,update:proposal.prompt.story,question:proposal.prompt.question};
+  const verdict=assessTurn(turn);
+  assert.ok(verdict.accepted,JSON.stringify(verdict));
+  const saved=commitTurn(turn,true);
+  assert.equal(saved.actions?.filter(a=>a.status==="resolved").length,8);
+  for(const o of area.observations!.slice(0,3)) {
+    assert.equal(proposal.text.split(o.finding).length,2);
+    assert.deepEqual(saved.ledger?.find(l=>l.quote===o.finding)?.witnesses,witnesses);
+  }
+  actions[3].text="Ask Nell about the goose and take her tools";
+  assert.equal(propose(),undefined);
+});
+
 test("each published level and party size passes the engine review, including fixed-size tables",async()=>{
   for (const entry of PREPARED_ADVENTURES) for (const level of entry.levels) {
     const input=NewCampaignSchema.parse({preparedAdventure:entry.id,oneOffHours:entry.hours,

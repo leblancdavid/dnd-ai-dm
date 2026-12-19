@@ -1,6 +1,11 @@
 import { z } from "zod";
 
 export const inputModeSchema=z.enum(["mixed","custom","suggestions"]);
+// Give both slots in a simultaneous round to the least-heard eligible seats.
+// A choice that isn't submitted must not consume a seat's turn.
+export function decisionOrder(eligible:number[],participation:number[]) {
+  return [...eligible].sort((a,b)=>participation[a]-participation[b]);
+}
 export function playerMenu(mode:z.infer<typeof inputModeSchema>,visible:string[]) {
   const choices=mode==="custom" ? [] : visible;
   const restricted=mode==="suggestions" && choices.length>0;

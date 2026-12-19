@@ -240,6 +240,8 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
       plan.length!=="one-off" || memory.finale ||
       plan.preparation?.puzzles.some(p=>p.areaId===areaId) || checkDisposition(round,[],names) ||
       new Set(names.map(command)).size!==actions.length ||
+      new Set(actions.map(a=>a.playerId)).size!==actions.length ||
+      new Set(actions.map(a=>a.actionId)).size!==actions.length ||
       actions.some((a,i)=>!a.actionId || !names[i] || !audience.includes(a.playerId)) ||
       memory.actions?.some(r=>r.conflict && openAction(r))) return;
 
@@ -311,32 +313,42 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
 
   // The story update can carry one callback. Secondary discoveries are
   // recovered from exact authored citations by rememberScene.
-  const replies=decisions.filter(d=>d.callback);
-  if (replies.length>1) {
-    // One shared question earns one spoken reply and a receipt per asker.
-    // Different topics or a second witness still need separate adjudication.
-    const first=replies[0];
-    if (replies.length!==actions.length || !first.prompt || !first.fact ||
-        !area.observations?.some(o=>(o.publicReply || o.publicIntroduction) && o.finding===first.fact) ||
-        !actions.every(a=>normalize(a.text)===normalize(actions[0].text)) ||
-        !replies.every(r=>r.callback?.npc===first.callback?.npc && r.fact===first.fact)) return;
-    const topic=actions[0].text.trim().replace(/^(?:I )?ask /i,"").replace(/[.!]$/,"");
-    const text=`${names.join(" and ")} ask ${topic}. ${first.fact}`;
-    if(text.length>400) return;
-    const together=actions.map((_,i)=>i);
-    const outcomes=together.map(action=>({action,together,status:"resolved" as const,quote:text}));
-    const {question,suggestions}=first.prompt;
-    const story:StoryUpdate={outcomes,fact:first.fact,callback:first.callback};
-    return {text,prompt:{playerId:null,question,suggestions,suggestionChecks:suggestions.map(()=>null),story}};
+  // A large table can split between several leads. Merge only identical
+  // public requests after validating every seat; retain one receipt per seat.
+  const leads:Decision[]=[];
+  for(const d of decisions) {
+    const group=d.fact ? decisions.filter(other=>other.fact===d.fact) : [d];
+    if(group.length>1 && (actions.length>2 || d.callback)) {
+      if(group[0]!==d) continue;
+      const together=group.map(g=>g.outcome.action);
+      const first=together[0],request=normalize(actions[first].text);
+      const source=area.observations?.filter(o=>!o.requires && o.finding===d.fact &&
+        o.commands?.some(c=>normalize(c)===request));
+      if(source?.length!==1 || !group.every(g=>!actions[g.outcome.action].operation && normalize(actions[g.outcome.action].text)===request &&
+          g.callback?.npc===d.callback?.npc && g.outcome.status==="resolved")) return;
+      const [o]=source;
+      if(d.callback ? !(o.publicIntroduction || o.publicReply) : !["read","inspect"].includes(o.kind ?? "inspect")) return;
+      const line=d.outcome.quote;
+      if(!line.startsWith(`${names[first]} `) || !line.endsWith(o.finding)) return;
+      const phrase=line.slice(names[first].length+1);
+      if(!/^(asks|reads|examines) /.test(phrase)) return;
+      const actors=together.map(i=>names[i]);
+      const quote=`${actors.slice(0,-1).join(", ")} and ${actors.at(-1)} ${phrase.replace(/^(ask|read|examine)s /,"$1 ")}`;
+      if(quote.length>400) return;
+      for(const g of group) Object.assign(g.outcome,{quote,together});
+    }
+    leads.push(d);
   }
-  const facts=decisions.flatMap(d=>d.fact ? [d.fact] : []);
+  const replies=leads.filter(d=>d.callback);
+  if (replies.length>1) return;
+  const facts=leads.flatMap(d=>d.fact ? [d.fact] : []);
   if (new Set(facts).size!==facts.length) {
     if (!results.length && !replies.length) return pairedObservations(plan,areaId,memory,actions,names,audience);
     return;
   }
   const primary=inspection ?? replies[0] ?? decisions.find(d=>d.fact) ?? decisions.find(d=>d.prompt);
   if (!primary?.prompt || decisions.filter(d=>!d.fact && d.prompt).length>1) return;
-  for (const d of decisions) {
+  for (const d of leads) {
     if (!d.fact || d===primary) continue;
     const subject=observationSubject(plan,snapshot,{areaId,location:area.name,witnesses:audience},actions[d.outcome.action].text);
     if (!subject || !area.observations?.some(o=>!o.requires && o.finding===d.fact &&
@@ -357,6 +369,6 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
     if (!suggestions.length) return;
     question=`What do you do next at ${area.name}?`;
   }
-  return {text:outcomes.map(o=>o.quote).join("\n\n"),
+  return {text:leads.map(d=>d.outcome.quote).join("\n\n"),
     prompt:{playerId:null,question,suggestions,suggestionChecks:suggestions.map(()=>null),story}};
 }

@@ -380,18 +380,41 @@ function sessionConsistency(sessions:Session[],attempts:number) {
  * Matrix children write their own summary before the parent writes matrixRun. */
 // An action ID survives an untouched retry. Preserve unresolved and missing
 // receipts; identical wording by itself never merges two separate decisions.
-function goalCounts(raw:unknown,ids:string[]) {
-  const rows=z.array(z.object({id:line,status:line,open:z.boolean()})).safeParse(raw);
-  if (!rows.success || !ids.length) return;
-  const map=new Map(rows.data.map(g=>[g.id,g]));
-  if (map.size!==rows.data.length) return;
+function sessionActions(events:z.infer<typeof trace>,raw:unknown) {
+  const seats=events[0]?.start?.seats;
+  if(!seats?.length) return;
+  const participation=seats.map(seat=>({seat,decisions:0,submissions:0,firstDecision:null as number|null}));
+  const goals=new Map<string,{id:string;seat:string;attempts:{ordinal:number;status:string}[]}>();
+  for(const e of events) {
+    if(e.player) {
+      const owner=participation.find(p=>p.seat===e.seatId);
+      if(!owner) return;
+      owner.decisions++;
+      owner.firstDecision??=e.turn ?? null;
+    }
+    for(const [i,s] of (e.submissions ?? []).entries()) {
+      const owner=participation.find(p=>p.seat===s.seat);
+      if(!owner) return;
+      owner.submissions++;
+      const goal=goals.get(s.id) ?? {id:s.id,seat:s.seat,attempts:[]};
+      if(goal.seat!==s.seat) return;
+      const receipts=e.outcomes?.filter(o=>o.action===i);
+      const status=e.validatedMs===null ? "rejected" : receipts?.length===1 ? receipts[0].status : "unknown";
+      goal.attempts.push({ordinal:e.ordinal,status});
+      goals.set(s.id,goal);
+    }
+  }
+  const rows=z.array(z.object({id:line,status:line,open:z.boolean(),fulfilledBy:line.optional()})).safeParse(raw);
+  const map=new Map(rows.data?.map(g=>[g.id,g]));
+  const usable=rows.success && map.size===rows.data.length && goals.size>0;
   const counts:Record<string,number>={};
-  for (const id of new Set(ids)) {
-    const g=map.get(id);
+  const history=Array.from(goals.values(),goal=>{
+    const g=usable ? map.get(goal.id) : undefined;
     const key=!g ? "unknown" : g.open ? "open" : g.status;
     counts[key]=(counts[key] ?? 0)+1;
-  }
-  return counts;
+    return {...goal,final:key,fulfilledBy:g?.fulfilledBy};
+  });
+  return {participation,history,finalGoals:usable ? counts : undefined};
 }
 
 export function storyReport(logs:string[]) {
@@ -399,7 +422,7 @@ export function storyReport(logs:string[]) {
     clean?:boolean;severe?:boolean;decisions?:number;decisionLimitReached?:boolean;
     scores?:Session["scores"];fulfillment?:number|null;
     reasons:string[];firstInvalidOrdinal?:number;failedChecks:number;withdrawals:number;retries:number;
-    finalGoals?:Record<string,number>}[]=[];
+    actions?:ReturnType<typeof sessionActions>;finalGoals?:Record<string,number>}[]=[];
   const games=new Set<string>();
   const sessions:Session[]=[];
   const runs:z.infer<typeof summary>[] = [];
@@ -626,11 +649,12 @@ export function storyReport(logs:string[]) {
         if (audit?.spoilers?.length) reasons.add("spoiler");
         if (game && !verified && events?.some(e=>e.playable || e.seat)) reasons.add("postgame-audit");
         const ids=events?.flatMap(e=>e.submissions?.map(s=>s.id) ?? []) ?? [];
+        const actions=events && sessionActions(events,row.goals);
         diagnosis={runId:row.runId,planHash:run.planHash,termination:run.termination,
           gameVerified:!!game && !["unverified-game","duplicate","inconsistent-actions"].some(r=>reasons.has(r)),
           reasons:[...reasons],firstInvalidOrdinal:events && !verified ? cursor.ordinal : undefined,
           failedChecks:observed.get("failure") ?? 0,withdrawals:observed.get("abandoned") ?? 0,
-          retries:ids.length-new Set(ids).size,finalGoals:goalCounts(row.goals,ids)};
+          retries:ids.length-new Set(ids).size,actions,finalGoals:actions?.finalGoals};
         diagnostics.push(diagnosis);
         const size=Array.from(observed.values()).reduce((sum,n)=>sum+n,0);
         sessions.push({attempt:adventures,planHash:run.planHash,runId:typeof row.runId==="string" ? row.runId : undefined,

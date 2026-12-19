@@ -1,7 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { z } from "zod";
-import { partyTravelCommand, playerMenu, requestPlayerChoice, requestSimulationDraft } from "../src/story-player-choice";
+import { decisionOrder, partyTravelCommand, playerMenu, requestPlayerChoice, requestSimulationDraft } from "../src/story-player-choice";
+
+test("simultaneous choices reach every seat before repeating the first pair",()=>{
+  const seats=Array.from({length:8},(_,i)=>i),counts=seats.map(()=>0);
+  for(let i=0;i<4;i++) {
+    const [first,second]=decisionOrder(seats,counts);
+    counts[first]++;
+    counts[second]++;
+  }
+  assert.deepEqual(counts,seats.map(()=>1));
+  assert.deepEqual(decisionOrder([3],[0,0,0,7]),[3]);
+});
 
 test("custom players never inherit hidden menu checks, and suggestion trials reject invented options",()=>{
   const offer="Study the wall";

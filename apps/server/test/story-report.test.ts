@@ -359,6 +359,11 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
   assert.equal(diagnosticTrial.metrics.affectedSessions,1);
   assert.deepEqual(diagnosticTrial.metrics.diagnostics[0].reasons,["postgame-audit"]);
   assert.deepEqual(diagnosticTrial.metrics.diagnostics[0].finalGoals,{unknown:1,resolved:1});
+  const actions=diagnosticTrial.metrics.diagnostics[0].actions!;
+  assert.equal(actions.participation.reduce((n,p)=>n+p.decisions,0),failedListener.find(r=>r.performance).playerDecisions);
+  assert.equal(actions.history.length,2);
+  assert.equal(actions.history.find(g=>g.id==="1")?.final,"resolved");
+  assert.equal(actions.history.flatMap(g=>g.attempts).length,diagnosticTrial.metrics.submissions);
   assert.equal(diagnosticTrial.checks.puzzles,false);
   failedListener.find(r=>r.finale).finale.proof.actionId="unearned";
   assert.equal(reportTrial().metrics.verifiedGameEndings,0);

@@ -11,6 +11,9 @@ invent a roll or quietly heal a character.
 
 ## What works today
 
+- **Ready to play** — in the host's new campaign form, select **The Christmas
+  Star That Sneezed** for a one-hour family adventure (2–8 players, levels
+  2–5). [Host rehearsal guide](docs/christmas-rehearsal.md).
 - **Pre-game campaign generation** — choose a length and player range. The AI
   prepares the full story through its possible endings, with connected areas,
   history, NPCs, side quests, encounters, puzzles, traps, and loot. The host gets

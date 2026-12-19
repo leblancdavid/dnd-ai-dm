@@ -1070,6 +1070,14 @@ without any classified evidence; otherwise unknowns remain in the denominator.
 This covers selected story actions only. Travel, battle policy and unselected
 options need separate tests. Neither call supplies human calibration.
 
+`diagnostics[].actions.history` groups submission ordinals and receipts by
+stable goal ID. It retains the saved final disposition and any `fulfilledBy`
+link. A retry stays visible even when a later attempt succeeds. `participation`
+includes seats with zero decisions, distinguishing story submissions from
+all decisions including travel and combat entry. In the simulator, both
+slots of a simultaneous round go to eligible seats with the fewest prior
+decisions. The old partner selection favored the first seat at larger tables.
+
 From `apps/server`, run `node --import tsx src/prepared-combat-cli.ts christmas-star standard 50 1729`
 and repeat with `story` and `challenging`. Each branch has 4,200 battles
 (28 tables × three party profiles × 50 seeds), with fresh heroes and average
@@ -1088,6 +1096,16 @@ solves, no serious reviews. Narration 4.0, pacing 3.8, payoff 4.6, median
 The repeated seed limits combat conclusions. Three games revisited pre-fight
 requests after victory. The rail was described but lacked a mechanical
 benefit on this revision. Rehearse again with the new cover rule.
+
+On `ccd1bd7` the same five configurations with earned cover yielded five
+clean verified endings, 40 valid turns and 51/52 fulfilled actions. The
+remaining check failed fairly. No withdrawals, open actions or critical
+continuity findings. Five unaided solves, narration 4.6, pacing 4.0,
+coherence 5.0, payoff 4.8, engagement 4.0. Median/p95 validation took
+20/91 ms, excluding player deliberation, audio and grading. The authored
+warning appeared twice in the review transcript; the simulator now records
+it once when the local handoff already spoke it. The plan changed between
+the two pilots, so these are descriptive comparisons.
 
 Round 39 (`58c1e28`, previous ten generated inputs) yielded seven verified
 game endings, five clean endings, 266/326 fulfilled submissions and five

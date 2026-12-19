@@ -6,7 +6,7 @@ import { z } from "zod";
 import { generateObject } from "ai";
 import { openai } from "@ai-sdk/openai";
 import { generateWithChatGpt } from "./chatgpt-responses";
-import { inputModeSchema, partyTravelCommand, playerMenu, requestPlayerChoice, requestSimulationDraft } from "./story-player-choice";
+import { decisionOrder, inputModeSchema, partyTravelCommand, playerMenu, requestPlayerChoice, requestSimulationDraft } from "./story-player-choice";
 import { ChatGptSignInRequired, chatGptStatus } from "./chatgpt-auth";
 import { CampaignDifficultySchema, DEFAULT_CAMPAIGN_DIFFICULTY, CampaignPlanSchema, CampaignPlaySchema, campaignConclusion, campaignStoryStages, NewCampaignSchema, RULESET, ScenarioSchema, type CampaignPlay, type ChatMessage, type CombatState,
   PREPARED_ADVENTURES, StoryLanguageSchema, STORY_STAGE_PERCENT, encounterMonsters, type Player, type RequestDecisionInput, type SkillCheckRound } from "@dnd/shared";
@@ -440,7 +440,7 @@ async function* playtest(): AsyncGenerator<Beat> {
     const eligible = players.flatMap((p,j) => heroStatus(party[j]) === "standing" && (decision?.playerId ? decision.playerId === p.id
       : !decision?.responders || decision.responders.includes(p.id)) ? [j] : []);
     if (!eligible.length) throw new Error("No player can answer the narrator's decision.");
-    const seat = eligible.reduce((a,b) => participation[b] < participation[a] ? b : a);
+    const [seat,partner]=decisionOrder(eligible,participation);
     participation[seat]++;
     const menu=playerMenu(inputMode,decision?.suggestions.filter((_, j) => !decision.suggestionAudiences?.[j] ||
       decision.suggestionAudiences[j]!.includes(players[seat].id)) ?? []);
@@ -704,7 +704,6 @@ async function* playtest(): AsyncGenerator<Beat> {
     const aside=privacyDiagnostic && player.kind==="act" && (privateRequest(player.action) ||
       privateTrial && /^ask\b/i.test(player.action) && !firstWarning && !battleWon &&
       !plan.preparation?.puzzles.some(p=>p.areaId===area.id));
-    const partner=eligible.find(j=>j!==seat);
     // Both seats get the same pre-submission history, never the other's draft.
     if (!aside && partner!==undefined && player.kind==="act" && i+1<limit && !battleWon &&
         !firstWarning && !decision?.suggestionAudiences?.some(Boolean) &&
