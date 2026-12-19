@@ -474,8 +474,9 @@ export function branchEffects(plan: CampaignPlan, memory: NarrativeMemory, view:
         (prior?.phase === "accepted" && view.witnesses.every(id => prior.witnesses.includes(id)) && matches(text, branch.dispatch?.commands ?? [])));
     });
     const submitted = outcome && round?.actions[outcome.action]?.text;
-    const intent = submitted && view.areaId===plan.openingAreaId ?
-      groupInspection(plan.areas.find(a=>a.id===view.areaId),submitted)?.task ?? submitted : submitted;
+    const inspection = submitted && view.areaId===plan.openingAreaId ?
+      groupInspection(plan.areas.find(a=>a.id===view.areaId),submitted) : undefined;
+    const intent = inspection?.motion ? `Catch ${inspection.target}` : inspection?.task ?? submitted;
     const negotiation = intent && /^(ask|persuade|negotiate|bargain|offer)/.test(command(intent));
     if (outcome && round && intent && branch.dispatch && completed(round,outcome.action,outcome.status) && !thwarted(outcome.quote)) {
       const phase = negotiation && !prior && /\b(?:agrees?|accepts?|promises?|i['’]ll|i will)\b/i.test(outcome.quote)

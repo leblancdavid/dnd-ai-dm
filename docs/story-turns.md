@@ -212,6 +212,13 @@ stable heroes who still need care.
 `operationCheck` guards both live and simulated first aid before a roll:
 if the check proposes stabilization without a uniquely bound dying ally,
 ask for a direct command. A diagnosis remains possible separately.
+“Stabilize Mira and give first aid” describes a single treatment. A request
+to involve helpers still needs their participation. `travelParty` blocks
+one-off travel that would advance minutes with a dying passenger, since
+the travel clock cannot resolve intervening death saves. Stabilize or heal
+the patient first; stable passengers still need explicit carrying consent.
+Zero-minute moves remain possible. See the whole-party travel regression
+in `story-state.test.ts`.
 
 An objective can name a public `resource` consumed by its operation.
 `objectiveCommand` accepts “Open the sluice to spend the stored water”

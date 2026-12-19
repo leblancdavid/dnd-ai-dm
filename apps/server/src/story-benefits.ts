@@ -331,8 +331,10 @@ export function inspectedGroupResult(plan:CampaignPlan,area:string,action:SkillC
   if(!group || !site?.movingItems || area!==plan.openingAreaId || !roll.challengeId) return;
   const [effect]=preparedBenefits(plan,area,[action],[roll]);
   if(!effect || effect.playerId!==action.playerId) return;
+  const caught=group.motion ? group.target : `the ${site.movingItems.plural}`;
+  const subject=group.motion ? `what is pulling them ${site.movingItems.direction}` : group.target;
   const attempt=effect.success ?
-    `${hero} catches the ${site.movingItems.plural}. ${hero} ${group.verb}s ${group.target}. ${site.movingItems.outside}` :
+    `${hero} catches ${caught}. ${hero} ${group.verb}s ${subject}. ${group.motion ?? site.movingItems.outside}` :
     `${hero} cannot catch ${group.target} for a closer look.`;
   return `${attempt} ${effect.consequence}`;
 }
@@ -355,7 +357,7 @@ export function rescueDecision(party:Character[],witnesses:string[]) {
   const targets=dying.filter(h=>present.filter(other=>other.name.toLowerCase()===h.name.toLowerCase()).length===1 &&
     /^[\p{L} ’'-]{1,70}$/u.test(h.name)).slice(0,3);
   const names=dying.map(h=>h.name).join(" and ");
-  return {playerId:null,responders,question:`${names} ${dying.length===1 ? "is" : "are"} still dying. What do you do?`,
+  return {playerId:null,responders,question:`${names} ${dying.length===1 ? "is" : "are"} still dying. Anyone on their feet can try first aid, even after a failed attempt. Who helps before you leave?`,
     suggestions:[...targets.map(h=>`Stabilize ${h.name}`),"Call for help"],
     suggestionChecks:[...targets.map(h=>({skill:"medicine" as const,dc:10,reason:`Stabilize ${h.name}`})),null]};
 }

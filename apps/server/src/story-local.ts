@@ -116,7 +116,9 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
       [items.outside,items.inside,items.arrival,items.motion,items.concealed].some(s=>s && superseded(memory,s))) return;
   const parsed=actions.map(a=>groupInspection(area,a.text) ? {kind:"group" as const} : movingRequest(items,area.name,a.text));
   const group=parsed.findIndex(p=>p?.kind==="group");
-  if(group!==-1 && parsed.some((p,i)=>i!==group && p?.kind!=="follow")) return;
+  if(group!==-1 && parsed.some((p,i)=>i!==group && p?.kind!=="follow" &&
+      !(p?.kind==="observe" && parsed.length===2 && groupInspection(area,actions[group].text)?.motion))) return;
+  const caughtMotion=group!==-1 && groupInspection(area,actions[group].text)?.motion && results[0]?.success;
   // Two people reaching for the nearest object may mean the same one.
   if(parsed.filter(p=>p?.kind==="catch" && p.target.startsWith("the ")).length>1) return;
   if(parsed.some(p=>!p) || group===-1 && results.some(r=>r.skill!==check.skill || r.success===undefined || r.challengeId!==null ||
@@ -145,7 +147,7 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
         `${hero} follows the ${request.trail?`${direction} trail of sliding ${plural}`:`sliding ${plural} ${direction}`}${request.visual?" by sight":""} to ${destination}${request.inspection ? ` and inspects ${request.inspection}` : ""}. ${request.motion?motion(action):items.arrival}` :
         request.kind==="source" ? `${hero} follows the trail of ${plural} back to their source: ${items.source}.` :
         [`${hero} inspects the ${plural} sliding ${direction}.`,request.source && `They come from ${items.source}.`,
-          request.destination && `They are headed for ${destination}.`,!((sharedExterior || exteriorSeen) && request.motion) && items.outside,request.motion && motion(action),
+          request.destination && `They are headed for ${destination}.`,!((sharedExterior || exteriorSeen) && request.motion) && items.outside,request.motion && !caughtMotion && motion(action),
           request.contents && items.concealed].filter(Boolean).join(" ");
       outcomes.push({action,status:"resolved",quote});
       continue;
@@ -157,6 +159,8 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
     outcomes.push({action,status:roll.success?"success":"failure",quote});
   }
   if(outcomes.some(o=>o.quote.length>400) || checkDisposition({actions,results,party:true},outcomes,names)) return;
+  // Describe what was moving before the catch or setback ends the motion.
+  if(group!==-1) outcomes.push(...outcomes.splice(group,1));
   return {kind:"decision",text:outcomes.map(o=>o.quote).join("\n\n"),prompt:{playerId:null,question:items.question,
     suggestions:items.suggestions,suggestionChecks:[null,null],story:{outcomes}}};
 }

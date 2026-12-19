@@ -1,16 +1,21 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
+import { lifeAtZero } from "@dnd/rules-engine";
 import { characterNarrationName } from "./story-narration";
 import { directedAppeal, encounterExit, openingRequest, passageDecision, passageId, passageTerms, warningAppeal } from "./story-passage";
 
 // Whole-party travel is one edge. A passenger needs explicit authorization
 // on this leg, even if the same group carried them on the previous one.
-export function travelParty(party:Character[],carriedHeroIds:string[]=[]) {
+export function travelParty(party:Character[],carriedHeroIds:string[]=[],minutes=0) {
   const heroes=party.filter(h=>h.playerId);
   const walking=heroes.filter(h=>h.hp>0);
   const passengers=heroes.filter(h=>h.hp<=0);
   const names=(list:Character[])=>list.map(h=>characterNarrationName(h,party)).join(" and ");
   if (passengers.length && !walking.some(h=>!h.supplies?.contactMadness))
     return {error:"A conscious party member must be able to carry the others."};
+  // Advancing minutes cannot silently skip a dying passenger's turns.
+  const dying=passengers.filter(h=>lifeAtZero(h)?.status==="dying");
+  if(minutes>0 && dying.length)
+    return {error:`${names(dying)} ${dying.length===1?"is":"are"} still dying. Give first aid or healing before travelling. A conscious hero can try “Stabilize ${dying[0].name}” (DC 10 Medicine).`};
   if (passengers.length!==carriedHeroIds.length || passengers.some(h=>!carriedHeroIds.includes(h.id)))
     return {error:passengers.length ? `To travel together, carry ${names(passengers)} on this leg.` : "Check who needs carrying before travelling."};
   return {walkers:names(walking),verb:walking.length===1 ? "travels" : "travel together",

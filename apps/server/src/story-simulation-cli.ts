@@ -14,6 +14,7 @@ import { benchmarkParty } from "./combat-benchmark-party";
 import { combatFallback } from "./combat-narration";
 import { runDmTurn, type GuideUsage } from "./dm";
 import { assessTurn, commitTurn, type ReplayTurn } from "./story-replay";
+import { storyNarration } from "./story-narration";
 import { actionCheckId, mergeOutcomes, recoverAfterRound, selectedTerms, storyAdjudication, submitStoryRound } from "./story-adjudication";
 import { prepareMenu } from "./story-options";
 import { join } from "node:path";
@@ -56,7 +57,7 @@ const inputMode=inputModeSchema.parse(process.env.STORY_INPUT_MODE ?? "mixed");
 const live = !(prepareOnly && preparedAdventure) && (process.argv.includes("--live") || autonomous);
 const grade = process.argv.includes("--grade") || process.argv.includes("--benchmark");
 const intentAudit=process.argv.includes("--intent-audit");
-const evaluationVersion=4;
+const evaluationVersion=5;
 const repeatGrade=process.argv.includes("--repeat-grade");
 if(repeatGrade && (!grade || !autonomous)) throw new Error("--repeat-grade requires an autonomous graded game.");
 if(intentAudit && (!grade || !autonomous)) throw new Error("--intent-audit requires an autonomous graded game.");
@@ -539,16 +540,17 @@ async function* playtest(): AsyncGenerator<Beat> {
         continue;
       }
       const carried=passengers.map(h=>h.id);
-      const travelers=travelParty(party,carried);
+      const edge=plan.routes.find(r=>r.from===area.id && r.to===id || r.from===id && r.to===area.id);
+      const minutes=edge?.partyTravelMinutes ?? 10;
+      const travelers=travelParty(party,carried,plan.length==="one-off" ? minutes : 0);
       if ("error" in travelers) {
         handoff=travelers.error!;
         append(handoff);
         transcript.push({blockedTravel:player.action,question:handoff});
         continue;
       }
-      const edge=plan.routes.find(r=>r.from===area.id && r.to===id || r.from===id && r.to===area.id);
       const travel=applyProgressCommand(play,{kind:"travel",areaId:id,carriedHeroIds:carried,
-        revision:before.revision,minutes:edge?.partyTravelMinutes ?? 10},party);
+        revision:before.revision,minutes},party);
       if (!travel.ok) throw new Error(travel.error);
       decisionsHere = 0;
       const priorCount=memory.passages?.length ?? 0;
@@ -1045,6 +1047,7 @@ for await (const beat of playtest()) {
   if (accepted) {
     const restored = CampaignPlaySchema.parse(JSON.parse(JSON.stringify(play)));
     const saved = restored.narrative!;
+    const narrated=storyNarration(text).join(" ");
     if (view.areaId) for (const b of preparedBenefits(plan,view.areaId,round.actions,round.results)) {
       if (!text.includes(b.consequence) || b.success && !saved.benefits?.some(item=>item.id===b.id &&
           item.areaId===b.areaId && item.cover===b.cover && item.consequence===b.consequence &&
@@ -1053,7 +1056,7 @@ for await (const beat of playtest()) {
     for (const [index,action] of actions.entries()) {
       const result = update.outcomes?.find(o => o.action === index);
       const persisted = saved.actions?.find(a => a.actionId === action.actionId);
-      if (!result || persisted?.status !== result.status || persisted.evidence !== result.quote || !text.replace(/[*_`]/g,"").includes(result.quote))
+      if (!result || persisted?.status !== result.status || persisted.evidence !== result.quote || !narrated.includes(result.quote))
         flag("stateDrift", `Lost action ${action.actionId}`);
       const objective = plan.mainStory.climax?.routes?.find(r => r.objective && objectiveCommand(action.text,r.objective))?.objective;
       if (objective && text.includes(objective.result) && saved.finale?.condition !== objective.condition)

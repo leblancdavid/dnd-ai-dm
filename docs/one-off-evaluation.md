@@ -1387,6 +1387,16 @@ victories. Blind listeners still use only spoken history. The manifest
 and child settings must agree on version; do not pair across this change
 or the new Christmas plan hash. The first version 4 run starts a new baseline.
 
+Batch 24 (`2cfa913`, version 4, four level-3 mixed heroes, Standard,
+seed 211) finished 5/5 mixed games clean, 55/55 correct and valid,
+51/51 selected suggestions executable. Custom finished 6/10 verified,
+5/10 clean and 99/131 correct and valid. One failure reported two lost
+actions even though the saved receipts matched: the spoken result crossed
+a paragraph break. Version 5 checks quotes against the same joined
+`storyNarration` paragraphs used by story validation, retaining strict
+status and saved evidence comparisons. Leave version 4 results unchanged.
+Do not compare these schedules as paired runs across versions.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,

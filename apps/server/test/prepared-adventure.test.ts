@@ -176,34 +176,42 @@ test("a plural catch and inspection needs the group check and cannot grant indiv
   for(const [plural,direction] of [["parcels","uphill"],["bottles","downstream"]]) {
     if(plural==="bottles") {
       Object.assign(area.movingItems!,{plural,singular:"bottle",direction,destination:"the mill",
-        arrival:"The bottles drift past a small rock.",outside:"Blue corks seal the bottles."});
+        arrival:"The bottles drift past a small rock.",outside:"The label shows a tiny blue boat.",
+        motion:"Each tug sends ripples toward the mill.",topics:["the strange pull"]});
       Object.assign(plan.mainStory.milestones[0].skillChallenges![0],{commands:["Catch the bottles"],
         success:"The bottles stay intact.",setback:"The bottles drift away."});
       Object.assign(plan.preparation!.branches![0],{commands:["Catch the bottles"],subject:plural});
     }
+    for(const [catcher,requests] of [
+      [1,[`Follow the sliding ${plural} ${direction}.`,`Catch and inspect the ${plural} sliding ${direction}.`]],
+      [0,[`Catch the sliding ${plural} and inspect what is pulling them ${direction}.`,
+        `Examine the ${plural} sliding ${direction} for a clue to ${area.movingItems!.topics![0]}.`]],
+    ] as const) {
     const memory=emptyMemory();
-    const actions=party.map((h,i)=>({playerId:witnesses[i],characterId:h.id,actionId:`act-${i}`,
-      text:i?`Catch and inspect the ${plural} sliding ${direction}.`:`Follow the sliding ${plural} ${direction}.`}));
+    const actions=party.map((h,i)=>({playerId:witnesses[i],characterId:h.id,actionId:`act-${i}`,text:requests[i]}));
     const round:SkillCheckRound={actions,party:true,results:[]};
     trackActions(memory,area.name,round,undefined,undefined,false,false,witnesses,party.map(h=>h.name));
     const propose=()=>localProposal({plan,area,memory,party,actions,results:round.results,settled:new Set(),battleWon:false,puzzleScene:false});
     const check=propose();
     assert.ok(check?.kind==="check");
-    const challengeId=actionCheckId(plan,area.id,actions[1],check.check);
+    const challengeId=actionCheckId(plan,area.id,actions[catcher],check.check);
+    assert.equal(actionCheckId(plan,area.id,{...actions[catcher],text:requests[catcher].replace("."," if safe.")},check.check),null);
     assert.equal(challengeId,"check:0:0");
     for(const success of [true,false]) {
-      round.results=[{playerId:witnesses[1],skill:check.check.skill,success,summary:"Recorded roll",challengeId:null}];
+      round.results=[{playerId:witnesses[catcher],skill:check.check.skill,success,summary:"Recorded roll",challengeId:null}];
       assert.equal(propose(),undefined);
       round.results[0].challengeId=challengeId;
       const p=propose();
-      assert.ok(p?.kind==="decision");
-      assert.equal(p.text.includes(area.movingItems!.outside),success);
+      assert.ok(p?.kind==="decision",JSON.stringify({requests,success}));
+      assert.equal(p.text.includes(area.movingItems!.outside),success || catcher===0);
+      if(catcher===0) assert.equal(p.text.split(area.movingItems!.motion!).length,2);
       const turn={plan,progress,memory,party,view,round,stages:[],victory:false,privateTurn:false,
         text:p.text,update:p.prompt.story,question:p.prompt.question};
       assert.ok(assessTurn(turn).accepted);
       const saved=commitTurn(turn,true);
       assert.deepEqual(saved.branchResults,[{subject:plural,outcome:success?"success":"failure"}]);
       assert.equal(saved.custody?.length ?? 0,0);
+    }
     }
   }
 });

@@ -69,6 +69,8 @@ export function accessInspection(text:string) {
 }
 
 export function clauses(text:string) {
+  const aid=aidRequest(text);
+  if(aid && !aid.choice) return [text];
   if (passageRequest(text)) return [text];
   const parsed = interpret(text);
   const placement=interception(text);

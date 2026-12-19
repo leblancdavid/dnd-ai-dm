@@ -129,7 +129,7 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
         return {ok:false,error:"The passage is still closed. Finish the mechanism or accept its bypass before travelling through."};
       if (obstacle?.kind==="guard")
         return {ok:false,error:"The route ahead is still guarded. Resolve the encounter before travelling through."};
-      const travelers=travelParty(party,command.carriedHeroIds);
+      const travelers=travelParty(party,command.carriedHeroIds,play.plan.length==="one-off" ? command.minutes : 0);
       if ("error" in travelers) return {ok:false,error:travelers.error!};
       progress.currentAreaId = to;
       progress.marketOpen = undefined;

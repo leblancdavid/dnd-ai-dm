@@ -2969,6 +2969,13 @@ test("each leg of whole-party travel requires the current passengers and a consc
   const travel=(carriedHeroIds?:string[])=>applyProgressCommand(play,{kind:"travel",revision:0,areaId,carriedHeroIds},party);
   for (const passengers of [undefined,[],["hero-a"],["hero-b","hero-b"]]) assert.equal(travel(passengers).ok,false);
   assert.equal(progress.currentAreaId,"inn");
+  const timed=()=>applyProgressCommand(play,{kind:"travel",revision:0,areaId,carriedHeroIds:["hero-b"],minutes:2},party);
+  party[1].life={status:"dying",successes:0,failures:1};
+  const stopped=timed();
+  assert.ok(!stopped.ok && /Stabilize Ben/.test(stopped.error));
+  assert.equal(progress.currentAreaId,"inn");
+  party[1].life={status:"stable"};
+  assert.ok(timed().ok);
   const success=travel(["hero-b"]);
   assert.ok(success.ok);
   assert.match(success.log,/Ada travels to .+, carrying Ben\./);
