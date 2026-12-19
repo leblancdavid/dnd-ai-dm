@@ -301,6 +301,17 @@ in `story-key-bank.test.ts` checks that a conditional invitation, unrelated
 speaker or missing binding leaves the gate closed. An old unbound roll
 does not retroactively open a route.
 
+For simultaneous warnings, `warningAppeal` checks the named destination
+of an urgent demand. A stated purpose such as “to confirm the sailors are
+safe” grants no rescue or inspection credit. `passageDecision` retains
+each roll and narrates the winning appeal last. See the mixed-roll case
+in `story-key-bank.test.ts`.
+
+In “Ben tells Iris that Mara says the grain is ready”, `story-memory.ts`
+excludes the embedded attribution from its local presence check. An
+additional gesture or reply by Mara still requires her presence. See
+the relay and departure checks in `story-state.test.ts`.
+
 `stationRequest` accepts a position and key at a control panel named in
 the room description only for a single local key bank. Count all devices
 before filtering out settled ones. The panel regression covers a locked

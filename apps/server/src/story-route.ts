@@ -107,7 +107,7 @@ export function passageGrant(intent:string,quote:string,destination:string,bound
   }
   if (directed && new RegExp(`^[\\p{L} ’'-]+ (?:asks|appeals to) the ${directed}s for passage\\. The ${directed}s agree to let the party through[.!]$`,"iu").test(quote))
     return directed;
-  const warning=warningAppeal(intent);
+  const warning=warningAppeal(intent,destination);
   if (warning && !qualified(quote) && !/[“”"?]|\b(?:but|until|only|except|later|instead|before|after|still|pretends?|imagines?|recalls?|blocked|locked|refuses?|denies)\b/i.test(quote)) {
     const grant=quote.match(/(?:^|[.!] )The (\p{L}+s) (?:agree to let the party through|(?:move|push|roll|shift) the (cart|gate|wagon|barricade) aside(?:, (?:its|the) [\p{L} -]+,)? and let (?:you|the party|us) (?:pass|through))[.!]$/iu);
     if (grant?.[1].toLowerCase()===warning.defenders && (!grant[2] || grant[2].toLowerCase()===warning.barrier))

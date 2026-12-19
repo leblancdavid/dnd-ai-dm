@@ -689,9 +689,15 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
           return "That person is already here. Answer the local request without inventing a new arrival.";
         continue;
       }
-      const actsHere = dialogueHere(spoken,names) || spoken.split(/(?<=[.!?])\s+/).some(s=>names.some(name=>
-        new RegExp(`(?:^| )${name} (?:says|answers|replies|nods|smiles|whispers|murmurs|asks|speaks|calls out|hands|takes|steps forward|points)\\b`).test(command(s.replace(/“[^”]*”|"[^"]*"/g," "))) &&
-        !/\b(?:letter|note|recording|message|through|from|across|over the)\b/i.test(s)));
+      const actsHere = dialogueHere(spoken,names) || spoken.split(/(?<=[.!?])\s+/).some(s=>{
+        if (/\b(?:letter|note|recording|message|through|from|across|over the)\b/i.test(s)) return false;
+        // In "Ada tells Jo that Ren says ...", only Ada speaks here.
+        // Remove just the embedded attribution, retaining later actions.
+        const line=command(s.replace(/“[^”]*”|"[^"]*"/g," "));
+        const direct=names.reduce((rest,name)=>rest.replace(
+          new RegExp(`^((?:\\p{L}+ ){1,3}(?:tells|informs|reminds) (?:\\p{L}+ ){1,3}that) ${name} says\\b`,"u"),"$1"),line);
+        return names.some(name=>new RegExp(`(?:^| )${name} (?:says|answers|replies|nods|smiles|whispers|murmurs|asks|speaks|calls out|hands|takes|steps forward|points)\\b`).test(direct));
+      });
       if ((actsHere || movement) && presence.dead)
         return "That person is dead. Use a living witness or an established recorded message.";
       if ((actsHere || movement) && movement!=="arrival" &&

@@ -91,6 +91,50 @@ Long encounters contribute disproportionately to the pooled turn count.
 Compare the fight counts alongside it. These diagnostics leave encounter
 selection, player tactics, mechanical outcomes and historical scores intact.
 
+## Ten-adventure repeat on `4d65dd7` (Round 38)
+
+All ten plan hashes and configurations matched Round 37 below. All ten
+summaries and reviews count, including three unsuccessful children.
+Eight evidence items were missing. Each plan had one mixed-input trial.
+
+| Metric | Round 37 | Round 38 |
+| --- | ---: | ---: |
+| Valid turns | 272/273 | 395/399 |
+| Fulfilled submissions | 255/312 | 339/439 |
+| Mean per session / population SD (percentage points) | 82.6% / 10.1 | 80.9% / 12.4 |
+| Session p10 / p90 | 61.9% / 89.5% | 49.3% / 86.4% |
+| Sessions at ≥80% fulfillment | 6 | 7 |
+| Unresolved routine / outstanding actions | 2/177 · 1 | 18/241 · 6 |
+| Victories / defeats / other | 7 / 1 / 2 | 7 / 0 / 3 |
+| Clean endings / sessions with any score ≤2 | 3 / 4 | 4 / 6 |
+| Critical continuity errors / unsupported facts / unpaid promises | 4 / 3 / 2 | 12 / 3 / 1 |
+| Narration / coherence / pacing | 3.6 / 3.7 / 2.8 | 3.3 / 3.1 / 2.1 |
+| Agency / intent / fairness / participation / payoff | 3.5 / 3.2 / 3.5 / 4.2 / 2.8 | 3.2 / 2.8 / 3.4 / 4.1 / 2.8 |
+| Unaided solves | 17/21 | 18/19 |
+| Median / p95 response (ms) | 4063 / 8977 | 4219 / 8324 |
+
+Plans 013, 014, 020 and 021 ended cleanly. Plan 021 still scored 2 for
+pacing. All ten battles ended in victory, two in the first round and
+none rated close. All 41 observed hero turns allowed actions. The small
+sample and three incomplete adventures limit any balance inference.
+
+Three sessions reached 100 decisions, accounting for 242/399 turns and
+14/18 unresolved routine requests. On 011 the five ferry arrivals were
+recorded, but attempts to relay a distant speaker's message repeatedly
+stalled. On 012 only 35/71 requests were fulfilled; the narration and
+saved location of a rescued companion diverged. On 023 repeated
+questions and inspections stalled play. The report classified 011 and
+023 as invalid turns and 012 as unfinished. In 024 passengers were
+described aboard and later back on shore without an intervening journey.
+
+Offline counterfactuals: on 010, binding both warning appeals at check
+time preserved the first refusal and the second success, and opened the
+road without combat credit. On 011 a direct relay to the local recipient
+validated without moving the distant speaker. These tests use replacement
+receipts; the original rejected drafts were unavailable. Do not change
+the recorded grades. Passenger tracking, custody and follow-through
+remain open problems.
+
 ## Ten-adventure diagnostic on `b0db760` (Round 37)
 
 Compared with Round 27 (`1237fc9`), all ten full plan hashes, levels,

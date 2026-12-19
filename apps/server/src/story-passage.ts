@@ -49,7 +49,13 @@ function accessGoal(text:string) {
 
 // The warning supports a single request for access. Keep the recipient and
 // barrier together from check selection through verification of the grant.
-export function warningAppeal(text:string) {
+export function warningAppeal(text:string,destination?:string) {
+  const urgent=text.trim().match(/^tell the (\p{L}+s) (the (?:[\p{L}-]+ )?(?:warning|signal|alarm) has been sent) and demand immediate passage to the (\p{L}+)[.!]?$/iu);
+  if (urgent && destination && command(destination).split(" ").includes(urgent[3].toLowerCase()) &&
+      !/\b(?:if|unless|not|only|or|and)\b/i.test(urgent[2]))
+    return {defenders:urgent[1].toLowerCase(),warning:urgent[2],barrier:undefined};
+  // A purpose is not an instruction to complete the inspection too.
+  text=text.replace(/( and ask them to let us through) to confirm the [\p{L}-]+ are (?:closing|leaving|evacuating|safe|ready)[.!]?$/iu,"$1");
   const passage=accessGoal(text).match(/^tell (?:the )?(\p{L}+s) ((?:the )?(?:[\p{L}-]+ ){0,4}(?:warning|alarm|signal|bell) (?:has sounded|has rung|sounded|rang|has reached the \p{L}+)) and (?:demand passage|(?:urgently )?(?:ask|urge) them to let (?:the party|us) (?:pass|through))(?: immediately| to (?:check on|help|aid|rescue) (?:the )?\p{L}+)?$/iu);
   if (passage && !/\b(?:if|unless|until|only|instead|or|then|after|before|will|would|promise|pay|give|never|not|without)\b/i.test(text) && !/\band\b/i.test(passage[2]))
     return {defenders:passage[1].toLowerCase(),warning:passage[2],barrier:undefined};
@@ -92,7 +98,7 @@ function appeal(text: string, defenders: string, refusal=false,destination?:stri
   const direct = request.match(/^(ask|persuade) (?:the )?(\p{L}+) (?:for passage|to let (?:the party|us) (?:pass|through))$/iu);
   if (direct && direct[2].toLowerCase() === defenders)
     return direct[1].toLowerCase() === "ask" ? `asks the ${defenders} for passage` : `appeals to the ${defenders} for passage`;
-  const access=warningAppeal(request);
+  const access=warningAppeal(request,destination);
   if (access?.defenders===defenders) return `tells the ${defenders} ${access.warning} and asks for passage`;
   if (destination && directedAppeal(text,destination)===defenders.slice(0,-1)) return `asks the ${defenders} for passage`;
   // A named destination cannot authorize a grant on an inferred edge.

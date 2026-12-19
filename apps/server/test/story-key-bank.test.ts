@@ -655,6 +655,20 @@ test("simultaneous appeals bind permission to the successful speaker through rel
   trackActions(granted,"Warehouse Towpath",mixed,result.outcomes,undefined,false,false,witnesses,names);
   recordPassage(plan,granted,from,mixed,witnesses,settled);
   assert.equal(granted.passages?.[0].grant?.actionId,"first");
+  const urgent=actions.map((a,i)=>({...a,text:i===0 ?
+    "Tell the workers the dock signal has been sent and demand immediate passage to the lock." :
+    "Tell the workers the signal has reached the lock and ask them to let us through to confirm the sailors are safe."}));
+  const reports={...round,actions:urgent,results:urgent.map((a,i)=>({...roll,playerId:a.playerId,success:i===1,
+    challengeId:actionCheckId(plan,from,a,check)}))};
+  const receipt=preparedPassageGrant(plan,from,emptyMemory(),settled,reports,names,witnesses)!;
+  assert.deepEqual(receipt.outcomes.map(o=>o.status),["failure","success"]);
+  assert.doesNotMatch(receipt.text,/sailors are safe/);
+  const opened=emptyMemory();
+  trackActions(opened,"Warehouse Towpath",reports,receipt.outcomes,undefined,false,false,witnesses,names);
+  recordPassage(plan,opened,from,reports,witnesses,settled);
+  assert.equal(opened.passages?.[0].grant?.actionId,"second");
+  assert.equal(actionCheckId(plan,from,{...urgent[0],text:urgent[0].text.replace("lock","market")},check),null);
+  assert.equal(actionCheckId(plan,from,{...urgent[1],text:urgent[1].text.replace("to confirm","then confirm")},check),null);
   assert.equal(passageDecision(terms,{...mixed,results:mixedRolls.map(r=>({...r,challengeId:roll.challengeId}))},names,witnesses),undefined);
   const demands=[{...actions[0],text:"Tell the workers the yard’s alarm has sounded and demand passage to the entrance."},actions[1]];
   const failures=demands.map(a=>({...roll,playerId:a.playerId,success:false,challengeId:actionCheckId(plan,from,a,check)}));

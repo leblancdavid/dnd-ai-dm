@@ -1743,6 +1743,10 @@ test("a private speech citation cannot move a local witness or publish their rep
   assert.equal(checkStoryUpdate({},"Mara is absent at Riverfront.",plan,memory,view,[]),null);
   assert.equal(checkStoryUpdate({},"Mara has no recorded arrival here.",plan,gone,view,[]),null);
   assert.match(checkStoryUpdate({},'Mara says, “Good morning.”',plan,gone,view,[])!,/arrival/);
+  const relay="Ben tells Iris that Mara says the grain is ready.";
+  assert.equal(checkStoryUpdate({},relay,plan,gone,view,[]),null);
+  assert.match(checkStoryUpdate({},`${relay} Mara nods.`,plan,gone,view,[])!,/arrival/);
+  assert.match(checkStoryUpdate({},relay.replace("ready.","ready and Mara steps forward."),plan,gone,view,[])!,/arrival/);
   for (const line of [
     'Ben asks the woman for help. Mara grips the handle. “The workers left at dawn.”',
     'Ada asks what needs attention. Mara, the clerk, rubs her watch hinge. “The workers left at dawn.”',
