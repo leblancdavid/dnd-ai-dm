@@ -7,6 +7,7 @@ import { battleWarning, rosterView, unavailableCover } from "../src/story-roster
 import { availableCover } from "../src/story-benefits";
 import { storyAdjudication } from "../src/story-adjudication";
 import { sceneBlueprint, turnBrief } from "../src/turn-brief";
+import { deferredOutcomes } from "../src/story-round";
 import { assessTurn, commitTurn } from "../src/story-replay";
 import { reviewCampaignEncounters } from "../src/campaign-encounter-review";
 import { campaignLobby } from "../src/campaign-lobby";
@@ -60,6 +61,15 @@ test("the opening brief separates visible movement from unopened contents",async
   assert.ok(!brief("Follow the parcels without opening one.").includes(items.inside));
   assert.ok(brief("Catch and open a parcel.").includes(items.inside));
   assert.ok(!JSON.stringify(sceneBlueprint(plan,progress)).includes(items.inside));
+  const witnesses=party.map(h=>h.playerId!),names=party.map(h=>h.name);
+  const actions=party.map((h,i)=>({playerId:h.playerId!,actionId:`old-${i}`,text:"Inspect the moving parcels."}));
+  trackActions(memory,area.name,{actions,results:[],party:true},deferredOutcomes(actions,names),
+    undefined,false,false,witnesses,names);
+  assert.ok(brief("Look for the parcels.").includes(items.motion!));
+  assert.ok(!brief("Look for the parcels.").includes(items.inside));
+  memory.actions![0].evidence="The parcels have stopped.";
+  assert.ok(!brief("Look for the parcels.").includes(items.motion!));
+  memory.actions=[];
   progress.currentAreaId=plan.areas[1].id;
   assert.ok(!brief("Catch and open a parcel.").includes(items.inside));
 });
@@ -109,6 +119,23 @@ test("distinct moving objects get separate checks without awarding the whole res
     assert.equal(batch([`Follow the ${direction}-moving ${plural} and inspect their destination.`,
       `Inspect the ${plural} sliding ${direction} for a cause or clue.`]).propose()?.kind,"decision");
     const topic=area.movingItems!.topics![0];
+    const sight=`Follow the ${direction}-moving ${plural} with my eyes`;
+    const connection=`Examine the ${plural} sliding ${direction} for their source and any connection to ${topic}.`;
+    for(const suffix of [" and inspect their destination."," to identify where they lead."]) {
+      const visual=batch([sight+suffix,connection]).propose();
+      assert.ok(visual?.kind==="decision");
+      assert.match(visual.text,/by sight/);
+      assert.ok(visual.text.includes(area.movingItems!.source!));
+      assert.ok(visual.text.includes(area.movingItems!.motion!));
+    }
+    assert.equal(batch([sight+" and catch one.",connection]).propose(),undefined);
+    assert.equal(batch([sight,connection.replace(topic,"a secret vault")]).propose(),undefined);
+    const nearest=`Catch and open the nearest sliding ${singular}.`;
+    assert.equal(batch([nearest,nearest]).propose(),undefined);
+    const single=batch([nearest,`Inspect the ${plural} sliding ${direction} for a trail or clue.`]);
+    assert.equal(single.propose()?.kind,"check");
+    single.round.results.push({playerId:witnesses[0],skill:"sleightOfHand",success:true,summary:"Caught one.",challengeId:null});
+    assert.equal(single.propose()?.kind,"decision");
     const trail=`Follow the ${direction} trail of sliding ${plural} and inspect where it leads.`;
     const pull=`Inspect the ${direction}-moving ${plural} for a source of ${topic}.`;
     const pursuit=batch([trail,pull]).propose();

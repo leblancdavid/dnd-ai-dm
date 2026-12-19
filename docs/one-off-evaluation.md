@@ -1238,6 +1238,28 @@ targeted diagnostic on all three captured openings and the joint cleanup.
 The incompatible uses of the same sack still need adjudication. Neither
 the diagnostic nor the clean endings establish good custom pacing.
 
+On `ac6c260`, the same five mixed profiles finished cleanly with 53/53
+correct and valid, 49/49 executable selections, narration 4.8 and payoff
+5. The custom repeats had three verified endings, two clean, 31/34
+correct and valid, 85.29% fulfillment, pacing 4 and p95 9498 ms. A visual
+pursuit was deferred; the retry invented a stop to the movement.
+
+To test current local routing against previous prepared opening submissions
+from `apps/server`, point `$captures` at the parent of the run directories:
+
+```powershell
+node --import tsx src/prepared-opening-cli.ts christmas-star (Get-ChildItem "$captures/christmas-*-custom/replays/*-0.json").FullName
+```
+
+This substitutes the current default prepared plan for the same area,
+party size and level. Keep the input list and per-file plan hashes. Through
+batch 15, 35 first captures included four in a different area (travel
+can precede the first story action). Of the 31 openings, 29 passed local
+adjudication, one requested a missing roll and one plural catch needed
+normal adjudication. No dice were synthesized. An accepted draft still
+needs independent review; this diagnostic does not measure live success
+or change historical grades. Use `story-replay-cli.ts` for frozen verdicts.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,

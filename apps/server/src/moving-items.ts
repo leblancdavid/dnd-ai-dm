@@ -4,7 +4,7 @@ type Area=CampaignPlan["areas"][number];
 type Supply=NonNullable<Area["movingItems"]>;
 type Request=
   | {kind:"catch";verb:string;target:string;purpose:string}
-  | {kind:"follow";inspection?:string;motion?:boolean;trail?:boolean}
+  | {kind:"follow";inspection?:string;motion?:boolean;trail?:boolean;visual?:boolean}
   | {kind:"observe";source?:boolean;destination?:boolean;contents?:boolean;motion?:boolean}
   | {kind:"source"};
 
@@ -30,11 +30,11 @@ export function caughtBeforeDeadline(items:Supply,actor:string,prior:string,atte
 export function movingRequest(items:Supply,location:string,input:string):Request|undefined {
   const {singular,plural,direction,source}=items;
   const text=normalize(input);
-  const group=[plural,`${plural} sliding ${direction}`,`${direction}-moving ${plural}`,
+  const group=[plural,`${plural} sliding ${direction}`,`${direction} ${plural}`,`${direction}-moving ${plural}`,
     `${direction}-sliding ${plural}`,`sliding ${plural}`,`sliding ${plural} ${direction}`];
   const single=[singular,`${direction}-sliding ${singular}`,`${direction}-moving ${singular}`,
     `sliding ${singular}`,`${singular} from the stack sliding ${direction}`]
-    .map(label=>`${/^[aeiou]/i.test(label)?"an":"a"} ${label}`).concat(group.map(s=>`one of the ${s}`));
+    .map(label=>`${/^[aeiou]/i.test(label)?"an":"a"} ${label}`).concat(group.map(s=>`one of the ${s}`),`the nearest sliding ${singular}`);
   const topics=items.topics?.map(normalize).filter(s=>/^[\p{L} '-]+$/u.test(s) &&
     !/\b(?:and|or|if|then|unless|without|before|after)\b/i.test(s)) ?? [];
   const purposes=[""," for clues"," for a cause or clue"," for what is moving them",
@@ -60,10 +60,14 @@ export function movingRequest(items:Supply,location:string,input:string):Request
       return {kind:"follow",trail:true,inspection:"where it leads"};
     for(const label of group) {
       if(!route.startsWith(label)) continue;
-      const tail=route.slice(label.length);
-      if(!tail) return {kind:"follow"};
+      const suffix=route.slice(label.length);
+      const visual=/^ with my eyes\b/.test(suffix);
+      const tail=suffix.replace(/^ with my eyes\b/,"");
+      if(!tail) return {kind:"follow",visual};
+      if(visual && tail===" to identify where they lead") return {kind:"follow",visual,inspection:"where they lead"};
       const inspect=tail.match(/^ and (?:inspect|examine) (their (?:destination|path|route)|where they lead)$/);
-      if(inspect) return {kind:"follow",inspection:inspect[1]};
+      if(inspect) return {kind:"follow",visual,inspection:inspect[1]};
+      if(visual) continue;
       const motion=tail.match(/^ and (?:inspect|examine) (what is (?:moving|pulling|pushing) them)$/);
       if(motion && items.motion) return {kind:"follow",inspection:motion[1],motion:true};
       if(source && tail===" to their source") return {kind:"source"};
@@ -80,6 +84,11 @@ export function movingRequest(items:Supply,location:string,input:string):Request
     const route=tail.match(/^ for their (source|destination)( and (?:any )?(?:unusual )?contents)?$/);
     if(route && (route[1]!=="source" || source) && (!route[2] || items.concealed))
       return {kind:"observe",source:route[1]==="source",destination:route[1]==="destination",contents:!!route[2]};
-    if(source && /^ for their source and any (?:visible )?clues$/.test(tail)) return {kind:"observe",source:true};
+    if(/^ for (?:a (?:visible )?clue to their destination|a trail or clue)$/.test(tail))
+      return {kind:"observe",destination:true};
+    if(source && /^ for (?:their source and any (?:visible )?clues?|a visible source or clue)$/.test(tail))
+      return {kind:"observe",source:true};
+    if(source && items.motion && topics.some(topic=>tail===` for their source and any connection to ${topic}`))
+      return {kind:"observe",source:true,motion:true};
   }
 }

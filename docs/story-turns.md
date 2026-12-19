@@ -134,6 +134,12 @@ request `turnBrief` supplies its visible motion and destination, and
 only supplies the interior description for an explicit opening request.
 Asking whether a closed object has unusual contents reveals the exterior
 and the limit on visibility. See the opening brief regression.
+Following by sight is observation within the room. Two catches explicitly
+targeting the nearest object cannot assume two distinct objects. After a
+rejected opening, `turnBrief` can retain evidence for the same audience
+when every earlier request has the exact `unansweredQuote` and no check,
+completed step or changed world state. This does not automatically
+resolve the earlier requests or renew the local catch opportunity.
 For an earlier deferred grab, `trackActions` can link a later checked catch
 by the same hero when its evidence explicitly beats the authored hazard.
 Require the same nearest group, scene, witnesses and control state. A

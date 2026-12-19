@@ -43,6 +43,8 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
       memory.world?.some(f=>words(f.subject).some(w=>w===singular || w===plural)) ||
       [items.outside,items.inside,items.arrival,items.motion,items.concealed].some(s=>s && superseded(memory,s))) return;
   const parsed=actions.map(a=>movingRequest(items,area.name,a.text));
+  // Two people reaching for the nearest object may mean the same one.
+  if(parsed.filter(p=>p?.kind==="catch" && p.target.startsWith("the nearest ")).length>1) return;
   if(parsed.some(p=>!p) || results.some(r=>r.skill!==check.skill || r.success===undefined || r.challengeId!==null ||
       !actions.some((a,i)=>a.playerId===r.playerId && parsed[i]?.kind==="catch"))) return;
   const motionReaders=parsed.filter(p=>p && "motion" in p && p.motion);
@@ -55,7 +57,7 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
     const hero=names[action],request=parsed[action]!;
     if(request.kind!=="catch") {
       const quote=request.kind==="follow" ?
-        `${hero} follows the ${request.trail?`${direction} trail of sliding ${plural}`:`sliding ${plural} ${direction}`} to ${destination}${request.inspection ? ` and inspects ${request.inspection}` : ""}. ${request.motion?motion(action):items.arrival}` :
+        `${hero} follows the ${request.trail?`${direction} trail of sliding ${plural}`:`sliding ${plural} ${direction}`}${request.visual?" by sight":""} to ${destination}${request.inspection ? ` and inspects ${request.inspection}` : ""}. ${request.motion?motion(action):items.arrival}` :
         request.kind==="source" ? `${hero} follows the trail of ${plural} back to their source: ${items.source}.` :
         [`${hero} inspects the ${plural} sliding ${direction}.`,request.source && `They come from ${items.source}.`,
           request.destination && `They are headed for ${destination}.`,!(exteriorSeen && request.motion) && items.outside,request.motion && motion(action),
@@ -67,7 +69,8 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
     const roll=results.find(r=>r.playerId===a.playerId);
     if(!roll) return {kind:"check",check:{...check,characterId:a.characterId}};
     const subject=verb==="open" ? target.replace(/^an? /,"the ") : `the ${singular}`;
-    const quote=roll.success ? `${hero} catches one ${singular}. ${hero} ${verb}s ${subject}${purpose}. ${verb==="open"?items.inside:items.outside}` :
+    const caught=target.startsWith("the nearest ") ? target : `one ${singular}`;
+    const quote=roll.success ? `${hero} catches ${caught}. ${hero} ${verb}s ${subject}${purpose}. ${verb==="open"?items.inside:items.outside}` :
       `${hero} cannot catch ${target}. It slips past, out of reach.`;
     outcomes.push({action,status:roll.success?"success":"failure",quote});
   }

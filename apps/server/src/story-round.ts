@@ -10,9 +10,13 @@ type Outcome=NonNullable<StoryUpdate["outcomes"]>[number];
 type Prompt={question:string;suggestions:string[]};
 type Decision={outcome:Outcome;fact?:string;callback?:StoryUpdate["callback"];prompt?:Prompt};
 
+export function unansweredQuote(actor:string,text:string) {
+  return `${actor} pauses. The request “${text.trim().replace(/[.!?]+$/,"")}” is still unresolved.`;
+}
+
 export function deferredOutcomes(actions:SkillCheckRound["actions"],names:string[]) {
   return actions.map((a,action)=>({action,status:"deferred" as const,
-    quote:`${names[action]} pauses. The request “${a.text.trim().replace(/[.!?]+$/,"")}” is still unresolved.`}));
+    quote:unansweredQuote(names[action],a.text)}));
 }
 
 // Reconstruct from the original public submissions only. No text or effects

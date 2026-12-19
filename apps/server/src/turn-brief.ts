@@ -13,6 +13,7 @@ import { command, directRequest, inspectionKey, interpret, objectiveCommand } fr
 import { challengeArea } from "./story-benefits";
 import { puzzleActionEvidence, solvedMoves, writtenClue } from "./story-puzzles";
 import { characterNarrationName } from "./story-narration";
+import { unansweredQuote } from "./story-round";
 import { blockedStations, encounterPassage, guardedApproach, nextBattle, travelObstacle } from "./story-route";
 import { rosterView } from "./story-roster";
 import { clauses, interactions, transfer } from "./story-operations";
@@ -547,8 +548,18 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
     return actions.some(a => /^(read|look|inspect|examine|study|check|search)$/.test(interpret(directRequest(a.text)).verb) &&
       o.subjects.some(s => ` ${command(a.text)} `.includes(` ${command(s)} `))) ? [o.finding] : [];
   });
+  // A rejected first draft changes nothing. Preserve visible evidence for
+  // the retry without replaying a completed action or refilling a supply.
   const supply=area?.id===plan.openingAreaId && !scene && !battleWon && !memory?.finale &&
-    !memory?.branchResults?.length && !memory?.actions?.some(a=>!submitted.has(a.actionId)) && area.movingItems;
+    !memory?.branchResults?.length && !memory?.custody?.length && !memory?.world?.length &&
+    !memory?.actions?.some(a=>{
+      if(submitted.has(a.actionId)) return false;
+      const hero=party.find(h=>h.playerId===a.playerId);
+      return !hero || a.status!=="deferred" || a.location!==area.name || a.check || a.conflict ||
+        a.steps?.some(s=>s.done) || a.witnesses?.length!==view.witnesses.length ||
+        !view.witnesses.every(id=>a.witnesses!.includes(id)) ||
+        a.evidence!==unansweredQuote(characterNarrationName(hero,party),a.intent);
+    }) && area.movingItems;
   const openingItems=supply && actions.some(a=>[supply.singular,supply.plural].some(label=>
     ` ${command(a.text)} `.includes(` ${command(label)} `))) &&
     ![supply.outside,supply.arrival,supply.motion].some(s=>s && superseded(memory,s)) ? {
