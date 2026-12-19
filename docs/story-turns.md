@@ -248,6 +248,14 @@ A static description alone cannot establish motion. Existing saves without
 that command retain their original observations. See the two-witness
 regression in `prepared-adventure.test.ts`.
 
+For `immediateHelp`, a deadline such as “before they reach the mill”
+must match both the moving supply and an exact branch command. Author
+the NPC's negotiation result as one complete sentence. `witnessedResult`
+matches individual sentences; a two-sentence result can sound right but
+fail to persist. The opening witness test checks both the branch and
+the saved world fact. An NPC stopping the supply grants no individual
+custody or player check success.
+
 `visibleObservation` in `story-director.ts` binds a hands-off look or a
 room-qualified reading only to a unique unconditional arrival observation
 with a matching command. Secondary discoveries use the same subject lookup

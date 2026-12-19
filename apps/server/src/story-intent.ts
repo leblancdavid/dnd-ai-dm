@@ -20,7 +20,7 @@ export function aidRequest(text:string,actor?:string) {
   if(/[?;,"“”!.]|\b(?:if|unless|before|after|without|or|instead|then|not)\b/i.test(request)) return;
   const choice=request.match(/^stabili[sz]e ([\p{L} ’'-]+?) and choose (the [\p{L} ’'-]+)$/iu);
   if(choice && !/\band\b/i.test(choice[1]+choice[2])) return {name:choice[1],choice:choice[2]};
-  const name=request.match(/^stabili[sz]e ([\p{L} ’'-]+?)(?: (?:with|and (?:administer|give|apply|provide)) (?:immediate |urgent )?first aid)?$/iu)?.[1] ??
+  const name=request.match(/^stabili[sz]e ([\p{L} ’'-]+?)(?: (?:with|using|and (?:administer|give|apply|provide)) (?:immediate |urgent )?first[ -]aid)?$/iu)?.[1] ??
     request.match(/^(?:give|administer|apply|provide|complete|try|use) (?:the )?(?:immediate )?first[ -]aid (?:to|for|on) (?:stabili[sz]e )?([\p{L} ’'-]+)$/iu)?.[1] ??
     request.match(/^(?:make|roll) (?:the |a )?first[ -]aid check for ([\p{L} ’'-]+)$/iu)?.[1] ??
     request.match(/^give ([\p{L} ’'-]+?) (?:immediate )?first aid(?: to stabili[sz]e (?:him|her|them|(?:his|her|their) breathing))?$/iu)?.[1] ??

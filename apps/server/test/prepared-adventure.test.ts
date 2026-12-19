@@ -724,12 +724,31 @@ test("an opening witness can answer custom questions and attempt a requested cat
     branch.immediateHelp=undefined;
     assert.equal(prepare(2).proposal,undefined);
     branch.immediateHelp=true;
+    const result=branch.negotiation;
+    branch.negotiation+=` ${helper} smiles.`;
+    assert.equal(prepare(2).proposal,undefined);
+    branch.negotiation=result;
     if(helper==="Jo") {
       branch.commands.push("Ask Jo to safely stop the bottles sliding toward the mill");
+      branch.commands.push("Ask Jo to stop the bottles before they reach the mill");
       branch.warning={command:"Ask Jo to warn people away from the bottles sliding toward the mill",
         result:"Jo calls, “Step back from the bank!”"};
     }
-    const warn=branch.warning!.command,stop=branch.commands.at(-1)!;
+    const warn=branch.warning!.command,stop=branch.commands.find(c=>c.includes("safely stop"))!;
+    const deadline=`Ask ${helper} to stop the ${plural} before they reach ${destination}.`;
+    const other=helper==="Jo"?deadline:`Ask ${helper} to stop the ${plural} before they reach the icing.`;
+    for(const texts of [[deadline,other],[other,other]]) {
+      const {memory,round,proposal}=prepare(2,destination,emptyMemory(),texts);
+      assert.ok(proposal?.kind==="decision");
+      const turn={plan,progress,memory,party,view,round,stages:[],victory:false,privateTurn:false,
+        text:proposal.text,update:proposal.prompt.story,question:proposal.prompt.question};
+      assert.ok(assessTurn(turn).accepted);
+      const saved=commitTurn(turn,true);
+      assert.deepEqual(saved.branchResults,[{subject:plural,outcome:"negotiation"}]);
+      assert.equal(saved.world?.find(f=>f.subject===plural)?.quote,branch.negotiation);
+      assert.equal(saved.custody?.length ?? 0,0);
+    }
+    assert.equal(prepare(1,destination,emptyMemory(),[deadline.replace(destination,"the gate")]).proposal,undefined);
     for(const texts of [[warn,stop],[stop,warn]]) {
       const {memory,round,proposal}=prepare(2,destination,emptyMemory(),texts);
       assert.ok(proposal?.kind==="decision");

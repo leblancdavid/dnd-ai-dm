@@ -105,6 +105,7 @@ test("direct first aid stages one Medicine roll and only its success stabilizes 
     "Dax administers first aid to Ada.", "Dax completes first aid for Ada.", "Complete first aid on Ada.",
     "Make the first-aid check for Ada.", "Roll the first-aid check for Ada.",
     "Try first aid to stabilize Ada.", "Use first aid on Ada.",
+    "Stabilize Ada using first aid.", "Stabilize Ada using immediate first-aid.",
     "Apply pressure to Ada’s wounds.", "Give Ada immediate first aid to stabilize her breathing.",
     "Stabilize Ada and choose the river path."];
   for(const text of requests) {
@@ -113,7 +114,7 @@ test("direct first aid stages one Medicine roll and only its success stabilizes 
       onEvent:()=>assert.fail("Wait for the roll"),onRequest:()=>assert.fail("Stage first aid locally")});
   }
   assert.deepEqual(checks.map(c=>[c.skill,c.dc]),Array(requests.length+1).fill(["medicine",10]));
-  for(const text of ["Give Ada the first aid kit.","Stabilize Ada if safe.","Stabilize Ada and take her sword.",
+  for(const text of ["Give Ada the first aid kit.","Stabilize Ada using first aid supplies.","Stabilize Ada if safe.","Stabilize Ada and take her sword.",
       "Stabilize Ada and choose the river path if safe.","Ask the guard to stabilize Ada.",
       "Cora administers first aid to Ada.","Dax administers first aid to Ada if safe.",
       "Dax administers first aid to Ada and Ben.", "Examine Ada for wounds.","Apply pressure to the gate."])

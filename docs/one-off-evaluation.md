@@ -1436,6 +1436,20 @@ worded “inspect them for what is pulling them” beside an individual catch.
 The subsequent authored watch command changes the Christmas plan hash;
 use a fresh baseline for paired comparisons.
 
+Batch 29 (`3faafe3`, version 5) was interrupted by provider sign-out.
+Keep all 30 scheduled games: 17 mixed games verified and clean, two
+missing summaries and one unstarted mixed game. Custom finished 9/10
+verified, 8/10 clean and 101/110 correct and valid. One failed on
+“Stabilize Ben using first aid.” Another left an NPC intervention
+unresolved. The subsequent plan changes the authored intervention.
+Do not pair across the plan change or count interrupted games as passes.
+
+If ChatGPT disconnects during player choice, confrontation, narration or
+closure, `story-simulation-cli.ts` should exit 75 in that child. Verify
+that the matrix records its status and does not launch a fresh profile.
+Keep the partial log and manifest; reconnect in the Lorekeeper host
+console and use a new output directory for any replacement schedule.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,

@@ -1,7 +1,7 @@
 import type { CampaignPlan, Character, NarrativeMemory, RequestDecisionInput, SkillCheckRound } from "@dnd/shared";
 import { accessChallenge, authoredCheck, compoundInspection, fasteningTarget, firstAidPatient, heroStatus, inspectedGroupResult, investigationChallenge, recordedOutcomes, rescueDecision } from "./story-benefits";
 import { localContacts, preparedObservation } from "./story-director";
-import { aidRequest, command, fasteningPassage, interpret, matchesAction, words } from "./story-intent";
+import { aidRequest, command, fasteningPassage, interpret, matchesAction, witnessedResult, words } from "./story-intent";
 import { checkStoryUpdate, uncoveredActions, type StoryUpdate } from "./story-memory";
 import { characterNarrationName } from "./story-narration";
 import { caughtItemQuote, groupInspection, movingRequest, openingQuestionsOnly } from "./moving-items";
@@ -62,8 +62,11 @@ function requestCatch({plan,area,memory,actions,results}:LocalRound,names:string
   let request="",warning=-1;
   for(const [i,a] of actions.entries()) {
     const text=a.text.trim().replace(/[.!]$/,"");
-    const match=text.match(/^ask ([\p{L} ’'-]+) to (catch|safely stop|warn people away from) the (.+)$/iu);
-    if(!match || ![items.plural,`${items.plural} sliding toward ${items.destination}`].includes(match[3].toLowerCase()) ||
+    const match=text.match(/^ask ([\p{L} ’'-]+) to (catch|stop|safely stop|warn people away from) the (.+)$/iu);
+    const targets=[items.plural,`${items.plural} sliding toward ${items.destination}`,
+      `${items.plural} before they reach ${items.destination}`];
+    if(items.hazard) targets.push(`${items.plural} before they reach the ${items.hazard.split(" ").at(-1)}`);
+    if(!match || !targets.includes(match[3].toLowerCase()) ||
         authoredCheck(plan,area.id,text) || accessChallenge(plan,area.id,text) || investigationChallenge(plan,area.id,text)) return;
     const contacts=localContacts(plan,memory,view,match[1]);
     if(contacts.length!==1 || contacts[0].index!==branch.npc || !contacts[0].names.includes(command(match[1])) ||
@@ -82,12 +85,12 @@ function requestCatch({plan,area,memory,actions,results}:LocalRound,names:string
   if(warning!==-1 && branch.warning) {
     const outcomes=actions.map((a,action)=>({action,status:"resolved" as const,
       quote:`${names[action]} asks ${a.text.trim().replace(/[.!]$/,"").slice(4)}. ${action===warning?branch.warning!.result:branch.negotiation}`}));
-    if(outcomes.some(o=>o.quote.length>400)) return;
+    if(outcomes.some(o=>o.quote.length>400) || !witnessedResult(outcomes[1-warning].quote,branch.negotiation)) return;
     return {kind:"decision",text:[outcomes[warning],outcomes[1-warning]].map(o=>o.quote).join("\n\n"),
       prompt:{playerId:null,question:items.question,suggestions:items.suggestions,suggestionChecks:[null,null],story:{outcomes}}};
   }
   const text=`${names.join(" and ")} ${names.length===1?"asks":"ask"} ${request}. ${branch.negotiation}`;
-  if(text.length>400) return;
+  if(text.length>400 || !witnessedResult(text,branch.negotiation)) return;
   const outcomes=actions.map((_,action)=>({action,status:"resolved" as const,quote:text,
     ...(actions.length===2 && {together:[0,1]})}));
   return {kind:"decision",text,prompt:{playerId:null,question:items.question,suggestions:items.suggestions,

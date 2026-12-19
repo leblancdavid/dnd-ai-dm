@@ -72,6 +72,11 @@ function disconnected():never {
   console.error(JSON.stringify({interrupted:"provider-disconnected",resume:"Reconnect ChatGPT in the Lorekeeper host console."}));
   process.exit(75);
 }
+// Stop this child on mid-game sign-out before starting another profile.
+function liveFailure(error:unknown):never {
+  if(error instanceof ChatGptSignInRequired) disconnected();
+  throw error;
+}
 if (live && env.dmMode==="chatgpt" && !chatGptStatus().connected) disconnected();
 // Prepare private turn storage before starting any live children or spending a turn.
 const capture=prepareOnly ? undefined : process.env.STORY_REPLAY_DIR;
@@ -106,10 +111,7 @@ const generated = replay !== undefined ? z.object({scenario:ScenarioSchema,plan:
    ...(preparedAdventure ? {preparedAdventure} : {
      scenarioPrompt: process.env.STORY_SEED ?? "A village under a glass mountain must negotiate the cost of restoring daylight."}),
   length: "one-off", oneOffHours: hours, partyRange, levelRange: { min:level, max:level },storyLanguage,
-})).catch(error=>{
-  if (error instanceof ChatGptSignInRequired) disconnected();
-  throw error;
-}) : undefined;
+})).catch(liveFailure) : undefined;
 if (generated && replay === undefined && process.env.STORY_PLAN_OUTPUT)
   writeFileSync(process.env.STORY_PLAN_OUTPUT, JSON.stringify({...generated,storyLanguage}), {flag:"wx",mode:0o600});
 if (prepareOnly) {
@@ -349,7 +351,7 @@ async function playerChoice(system:string,prompt:string,menu:ReturnType<typeof p
     if (!menu.valid(choice)) throw new SyntaxError("Simulated local action was not an offered choice.");
     return choice;
   };
-  return requestPlayerChoice(generate,system,signal);
+  return requestPlayerChoice(generate,system,signal).catch(liveFailure);
 }
 const privateRequest=(text:string)=>/\b(?:privately|in private|whisper|in confidence|in secret)\b/i.test(text);
 async function introduceOpposition(indexOfEncounter=plan.mainStory.climax!.encounterIndex) {
@@ -377,7 +379,7 @@ async function introduceOpposition(indexOfEncounter=plan.mainStory.climax!.encou
   return requestSimulationDraft(async instruction=>{
     totalRequests++;
     const intro=env.dmMode === "chatgpt"
-      ? await generateWithChatGpt(instruction,prompt,schema,{schemaName:"confrontation",signal,lowReasoning:true})
+      ? await generateWithChatGpt(instruction,prompt,schema,{schemaName:"confrontation",signal,lowReasoning:true}).catch(liveFailure)
       : (await generateObject({model:openai.chat(env.model),system:instruction,prompt,schema,abortSignal:signal})).object;
     if (unavailableCover(plan,encounter.areaId,memory,audience,`${intro.warning} ${intro.question}`))
       throw new z.ZodError([{code:"custom",path:["warning"],message:"Unavailable cover."}]);
@@ -963,7 +965,7 @@ for await (const beat of playtest()) {
           rejections.push({ tool, reason });
         },
         onUsage: (input, output) => { usageReports++; inputTokens += input; outputTokens += output; },
-      });
+      }).catch(liveFailure);
       text = result.text;
       if (!roll) break;
       if (!autonomous) round.results.push(failedRoll);
@@ -1205,7 +1207,7 @@ if (autonomous && ending) {
       progress.quests[0].status = status === "partial" ? "failed" : status;
       return { ok:true };
     },
-  });
+  }).catch(liveFailure);
   const persisted=CampaignPlaySchema.parse(JSON.parse(JSON.stringify(play)));
   reachedEnding = campaignConclusion(persisted) === ending;
   if (reachedEnding) append(result.text);
