@@ -265,6 +265,11 @@ single submission on a board with a free lift and a seated peg. Check the
 prior setting before evaluating the placement and pull. Apply the same rule
 to wrong commitments, including lockout. Watching the preview light alone
 never commits. Check the greenhouse example in `prepared-adventure.test.ts`.
+Both “and preview the glass strip” and “to preview the glass strip”
+describe watching the same automatic display. Restrict this normalization
+to a matching readout and preserve any condition or additional operation.
+In `dm.ts` use `transfer` before asking who holds an item after a rejected
+turn. “Take cover” does not request a transfer.
 
 For simultaneous investigations, an authored lift alone can expose a
 feature. `sharedInspection` in `story-round.ts` requires its own matching

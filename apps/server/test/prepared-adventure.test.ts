@@ -203,6 +203,13 @@ test("a seated peg can be moved and committed once, with the same risk on every 
   const move=(text:string)=>preparedMove(plan,p.areaId,text,new Set(),[state]);
   const preview="Place the peg in the left socket to preview the glass-strip light without pulling the handle.";
   assert.equal(preparedMove(plan,p.areaId,preview,new Set())?.moves?.length,1);
+  for (const side of ["left","middle","right"]) {
+    const place=`Place the peg in the ${side} socket`;
+    const inspect=`${place} and preview the glass strip`;
+    assert.deepEqual(preparedMove(plan,p.areaId,inspect+".",new Set()),preparedMove(plan,p.areaId,place,new Set()));
+    assert.equal(move(inspect+" if safe."),undefined);
+    assert.equal(move(inspect+" and open the door."),undefined);
+  }
   const pull="Lift the peg, place it in the middle socket, and pull the handle.";
   const event=move(pull)!;
   assert.equal(event.kind,"solved");

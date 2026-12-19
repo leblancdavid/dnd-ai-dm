@@ -1837,7 +1837,8 @@ export async function runDmTurn(args: SkillActions & {
     /^(?:inspect|examine|read|check) /i.test(ordered[1]) && ordered[0].length <= 120 ? ordered[0] : undefined;
   if (result.promptRejected && solo && args.localCheck && !toolEvents.length && !solo.plannedCheck &&
       !args.recordedChecks?.length && !args.preparedTest && !context.combat?.active && offeredTools.ask_player &&
-      (firstStep || /^(carry|deliver|hand|pass|take|collect|pick)$/.test(verb ?? "")) && /^[\p{L}\p{N} ’'-]{1,180}[.!]?$/u.test(solo.text)) {
+      (firstStep || /^(carry|deliver|hand|pass|take|collect|pick)$/.test(verb ?? "") && transfer(solo.text)) &&
+      /^[\p{L}\p{N} ’'-]{1,180}[.!]?$/u.test(solo.text)) {
     const hero = context.party.find(h => h.id === solo.characterId && h.playerId === solo.playerId);
     if (hero && heroStatus(hero) === "standing" && args.resetDraft?.()) {
       const name = characterNarrationName(hero,context.party);

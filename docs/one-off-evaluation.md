@@ -53,6 +53,40 @@ the strongest pairs untouched and increased the caster pair's death rate
 (battles with any death) from 14% to 27%. Keep the shipped roster pending
 a candidate with better pacing and safety across parties.
 
+## Matched repeat on `7116210`
+
+Same protocol as `676c104`, including the matched three-homunculus roster.
+All eight children exited successfully; six victories and two defeats.
+
+| Metric | Prepared `e737df10` | Generated `a1d1e6d4` |
+| --- | ---: | ---: |
+| Valid turns | 83/83 | 60/60 |
+| Actions fulfilled / suggestions fulfilled | 72/103 · 55/72 | 76/84 · 59/62 |
+| Session mean / population SD (percentage points) | 77.0% / 19.5 | 90.4% / 9.0 |
+| Session range | 48–100% | 76–100% |
+| Unresolved routine | 0/45 | 1/51 |
+| Narration / coherence / pacing | 3.25 / 4.25 / 2.75 | 4 / 4.5 / 3.25 |
+| Agency / intent / payoff | 3.75 / 3.25 / 4.25 | 4.25 / 3.75 / 4.5 |
+| Severe sessions / clean endings | 2/4 · 4/4 | 0/4 · 2/4 |
+| Median / p95 response (ms) | 3629 / 6741 | 3688 / 11029 |
+
+Across all captured turns, single-move socket placements fell from 16 to
+12 and standalone lifts from six to zero. Deferred outcomes rose from
+eight to 16 and abandoned outcomes from six to 14. One 40-turn prepared
+session contributed 11 deferrals and ten abandonments. Repeated requests
+to place a peg **and** preview the display failed to bind; each left
+another unfinished action. The later parser correction passed all 11
+original states independently. It does not establish how a complete
+session would have played out. Keep the 1/5 pacing score and all grades.
+
+One generated review flagged a premature deduction. Another flagged a
+cover claim and an unsupported hazard explanation. The player's fight
+request mentioned the bench after a deferred preparation; that request
+alone cannot establish a mechanical benefit. The follow-up fix limits
+item-holder questions to recognized transfers. Cover narration still
+needs separate verification. A clean ending can coexist with a severe
+experience, so check both measures before expanding the sample.
+
 ## Matched repeat on `676c104`
 
 Same protocol as `927ef22`, with the revised prepared opening evidence

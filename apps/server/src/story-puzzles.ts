@@ -359,7 +359,7 @@ function operation(intent: string, puzzle: Puzzle) {
     // Reading the automatic light between two unconditional commands is
     // already covered by the placement response. Keep the explicit pull.
     if (puzzle.mechanics.socketBoard.reset==="free" && /\bglass strip\b/i.test(puzzle.mechanics.orientation ?? "")) {
-      intent=intent.replace(/^(.*\bsocket) to preview (?:the |its )?glass[ -]strip(?: light)?(?= without pulling (?:the )?handle[.!]?$|[.!]?$)/i,"$1 to preview the light");
+      intent=intent.replace(/^(.*\bsocket) (?:and|to) preview (?:the |its )?glass[ -]strip(?: light)?(?= without pulling (?:the )?handle[.!]?$|[.!]?$)/i,"$1 to preview the light");
       // Keep the explicit exclusion for the reset-and-place validator. It
       // still requires a selected peg and an available free lift.
       if (puzzle.mechanics.moves?.some(m=>m.at===1 && command(m.action)==="pull handle"))
