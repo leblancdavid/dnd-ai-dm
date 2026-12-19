@@ -50,7 +50,7 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
     const hero=names[action],request=parsed[action]!;
     if(request.kind!=="catch") {
       const quote=request.kind==="follow" ?
-        `${hero} follows the sliding ${plural} ${direction} and inspects ${request.inspection}: ${destination}. ${items.arrival}` :
+        `${hero} follows the sliding ${plural} ${direction} to ${destination}${request.inspection ? ` and inspects ${request.inspection}` : ""}. ${items.arrival}` :
         request.kind==="source" ? `${hero} follows the trail of ${plural} back to their source: ${items.source}.` :
         `${hero} inspects the ${plural} sliding ${direction}.${request.source?` They come from ${items.source}.`:""} ${items.outside}`;
       outcomes.push({action,status:"resolved",quote});

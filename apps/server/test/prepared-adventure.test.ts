@@ -95,6 +95,17 @@ test("distinct moving objects get separate checks without awarding the whole res
       `Inspect the ${plural} sliding ${direction} for a clue to ${topic.replace("’","'")}.`]).propose();
     assert.ok(destination?.kind==="decision");
     assert.ok(destination.text.includes(area.movingItems!.destination));
+    for(const route of [`across ${area.name}`,`and inspect their path through ${area.name}`]) {
+      const follow=`Follow the ${direction}-moving ${plural} ${route}.`;
+      const inspect=`Inspect the ${direction}-sliding ${plural} for clues to what is pulling them.`;
+      const local=batch([follow,inspect]).propose();
+      assert.ok(local?.kind==="decision");
+      assert.ok(local.text.includes(area.movingItems!.arrival));
+      assert.equal(batch([follow.replace(area.name,"a distant city"),inspect]).propose(),undefined);
+      const paired=batch([follow,second]);
+      paired.round.results.push({playerId:witnesses[1],skill:"sleightOfHand",success:true,summary:"Caught one.",challengeId:null});
+      assert.equal(paired.propose()?.kind,"decision");
+    }
     const source=batch([`Follow the ${direction}-sliding ${plural} to their source in ${area.name}.`,second]);
     source.round.results.push({playerId:witnesses[1],skill:"sleightOfHand",success:true,summary:"Caught one.",challengeId:null});
     const traced=source.propose();

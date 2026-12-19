@@ -4,7 +4,7 @@ type Area=CampaignPlan["areas"][number];
 type Supply=NonNullable<Area["movingItems"]>;
 type Request=
   | {kind:"catch";verb:string;target:string;purpose:string}
-  | {kind:"follow";inspection:string}
+  | {kind:"follow";inspection?:string}
   | {kind:"observe";source:boolean}
   | {kind:"source"};
 
@@ -38,6 +38,7 @@ export function movingRequest(items:Supply,location:string,input:string):Request
   const topics=items.topics?.map(normalize).filter(s=>/^[\p{L} '-]+$/u.test(s) &&
     !/\b(?:and|or|if|then|unless|without|before|after)\b/i.test(s)) ?? [];
   const purposes=[""," for clues"," for a cause or clue"," for what is moving them",
+    ...["moving","pulling","pushing"].map(verb=>` for clues to what is ${verb} them`),
     ...topics.flatMap(topic=>[` for a clue to ${topic}`,` for a visible connection to ${topic}`,
       ` for a source of ${topic}`,` to investigate ${topic}`])];
   const catchOne=text.match(/^catch and (open|inspect|examine) (.+)$/);
@@ -51,12 +52,17 @@ export function movingRequest(items:Supply,location:string,input:string):Request
   }
   const follow=text.match(/^follow the (.+)$/);
   if(follow) {
+    // A qualifier for the current room never authorizes a journey.
+    const here=normalize(location);
+    const local=["across","through","in"].map(prep=>` ${prep} ${here}`).find(s=>follow[1].endsWith(s));
+    const route=local ? follow[1].slice(0,-local.length) : follow[1];
     for(const label of group) {
-      if(!follow[1].startsWith(label)) continue;
-      const tail=follow[1].slice(label.length);
-      if([""," and inspect their destination"," and inspect where they lead",` through ${normalize(location)}`].includes(tail))
-        return {kind:"follow",inspection:tail.endsWith("lead")?"where they lead":"their destination"};
-      if(source && [" to their source",` to their source in ${normalize(location)}`].includes(tail)) return {kind:"source"};
+      if(!route.startsWith(label)) continue;
+      const tail=route.slice(label.length);
+      if(!tail) return {kind:"follow"};
+      const inspect=tail.match(/^ and (?:inspect|examine) (their (?:destination|path|route)|where they lead)$/);
+      if(inspect) return {kind:"follow",inspection:inspect[1]};
+      if(source && tail===" to their source") return {kind:"source"};
     }
     return;
   }

@@ -1194,6 +1194,16 @@ left a successful catch listed as unfinished. The third game scored 2
 on pacing after a simultaneous inspection stalled. A zero matrix exit
 does not establish a clean review or meet the release criteria.
 
+On `4adb64e` the level-3 four-seat Standard mixed party (seed 42)
+completed all five profiles cleanly. The model audit credited 51/51
+valid submissions and 46/46 executable selected suggestions. Fulfillment
+was 50/51; narration averaged 4.6 and payoff 5. The three level-4 martial
+Challenging custom repeats (seed 53) had two clean endings and 20/25
+valid, correct submissions. One rejected opening paired a local pursuit
+across the square with a successful catch. In `moving-items.ts`, bind
+local route qualifiers to the current area only. The same phrase with
+another location needs normal travel adjudication.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,
