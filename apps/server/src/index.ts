@@ -2572,7 +2572,7 @@ async function runTurnChain(
           if (openDecision({...play,session:{...play.session}},follow,players)) stagedDecision=follow;
         }
         if (rescue && openDecision({...play,session:{...play.session}},rescue,players)) stagedDecision=rescue;
-        const closing = !rescue && preparedEnding({...play,narrative:nextMemory},updatedProgress ?? progress,storyStages,battleWon,view.witnesses);
+        const closing = !rescue && preparedEnding({...play,narrative:nextMemory},updatedProgress ?? progress,storyStages,battleWon,view.witnesses,party);
         if (closing && recordStoryCheckpoint(closing.index,"resolved","completed",closing.route,closing.evidence,nextMemory).ok) {
           finalResult.text += `\n\n${closing.epilogue}`;
           narration = storyNarration(finalResult.text);

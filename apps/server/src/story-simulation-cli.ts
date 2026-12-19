@@ -1095,7 +1095,7 @@ for await (const beat of playtest()) {
   const closed=accepted && autonomous && ending==="completed" && closingTurn({
     publicTable:!privateTo,actions:actions.length,danger:update.danger,next:memory,text,hadPendingFinale,
     earnedQuote:actions.some(a=>a.actionId===proof?.actionId) ? proof?.quote : undefined}) && preparedEnding(play,play.progress!,
-    campaignStoryStages(plan,play.progress!),battleWon,view.witnesses);
+    campaignStoryStages(plan,play.progress!),battleWon,view.witnesses,party);
   if (closed) automaticCoda=closed;
   const closingNow=closed || (autonomous && !!ending);
   transcript.push({ scene, transition, withdrawals, intents: actions, rolls: round.results, text, question:closingNow ? undefined : question,

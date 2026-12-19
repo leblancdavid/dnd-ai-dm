@@ -75,6 +75,21 @@ and a shared audience. A branch flag on its own cannot expose an outcome.
 The original route price and restrictions on automatic endings still apply.
 See `prepared-adventure.test.ts` for partial audiences and both roll results.
 
+For a large investigation round, `informationRound` first checks each seat
+individually. It can then speak one finding for a group that used the same
+public command. Distinct actors and action IDs are required; each gets a
+receipt with the indices of that group. A second witness or an additional
+operation needs separate adjudication. The eight-investigator regression
+checks both the spoken paragraphs and the persisted evidence.
+
+`objectiveCommand` accepts a control with a purpose when the first sentence
+of its public explanation specifies that exact purpose after a recognized
+command. For example, “Open the sluice to fill the irrigation channels.”
+Changing the purpose, attaching conditions or adding another operation
+doesn't authorize the control. The existing battle and proof gates still
+apply. `preparedEnding` checks the current party for deaths among the public
+witnesses; an earlier fall alone does not justify a memorial.
+
 When a replay fails, describe the missing capability without proper names,
 locations or quoted commands. For example, “a group can travel with a
 guide after a witnessed preparation and explicit agreement” applies to

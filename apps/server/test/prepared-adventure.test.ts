@@ -176,6 +176,22 @@ test("eight investigators hear each shared lead once and keep individual receipt
   assert.equal(propose(),undefined);
 });
 
+test("a control can include its offered purpose, never a different effect or a second action",async()=>{
+  const {plan}=await generateScenario(christmas);
+  const cord=plan.mainStory.climax!.routes![1].objective!;
+  const valve={commands:["Open the sluice"],result:"Water rushes into the fields.",
+    explanation:"Open the sluice to fill the irrigation channels. The reservoir runs dry."};
+  for(const [objective,request] of [[cord,"Pull the lantern cord to light every home tonight."],
+    [valve,"Open the sluice to fill the irrigation channels."]] as const) {
+    const direct=objectivePassage(objective.commands[0],objective,"Cora");
+    assert.ok(direct);
+    assert.equal(objectivePassage(request,objective,"Cora"),direct);
+    for(const unsafe of [request.replace("."," and close the gate."),`If safe, ${request}`,
+      request.replace(/ to .+/," to save everyone."),request.replace(".","?")])
+      assert.equal(objectivePassage(unsafe,objective,"Cora"),undefined,unsafe);
+  }
+});
+
 test("each published level and party size passes the engine review, including fixed-size tables",async()=>{
   for (const entry of PREPARED_ADVENTURES) for (const level of entry.levels) {
     const input=NewCampaignSchema.parse({preparedAdventure:entry.id,oneOffHours:entry.hours,
@@ -500,6 +516,11 @@ test(`${input.preparedAdventure}: both paid and solved paths require battle and 
     if (outcome==="bypassed") assert.equal(closing,undefined);
     else if(input===christmas) {
       assert.match(closing!.epilogue,route===0 ? /candles/ : /sunrise/);
+      const lost={...benchmarkParty(1,3,BENCHMARK_PARTY)[0],name:"Dax",playerId:"b",hp:0,life:{status:"dead" as const}};
+      const ending=(hero:typeof lost)=>preparedEnding(play,progress,["climax"],true,view.witnesses,[hero])!.epilogue;
+      assert.match(ending(lost),/Dax, who died/);
+      assert.equal(ending({...lost,hp:4}),closing!.epilogue);
+      assert.equal(ending({...lost,playerId:"elsewhere"}),closing!.epilogue);
       const task=plan.mainStory.milestones[0].skillChallenges![0];
       for(const status of ["success","failure"] as const){
         memory.branchResults=[{subject:"parcels",outcome:status}];

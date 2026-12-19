@@ -12,6 +12,7 @@ import { clauses, contestedActions, deliveryTarget, permissionRequest, reciproca
 import { applyFollowUps, branchEffects, climaxArea, oppositionAt, witnessedTerms } from "./story-director";
 import { requestsControl } from "./story-puzzles";
 import { heroStatus } from "./story-benefits";
+import { characterNarrationName } from "./story-narration";
 import { keyOf } from "./story-intent";
 import { settledPuzzles } from "./story-progression";
 export { keyOf, settledPuzzles };
@@ -385,7 +386,7 @@ function branchCoda(plan:CampaignPlan,memory:NarrativeMemory,witnesses:string[])
 /** Only a public one-shot with a saved proof and a speakable prepared coda
  * can close immediately. Leave instructions and conditional costs to the DM. */
 export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, stages:(StoryStage|null)[],
-  won:boolean, witnesses:string[]) {
+  won:boolean, witnesses:string[],party:Character[]=[]) {
   const {plan,narrative} = play;
   const finale = narrative?.finale;
   if (!won || plan?.length !== "one-off" || !plan.mainStory.climax?.requiredBattle || !narrative || !finale?.proof ||
@@ -416,7 +417,14 @@ export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, sta
       !witnesses.every(id => source.witnesses!.includes(id)) ||
       unverifiedEnding(epilogue) ||
       superseded(narrative,epilogue) || endingError(play,progress,stages,"completed",finale.route,objective.result,won)) return;
-  return {index:stages.length-1,route:finale.route,evidence:objective.result,epilogue};
+  // A victory can still cost a life. Only the current public party sheet
+  // can distinguish death from a knockdown or a subsequent revival.
+  const fallen=party.filter(h=>h.playerId && witnesses.includes(h.playerId) && heroStatus(h)==="dead")
+    .map(h=>characterNarrationName(h,party));
+  const names=fallen.length>1 ? `${fallen.slice(0,-1).join(", ")} and ${fallen.at(-1)}` : fallen[0];
+  const remembrance=names ? `There is a quiet moment for ${names}, who died and will be missed.` : "";
+  return {index:stages.length-1,route:finale.route,evidence:objective.result,
+    epilogue:remembrance ? `${remembrance}\n\n${epilogue}` : epilogue};
 }
 
 function wordsIn(text:string,name:string) {

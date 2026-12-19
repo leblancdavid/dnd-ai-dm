@@ -137,6 +137,17 @@ export function objectiveCommand(text:string, objective:Objective) {
   if (/[?;"“”]|[.!]\s*\S/.test(text) || interpret(text).excluded || interpret(text).condition) return;
   // A stated purpose must be the very effect the player was offered. Never
   // strip a second command or infer an unnamed target from a similar noun.
+  const offered=objective.explanation?.split(/[.!?]/,1)[0].trim();
+  if(offered && /^[\p{L} ’'-]+$/u.test(offered) &&
+      !/\b(and|or|then|before|after|without|unless|if|not|never|instead)\b/i.test(offered)) {
+    const [operation,purpose,...more]=offered.split(/ to /i);
+    if(purpose && !more.length && matchingCommand(operation,objective.commands) &&
+        /^(light|guide|save|protect|restore|power|supply|warm|illuminate|rescue|drain|fill) /i.test(purpose)) {
+      const request=text.trim().replace(/[.!]$/,"").split(/ to /i);
+      if(request.length===2 && keyOf(request[1])===keyOf(purpose))
+        return matchingCommand(request[0],objective.commands);
+    }
+  }
   const explanation = ` ${command(objective.explanation ?? "")} `;
   const effect=explanation.match(/^ (\p{L}+) (\p{L}+) feeds prepared (\p{L}+) /u);
   if (effect && words(objective.result).includes(effect[3])) {

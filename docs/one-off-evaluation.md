@@ -1107,6 +1107,14 @@ warning appeared twice in the review transcript; the simulator now records
 it once when the local handoff already spoke it. The plan changed between
 the two pilots, so these are descriptive comparisons.
 
+Three single-profile probes on `f90a474` used the impatient player with
+independent action and repeat reviews. The eight-seat level-5 Story suggestion
+run and two-seat level-2 Standard mixed run were clean (21/21 adjudications
+judged correct). The four-seat level-4 Challenging custom run failed:
+8/11 adjudications judged correct, a repeated deferral for a control with
+its stated purpose, and a missing death acknowledgment. Keep this failure
+in the denominator. Each probe used a different composition and seed.
+
 Round 39 (`58c1e28`, previous ten generated inputs) yielded seven verified
 game endings, five clean endings, 266/326 fulfilled submissions and five
 critical continuity findings. Three children exited nonzero. Different
