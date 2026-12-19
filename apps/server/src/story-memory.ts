@@ -10,6 +10,7 @@ import { locationEvidence, npcNames, npcPresence } from "./story-presence";
 import { actorMention, preparedSequence, subjectMatch, command, thwarted, checkSetback, causalResult, matchesAction, objectiveCommand, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence, introductionQuestion, introExchange, executesUnconfirmed, fasteningPassage, approachedFastening, nonEvent } from "./story-intent";
 import { climaxArea, direct, localContacts, observationSubject, oppositionAt, record, requestedServing } from "./story-director";
 import { caughtObjectFinding, helpAndAsk, helpExchange } from "./story-intent";
+import { pulledClear } from "./moving-items";
 import type { InspectionProof } from "./story-round";
 import { unavailableCover } from "./story-roster";
 import { accessInspection, equipmentOffer, namedTool, openingHandoff, permissionFor, permissionRequest, promisedCollection, witnessedOffer } from "./story-operations";
@@ -855,6 +856,10 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
     }
     if (hero && !puzzle && parts.length===2 && entry.status==="success") {
       const actor=characterNarrationName(hero,party);
+      const supply=plan?.areas.find(a=>a.id===view.areaId)?.movingItems;
+      if(supply && plan?.openingAreaId===view.areaId && hero.hp>0 && !hero.supplies?.contactMadness &&
+          view.witnesses.includes(playerId) && pulledClear(supply,actor,intent,entry.quote) &&
+          assertedEvidence(spoken,entry.quote)) continue;
       const first=entry.quote.split(/(?<=[.!?])\s+/)[0];
       if ((entry.quote===fasteningPassage(intent,actor) || approachedFastening(intent,actor,first) &&
           !checkSetback(intent,entry.quote) && !/\b(?:slips|comes loose|breaks free|mistaken|instead)\b/i.test(entry.quote)) &&

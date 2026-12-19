@@ -98,6 +98,14 @@ test("direct first aid stages one Medicine roll and only its success stabilizes 
   assert.equal(target,patient);
   assert.equal(stabilizationTarget(party,action,[action.playerId]),undefined);
   assert.equal(stabilizationTarget(party,{...action,text:"Ask someone to stabilize Ada."}),undefined);
+  for(const text of ["Stabilize Ada with first aid.","Give Ada first aid.","Give first aid to Ada."]) {
+    assert.equal(stabilizationTarget(party,{...action,text}),patient);
+    await runDmTurn({context,history:[],plan,tools,localCheck:true,skillActions:[{...action,text}],memory:emptyMemory(),
+      onEvent:()=>assert.fail("Wait for the roll"),onRequest:()=>assert.fail("Stage first aid locally")});
+  }
+  assert.deepEqual(checks.map(c=>[c.skill,c.dc]),Array(4).fill(["medicine",10]));
+  for(const text of ["Give Ada the first aid kit.","Stabilize Ada if safe.","Stabilize Ada and take her sword."])
+    assert.equal(stabilizationTarget(party,{...action,text}),undefined);
   assert.equal(recordedStabilization(target,checks[0],false),undefined);
   assert.equal(recordedStabilization(target,{skill:"perception",dc:10},true),undefined);
   const saved=JSON.parse(JSON.stringify(recordedStabilization(target,checks[0],true)));

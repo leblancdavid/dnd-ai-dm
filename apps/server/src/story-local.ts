@@ -1,5 +1,5 @@
 import type { CampaignPlan, Character, NarrativeMemory, RequestDecisionInput, SkillCheckRound } from "@dnd/shared";
-import { accessChallenge, authoredCheck, compoundInspection, fasteningTarget, heroStatus, investigationChallenge, recordedOutcomes } from "./story-benefits";
+import { accessChallenge, authoredCheck, compoundInspection, fasteningTarget, firstAidPatient, heroStatus, investigationChallenge, recordedOutcomes, rescueDecision } from "./story-benefits";
 import { localContacts, preparedObservation } from "./story-director";
 import { command, fasteningPassage, interpret, matchesAction, words } from "./story-intent";
 import { checkStoryUpdate, uncoveredActions, type StoryUpdate } from "./story-memory";
@@ -385,6 +385,25 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
   const shared=(text:string,question:string,suggestions:string[],outcomes:StoryUpdate["outcomes"]):Proposal=>
     ({kind:"decision",text,prompt:{playerId:null,question,suggestions,suggestionChecks:suggestions.map(()=>null),story:{outcomes}}});
 
+  // The engine has already applied the roll. Never infer a recovery from
+  // a Medicine result alone, or let narration restore hit points.
+  if(solo && battleWon && memory?.finale && !danger && !conflict && results.length===1 &&
+      results[0].playerId===solo.playerId && results[0].skill==="medicine" && results[0].challengeId===null) {
+    const patient=firstAidPatient(party,solo,witnesses);
+    const {success}=results[0];
+    if(patient && typeof success==="boolean" && heroStatus(patient)===(success?"stable":"dying")) {
+      const name=characterNarrationName(patient,party);
+      const quote=success ? `${names[0]} stabilizes ${name} with first aid. ${name} is breathing steadily but still unconscious.` :
+        `${names[0]} tries to stabilize ${name} with first aid, but ${name} is still dying.`;
+      const story:StoryUpdate={outcomes:[{action:0,status:success?"success":"failure",quote}]};
+      const rescue=rescueDecision(party,witnesses);
+      if(valid(quote,story) && !checkDisposition(round,story.outcomes!,names))
+        return {kind:"decision",text:quote,prompt:{playerId:null,story,
+          question:rescue?.question ?? "What do you do for your companions now?",
+          suggestions:rescue?.suggestions ?? ["Check on the party","Review the outcome"],
+          suggestionChecks:rescue?.suggestionChecks ?? [null,null]}};
+    }
+  }
   if(area.movingItems && !puzzleScene && !danger && !conflict && !battleWon) {
     const batch=movingItemRound(turn,names,witnesses) ?? requestCatch(turn,names,witnesses);
     if(batch && (batch.kind==="check" || valid(batch.text,batch.prompt.story))) return batch;

@@ -20,6 +20,17 @@ export function caughtItemQuote(items:Supply,hero:string,request:Extract<Request
   return `${hero} catches ${caught}${finish}`;
 }
 
+// An exact coordinated sentence can share its actor and plural object.
+// No inference about the rest of the supply or its ownership follows.
+export function pulledClear(items:Supply,hero:string,intent:string,quote:string) {
+  if(!items.hazard) return false;
+  const hazard=normalize(items.hazard);
+  const hazards=[hazard,hazard.split(" ").at(-1)!];
+  const target=`the nearest ${items.plural}`;
+  return hazards.some(h=>normalize(intent)===`catch ${target} and pull them clear of the ${h}` &&
+    [h,hazard].some(label=>normalize(quote)===`${normalize(hero)} catches ${target} and pulls them clear of the ${label}`));
+}
+
 // Public information requests leave the first physical opportunity open.
 // Do not extend that permission to favors, mixed operations or prior rolls.
 export function openingQuestionsOnly(area:Area,memory:NarrativeMemory,submitted:Set<string|undefined>,audience:string[]) {

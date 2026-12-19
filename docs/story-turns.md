@@ -191,6 +191,17 @@ separate from the negotiation receipt and test both submission orders.
 `branchEffects` records negotiation once, never a successful player check.
 See the parcel and bottle cases in `prepared-adventure.test.ts`.
 
+After a climactic victory, a successful Medicine roll can still leave a
+patient dying if the request did not identify them. `firstAidPatient`
+binds direct requests such as “Stabilize Ada with first aid” to a unique
+present ally. `stabilizationTarget` requires a dying patient before the
+roll. The server and simulator apply `recordedStabilization` for a successful
+DC 10 Medicine check. `localProposal` checks the resulting life status
+before narrating first aid after a finale. Stable heroes stay at zero hit
+points. Giving first aid moves no possessions; giving a first aid kit
+requires a transfer. See `chatgpt.integration.test.ts` for roll staging
+and `prepared-adventure.test.ts` for both outcomes.
+
 `jointCleanup` is an optional two-person task for sealing a container
 and clearing debris. Author equivalent commands in the same order, with
 materials already present and free to use. Optionally set `clearFirst`

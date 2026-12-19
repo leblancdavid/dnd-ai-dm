@@ -4,7 +4,8 @@ import { CampaignPlaySchema, NewCampaignSchema, PREPARED_ADVENTURES, encounterMo
 import { benchmarkParty, BENCHMARK_PARTY } from "../src/combat-benchmark-party";
 import { localProposal } from "../src/story-local";
 import { battleWarning, rosterView, unavailableCover } from "../src/story-roster";
-import { availableCover } from "../src/story-benefits";
+import { availableCover, recordedStabilization, stabilizationTarget } from "../src/story-benefits";
+import { transfer } from "../src/story-operations";
 import { storyAdjudication } from "../src/story-adjudication";
 import { sceneBlueprint, turnBrief } from "../src/turn-brief";
 import { deferredOutcomes } from "../src/story-round";
@@ -112,6 +113,42 @@ test("the opening brief separates visible movement from unopened contents",async
   assert.ok(!brief("Catch and open a parcel.").includes(items.inside));
 });
 
+test("first aid after victory reflects the actual patient's condition and moves no equipment",async()=>{
+  assert.equal(transfer("Give Ben first aid."),undefined);
+  assert.equal(transfer("Give first aid to Ben."),undefined);
+  assert.equal(transfer("Give Ben the first aid kit.")?.item,"first aid kit");
+  for(const input of [christmas,brief]) {
+    const generated=await generateScenario(input),{plan}=generated,area=plan.areas.at(-1)!;
+    const progress=campaignLobby(input,generated).play.progress!;
+    progress.currentAreaId=area.id;
+    const memory=emptyMemory();
+    memory.finale={route:0,condition:"test"};
+    for(const success of [false,true]) {
+      const party=benchmarkParty(2,3,BENCHMARK_PARTY),witnesses=party.map(h=>h.playerId!);
+      party[0].name="Dax";
+      party[1]={...party[1],name:"Ben",hp:0,life:{status:"dying",successes:0,failures:2}};
+      const actions=[{actionId:"aid",characterId:party[0].id,playerId:witnesses[0],text:"Stabilize Ben with first aid."}];
+      const results=[{playerId:witnesses[0],skill:"medicine" as const,success,challengeId:null,summary:"Medicine check"}];
+      const propose=()=>localProposal({party,plan,memory,area,actions,results,settled:new Set([0]),battleWon:true,puzzleScene:false});
+      if(success) assert.equal(propose(),undefined);
+      party[1]=recordedStabilization(stabilizationTarget(party,actions[0]),{skill:"medicine",dc:10},success) ?? party[1];
+      const p=propose();
+      assert.ok(p?.kind==="decision");
+      assert.match(p.text,success?/still unconscious/:/still dying/);
+      const turn={plan,progress,memory,party,view:{location:area.name,areaId:area.id,witnesses},
+        round:{actions,results,party:true},stages:[],victory:true,privateTurn:false,
+        text:p.text,update:p.prompt.story,question:p.prompt.question};
+      const verdict=assessTurn(turn);
+      assert.ok(verdict.accepted,JSON.stringify(verdict));
+      assert.equal(commitTurn(turn,true).custody?.length ?? 0,0);
+      if(success) {
+        const quote="Dax gives Ben first aid. Ben is no longer dying, but remains unconscious.";
+        assert.ok(assessTurn({...turn,text:quote,update:{outcomes:[{action:0,status:"success",quote}]}}).accepted);
+      }
+    }
+  }
+});
+
 test("comparison contrasts heard evidence without naming a remaining option",()=>{
   for(const [device,yes,no] of [["socket","plays","cannot play"],["key","serves","cannot serve"]]) {
     const first=`The book says the left ${device} ${yes} the drum.`;
@@ -150,6 +187,15 @@ test("distinct moving objects get separate checks without awarding the whole res
     };
     const first=`Catch and open a ${singular} from the stack sliding ${direction}.`;
     const second=`Catch and inspect one of the ${plural} sliding ${direction}.`;
+    const hazard=area.movingItems!.hazard!;
+    const intent=`Catch the nearest ${plural} and pull them clear of the ${hazard.split(" ").at(-1)}.`;
+    const quote=`Ada catches the nearest ${plural} and pulls them clear of the ${hazard}.`;
+    const verify=(text:string)=>checkStoryUpdate({outcomes:[{action:0,status:"success",quote:text}]},text,
+      plan,emptyMemory(),view,[],party,[intent],[witnesses[0]]);
+    assert.equal(verify(quote),null);
+    assert.ok(verify(quote.replace("pulls","Ben pulls")));
+    assert.ok(verify(quote.replace(hazard,"fire")));
+    assert.ok(verify(quote.replace("and pulls","but cannot pull")));
     const specific=`Catch the ${singular} sliding toward ${area.movingItems!.destination}.`;
     const any=`Catch a ${singular} before it lands in the ${area.movingItems!.hazard!.split(" ").at(-1)}.`;
     assert.equal(batch([specific,specific]).propose(),undefined);

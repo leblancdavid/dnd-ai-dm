@@ -312,14 +312,21 @@ export function heroStatus(hero:Character) {
 
 // A generic Medicine roll (diagnosis, poison, etc.) is not first aid.
 // Resolve only a direct request naming one other hero in the same scene.
-export function stabilizationTarget(party:Character[],action:SkillCheckRound["actions"][number] & {characterId:string},audience?:string[]) {
-  const match=action.text.trim().match(/^(?:I )?(?:try (?:again )?to )?(?:stabili[sz]e|(?:give|administer|apply) first aid to) ([\p{L} ’'-]+?)(?: again)?[.!]?$/iu);
-  if (!match) return;
+export function firstAidPatient(party:Character[],action:SkillCheckRound["actions"][number] & {characterId:string},audience?:string[]) {
+  const request=action.text.trim().replace(/^(?:I )?(?:try (?:again )?to )?/i,"").replace(/(?: again)?[.!]?$/i,"");
+  const name=request.match(/^stabili[sz]e ([\p{L} ’'-]+?)(?: with first aid)?$/iu)?.[1] ??
+    request.match(/^(?:give|administer|apply) first aid to ([\p{L} ’'-]+)$/iu)?.[1] ??
+    request.match(/^give ([\p{L} ’'-]+) first aid$/iu)?.[1];
+  if (!name) return;
   const present=party.filter(h=>h.playerId && (!audience || audience.includes(h.playerId)));
   const medic=present.find(h=>h.id===action.characterId && h.playerId===action.playerId);
-  const targets=present.filter(h=>h.name.toLowerCase()===match[1].toLowerCase());
-  if (medic && heroStatus(medic)==="standing" && targets.length===1 && targets[0].id!==medic.id &&
-      heroStatus(targets[0])==="dying") return targets[0];
+  const targets=present.filter(h=>h.name.toLowerCase()===name.toLowerCase());
+  if (medic && heroStatus(medic)==="standing" && targets.length===1 && targets[0].id!==medic.id) return targets[0];
+}
+
+export function stabilizationTarget(...args:Parameters<typeof firstAidPatient>) {
+  const target=firstAidPatient(...args);
+  if(target && heroStatus(target)==="dying") return target;
 }
 
 export function recordedStabilization(target:Character|undefined,check:{skill:string;dc:number},success:boolean) {

@@ -1318,6 +1318,17 @@ The custom misses were an incomplete description inside a marked object,
 two compatible cleanup actions and a request for immediate help beside
 a public warning. The later portable-object changes were absent here.
 
+Batch 21 (`90b189e`, seed 211) reached 12/15 clean verified endings.
+Mixed input: two level-2 heroes on Story and eight level-5 heroes on
+Standard each finished 5/5 clean, with 113/113 correct and valid
+submissions and 103/103 executable selections combined. Narration averaged
+5 and 4.2 respectively. The four-hero level-3 Standard custom group had
+2/5 clean endings, 36/40 correct and valid, p95 10452 ms and one severe
+session. Two games failed on the same first-aid wording with a dying
+hero; both successful rolls left the patient dying. The third rejected a
+catch and pull sharing one actor and object. Keep all three failed exits
+when comparing changes, even if their captured drafts later validate.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,
