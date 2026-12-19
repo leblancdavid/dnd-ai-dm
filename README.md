@@ -338,6 +338,28 @@ device, `npm start` serves the built app at `http://127.0.0.1:8787`.
    For a single target, select a party member or enemy in the combat panel.
    Check the action and target beside the roll button before confirming.
    The encounter map is optional for selecting individual creatures.
+   Open **Heal & aid** on your turn for potions, first aid, class abilities
+   and shortcuts to prepared support spells. In Full view on a narrow screen,
+   use **Action category**. A **Dying** alert leads to the same options.
+   - **Restore HP:** choose an injured hero. To give a potion, choose the
+     recipient within 5 feet and press the button with their name.
+   - **Stabilize:** within 5 feet, attempt a DC 10 Medicine check or spend a
+     healer’s kit use. A stable hero stops making death saves and stays at 0 HP.
+   - **Help an attack:** choose an enemy within 5 feet to distract. The next
+     ally to attack it before your next turn gets advantage. Look for **Help
+     on next attack** on the enemy roster.
+   - **Help a check:** choose a teammate within 5 feet and a task. Your action
+     gives them advantage on their next matching Search, Medicine or encounter
+     check before your next turn.
+   - **Pass supplies:** choose an item and hand one to a conscious teammate
+     within 5 feet. They keep it for later. The first handoff uses your free
+     object interaction if available; another costs an action.
+   - **Carry to safety:** share a map zone with a dying or stable hero, then
+     choose a clear ground path. Moving together costs twice the usual movement.
+     Disengage first if leaving would trigger an attack. Death saves continue
+     until the hero is stabilized or healed.
+   - **Search** and interactions with nearby objects are also under **Heal & aid**.
+     For Dodge or Disengage, use **Defend** or **Movement**.
 6. If a player changes devices, they join with the table code plus their recovery
    code. The old device is disconnected and a fresh token/code pair is issued.
 7. Sessions are remembered per browser tab, so one device can hold both a host

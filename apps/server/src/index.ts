@@ -256,6 +256,7 @@ import {
   applyHideRoll, hidingObservers, rollHeroStealth,
   savingThrowModifier,
   applySearchRoll, rollSearchCheck,
+  checkHelpers, consumeCheckHelp, resolveTeamwork,
   skillCheckModifier,
   SKILL_ABILITY,
   reliableTalentMinimum,
@@ -7265,6 +7266,15 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       outcomeState = outcome === "ongoing" ? maneuver.state : { ...maneuver.state, active: false };
       persistCombat(campaignId, outcomeState);
       message = maneuver.message;
+    } else if (input.kind === "help-check" || input.kind === "carry-ally" || input.kind === "pass-supply") {
+      const recipient = getCharacterById(input.targetId);
+      if (!recipient || recipient.campaignId !== campaignId) return { error: "Choose a teammate in this encounter." };
+      const result = resolveTeamwork(combat, character, recipient, input);
+      if (!result.ok) return { error: result.error };
+      for (const changed of result.updated ?? []) updateCharacter(changed);
+      outcomeState = result.state;
+      persistCombat(campaignId, outcomeState);
+      message = dmMessage(campaignId, result.summary);
     } else if (input.kind === "help") {
       const spent = spendCombatAction(combatTurn(combat));
       if (!spent.ok) return { error: spent.error };
@@ -7314,17 +7324,20 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         spent.turn = { ...spent.turn, supremeSneak: true };
       }
       const guidance = spendRollCantrip(combat, actor.id, "guidance", input.kind !== "haste-action" && input.useGuidance);
-      const state = { ...guidance.state, turn: spent.turn };
+      const assistance = patientId ? { kind: "medicine" as const, patientId }
+        : input.kind === "search" ? { kind: "search" as const } : undefined;
+      const assisted = assistance && checkHelpers(combat, actor, assistance).length > 0;
+      const state = { ...(assistance ? consumeCheckHelp(guidance.state, actor, assistance) : guidance.state), turn: spent.turn };
       const checking = currentCombatant(state)!;
       const skill = input.kind === "stabilize" ? "medicine" : input.kind === "search" ? "perception" : "stealth";
       if (skill === "stealth" && !hidingObservers(state, checking).length) {
         return { error: "You need a place where at least one enemy cannot see you clearly." };
       }
       const roll = skill === "stealth" ? rollHeroStealth(checking, character, undefined, guidance.roll?.total, state)
-        : skill === "medicine" ? rollMedicineCheck(character, combatCheckMode(checking, "wis", false, false, state),
+        : skill === "medicine" ? rollMedicineCheck(character, combatCheckMode(checking, "wis", assisted, false, state),
           undefined, guidance.roll?.total, checking)
         : rollSearchCheck(state, checking, undefined, skillCheckModifier(character, skill, checking) + (guidance.roll?.total ?? 0),
-          reliableTalentMinimum(character, skill));
+          reliableTalentMinimum(character, skill), assisted);
       if (checking.inspiration && checking.inspiration.expiresRound > combat.round) {
         narrateAction = false;
         outcomeState = { ...state, pendingReaction: { kind: "check-inspiration", id: newId(), skill, budget,

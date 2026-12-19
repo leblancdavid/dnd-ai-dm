@@ -1,6 +1,6 @@
 import { ENCOUNTER_TASK_LABELS, THIEVES_TOOLS, characterSupplies, type Character, type Combatant, type CombatState,
   type EncounterLayout } from "@dnd/shared";
-import { combatCheckMode, currentCombatant, isThief, reliableTalentMinimum, resolveAbilityCheck, skillCheckModifier,
+import { checkHelpers, consumeCheckHelp, combatCheckMode, currentCombatant, isThief, reliableTalentMinimum, resolveAbilityCheck, skillCheckModifier,
   validSaveFace, type D20Result } from "@dnd/rules-engine";
 import { toolCheckOptions } from "./exploration-checks";
 
@@ -21,7 +21,8 @@ export function encounterTaskCheck(state: CombatState, hero: Character, actor: C
   return {
     modifier: profile ? profile.modifier : skillCheckModifier(hero, "sleightOfHand", actor),
     minimumFace: profile ? profile.minimumFace : reliableTalentMinimum(hero, "sleightOfHand"),
-    mode: combatCheckMode(actor, "dex", false, !!profile && profile.mode === "disadvantage", state),
+    mode: combatCheckMode(actor, "dex", checkHelpers(state, actor, { kind: "task", taskId: task.id }).length > 0,
+      !!profile && profile.mode === "disadvantage", state),
   };
 }
 
@@ -45,7 +46,7 @@ export function finishEncounterTask(state: CombatState, actor: Combatant, task: 
   const layout = state.layout!;
   const tools = task.kind === "lock" || task.kind === "trap";
   return {
-    state: { ...state, layout: { ...layout,
+    state: { ...consumeCheckHelp(state, actor, { kind: "task", taskId: task.id }), layout: { ...layout,
       tasks: layout.tasks?.map(entry => success && entry.id === task.id ? { ...entry, completed: true as const } : entry),
     } },
     name: tools ? "tool_check" : check ? "ability_check" : "encounter_task",

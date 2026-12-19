@@ -1932,6 +1932,143 @@ test("a grapple escape keeps its Acrobatics roll through reload and costs one ac
   expect((await state()).combat!.combatants.find(actor => actor.kind === "pc")!.inspiration).toBeUndefined();
 });
 
+test("teamwork on a phone passes a potion without drinking it and helps a specific task", async ({ page, request }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  const state = await openSavedCombat(page, request, "cleric", (combat, hero) => {
+    hero.supplies!.healingPotions = 1;
+    combat.layout = { partyStart: "near", enemyStart: "far", zones: [{ id: "near", name: "Near", exit: true }, { id: "far", name: "Far" }],
+      paths: [{ from: "near", to: "far", feet: 10 }],
+      tasks: [{ kind: "sleight-of-hand", name: "Lift the key", id: "key", zoneId: "near", dc: 14 }] };
+    for (const c of combat.combatants) c.zoneId = c.kind === "pc" ? "near" : "far";
+  }, 300, "ogre", true);
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  await actions.getByRole("combobox", { name: "Action category" }).selectOption({ label: "Heal & aid" });
+  const rio = (await state()).characters.find(c => c.name === "Rio")!;
+  await actions.getByLabel("Supply to hand over").selectOption("potion-of-healing-common");
+  await actions.getByRole("button", { name: /Pass one to Rio/ }).click();
+  await expect.poll(async () => (await state()).characters.find(c => c.id === rio.id)?.supplies?.healingPotions)
+    .toBe((rio.supplies?.healingPotions ?? 0) + 1);
+  await actions.getByRole("button", { name: "Help Rio: Lift the key" }).click();
+  await expect.poll(async () => (await state()).combat?.combatants.find(c => c.name === "Ada")?.checkHelp)
+    .toEqual({ targetId: rio.id, check: { kind: "task", taskId: "key" } });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("teamwork carries a dying ally along a clear path and preserves death saves", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "cleric", (combat, _hero, [patient]) => {
+    combat.layout = { partyStart: "near", enemyStart: "far",
+      zones: [{ id: "near", name: "Near" }, { id: "far", name: "Far" }, { id: "gate", name: "Gate", exit: true }],
+      paths: [{ from: "near", to: "far", feet: 30 }, { from: "near", to: "gate", feet: 10 }] };
+    for (const c of combat.combatants) c.zoneId = c.kind === "pc" ? "near" : "far";
+    const fallen = combat.combatants.find(c => c.id === patient.id)!;
+    fallen.hp = patient.hp = 0;
+    fallen.life = patient.life = { status: "dying", successes: 1, failures: 2 };
+    fallen.conditions.push("unconscious");
+  }, 300, "ogre", true);
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  await actions.getByRole("button", { name: "Heal & aid", exact: true }).click();
+  await expect(actions.getByRole("button", { name: /Carry to Far/ })).toBeDisabled();
+  await actions.getByRole("button", { name: /Carry to Gate · 20 ft/ }).click();
+  await expect.poll(async () => (await state()).combat?.turn?.movementSpent).toBe(20);
+  const party = (await state()).combat!.combatants.filter(c => c.kind === "pc");
+  expect(party.map(c => c.zoneId)).toEqual(["gate", "gate"]);
+  expect(party.find(c => c.name === "Rio")?.life).toEqual({ status: "dying", successes: 1, failures: 2 });
+});
+
+test("focused aid separates first aid, healing magic and potion recipients on a phone", async ({ page, request }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
+  const state = await openSavedCombat(page, request, "cleric", (combat, hero, [patient]) => {
+    hero.supplies!.healingPotions = 1;
+    const fallen = combat.combatants.find(actor => actor.id === patient.id)!;
+    fallen.hp = patient.hp = 0;
+    fallen.life = patient.life = { status: "dying", successes: 1, failures: 2 };
+    fallen.conditions.push("unconscious");
+  }, 300, "ogre", true, "healing_word");
+  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.getByLabel("My combat view").selectOption("focused");
+  await page.getByRole("tab", { name: "Story", exact: true }).click();
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  const aid = actions.getByRole("button", { name: "Heal & aid", exact: true });
+  await expect(aid).toBeVisible();
+  await actions.getByRole("button", { name: /Dying: Rio/ }).click();
+  await expect(actions.getByRole("button", { name: "Help", exact: true })).toHaveCount(0);
+  await actions.getByRole("button", { name: /Stabilize Rio/ }).click();
+  await expect(actions.getByRole("group", { name: "Turn controls" })).toContainText("Rio");
+  await expect(actions.getByRole("button", { name: "Roll Medicine check" })).toBeEnabled();
+  await actions.getByRole("button", { name: "Back to aid options" }).click();
+  await actions.getByRole("button", { name: /Healing Word.*bonus action/ }).click();
+  await expect(actions.getByRole("combobox", { name: "Spell", exact: true })).toHaveValue("healing_word");
+  await expect(actions.getByRole("button", { name: "Cast spell", exact: true })).toBeDisabled();
+  await aid.click();
+  const before = await state();
+  const rio = before.characters.find(c => c.name === "Rio")!;
+  expect(rio.hp).toBe(0);
+  await actions.getByLabel(/Potion recipient/).selectOption(rio.id);
+  await actions.getByRole("button", { name: /Give potion to Rio/ }).click();
+  await expect.poll(async () => (await state()).characters.find(c => c.id === rio.id)?.hp).toBeGreaterThan(0);
+  expect((await state()).characters.find(c => c.name === "Ada")?.supplies?.healingPotions).toBe(0);
+});
+
+test("ranged aid works when the dying hero is too far for Medicine or a potion", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "cleric", (combat, hero, [patient]) => {
+    combat.layout = { partyStart: "near", enemyStart: "far", zones: [{ id: "near", name: "Near", exit: true }, { id: "far", name: "Far" }],
+      paths: [{ from: "near", to: "far", feet: 40 }] };
+    for (const c of combat.combatants) c.zoneId = c.id === hero.id ? "near" : "far";
+    hero.supplies!.healingPotions = 1;
+    const fallen = combat.combatants.find(c => c.id === patient.id)!;
+    fallen.hp = patient.hp = 0;
+    fallen.life = patient.life = { status: "dying", successes: 0, failures: 1 };
+    fallen.conditions.push("unconscious");
+  }, 300, "ogre", true, "healing_word");
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  await actions.getByRole("button", { name: "Heal & aid", exact: true }).click();
+  await expect(actions.getByRole("button", { name: "Open movement" })).toBeVisible();
+  await expect(actions.getByRole("button", { name: /Stabilize Rio/ })).toHaveCount(0);
+  await expect(actions.getByLabel(/Potion recipient/)).toHaveCount(0);
+  await expect(actions.getByRole("button", { name: /Help an attack/ })).toBeDisabled();
+  await actions.getByRole("button", { name: /Healing Word.*bonus action/ }).click();
+  await actions.getByRole("button", { name: "Target Rio (ally)" }).click();
+  await actions.getByRole("button", { name: "Cast spell", exact: true }).click();
+  await expect.poll(async () => (await state()).characters.find(c => c.name === "Rio")?.hp).toBeGreaterThan(0);
+  expect((await state()).combat?.turn?.bonusSpell).toBe(true);
+});
+
+test("aid lets a paladin heal a wounded ally and keeps Help aimed at enemies", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "paladin", (combat, _, [patient]) => {
+    combat.combatants.find(actor => actor.id === patient.id)!.hp = patient.hp = 1;
+  }, 300, "ogre", true);
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  await actions.getByRole("button", { name: "Heal & aid", exact: true }).click();
+  await expect(actions.getByRole("button", { name: /Stabilize Rio/ })).toHaveCount(0);
+  await actions.getByRole("button", { name: /Help an attack/ }).click();
+  await expect(actions.getByRole("group", { name: "Turn controls" })).toContainText("Ogre");
+  await expect(actions.getByLabel("Target", { exact: true }).locator("option")).not.toContainText(["Rio"]);
+  await actions.getByRole("button", { name: "Back to aid options" }).click();
+  const rio = (await state()).characters.find(c => c.name === "Rio")!;
+  await actions.getByLabel("Wounded hero").selectOption(rio.id);
+  await actions.getByLabel("HP to restore").fill("2");
+  await actions.getByRole("button", { name: "Lay on Hands", exact: true }).click();
+  await expect.poll(async () => (await state()).characters.find(c => c.id === rio.id)?.hp).toBe(3);
+});
+
+test("the roster shows attack Help from a teammate and clears it when used", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "paladin", (combat, _, [ally]) => {
+    combat.combatants.find(actor => actor.kind === "monster")!.helpedBy = [ally.id];
+  }, 300, "bandit", true);
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  const help = actions.getByText("Help on next attack", { exact: true });
+  await expect(help).toBeVisible();
+  const attack = page.waitForResponse(r => r.url().endsWith("/api/table/combat/actions"));
+  await actions.getByRole("button", { name: "Roll attack", exact: true }).click();
+  expect((await attack).ok()).toBe(true);
+  if ((await state()).combat?.turn?.pendingAttack) {
+    await page.getByRole("button", { name: "Roll damage", exact: true }).click();
+  }
+  await expect.poll(async () => (await state()).combat?.combatants.find(c => c.kind === "monster")?.helpedBy).toBeUndefined();
+  await expect(help).toHaveCount(0);
+});
+
 test("a medic can spend inspiration on a saved stabilization check", async ({ page, request }) => {
   const state = await openSavedCombat(page, request, "cleric", (combat, hero, [patient]) => {
     const medic = combat.combatants.find(actor => actor.id === hero.id)!;

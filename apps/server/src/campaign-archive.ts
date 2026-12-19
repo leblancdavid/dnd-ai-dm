@@ -1,4 +1,5 @@
 import { restoredClock } from "./one-off";
+import { PendingCheckHelpSchema } from "@dnd/shared";
 import { pendingEmpoweredDamage } from "./empowered-spell";
 import { validEncounterTaskInspiration } from "./encounter-tasks";
 import {
@@ -253,6 +254,7 @@ const ArchiveSchema = z.object({
       teleportSpent: z.boolean().optional(),
       monsterSlotsUsed: z.array(z.number().int().nonnegative().safe()).max(9).optional(),
       helpedBy: z.array(id).optional(),
+      checkHelp: PendingCheckHelpSchema.optional(),
       grapple: GrappleSchema.optional(),
       pinning: z.literal(true).optional(),
       weaponReach: z.literal(10).optional(),
@@ -409,6 +411,14 @@ function hasValidLinks(archive: Archive): boolean {
 
   if ((archive.version > 1) !== Boolean(archive.play)) return false;
   if (combat?.combatants.some(actor => actor.landOnFeetFromMount && actor.kind !== "pc")) return false;
+  if (combat?.combatants.some(({ id, kind, checkHelp }) => {
+    if (!checkHelp) return false;
+    const { targetId, check } = checkHelp;
+    const isHero = (key: string) => combat.combatants.some(c => c.id === key && c.kind === "pc");
+    return kind !== "pc" || targetId === id || !isHero(targetId) ||
+      (check.kind === "medicine" && ([id, targetId].includes(check.patientId) || !isHero(check.patientId))) ||
+      (check.kind === "task" && !combat.layout?.tasks?.some(t => t.id === check.taskId && t.dc !== undefined));
+  })) return false;
   if (archive.play?.plan && !usesSupportedMonsters(archive.play.plan)) return false;
   if (archive.play?.session.status === "lobby" && (combat || messages.length > 0)) return false;
   if (combat?.active) {
@@ -2328,6 +2338,12 @@ export function importCampaign(input: unknown) {
            damageTurnId: combatant.hydra.damageTurnId && combatant.hydra.damageTurnId === archive.combat?.turn?.id ? turnId : undefined,
          } : undefined,
         helpedBy: combatant.helpedBy?.map((id) => combatantIds.get(id)).filter((id): id is string => id !== undefined),
+        checkHelp: combatant.checkHelp ? {
+            targetId: combatantIds.get(combatant.checkHelp.targetId)!,
+            check: combatant.checkHelp.check.kind === "medicine"
+              ? { kind: "medicine" as const, patientId: combatantIds.get(combatant.checkHelp.check.patientId)! }
+              : combatant.checkHelp.check,
+          } : undefined,
         net: combatant.net ? { ...combatant.net, sourceId: combatantIds.get(combatant.net.sourceId) ?? "departed" } : undefined,
         grapple: combatant.grapple
           ? { ...combatant.grapple, sourceId: combatantIds.get(combatant.grapple.sourceId)! }

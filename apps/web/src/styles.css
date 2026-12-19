@@ -2714,6 +2714,14 @@ button .battle-reach { color: var(--gold-bright); }
   }
 }
 
+.combat-aid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: .5rem;
+}
+.combat-aid p { grid-column: 1 / -1; margin: 0; }
+.combat-aid .ghost-button { min-height: 44px; white-space: normal; }
+
 .combat-categories {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));

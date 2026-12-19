@@ -3,7 +3,7 @@ import { combatEnemyLabels } from "./CombatEnemyOptions";
 import ActionIcon from "./ActionIcon";
 import CombatantToken from "./CombatantToken";
 import { useEffect, useRef, useState } from "react";
-import { SPELLS, canLocateCombatant, combatConditions, hasAuraOfCourage, hasConcentrationWard, hasMindlessRage, healingBlocked, isCombatTarget, isSilenced, lifeAtZero, partySide, wildShapeStats } from "@dnd/rules-engine";
+import { SPELLS, canLocateCombatant, combatConditions, hasAttackHelp, hasAuraOfCourage, hasConcentrationWard, hasMindlessRage, healingBlocked, isCombatTarget, isSilenced, lifeAtZero, partySide, wildShapeStats } from "@dnd/rules-engine";
 import { lifeLabel } from "../format";
 
 export function HitPointChange({ hp }: { hp: number }) {
@@ -48,6 +48,14 @@ export function combatEffectLabels(combat: CombatState, actor: Combatant): strin
     vulnerabilities.length > 0 && `Vulnerable to ${vulnerabilities.includes("all") ? "all damage types" : [...new Set(vulnerabilities)].join(", ")}`,
     actor.mockeryExpiresRound !== undefined && "Vicious Mockery: next attack disadvantaged",
     actor.inspiration && `Inspiration d${actor.inspiration.sides} · ${actor.inspiration.expiresRound - combat.round} rounds left`,
+    ...combat.combatants.flatMap(helper => {
+      if (helper.checkHelp?.targetId !== actor.id) return [];
+      const { check } = helper.checkHelp;
+      const task = check.kind === "search" ? "Search" : check.kind === "medicine"
+        ? `Medicine for ${combat.combatants.find(c => c.id === check.patientId)?.name ?? "ally"}`
+        : combat.layout?.tasks?.find(t => t.id === check.taskId)?.name;
+      return task ? [`${helper.name} helps: ${task}`] : [];
+    }),
     actor.temporaryHp?.amount && `${actor.temporaryHp.amount} temporary HP`,
     Boolean(actor.heroism?.length) && "Heroism",
     actor.poisonProtectionExpiresRound !== undefined && "Protected from poison",
@@ -145,6 +153,7 @@ export default function CombatPartyStatus({ combat, hero, targeting, characterLa
             const conditions = combatConditions(enemy, combat);
             return <li key={enemy.id} data-enemy>
               {vitals(enemy)}
+              {hasAttackHelp(combat, hero, enemy) && <div className="combat-party-effects small">Help on next attack</div>}
               {conditions.length > 0 && <div className="combat-party-effects small">{conditions.join(", ")}</div>}
             </li>;
           })}

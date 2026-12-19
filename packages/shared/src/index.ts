@@ -1571,6 +1571,14 @@ export const WildShapeSchema = z.object({
   }).optional(),
 });
 
+export const CheckHelpSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("search") }),
+  z.object({ kind: z.literal("medicine"), patientId: z.string().min(1).max(200) }),
+  z.object({ kind: z.literal("task"), taskId: z.string().min(1).max(80) }),
+]);
+export type CheckHelp = z.infer<typeof CheckHelpSchema>;
+export const PendingCheckHelpSchema = z.object({ targetId: z.string().min(1).max(200), check: CheckHelpSchema });
+
 export interface Combatant {
   visibleHumanoid?: true;
   possession?: { targetId: string };
@@ -1602,6 +1610,7 @@ export interface Combatant {
   teleportSpent?: boolean;
   monsterSlotsUsed?: number[];
   helpedBy?: string[];
+  checkHelp?: z.infer<typeof PendingCheckHelpSchema>;
   grapple?: z.infer<typeof GrappleSchema>;
   pinning?: true;
   weaponReach?: 10;
@@ -2136,6 +2145,11 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("ride-steed"), turnId: z.string().min(1),
      action: z.enum(["mount", "dismount", "dash", "disengage", "dodge", "share-spell", "land-on-feet"]) }),
   z.object({ kind: z.literal("help"), turnId: z.string().min(1), targetId: combatTargetId }),
+  PendingCheckHelpSchema.extend({ kind: z.literal("help-check"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("pass-supply"), turnId: z.string().min(1), targetId: combatTargetId,
+    item: z.string().min(1).max(200), revision: CharacterSuppliesSchema.shape.revision }),
+  z.object({ kind: z.literal("carry-ally"), turnId: z.string().min(1), targetId: combatTargetId,
+    zoneId: z.string().min(1).max(80), expectedMovementSpent: z.number().int().nonnegative() }),
   z.object({ kind: z.literal("free-net"), turnId: z.string().min(1), targetId: combatTargetId, method: z.enum(["strength", "cut"]) }),
   z.object({ kind: z.literal("encounter-task"), turnId: z.string().min(1), taskId: z.string().min(1).max(80),
     fastHands: z.literal(true).optional() }),

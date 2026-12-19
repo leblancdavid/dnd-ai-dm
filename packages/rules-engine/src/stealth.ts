@@ -127,7 +127,7 @@ export function updateHiding(state: CombatState): CombatState {
   };
 }
 
-function searchContext(state: CombatState, observer: Combatant) {
+function searchContext(state: CombatState, observer: Combatant, assisted = false) {
   const senses = gazeSenseObserver(state, observer);
   const keenNonvisual = hasKeenPerception(senses);
   const canHear = canHearInCombat(state, observer);
@@ -136,15 +136,15 @@ function searchContext(state: CombatState, observer: Combatant) {
   const sightBased = !keenNonvisual && visible.length > 0 && (visible.length === candidates.length || !canHear);
   const keenSight = sightBased && (wildShapeStats(senses) ?? monsterStats(senses))?.keenSenses?.includes("sight") &&
     !combatConditions(senses).includes("blinded");
-  const keen = keenNonvisual || Boolean(keenSight);
+  const keen = assisted || keenNonvisual || Boolean(keenSight);
   const disadvantaged = impairedStealth(observer, state) || (sightBased && suffersSunlightSensitivity(state, observer));
   return { candidates: keenNonvisual || canHear ? candidates : visible,
     mode: keen === disadvantaged ? "normal" : keen ? "advantage" : "disadvantage" } as const;
 }
 
 export function rollSearchCheck(state: CombatState, observer: Combatant, rng?: Rng, modifier = passivePerception(observer) - 10,
-  minimumFace?: number) {
-  return rollD20(modifier, searchContext(state, observer).mode, rng, minimumFace, hasHalflingLuck(observer.lineage));
+  minimumFace?: number, assisted = false) {
+  return rollD20(modifier, searchContext(state, observer, assisted).mode, rng, minimumFace, hasHalflingLuck(observer.lineage));
 }
 
 export function monsterSearchProfile(state: CombatState, observer: Combatant) {
