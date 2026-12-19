@@ -234,6 +234,13 @@ patient in the scene. The call never accepts on Mira's behalf, rolls for
 her or stabilizes Jo. Preserve the earned route proof while the table
 decides how to respond. `preparedEnding` waits for rescue to be resolved.
 
+In `movingItemRound`, when one player catches a single item while another
+tries to catch and inspect the group, resolve the individual item first
+in narration. Match rolls by player, regardless of arrival order. Only the
+authored group check decides the fate of the remaining supply. Only an
+individual success can grant possession. The plural catch test in
+`prepared-adventure.test.ts` checks both seat orders and all four outcomes.
+
 `visibleObservation` in `story-director.ts` binds a hands-off look or a
 room-qualified reading only to a unique unconditional arrival observation
 with a matching command. Secondary discoveries use the same subject lookup

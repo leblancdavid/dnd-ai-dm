@@ -116,13 +116,16 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
       [items.outside,items.inside,items.arrival,items.motion,items.concealed].some(s=>s && superseded(memory,s))) return;
   const parsed=actions.map(a=>groupInspection(area,a.text) ? {kind:"group" as const} : movingRequest(items,area.name,a.text));
   const group=parsed.findIndex(p=>p?.kind==="group");
+  const splitCatch=group!==-1 && parsed.length===2 && parsed[1-group]?.kind==="catch";
   if(group!==-1 && parsed.some((p,i)=>i!==group && p?.kind!=="follow" &&
+      !splitCatch &&
       !(p?.kind==="observe" && parsed.length===2 && groupInspection(area,actions[group].text)?.motion))) return;
-  const caughtMotion=group!==-1 && groupInspection(area,actions[group].text)?.motion && results[0]?.success;
+  const groupRoll=group===-1 ? undefined : results.find(r=>r.playerId===actions[group].playerId);
+  const caughtMotion=group!==-1 && groupInspection(area,actions[group].text)?.motion && groupRoll?.success;
   // Two people reaching for the nearest object may mean the same one.
   if(parsed.filter(p=>p?.kind==="catch" && p.target.startsWith("the ")).length>1) return;
-  if(parsed.some(p=>!p) || group===-1 && results.some(r=>r.skill!==check.skill || r.success===undefined || r.challengeId!==null ||
-      !actions.some((a,i)=>a.playerId===r.playerId && parsed[i]?.kind==="catch"))) return;
+  if(parsed.some(p=>!p) || results.some(r=>r.skill!==check.skill || r.success===undefined ||
+      r!==groupRoll && (r.challengeId!==null || !actions.some((a,i)=>a.playerId===r.playerId && parsed[i]?.kind==="catch")))) return;
   const motionReaders=parsed.filter(p=>p && "motion" in p && p.motion);
   const sharedExterior=parsed.length===2 && parsed.every(p=>p?.kind==="observe") && motionReaders.length===1;
   const details=items.motion?.split(/(?<=[.!?])\s+/) ?? [];
@@ -136,10 +139,10 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
       const task=authoredCheck(plan,area.id,a.text);
       if(!task || task.check.skill!==check.skill || !task.commands?.some(c=>command(c)===`catch ${plural}`) ||
           memory.benefits?.some(b=>b.consequence===task.success) || superseded(memory,task.success)) return;
-      if(!results.length) return {kind:"check",check:{...task.check,characterId:a.characterId}};
-      const quote=inspectedGroupResult(plan,area.id,a,results[0],hero);
-      if(!quote || results.length!==1) return;
-      outcomes.push({action,status:results[0].success?"success":"failure",quote});
+      if(!groupRoll) return {kind:"check",check:{...task.check,characterId:a.characterId}};
+      const quote=inspectedGroupResult(plan,area.id,a,groupRoll,hero);
+      if(!quote) return;
+      outcomes.push({action,status:groupRoll.success?"success":"failure",quote});
       continue;
     }
     if(request.kind!=="catch") {

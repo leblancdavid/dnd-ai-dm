@@ -1416,6 +1416,16 @@ for pacing even though the rolls were legal. All four groups achieved
 100% unaided listener solves on encountered puzzles. These are synthetic
 rehearsals; the listener does not measure child comprehension.
 
+Batch 27 (`775e31f`, version 5, same party and difficulty): 20/20 mixed
+games verified across seeds 211, 419, 587 and 691. Of those, 19 were clean,
+216/217 submissions correct and valid, 199/199 selected suggestions
+executable. One listener spent four attempts on travel and previewed the
+correct socket without committing. Retain the failed audit. Narration
+averaged 4.8, payoff 4.85 and pacing 4.85. Custom on seed 211 finished
+8/10 clean with 92/105 correct and valid, narration 4.4, payoff 4 and
+pacing 3.6. Both incomplete games were severe. One lost two failed catch
+rolls; the other stalled on “Try first aid to stabilize Ben.”
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,

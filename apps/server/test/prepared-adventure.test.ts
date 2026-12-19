@@ -224,6 +224,42 @@ test("a plural catch and inspection needs the group check and cannot grant indiv
         success:"The bottles stay intact.",setback:"The bottles drift away."});
       Object.assign(plan.preparation!.branches![0],{commands:["Catch the bottles"],subject:plural});
     }
+    // The branch describes the remaining supply. Custody belongs only
+    // to the individual catcher, even when the branch fails.
+    for(const group of [0,1]) {
+      const memory=emptyMemory();
+      const actions=party.map((h,i)=>({playerId:witnesses[i],characterId:h.id,actionId:`catch-${i}`,
+        text:i===group ? `Catch and inspect the ${direction}-sliding ${plural}.` :
+          `Catch and examine one of the ${plural} sliding ${direction}.`}));
+      const round:SkillCheckRound={actions,party:true,results:[]};
+      trackActions(memory,area.name,round,undefined,undefined,false,false,witnesses,party.map(h=>h.name));
+      const propose=()=>localProposal({plan,area,memory,party,actions,results:round.results,
+        settled:new Set(),battleWon:false,puzzleScene:false});
+      for(const [i,action] of actions.entries()) {
+        const next=propose();
+        assert.ok(next?.kind==="check");
+        assert.equal(next.check.characterId,action.characterId);
+        const challengeId=actionCheckId(plan,area.id,action,next.check);
+        assert.equal(challengeId,i===group?"check:0:0":null);
+        round.results.push({playerId:action.playerId,skill:next.check.skill,success:false,summary:"Recorded roll",challengeId});
+      }
+      const [rescue,individual]=[round.results[group],round.results[1-group]];
+      round.results.reverse();
+      for(const success of [false,true]) for(const caught of [false,true]) {
+        rescue.success=success;
+        individual.success=caught;
+        const p=propose();
+        assert.ok(p?.kind==="decision");
+        const turn={plan,progress,memory,party,view,round,stages:[],victory:false,privateTurn:false,
+          text:p.text,update:p.prompt.story,question:p.prompt.question};
+        assert.ok(assessTurn(turn).accepted);
+        const saved=commitTurn(turn,true);
+        assert.deepEqual(saved.branchResults,[{subject:plural,outcome:success?"success":"failure"}]);
+        assert.deepEqual(saved.custody?.map(c=>c.objectId) ?? [],caught?[`prop:catch-${1-group}`]:[]);
+      }
+      individual.challengeId=rescue.challengeId;
+      assert.equal(propose(),undefined);
+    }
     for(const [catcher,requests] of [
       [1,[`Follow the sliding ${plural} ${direction}.`,`Catch and inspect the ${plural} sliding ${direction}.`]],
       [0,[`Catch the sliding ${plural} and inspect what is pulling them ${direction}.`,
@@ -1082,6 +1118,7 @@ test("a safe light test and a clue reading leave the socket deduction to the pla
   assert.equal(right?.kind,"progress");
   assert.equal(right?.moves?.length,1);
   assert.deepEqual(move("Place the peg in the right socket and preview it"),right);
+  assert.deepEqual(move("Place the peg in the right socket to check its light."),right);
   assert.equal(move("Place the peg in the right socket and preview it if safe."),undefined);
   assert.equal(move("Place the peg in the right socket to test it if safe."),undefined);
   assert.deepEqual(preview,move("Place the peg in the left socket"));
