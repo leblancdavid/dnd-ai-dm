@@ -129,6 +129,11 @@ regression covers every pair of die outcomes with parcels and bottles.
 trail back to its source from watching where it goes. A listed topic
 can qualify a search; the finding still comes from the item, and a
 purpose cannot add a new operation, a condition or another person's help.
+`sceneBlueprint` omits the opening supply. For a relevant first-round
+request `turnBrief` supplies its visible motion and destination, and
+only supplies the interior description for an explicit opening request.
+Asking whether a closed object has unusual contents reveals the exterior
+and the limit on visibility. See the opening brief regression.
 For an earlier deferred grab, `trackActions` can link a later checked catch
 by the same hero when its evidence explicitly beats the authored hazard.
 Require the same nearest group, scene, witnesses and control state. A

@@ -4,8 +4,8 @@ type Area=CampaignPlan["areas"][number];
 type Supply=NonNullable<Area["movingItems"]>;
 type Request=
   | {kind:"catch";verb:string;target:string;purpose:string}
-  | {kind:"follow";inspection?:string}
-  | {kind:"observe";source:boolean}
+  | {kind:"follow";inspection?:string;motion?:boolean}
+  | {kind:"observe";source?:boolean;destination?:boolean;contents?:boolean;motion?:boolean}
   | {kind:"source"};
 
 const normalize=(s:string)=>s.trim().replace(/[.!]$/,"").replace(/’/g,"'").toLowerCase();
@@ -38,7 +38,6 @@ export function movingRequest(items:Supply,location:string,input:string):Request
   const topics=items.topics?.map(normalize).filter(s=>/^[\p{L} '-]+$/u.test(s) &&
     !/\b(?:and|or|if|then|unless|without|before|after)\b/i.test(s)) ?? [];
   const purposes=[""," for clues"," for a cause or clue"," for what is moving them",
-    ...["moving","pulling","pushing"].map(verb=>` for clues to what is ${verb} them`),
     ...topics.flatMap(topic=>[` for a clue to ${topic}`,` for a visible connection to ${topic}`,
       ` for a source of ${topic}`,` to investigate ${topic}`])];
   const catchOne=text.match(/^catch and (open|inspect|examine) (.+)$/);
@@ -62,15 +61,22 @@ export function movingRequest(items:Supply,location:string,input:string):Request
       if(!tail) return {kind:"follow"};
       const inspect=tail.match(/^ and (?:inspect|examine) (their (?:destination|path|route)|where they lead)$/);
       if(inspect) return {kind:"follow",inspection:inspect[1]};
+      const motion=tail.match(/^ and (?:inspect|examine) (what is (?:moving|pulling|pushing) them)$/);
+      if(motion && items.motion) return {kind:"follow",inspection:motion[1],motion:true};
       if(source && tail===" to their source") return {kind:"source"};
     }
     return;
   }
   const inspect=text.match(/^(?:inspect|examine|study) the (.+)$/);
-  if(inspect) for(const label of [...group,`nearest ${singular} sliding ${direction}`]) {
+  if(inspect) for(const label of [...group,`nearest ${singular} sliding ${direction}`,`nearest ${direction}-moving ${singular}`,`nearest ${direction}-sliding ${singular}`]) {
     if(!inspect[1].startsWith(label)) continue;
     const tail=inspect[1].slice(label.length);
-    if(purposes.includes(tail)) return {kind:"observe",source:false};
+    if(/^ for (?:a clue|clues) to what is (?:moving|pulling|pushing) them$/.test(tail) && items.motion)
+      return {kind:"observe",motion:true};
+    if(purposes.includes(tail)) return {kind:"observe"};
+    const route=tail.match(/^ for their (source|destination)( and (?:any )?(?:unusual )?contents)?$/);
+    if(route && (route[1]!=="source" || source) && (!route[2] || items.concealed))
+      return {kind:"observe",source:route[1]==="source",destination:route[1]==="destination",contents:!!route[2]};
     if(source && /^ for their source and any (?:visible )?clues$/.test(tail)) return {kind:"observe",source:true};
   }
 }

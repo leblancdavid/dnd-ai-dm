@@ -546,6 +546,19 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
     return actions.some(a => /^(read|look|inspect|examine|study|check|search)$/.test(interpret(directRequest(a.text)).verb) &&
       o.subjects.some(s => ` ${command(a.text)} `.includes(` ${command(s)} `))) ? [o.finding] : [];
   });
+  const supply=area?.id===plan.openingAreaId && !scene && !battleWon && !memory?.finale &&
+    !memory?.branchResults?.length && !memory?.actions?.some(a=>!submitted.has(a.actionId)) && area.movingItems;
+  const openingItems=supply && actions.some(a=>[supply.singular,supply.plural].some(label=>
+    ` ${command(a.text)} `.includes(` ${command(label)} `))) &&
+    ![supply.outside,supply.arrival,supply.motion].some(s=>s && superseded(memory,s)) ? {
+      objects:supply.plural,source:supply.source,destination:supply.destination,arrival:supply.arrival,
+      exterior:supply.outside,motion:supply.motion,concealed:supply.concealed,
+      ifOpened:actions.some(a=>/^(?:i )?(?:catch and )?open (?:the |an? |one of the )?[\p{L} -]+[.!]?$/iu.test(a.text) &&
+        [supply.singular,supply.plural].some(label=>` ${command(a.text)} `.includes(` ${command(label)} `)) &&
+        !interpret(a.text).excluded && !interpret(a.text).condition)
+        ? supply.inside : undefined,
+      guidance:"Following and watching are free. Name the hero following the objects, then explicitly inspecting the requested detail. Use the visible findings. Each hero can catch a separate object. A single catch does not save the group. Reveal contents only after an actual opening."
+    } : undefined;
   const entities = interactions(plan).filter(e => e.area === view.areaId);
   const contacts = localContacts(plan,memory,view,submissions);
   const bystanders=openingContacts(plan,memory,view,submissions);
@@ -599,6 +612,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
           followUp:pressure ? "Honor existing concessions. A fixed limit stays fixed. Do not repeat gestures or invite another version of the same request." :
           "Honor the specific answer already given. Do not ask again for settled consent or extend it to another offer. An agreement does not move an object. If nothing changed, identify who can help or what evidence would change their mind."} : undefined,
       visibleFindingsIfExamined: findings?.length ? findings : undefined,
+      openingItems,
       availableLead: source && {lead:source.lead,suggestion:source.suggestion, direction:"After answering, offer this source if still unread or unheard. Never give its answer before the party consults it."},
       transition: priorArea && priorArea !== view.location ? `Bridge from ${priorArea} to ${view.location} with one physical landmark. Account for belongings and unfinished work.` : undefined,
       guardedApproach:guard && {objective:guard.objective,trigger:guard.prep?.trigger,
@@ -706,7 +720,7 @@ export function sceneBlueprint(plan: CampaignPlan, progress: Progress, scene?: P
   const prep = plan.preparation;
   return {
     ...plan,
-    areas: plan.areas.map(({ id, name, pronunciation, scene: _scene, observations: _observations, arrivals: _arrivals, geography, ...area }) => focus.has(id) ? { id, name, ...area, geography: id === local?.id ? geography : undefined } : { id, name }),
+    areas: plan.areas.map(({ id, name, pronunciation, scene: _scene, observations: _observations, arrivals: _arrivals, movingItems: _movingItems, geography, ...area }) => focus.has(id) ? { id, name, ...area, geography: id === local?.id ? geography : undefined } : { id, name }),
     npcs: plan.npcs.map(({ areaId, name, role, pronunciation, agenda, conversation, ...npc }) =>
       focus.has(areaId) || text.includes(name.toLowerCase()) ? { areaId, name, role, ...npc, conversation: areaId === local?.id ? conversation : undefined } : { areaId, name, role }),
     mainStory: {

@@ -6,6 +6,7 @@ import { localProposal } from "../src/story-local";
 import { battleWarning, rosterView, unavailableCover } from "../src/story-roster";
 import { availableCover } from "../src/story-benefits";
 import { storyAdjudication } from "../src/story-adjudication";
+import { sceneBlueprint, turnBrief } from "../src/turn-brief";
 import { assessTurn, commitTurn } from "../src/story-replay";
 import { reviewCampaignEncounters } from "../src/campaign-encounter-review";
 import { campaignLobby } from "../src/campaign-lobby";
@@ -47,6 +48,22 @@ test("a public route needs a unique adjacent destination and consent on this leg
   assert.equal(play.progress!.currentAreaId,from);
 });
 
+test("the opening brief separates visible movement from unopened contents",async()=>{
+  const {plan}=await generateScenario(christmas);
+  const area=plan.areas[0],items=area.movingItems!,memory=emptyMemory();
+  const party=benchmarkParty(2,3,BENCHMARK_PARTY);
+  const progress={currentAreaId:area.id,quests:[],revision:0,areas:[],paths:[],elapsedMinutes:0,exploration:[]};
+  const brief=(text:string)=>turnBrief(plan,progress,undefined,memory,party,false,
+    [{actionId:"new",playerId:party[0].playerId!,text}],true);
+  assert.ok(brief("Inspect the parcels for unusual contents.").includes(items.outside));
+  assert.ok(!brief("Inspect the parcels for unusual contents.").includes(items.inside));
+  assert.ok(!brief("Follow the parcels without opening one.").includes(items.inside));
+  assert.ok(brief("Catch and open a parcel.").includes(items.inside));
+  assert.ok(!JSON.stringify(sceneBlueprint(plan,progress)).includes(items.inside));
+  progress.currentAreaId=plan.areas[1].id;
+  assert.ok(!brief("Catch and open a parcel.").includes(items.inside));
+});
+
 test("distinct moving objects get separate checks without awarding the whole rescue",async()=>{
   const generated=await generateScenario(christmas);
   const {plan}=generated,area=plan.areas[0];
@@ -55,7 +72,8 @@ test("distinct moving objects get separate checks without awarding the whole res
   const view={areaId:area.id,location:area.name,witnesses};
   for(const [singular,plural,direction] of [["parcel","parcels","uphill"],["bottle","bottles","downstream"]]) {
     if(singular==="bottle") area.movingItems={...area.movingItems!,singular,plural,direction,destination:"the mill",
-      source:"a raft by the bridge",topics:["the strange current"],
+      source:"a raft by the bridge",topics:["the strange current"],motion:"A whirlpool is turning by the mill.",
+      concealed:"The frosted glass hides the contents.",
       outside:"A blue mark shows the miller's seal.",inside:"Inside is a rolled scrap of paper.",
       arrival:"The mill wheel is churning the water."};
     const batch=(texts:string[])=>{
@@ -91,6 +109,12 @@ test("distinct moving objects get separate checks without awarding the whole res
     assert.equal(batch([`Follow the ${direction}-moving ${plural} and inspect their destination.`,
       `Inspect the ${plural} sliding ${direction} for a cause or clue.`]).propose()?.kind,"decision");
     const topic=area.movingItems!.topics![0];
+    const moving=batch([`Follow the ${direction}-moving ${plural} and inspect what is pulling them.`,
+      `Examine the ${plural} sliding ${direction} for their destination and any unusual contents.`]).propose();
+    assert.ok(moving?.kind==="decision");
+    assert.ok(moving.text.includes(area.movingItems!.motion!));
+    assert.ok(moving.text.includes(area.movingItems!.concealed!));
+    assert.ok(!moving.text.includes(area.movingItems!.inside));
     const destination=batch([`Follow the sliding ${plural} ${direction} and inspect where they lead.`,
       `Inspect the ${plural} sliding ${direction} for a clue to ${topic.replace("’","'")}.`]).propose();
     assert.ok(destination?.kind==="decision");

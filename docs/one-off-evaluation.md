@@ -1204,6 +1204,16 @@ across the square with a successful catch. In `moving-items.ts`, bind
 local route qualifiers to the current area only. The same phrase with
 another location needs normal travel adjudication.
 
+On `80b2afd`, all nine games finished cleanly with unaided puzzle solves.
+The six Standard mixed-input games (two and eight level-3 heroes, seed
+91, impatient/curious/disruptive) had 66/66 valid and correct submissions,
+60/60 executable selections, narration 4.67, payoff 5 and 82 ms p95
+response. Three impatient custom repeats (four martial heroes, level 4,
+Challenging, seed 53) had 29/36 valid and correct submissions, six
+incorrect and one unclear, narration 4.33, payoff 4.33 and 9915 ms p95.
+Clean conclusions can coexist with unnecessary deferrals. Two games
+missed public opening observations, prompting the scoped brief regression.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,

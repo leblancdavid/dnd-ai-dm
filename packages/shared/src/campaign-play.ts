@@ -224,6 +224,7 @@ export const CampaignBlueprintSchema = z.object({
     movingItems:z.object({
       singular:key,plural:key,direction:key,destination:key,
       source:key.optional(),topics:z.array(key).max(8).optional(),hazard:key.optional(),
+      motion:z.string().min(10).max(140).optional(),concealed:z.string().min(10).max(100).optional(),
       outside:z.string().min(10).max(140),inside:z.string().min(10).max(140),arrival:z.string().min(10).max(140),
       check:PlannedSkillCheckSchema,
       question:z.string().min(8).max(160),suggestions:z.array(key).length(2),
