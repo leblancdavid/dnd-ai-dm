@@ -102,6 +102,45 @@ The optional portrait lives in `CharacterProfileSchema`. The quick build
 test checks selection, and the server's Marsh Hero profile test covers
 SQLite, export/import and the text read aloud at session start.
 
+### Local voice comparison
+
+Use **Settings → Narrator** to compare the same public samples at the same
+playback speed. Personalities pair a Kokoro voice with a base pace. The
+server applies `performancePlan` after campaign pronunciation substitutions,
+then `narrator-worker.mjs` assembles phrases into a single WAV. This keeps
+saved clip IDs stable. Check a quoted question, a whispered line, a shouted
+warning and the start of the next clip for clipped consonants and odd gaps.
+Punctuation guides pace; there is no emotion classifier. The preview endpoint
+accepts only named samples, never client-supplied prose.
+
+Optional Supertonic 3 setup (Python 3.12, `uv`, Windows PowerShell, repo root):
+
+```powershell
+uv venv --python 3.12 data/voice-lab
+uv pip install --python data/voice-lab/Scripts/python.exe supertonic==1.3.1
+data/voice-lab/Scripts/python.exe -c "from supertonic import TTS; TTS(auto_download=True)"
+$env:SUPERTONIC_PYTHON = (Resolve-Path data/voice-lab/Scripts/python.exe).Path
+npm run dev
+```
+
+Review the [model license](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE).
+To persist the setting, put `SUPERTONIC_PYTHON` with the absolute interpreter
+path in the host's ignored `.env`. Use the same OS account that downloaded
+the model. The server launches a local Python process on first use; no model
+download occurs in that process. Remove the setting and restart to disable
+the extra voices. A previously selected Supertonic voice falls back to Fable
+when the host has disabled the engine.
+
+Run `node --import tsx scripts/benchmark-voices.mjs` for Kokoro. To compare
+with Piper and Supertonic, also install `piper-tts==1.9.2` in that environment
+and save [Lessac medium](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/lessac/medium)
+and its JSON sidecar as `data/lessac.onnx` and `data/lessac.onnx.json`.
+Run `node --import tsx scripts/benchmark-voices.mjs data/voice-lab/Scripts/python.exe`.
+Compare WAVs in `data/auditions`. Kokoro includes the game's phrasing;
+the two Python engines use their standalone defaults. Compare render time
+with audio duration and separate first use from subsequent clips. These
+measurements exclude browser playback and network latency.
+
 ### Shared narrator timing
 
 `voice.ts` measures elapsed audio on the original clip timeline. A rate
@@ -110,7 +149,9 @@ pauses the clip. `TableView` sends changes in order; a reconnecting phone
 adds the server's rate-adjusted elapsed time to the last offset. Avoid
 applying the rate twice. `StoryStream` estimates sentence boundaries from
 clip duration and text length; the voice provider supplies no word timings.
-Changing Web Audio playback rate can also change voice pitch.
+Use native media with `preservesPitch` where available. If the browser
+blocks native playback before it starts, the Web Audio fallback can change
+voice pitch at speeds other than 1×.
 
 The local-table test in `live-character.spec.ts` uses silent WAV clips
 to check that the DM's pause and speed reach a second browser, that player

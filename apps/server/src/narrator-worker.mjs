@@ -1,7 +1,40 @@
 import { parentPort } from "node:worker_threads";
 import { KokoroTTS } from "kokoro-js";
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 
 let model;
+let python;
+
+// The server queue serializes renders, so only one response is outstanding.
+async function supertonic(phrase, voice) {
+  if (!python) {
+    const child = spawn(process.env.SUPERTONIC_PYTHON.trim(),
+      ["-I", fileURLToPath(new URL("./supertonic_worker.py", import.meta.url))], { stdio: ["pipe", "pipe", "inherit"] });
+    const reset = () => { if (python?.child === child) python = undefined; };
+    child.on("error", reset);
+    child.on("exit", reset);
+    child.stdin.on("error", () => child.kill());
+    python = { child, lines: createInterface({ input: child.stdout })[Symbol.asyncIterator]() };
+  }
+  const { child, lines } = python;
+  const timeout = setTimeout(() => child.kill(), 60000);
+  try {
+    child.stdin.write(JSON.stringify({ ...phrase, voice: voice.slice(3) }) + "\n");
+    const line = await lines.next();
+    if (line.done) throw Error("Supertonic stopped before returning audio.");
+    const { rate, audio } = JSON.parse(line.value);
+    const bytes = Buffer.from(audio, "base64");
+    return { sampling_rate: rate, audio: new Float32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4) };
+  } catch (error) {
+    child.kill();
+    python = undefined;
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 
 // PCM16 WAV is widely supported on phones and takes half the space of float WAV.
 function pcmWav(samples, sampleRate) {
@@ -25,27 +58,43 @@ function pcmWav(samples, sampleRate) {
   return wav.buffer;
 }
 
-parentPort.on("message", async ({ text, voice, warm }) => {
+parentPort.on("message", async ({ text, phrases, voice, warm }) => {
   try {
     const started = performance.now();
-    model ??= KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
+    const alternate = voice?.startsWith("st_");
+    if (!alternate) model ??= KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
       dtype: "q8", device: "cpu",
     }).catch(error => {
       model = undefined;
       throw error;
     });
-    const narrator = await model;
+    const narrator = alternate ? null : await model;
     if (warm) return;
     const ready = performance.now();
-    // A small change in cadence separates quoted speech without switching narrators.
-    const dialogue = /(?:^|[:,]\s*)[“"]/.test(text.trim());
-    const speaker = text.match(/^(\p{Lu}[\p{L}’-]+)(?:\s+\p{Lu}[\p{L}’-]+)?\s+(?:says|asks|calls|whispers|replies|answers)\b/u)?.[1];
-    const cadence = speaker ? (speaker.codePointAt(0) % 5 - 2) * 0.015 : 0;
-    const audio = await narrator.generate(text, { voice, speed: dialogue ? 0.96 + cadence : 1 });
-    const pause = /[:…]$/.test(text) ? 0.32 : /[.!?][”"]$/.test(text) ? 0.24 : /[!?]$/.test(text) ? 0.16 : /\.$/.test(text) ? 0.09 : 0;
-    const samples = pause ? new Float32Array(audio.audio.length + Math.round(audio.sampling_rate * pause)) : audio.audio;
-    if (pause) samples.set(audio.audio);
-    const wav = pcmWav(samples, audio.sampling_rate);
+    const chunks = [];
+    let rate;
+    for (const phrase of phrases ?? [{ text, speed: 1, pauseMs: 90 }]) {
+      const audio = alternate ? await supertonic(phrase, voice)
+        : await narrator.generate(phrase.text, { voice, speed: phrase.speed });
+      rate = audio.sampling_rate;
+      // Count model silence toward the pause. Keep a guard around quiet consonants.
+      const samples = audio.audio;
+      let start = 0, end = samples.length;
+      while (start < end && Math.abs(samples[start]) < .001) start++;
+      while (end > start && Math.abs(samples[end - 1]) < .001) end--;
+      if (start === end) throw Error("No audible narration generated.");
+      const guard = Math.round(rate * .04);
+      const tail = Math.min(samples.length - end, guard);
+      chunks.push(samples.subarray(Math.max(0, start - guard), end + tail),
+        new Float32Array(Math.round(rate * phrase.pauseMs / 1000) - tail));
+    }
+    const joined = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
+    let offset = 0;
+    for (const chunk of chunks) {
+      joined.set(chunk, offset);
+      offset += chunk.length;
+    }
+    const wav = pcmWav(joined, rate);
     parentPort.postMessage({ wav, modelMs:ready-started, synthesisMs:performance.now()-ready }, [wav]);
   } catch (error) {
     if (warm) return;

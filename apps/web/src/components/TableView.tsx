@@ -21,6 +21,9 @@ import {
   defaultNarratorVoice,
   isNarratorVoice,
   narratorVoiceGroups,
+  narratorPresets,
+  narratorSamples,
+  type NarratorSample,
 } from "@dnd/shared";
 import type {
   ChatMessage,
@@ -220,6 +223,9 @@ export default function TableView({ session, onLeave }: Props) {
   }, []);
   const [queuedNarration, setQueuedNarration] = useState(new Set<string>());
   const [narratorVoice, setNarratorVoice] = useState(loadNarratorVoice);
+  const [sample, setSample] = useState<NarratorSample>("Dialogue");
+  const [previewing, setPreviewing] = useState(false);
+  const [supertonic, setSupertonic] = useState(false);
   const [changingNarrationSettings, setChangingNarrationSettings] = useState(false);
   const [changingStreamMode, setChangingStreamMode] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
@@ -237,6 +243,15 @@ export default function TableView({ session, onLeave }: Props) {
   const readAloudRef = useRef(readAloud);
   const sharedAudioRef = useRef(false);
   const narratorVoiceRef = useRef(narratorVoice);
+  useEffect(() => {
+    void api.health().then(info => {
+      setSupertonic(!!info.supertonic);
+      if (!info.supertonic && narratorVoiceRef.current.startsWith("st_")) {
+        narratorVoiceRef.current = defaultNarratorVoice;
+        setNarratorVoice(defaultNarratorVoice);
+      }
+    }).catch(() => {});
+  }, []);
   const spokenRef = useRef<Set<string>>(new Set());
   const storyRunRef = useRef<number>();
   const sessionRef = useRef(session);
@@ -1313,9 +1328,12 @@ export default function TableView({ session, onLeave }: Props) {
   };
 
   const previewNarrator = () => {
+    if (previewing) return stopNarration();
     setNarrationError(null);
-    playNarration(session.token, narratorVoice, [{ preview: true }], {
+    setPreviewing(true);
+    playNarration(session.token, narratorVoice, [{ preview: true, scene: sample }], {
       onPreparing: setPreparingNarration, onError: setNarrationError,
+      onSettled: () => setPreviewing(false),
     });
   };
 
@@ -2379,12 +2397,24 @@ export default function TableView({ session, onLeave }: Props) {
               <p className="muted">Narration plays from the DM’s screen.</p>
             ) : narrationSupported() ? (
               <>
-                <p className="muted">Kokoro runs on the host computer. Choose a voice for this browser; the first preview may take longer while the host downloads the model.</p>
+                <p className="muted">Choose a voice for this browser. Try the same scene with different storytellers. The first preview may take longer while the host downloads Kokoro.</p>
+                <div className="narrator-presets" role="group" aria-label="Narrator personalities">
+                  {narratorPresets.map(({ name, voice }) =>
+                    <button key={voice} type="button" className="ghost-button small-button"
+                      aria-pressed={voice === narratorVoice} onClick={() => {
+                        if (previewing) stopNarration();
+                        changeNarratorVoice(voice);
+                      }}>{name}</button>)}
+                </div>
                 <div className="narrator-settings">
                   <label className="field">
                     <span>Narrator voice</span>
-                    <select value={narratorVoice} onChange={(event) => changeNarratorVoice(event.target.value)}>
-                      {Object.entries(narratorVoiceGroups).map(([group, voices]) => (
+                    <select value={narratorVoice} onChange={(event) => {
+                      if (previewing) stopNarration();
+                      changeNarratorVoice(event.target.value);
+                    }}>
+                      {Object.entries(narratorVoiceGroups).map(([group, voices]) =>
+                        group === "Supertonic" && !supertonic && !narratorVoice.startsWith("st_") ? null : (
                         <optgroup key={group} label={group}>
                           {Object.entries(voices).map(([id, name]) => (
                             <option key={id} value={id}>{name}</option>
@@ -2393,10 +2423,22 @@ export default function TableView({ session, onLeave }: Props) {
                       ))}
                     </select>
                   </label>
-                  <button type="button" className="ghost-button" disabled={resolving} onClick={previewNarrator}>
-                    Preview voice
+                  <label className="field">
+                    <span>Preview scene</span>
+                    <select value={sample} onChange={event => {
+                      if (previewing) stopNarration();
+                      setSample(event.target.value as NarratorSample);
+                    }}>
+                      {Object.keys(narratorSamples).map(scene => <option key={scene}>{scene}</option>)}
+                    </select>
+                  </label>
+                  <button type="button" className="ghost-button"
+                    disabled={!previewing && (resolving || narrating || !!speaking || preparingNarration || !!queuedNarration.size)}
+                    onClick={previewNarrator}>
+                    {previewing ? "Stop preview" : "Preview voice"}
                   </button>
                 </div>
+                <p>{narratorSamples[sample]}</p>
                 <p role="status" className="muted">{narrationStatus ?? "Use the speaker on the Story tab to turn story and dialogue audio on or off."}</p>
               </>
             ) : (

@@ -20023,6 +20023,9 @@ it("waits for the host and delivers the opening and resume to connected players"
   const source = { messageId: messages.at(-1)?.id, part: 0 };
   const request = { body: { voice: "bm_fable", source } };
   assert.equal((await api("POST", "/api/table/narration", request)).status, 401);
+  assert.equal((await api("POST", "/api/table/narration", {
+    token: playerToken, body: { voice: "bm_fable", source: { preview: true, scene: "arbitrary speech" } },
+  })).status, 400);
   assert.equal((await api("POST", "/api/table/narration", { ...request, token: playerToken })).status, 404);
   assert.equal((await api("POST", "/api/table/narration", {
     token: restored.token,

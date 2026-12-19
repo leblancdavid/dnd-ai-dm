@@ -896,6 +896,27 @@ test("the host reviews a recap before sharing it and players see it when the ses
 });
 
 // Short silent clips exercise real Web Audio playback without downloading Kokoro.
+test("audition a narrator on a phone and keep the selection across reloads", async ({ page, request }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A seaside keep", tone: "eerie" },
+  }));
+  await page.route("**/api/table/narration", route =>
+    route.fulfill({ contentType: "audio/wav", body: silentClip(5000) }));
+  await openTable(page, host);
+  const settings = page.getByRole("tab", { name: "Settings" });
+  await settings.click();
+  await page.getByRole("button", { name: "The Bard" }).click();
+  await page.getByLabel("Preview scene").selectOption("Combat");
+  const preview = page.waitForRequest(r => r.url().endsWith("/api/table/narration") && r.postDataJSON().source.preview);
+  await page.getByRole("button", { name: "Preview voice" }).click();
+  expect((await preview).postDataJSON()).toMatchObject({ voice: "af_heart", source: { preview: true, scene: "Combat" } });
+  await page.getByRole("button", { name: "Stop preview" }).click();
+  await page.reload();
+  await settings.click();
+  await expect(page.getByLabel("Narrator voice")).toHaveValue("af_heart");
+});
+
 function silentClip(durationMs = 250) {
   const wav = Buffer.alloc(44 + 32 * durationMs);
   wav.write("RIFF", 0);

@@ -81,6 +81,8 @@ import {
   validSuggestionAudiences,
   fixSentenceSpacing,
   isNarratorVoice,
+  narratorSamples,
+  type NarratorSample,
   messageSpellWindow,
   type MessageSpellWindow,
   type Ability,
@@ -382,7 +384,7 @@ import { achieved, combatChallenge, linkEffects, preparedObservation, record, re
 import { objectivePassage } from "./story-intent";
 import { env } from "./env";
 import { httpOrigin, localNetwork } from "./lan";
-import { narratorPreview, prepareNarrator, renderNarration, type NarrationTiming } from "./narrator";
+import { prepareNarrator, renderNarration, type NarrationTiming } from "./narrator";
 import { sceneImagesConfigured } from "./scene-image";
 import { registerSceneImageRoutes } from "./scene-image-routes";
 import { generateScenario } from "./scenario";
@@ -2834,6 +2836,7 @@ async function runTurnChain(
 
 app.get("/api/health", async () => ({
   ok: true,
+  supertonic: Boolean(process.env.SUPERTONIC_PYTHON?.trim()),
   mode: env.mock ? "mock" : env.dmMode === "chatgpt" ? "chatgpt" : "openai",
   model: env.mock ? null : env.dmMode === "chatgpt" ? env.chatGptModel || null : env.model,
 }));
@@ -3068,11 +3071,12 @@ app.patch("/api/table/loot/:messageId", async (request, reply) => {
 const sceneImages = registerSceneImageRoutes(app, { authenticate, unauthorized, canReadMessage, broadcast });
 
 const NarrationRequestSchema = z.object({
-  voice: z.custom<NarratorVoice>(isNarratorVoice, "Choose a Kokoro narrator voice."),
+  voice: z.custom<NarratorVoice>(isNarratorVoice, "Choose a narrator voice."),
   prefetch: z.literal(true).optional(),
   source: z.union([
     z.object({ warm: z.literal(true) }).strict(),
-    z.object({ preview: z.literal(true) }).strict(),
+    z.object({ preview: z.literal(true), scene: z.custom<NarratorSample>(
+      value => typeof value === "string" && Object.hasOwn(narratorSamples, value)).optional() }).strict(),
     z.object({ reminder: z.literal(true), part: z.number().int().nonnegative() }).strict(),
     z.object({ opening: z.literal(true) }).strict(),
     z.object({ messageId: z.string().min(1).max(128), part: z.number().int().nonnegative() }).strict(),
@@ -3154,7 +3158,7 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
   const play = getCampaignPlay(auth.campaign.id);
   let text: string | undefined;
   if ("preview" in source) {
-    text = narratorPreview;
+    text = narratorSamples[source.scene ?? "Dialogue"];
   } else if ("reminder" in source) {
     text = storyReminder(play, auth.player.id, auth.player.role === "dm", rosterIds(getPlayers(auth.campaign.id)))[source.part];
   } else {
@@ -3179,9 +3183,10 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
       .flatMap(([key,value]) => typeof value === "number" ? [`${key};dur=${value.toFixed(1)}`] : [])].join(", "));
     return reply.type("audio/wav").header("Cache-Control", "no-store").send(bytes);
   } catch (error) {
-    request.log.error(error, "Kokoro narration failed");
+    request.log.error(error, "Local narration failed");
     return reply.code(503).send({
-      error: "Kokoro couldn’t generate audio on the host. The first use requires an internet connection to download the model.",
+      error: voice.startsWith("st_") ? "Supertonic couldn’t generate audio. Choose a Kokoro voice or check the host setup."
+        : "Kokoro couldn’t generate audio on the host. The first use requires an internet connection to download the model.",
     });
   }
 });

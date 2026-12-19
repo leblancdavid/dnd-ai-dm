@@ -386,11 +386,15 @@ character information and journal entries.
 
 ### Local narrator
 
-Open **Settings → Narrator** at the table to choose and preview a Kokoro voice,
-then select **Read aloud** on the Story tab. Audio is generated on the host
+Open **Settings → Narrator** at the table. Pick a personality or a voice,
+choose Exploration, Dialogue or Combat, and press **Preview voice**. Switching
+voices saves the choice on this browser. Select **Read aloud** on the Story
+tab to hear the adventure. Audio is generated on the host
 computer and played in your browser, including on phones connected to the table.
 Kokoro needs an internet connection on first use to download its model. After
 that, synthesis uses the cached model and has no API key or per-use fees.
+The [optional Supertonic setup and voice benchmark](docs/testing.md#local-voice-comparison)
+adds ten English voices to the selector. Kokoro remains the default.
 Read aloud covers public story prose and dialogue, plus a short recap after
 pauses of 30 minutes or more. Private scenes, announcements and rules logs
 stay in the written feed. The host’s spoken reminder uses facts shared by

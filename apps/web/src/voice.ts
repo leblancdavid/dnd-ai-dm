@@ -102,7 +102,7 @@ export function setNarrationTempo(rate: number, pause: boolean) {
   paused = pause;
   updateRate?.();
 }
-let activePlayback: { controller: AbortController; reset: () => void } | undefined;
+let activePlayback: { controller: AbortController; reset: () => void; preview: boolean } | undefined;
 const pendingNarration: Array<{ start: () => void; cancel?: () => void }> = [];
 const bufferedClips = 4;
 
@@ -112,7 +112,59 @@ export async function prepareNarration(): Promise<AudioContext> {
   return audioContext;
 }
 
-function playClip(context: AudioContext, buffer: AudioBuffer, signal: AbortSignal,
+// HTML media time-stretches speech without transposing the narrator. Some
+// mobile browsers unlock Web Audio but still refuse a new media element.
+async function playClip(context: AudioContext, bytes: ArrayBuffer, signal: AbortSignal,
+  report: (duration: number, elapsed: () => number, rate: number, offset: number) => void) {
+  signal.throwIfAborted();
+  if ("preservesPitch" in HTMLMediaElement.prototype) {
+    const audio = new Audio();
+    const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+    audio.preservesPitch = true;
+    audio.src = url;
+    const elapsed = () => audio.currentTime * 1000;
+    let started = false;
+    let abort: () => void;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        function changeRate() {
+          audio.playbackRate = speed;
+          if (paused) audio.pause();
+          else if (audio.paused) void audio.play().catch(reject);
+          report(audio.duration * 1000, elapsed, paused ? 0 : speed, elapsed());
+        }
+        audio.onplaying = () => {
+          if (started || signal.aborted) return;
+          started = true;
+          updateRate = changeRate;
+          changeRate();
+        };
+        audio.onended = () => resolve();
+        audio.onerror = () => reject(new Error("Unable to play the narrator audio."));
+        abort = () => reject(signal.reason);
+        signal.addEventListener("abort", abort, { once: true });
+        audio.playbackRate = speed;
+        void audio.play().catch(reject);
+      });
+      return;
+    } catch (error) {
+      if (started || signal.aborted) throw error;
+    } finally {
+      if (started && !signal.aborted) updateRate = undefined;
+      signal.removeEventListener("abort", abort!);
+      audio.onplaying = audio.onerror = audio.onended = null;
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
+      URL.revokeObjectURL(url);
+    }
+  }
+  const buffer = await context.decodeAudioData(bytes);
+  await playBuffer(context, buffer, signal, (elapsed, rate, offset) =>
+    report(buffer.duration * 1000, elapsed, rate, offset));
+}
+
+function playBuffer(context: AudioContext, buffer: AudioBuffer, signal: AbortSignal,
   onStart: (elapsed: () => number, rate: number, offset: number) => void): Promise<void> {
   signal.throwIfAborted();
   return new Promise((resolve) => {
@@ -159,9 +211,10 @@ export function playNarration(
   },
 ): void {
   if (!sources.length) return;
-  if (!options.queue) stopNarration();
+  if (!options.queue || activePlayback?.preview) stopNarration();
   const start = async () => {
     const playback = {
+      preview: "preview" in sources[0],
       controller: new AbortController(),
       reset: () => {
         options.onPreparing(false);
@@ -179,9 +232,9 @@ export function playNarration(
       options.onWaitingForAudio?.(false);
       options.onPreparing(true);
       const bufferSources = (parts: NarrationSource[]) => {
-        const clips: Promise<AudioBuffer>[] = [];
+        const clips: Promise<ArrayBuffer>[] = [];
         const bufferClip = (source: NarrationSource) => {
-          const clip = api.narration(token, voice, source, signal).then((bytes) => context.decodeAudioData(bytes));
+          const clip = api.narration(token, voice, source, signal);
           // Report a failed clip when playback reaches it.
           void clip.catch(() => {});
           clips.push(clip);
@@ -194,7 +247,7 @@ export function playNarration(
             const next = parts[index + bufferedClips];
             if (next) bufferClip(next);
             options.onPreparing(false);
-            await playClip(context, clip, signal, (elapsedMs, rate, offset) => options.onPart?.(source, clip.duration * 1000, elapsedMs, rate, offset));
+            await playClip(context, clip, signal, (duration, elapsedMs, rate, offset) => options.onPart?.(source, duration, elapsedMs, rate, offset));
           }
         };
       };

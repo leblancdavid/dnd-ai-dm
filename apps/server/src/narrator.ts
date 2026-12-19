@@ -1,7 +1,29 @@
 import { Worker } from "node:worker_threads";
-import type { NarratorVoice } from "@dnd/shared";
+import { defaultNarratorVoice, narratorPresets, type NarratorVoice } from "@dnd/shared";
 
-export const narratorPreview = "The lantern flickers. Beyond the ruined archway, someone whispers, “You came back.”";
+// Apply after campaign pronunciations. Keep the saved story and clip IDs intact.
+export function performancePlan(text: string, voice: NarratorVoice) {
+  const pace = narratorPresets.find(p => p.voice === voice)?.pace ?? 1;
+  const spoken = text.trim()
+    .replace(/\bD&D\b/g, "Dungeons and Dragons")
+    .replace(/\b(HP|AC|DC|XP|NPC)\b/g, word => word.split("").join(" "))
+    .replace(/\b(\d*)d(4|6|8|10|12|20|100)\b/gi, (_, count, sides) => `${count ? count + " " : ""}dee ${sides}`)
+    .replace(/\b(\d+) ft\b(?:\.(?=\s+[a-z]))?/g, (_, n) => `${n} ${n === "1" ? "foot" : "feet"}`);
+  // Isolate one substantial line of dialogue, keeping short interjections in context.
+  const quote = /^(.{4,}[:,])\s+([“"][^“”"]{12,}[”"])$/u.exec(spoken);
+  const phrases = quote ? [quote[1].replace(/,$/, ":"), quote[2]] : [spoken];
+  return phrases.map((phrase, i) => {
+    const ending = phrase.replace(/[”"]$/, "");
+    const soft = /(?:…|\.{3})/.test(phrase) || (quote && /\b(?:whispers?|murmurs?)\b/i.test(quote[1]));
+    const urgent = phrase.includes("!");
+    const question = ending.endsWith("?");
+    const dialogue = /^[“"]/.test(phrase);
+    const speed = pace * (soft ? .93 : urgent ? 1.07 : question ? .97 : dialogue ? 1.02 : 1);
+    const pauseMs = i < phrases.length - 1 ? 260 : /(?:…|\.{3}|:|—)$/.test(ending) ? 420 :
+      question ? 340 : dialogue ? 300 : urgent ? 160 : ending.endsWith(".") ? 230 : 100;
+    return { text: phrase, speed, pauseMs };
+  });
+}
 
 let renderer: Worker | undefined;
 type RenderResult = { wav: ArrayBuffer; modelMs:number; synthesisMs:number } | { error: string };
@@ -54,7 +76,7 @@ function renderOnWorker(text: string, voice: NarratorVoice, timing:NarrationTimi
     worker.once("message", receive);
     worker.once("error", fail);
     worker.once("exit", exited);
-    worker.postMessage({ text, voice });
+    worker.postMessage({ phrases: performancePlan(text, voice), voice });
   });
 }
 
@@ -82,6 +104,8 @@ async function drainNarration(): Promise<void> {
 export function renderNarration(text: string, voice: NarratorVoice,
   { prefetch = false, timing = {}, idleOnly = false }: {prefetch?:boolean; timing?:NarrationTiming; idleOnly?:boolean} = {}): Promise<Buffer> | null {
   if (idleOnly && rendering) return null;
+  // A browser may remember a voice from a previous host configuration.
+  if (voice.startsWith("st_") && !process.env.SUPERTONIC_PYTHON?.trim()) voice = defaultNarratorVoice;
   const key = `${voice}:${text}`;
   const ready = cached.get(key);
   if (ready) {

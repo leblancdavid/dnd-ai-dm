@@ -144,7 +144,7 @@ async function createCampaign(
 
 export const api = {
   health: () =>
-    request<{ ok: boolean; mode: string; model: string | null }>("/api/health"),
+    request<{ ok: boolean; mode: string; model: string | null; supertonic?: boolean }>("/api/health"),
 
   chatGptStatus: () => request<{
     activeClientId?: string;
