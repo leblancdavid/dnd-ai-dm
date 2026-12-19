@@ -4,12 +4,12 @@ import { localContacts } from "./story-director";
 import { fasteningPassage, interpret, matchesAction } from "./story-intent";
 import { checkStoryUpdate, uncoveredActions, type StoryUpdate } from "./story-memory";
 import { characterNarrationName } from "./story-narration";
-import { clauses } from "./story-operations";
+import { clauses, equipmentOffer, namedTool, permissionFor } from "./story-operations";
 import { socketDecision } from "./story-puzzles";
 import { informationRound, proofFor, type InspectionProof } from "./story-round";
 import { preparedPassageGrant, travelObstacle, travelParty } from "./story-route";
 import { currentOption, preparedAppeal } from "./story-options";
-import { copyWithdrawalPattern, journeyOffer, journeyOptions, openAction, pendingDecision, preparedRelease, proposedTripText, superseded, withdrawIntent } from "./story-state";
+import { copyWithdrawalPattern, deferredRetry, journeyOffer, journeyOptions, openAction, pendingDecision, preparedRelease, proposedTripText, superseded, withdrawIntent } from "./story-state";
 
 type Action=SkillCheckRound["actions"][number] & {characterId:string};
 type LocalRound={
@@ -161,6 +161,49 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
     ({kind:"decision",text,prompt:{playerId:null,question,suggestions,suggestionChecks:suggestions.map(()=>null),story:{outcomes}}});
 
   if (solo && memory && !solo.plannedCheck && !results.length) {
+    if (!danger && !conflict && !solo.operation && solo.actionId && !authoredCheck(plan,area.id,solo.text)) {
+      const tool=namedTool(memory,party,solo.text);
+      if (tool && tool.holderId===tool.owner.id && tool.owner.playerId && tool.owner.playerId!==solo.playerId &&
+          !interpret(solo.text).condition && !interpret(solo.text).excluded &&
+          !/[?;"“”]|[.!]\s*\S|\b(?:or|unless|instead|without|not)\b/i.test(solo.text)) {
+        const lend=`Lend ${names[0]} the ${tool.item}`;
+        const possible=equipmentOffer(memory,party,tool.owner.playerId,lend,witnesses,plan,area.id);
+        if (possible) {
+          const quote=`${names[0]} needs the ${tool.item} first. It remains with ${possible.name}.`;
+          const story:StoryUpdate={outcomes:[{action:0,status:"deferred",quote}]};
+          if (valid(quote,story)) return {kind:"decision",text:quote,prompt:{playerId:tool.owner.playerId,
+            question:`${possible.name}, do you lend ${names[0]} the ${tool.item}?`,
+            suggestions:[lend,`Keep the ${tool.item}`],suggestionChecks:[null,null],story}};
+        }
+      }
+      const offer=equipmentOffer(memory,party,solo.playerId,solo.text,witnesses,plan,area.id);
+      if (offer) {
+        const {quote,item,name,who,recipient}=offer;
+        const story:StoryUpdate={outcomes:[{action:0,status:"deferred",quote}]};
+        if (valid(quote,story)) return {kind:"decision",text:quote,prompt:{playerId:recipient.playerId,
+          question:`${who}, do you accept the ${item} from ${name}?`,
+          suggestions:[`Accept the ${item} from ${name}`,`Decline the ${item} from ${name}`],suggestionChecks:[null,null],story}};
+      }
+      const decline=/^decline /i.test(solo.text);
+      const consent=permissionFor(memory,names[0],solo.text.replace(/^decline /i,"Accept "),area.name,witnesses,party,solo.playerId);
+      const lender=consent && cast.find(h=>h.id===consent.holderId);
+      if (consent?.permission?.loanActionId && lender && /^(accept|take|decline) (?:the )?[\p{L} ’'-]+[.!]?$/iu.test(solo.text) &&
+          clauses(solo.text).length===1) {
+        const source=characterNarrationName(lender,party);
+        const quote=`${names[0]} ${decline ? "declines" : "takes"} the ${consent.item} from ${source}.`;
+        const story:StoryUpdate={outcomes:[{action:0,status:"resolved",quote}]};
+        const resume=memory.actions?.filter(a=>{
+          if (a.playerId!==solo.playerId || a.status!=="deferred" || a.intent.length>160 ||
+              deferredRetry(memory,solo.playerId,area.name,witnesses,a.intent)!==a.actionId) return false;
+          const tool=namedTool(memory,party,a.intent);
+          return tool?.owner===lender && tool.item===consent.item;
+        });
+        const next=resume?.length===1 ? resume[0].intent : `Inspect the ${consent.item}`;
+        if (valid(quote,story)) return {kind:"decision",text:quote,prompt:{playerId:solo.playerId,
+          question:decline ? "What do you try instead?" : `How do you use the ${consent.item}?`,
+          suggestions:decline ? ["Look around for another approach"] : [next],suggestionChecks:[null],story}};
+      }
+    }
     if (battleWon && !plan.mainStory.milestones.some(m=>m.skillChallenges?.some(c=>
         matchesAction(solo.text,[c.trigger,c.check.reason,...c.commands ?? []])))) {
       const quote=preparedRelease(plan,memory,area.id,true,witnesses,solo.text,names[0]);

@@ -2,7 +2,8 @@ import type { CampaignPlan, CampaignProgress, Character, NarrativeMemory, SkillC
 import { saveBenefits } from "./story-benefits";
 import { branchEffects } from "./story-director";
 import type { StoryUpdate, viewpoint } from "./story-memory";
-import { bindCustody } from "./story-operations";
+import { bindCustody, equipmentOffer, permissionFor } from "./story-operations";
+import { command } from "./story-intent";
 import { savePreparation } from "./story-readiness";
 import { recordPassage } from "./story-route";
 import { trackActions } from "./story-state";
@@ -35,6 +36,35 @@ export function applyRoundEffects(next: NarrativeMemory, turn: RoundEffects) {
     const prior = next.custody ?? [];
     trackActions(next, view.location, round, outcomes, turn.awaiting, phase === "combat", turn.mock,
       view.witnesses, actors, turn.sharedArea ? view.areaId : undefined, plan);
+    if (phase==="complete" && plan?.length==="one-off" && turn.sharedArea && view.areaId && !turn.mock &&
+        round.actions.length===1 && !round.results.length && !round.actions[0].plannedCheck) {
+      const [action]=round.actions;
+      const entry=next.actions?.find(a=>a.actionId===action.actionId);
+      const result=outcomes?.find(o=>o.action===0);
+      if (entry && result && entry.status===result.status && !entry.conflict && !entry.check && !entry.pendingCommand) {
+        const offer=equipmentOffer(next,party,action.playerId,action.text,view.witnesses,plan,view.areaId);
+        if (offer && result.status==="deferred" && result.quote===offer.quote) {
+          const {item,holder,who,quote}=offer;
+          const held:NonNullable<NarrativeMemory["custody"]>[number]=offer.prior ??
+            {item,holder,owner:holder,mode:"possession",objectId:`gear:${item}`,quote,witnesses:view.witnesses};
+          if (!offer.prior) next.custody=[held,...next.custody ?? []];
+          held.permission={recipient:command(who),recipientId:offer.recipient.id,location:view.location,witnesses:view.witnesses,
+            quote,loanActionId:entry.actionId};
+        }
+        if (result.status==="resolved" && /^decline /i.test(action.text)) {
+          const held=permissionFor(next,actors[0],action.text.replace(/^decline /i,"Accept "),view.location,view.witnesses,party,action.playerId);
+          const loan=held?.permission?.loanActionId && next.actions?.find(a=>a.actionId===held.permission!.loanActionId);
+          if (held && loan && command(result.quote)===`${command(actors[0])} declines ${held.item} from ${held.holder}`) {
+            loan.status="denied";
+            delete held.permission;
+            for (const scene of next.scenes) if (scene.location===view.location && scene.witnesses.length===view.witnesses.length &&
+                view.witnesses.every(id=>scene.witnesses.includes(id)))
+              scene.deferred=scene.deferred?.filter(line=>line!==loan.evidence);
+            loan.evidence=result.quote;
+          }
+        }
+      }
+    }
     bindCustody(next, party, plan, view.areaId, next.custody?.filter(c => !prior.includes(c)));
   }
   if (!plan || phase !== "complete") return;

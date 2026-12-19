@@ -1,4 +1,5 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
+import { WeaponKeySchema, gearQuantity } from "@dnd/shared";
 import { characterNarrationName } from "./story-narration";
 import { passageRequest } from "./story-passage";
 import { carefulAccess, command, directRequest, interpret, words, thwarted, spokenQuestion } from "./story-intent";
@@ -204,12 +205,76 @@ export function permissionRequest(text:string) {
   if (grant) return {recipient:grant[1],item:grant[2]};
 }
 
-export function permissionFor(memory:NarrativeMemory|undefined,actor:string,text:string,location:string,witnesses:string[]) {
+// Equipment establishes initial ownership only. A later custody receipt wins.
+function uniqueWeapon(party:Character[],lender:Character,item:string) {
+  const key=WeaponKeySchema.safeParse(item.replaceAll(" ","_"));
+  return key.success && gearQuantity(lender.supplies?.equipment,key.data)===1 &&
+    !party.some(h=>h!==lender && gearQuantity(h.supplies?.equipment,key.data));
+}
+
+// Only an explicit possessive identifies the intended lender. A story
+// handoff can already have put the weapon in the user's hands.
+export function namedTool(memory:NarrativeMemory,party:Character[],text:string) {
+  const source=text.trim().match(/^(?:I )?use ([\p{L}-]+)['’]s /iu);
+  if (!source) return;
+  const owners=party.filter(h=>command(characterNarrationName(h,party))===command(source[1]));
+  if (owners.length!==1) return;
+  const [owner]=owners;
+  const rest=text.trim().slice(source[0].length).toLowerCase();
+  const item=WeaponKeySchema.options.map(k=>k.replaceAll("_"," ")).find(label=>
+    rest.startsWith(`${label} `) && /^(?:from|to|for|on|against|as) /.test(rest.slice(label.length+1)));
+  if (!item || !uniqueWeapon(party,owner,item) || custodyLabel(memory,item)!==item) return;
+  const known=memory.custody?.filter(c=>c.item===item) ?? [];
+  if (known.length>1) return;
+  return {owner,item,holderId:known.length ? known[0].holderId : owner.id};
+}
+
+export function equipmentOffer(memory:NarrativeMemory,party:Character[],playerId:string,text:string,witnesses:string[],plan:CampaignPlan,area:string) {
+  if (!/^(?:I )?lend (?:[\p{L}'’-]+ (?:the|my) [\p{L} -]+|(?:the|my) [\p{L} -]+ to [\p{L}'’-]+)[.!]?$/iu.test(text.trim())) return;
+  const request=transfer(text);
+  if (request?.verb!=="lend" || request.quantity || request.whole || !request.destination) return;
+  const {item,destination}=request;
+  const lender=party.find(h=>h.playerId===playerId);
+  const recipients=party.filter(h=>command(characterNarrationName(h,party))===destination);
+  const recipient=recipients[0];
+  if (!lender || recipients.length!==1 || recipient===lender || [lender,recipient].some(h=>
+      !h.playerId || !witnesses.includes(h.playerId) || h.hp<=0 || h.supplies?.contactMadness)) return;
+  const name=characterNarrationName(lender,party),holder=command(name);
+  const who=characterNarrationName(recipient,party);
+  const normalized=command(text).replace(/^i /,"").replace(/\bmy /,"");
+  if (![`lend ${destination} ${item}`,`lend ${item} to ${destination}`].includes(normalized) ||
+      !/^[\p{L}'’-]+$/u.test(name) || party.filter(h=>command(h.name)===holder).length!==1) return;
+  if (!uniqueWeapon(party,lender,item) || custodyLabel(memory,item)!==item ||
+      interactions(plan).some(e=>e.area===area && e.id.startsWith("object:") && e.aliases.includes(item))) return;
+  const known=memory.custody?.filter(c=>c.item===item || c.item.endsWith(` ${item}`)) ?? [];
+  const prior=known[0];
+  if (prior && (known.length!==1 || prior.item!==item || prior.holderId!==lender.id || prior.holder!==holder ||
+      prior.ownerId!==lender.id || prior.quantity || prior.areaId || prior.objectId!==`gear:${item}` || prior.permission ||
+      prior.witnesses.length!==witnesses.length || !witnesses.every(id=>prior.witnesses.includes(id)))) return;
+  const quote=`${name} offers ${who} the ${item} on loan and waits for a reply.`;
+  return {item,holder,recipient,who,name,prior,quote};
+}
+
+export function permissionFor(memory:NarrativeMemory|undefined,actor:string,text:string,location:string,witnesses:string[],
+  party?:Character[],playerId?:string) {
   const take=transfer(text);
   if (!take || !["take","accept","collect"].includes(take.verb) || take.quantity || take.whole || take.destination) return;
-  const valid=memory?.custody?.filter(c=>c.item===take.item && (!take.from || c.holder===take.from) &&
-    c.permission?.recipient===command(actor) && c.permission.location===location &&
-    witnesses.length===c.permission.witnesses.length && witnesses.every(id=>c.permission!.witnesses.includes(id)));
+  const shared=(ids?:string[])=>ids?.length===witnesses.length && witnesses.every(id=>ids.includes(id));
+  const valid=memory?.custody?.filter(c=>{
+    const grant=c.permission;
+    if (!grant || c.item!==take.item || take.from && c.holder!==take.from ||
+        grant.recipient!==command(actor) || grant.location!==location || !shared(grant.witnesses)) return false;
+    if (!grant.loanActionId) return true;
+    if (!party || !playerId || !shared(c.witnesses) || c.objectId!==`gear:${c.item}`) return false;
+    const recipient=party.find(h=>h.id===grant.recipientId && h.playerId===playerId);
+    const lender=party.find(h=>h.id===c.holderId && h.id===c.ownerId);
+    const loan=memory.actions?.find(a=>a.actionId===grant.loanActionId);
+    return !!recipient && !!lender && lender!==recipient && !!loan && shared(loan.witnesses) &&
+      [recipient,lender].every(h=>h.playerId && witnesses.includes(h.playerId) && h.hp>0 && !h.supplies?.contactMadness) &&
+      uniqueWeapon(party,lender,c.item) && loan.playerId===lender.playerId && loan.location===location &&
+      loan.status==="deferred" && loan.evidence===grant.quote && !loan.check && !loan.conflict &&
+      !loan.pendingCommand && !loan.steps?.some(s=>s.done);
+  });
   return valid?.length===1 ? valid[0] : undefined;
 }
 

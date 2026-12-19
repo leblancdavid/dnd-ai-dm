@@ -1509,7 +1509,8 @@ const narrativeMemory = z.object({
     id:key, areaId:key, witnesses:z.array(key), consequence:detail, cover:z.boolean(), spent:z.boolean(),
   })).optional(),
   custody: z.array(z.object({
-    permission:z.object({recipient:key,location:memoryLine,witnesses:z.array(key),quote:memoryLine}).optional(),
+    permission:z.object({recipient:key,location:memoryLine,witnesses:z.array(key),quote:memoryLine,
+      loanActionId:key.optional(),recipientId:key.optional()}).optional(),
     quantity:z.number().int().positive().optional(),
     holderId:key.optional(), ownerId:key.optional(), objectId:memoryLine.optional(), areaId:key.optional(),
     holderPlayerId:key.optional(),

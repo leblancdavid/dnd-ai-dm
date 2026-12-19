@@ -22,6 +22,74 @@ function snapshot(title:string) {
   return structuredClone({...row,before:{...row.before,plan:fixed.plan,party:fixed.party}});
 }
 
+test("a witnessed equipment loan needs the recipient's answer and preserves ownership across reload",()=>{
+  const t=snapshot("opening").before;
+  const {plan,party,view}=t;
+  const area=plan.areas.find(a=>a.id===view.areaId)!;
+  const propose=(memory:ReplayTurn["memory"],seat:number,text:string,id=`loan-${seat}`)=>{
+    const hero=party[seat];
+    const actions=[{playerId:hero.playerId!,characterId:hero.id,text,actionId:id}];
+    const round={actions,results:[],party:true};
+    submitStoryRound(plan,memory,view,party,round);
+    const proposal=localProposal({...round,area,plan,party,memory,settled:new Set(),battleWon:false,puzzleScene:false});
+    if (proposal?.kind!=="decision") return;
+    const turn={...t,memory,round,text:proposal.text,question:proposal.prompt.question,update:proposal.prompt.story};
+    const assessment=assessTurn(turn);
+    assert.ok(assessment.accepted,JSON.stringify(assessment));
+    return {proposal,after:CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(commitTurn(turn,true))))!};
+  };
+  for (const text of ["Lend Ada the dagger.","Lend Ada the longsword.","Lend Ada the shortbow if she agrees.",
+      "Lend Ada the shortbow and run.","Lend Ben the shortbow."])
+    assert.equal(propose(emptyMemory(),1,text),undefined,text);
+  const request="Use Ben’s shortbow from behind the rocks to reach and hook the line.";
+  const waiting=propose(emptyMemory(),0,request,"use")!;
+  assert.equal(waiting.proposal.prompt.playerId,party[1].playerId);
+  assert.equal(waiting.after.custody?.length ?? 0,0);
+  const offer=propose(waiting.after,1,waiting.proposal.prompt.suggestions[0])!;
+  assert.equal(offer.proposal.prompt.playerId,party[0].playerId);
+  assert.equal(offer.after.custody?.[0].holderId,party[1].id);
+  assert.equal(offer.after.actions![0].status,"deferred");
+  const [accept,decline]=offer.proposal.prompt.suggestions;
+  const attempt=(seat:number,text:string,quote:string)=>{
+    const hero=party[seat];
+    const actions=[{playerId:hero.playerId!,characterId:hero.id,text,actionId:"attempt"}];
+    const memory=structuredClone(offer.after);
+    submitStoryRound(plan,memory,view,party,{actions,results:[],party:true});
+    return assessTurn({...t,memory,round:{actions,results:[],party:true},text:quote,question:"What next?",
+      update:{outcomes:[{action:0,status:"resolved",quote}]}}).accepted;
+  };
+  assert.equal(attempt(0,request,"Ada uses Ben’s shortbow from behind the rocks to reach and hook the line."),false);
+  assert.equal(attempt(0,"Take the shortbow from Ben if he agrees.","Ada takes the shortbow from Ben."),false);
+  const stale=structuredClone(offer.after);
+  stale.custody![0].permission!.recipientId=party[1].id;
+  assert.equal(propose(stale,0,accept),undefined);
+  const moved=structuredClone(offer.after);
+  moved.custody![0].permission!.location="Elsewhere";
+  assert.equal(propose(moved,0,accept),undefined);
+  const audience=structuredClone(offer.after);
+  audience.custody![0].permission!.witnesses=[party[1].playerId!];
+  assert.equal(propose(audience,0,accept),undefined);
+  const withdrawn=structuredClone(offer.after);
+  assert.equal(withdrawIntent(withdrawn,party[1].playerId!,"Withdraw my action: Lend Ada the shortbow"),"loan-1");
+  assert.equal(propose(withdrawn,0,accept),undefined);
+  const refused=propose(structuredClone(offer.after),0,decline)!;
+  assert.equal(refused.after.custody![0].holderId,party[1].id);
+  assert.equal(refused.after.custody![0].permission,undefined);
+  assert.equal(refused.after.actions!.find(a=>a.actionId==="loan-1")?.status,"denied");
+  for (const text of [accept,"Accept the shortbow."]) {
+    const {after,proposal}=propose(structuredClone(offer.after),0,text)!;
+    assert.equal(after.custody![0].holderId,party[0].id);
+    assert.equal(after.custody![0].ownerId,party[1].id);
+    assert.equal(after.custody![0].permission,undefined);
+    assert.deepEqual(proposal.prompt.suggestions,[request]);
+    assert.deepEqual(after.actions!.filter(openAction).map(a=>a.actionId),["use"]);
+    assert.equal(after.actions!.find(a=>a.actionId==="loan-1")?.fulfilledBy,"loan-0");
+    const retry={actionId:"new",text:request,playerId:party[0].playerId!};
+    submitStoryRound(plan,after,view,party,{actions:[retry],results:[],party:true});
+    assert.equal(retry.actionId,"use");
+  }
+});
+
 test("13 frozen adjudications preserve the entire saved narrative",()=>{
   assert.equal(new Set(fixed.turns.map(t=>t.title)).size,13);
   for (const {title} of fixed.turns) verifyReplay(snapshot(title));

@@ -12,7 +12,7 @@ import { climaxArea, direct, localContacts, observationSubject, oppositionAt, re
 import { helpAndAsk, helpExchange } from "./story-intent";
 import type { InspectionProof } from "./story-round";
 import { unavailableCover } from "./story-roster";
-import { accessInspection, permissionFor, permissionRequest, promisedCollection, witnessedOffer } from "./story-operations";
+import { accessInspection, equipmentOffer, namedTool, permissionFor, permissionRequest, promisedCollection, witnessedOffer } from "./story-operations";
 import { ambiguousCustody, clauses, conflict, custodyLabel, interception, narratedTransfer, nonPossessive, permitsTransfer, receivedFrom, reciprocal, sharedServing, transfer, transferEvidence, witnessedInterception } from "./story-operations";
 
 import { groupEvidence, groupTravelSchema, saveGroup } from "./story-transport";
@@ -337,6 +337,9 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
     const hero = party.find(h => h.playerId && h.playerId === actorIds[entry.action]);
     const actor = hero && characterNarrationName(hero, party);
     const request = transfer(intent);
+    const tool=memory && namedTool(memory,party,intent);
+    if (tool && tool.holderId!==hero?.id)
+      return "The hero must receive the named tool before using it. Leave the attempt open and ask for a handoff.";
     if (actor && request?.mode==="use" && view) {
       const label=custodyLabel(memory,request.item);
       const items=memory?.custody?.filter(c=>c.item===label);
@@ -347,6 +350,10 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
         !assertedEvidence(spoken,entry.quote))
       return "Cite the full, unique sentence stating the completed operation, including its context. Do not cite a prediction or a fragment.";
     if (actor && request && request.mode !== "use" && !sharedLine) {
+      if (request.verb==="lend" && intents.length===1 && plan?.length==="one-off" && memory && view?.areaId && hero?.playerId &&
+          (equipmentOffer(memory,party,hero.playerId,intent,view.witnesses,plan,view.areaId) ||
+            memory.custody?.some(c=>c.item===request.item && c.permission?.loanActionId)))
+        return "Offer the loan and wait for the recipient to accept before moving the equipment.";
       const event = transferEvidence(memory,actor,intent,entry.quote);
       if (!event) return "Show the acting hero actually completing the requested transfer, with the correct item, source and recipient. Otherwise record the obstacle.";
       const {holder,owner} = event;
@@ -369,7 +376,9 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
           event.observed.item.startsWith(`${name} s `)));
       if (event.observed.from && party.some(h => h !== hero && command(h.name).startsWith(`${event.observed.from} `)) && !source)
         return "The source is ambiguous. Use the full name before moving the item.";
-      const permission=view && permissionFor(memory,actor,intent,view.location,view.witnesses);
+      const permission=view && permissionFor(memory,actor,intent,view.location,view.witnesses,party,hero?.playerId ?? undefined);
+      if (event.prior?.permission?.loanActionId && permission!==event.prior && event.prior.holderId!==hero?.id)
+        return "The loan requires acceptance by the named recipient in the same scene.";
       if (source && (!permission || permission!==event.prior) && !intents.some((other,i) => actorIds[i] === source.playerId &&
           reciprocal(other,intent,characterNarrationName(source,party),actor) &&
           update.outcomes?.some(o => o.action === i && ["success","resolved"].includes(o.status))))

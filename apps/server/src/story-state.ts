@@ -956,6 +956,7 @@ export function withdrawIntent(memory: NarrativeMemory, playerId: string, text: 
   return matches[0].actionId;
 }
 function abandon(memory:NarrativeMemory,entry:Action) {
+  for (const held of memory.custody ?? []) if (held.permission?.loanActionId===entry.actionId) delete held.permission;
   for (const scene of memory.scenes)
     if (scene.location === entry.location &&
         (entry.witnesses ? sameAudience(entry,scene.witnesses) : scene.witnesses.includes(entry.playerId)))
@@ -1068,6 +1069,18 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
       outcomes?.some(o => o.action === j && ["resolved","success"].includes(o.status)));
     if (!receipt && actor && result && !previous?.steps?.[0]?.done && (resolved || steps?.[0].done)) {
       const pickup=recordTransfer(memory,actor,text,result.quote,witnesses ?? []);
+      const loanId=pickup?.prior?.permission?.loanActionId;
+      if (loanId && pickup && pickup.holder===command(actor) && witnesses && !simulated && !contested.has(i)) {
+        const loan=records.find(r=>r.actionId===loanId && untouched(r) && sameAudience(r,witnesses) &&
+          r.location===location && r.evidence===pickup.prior?.permission?.quote);
+        if (loan && pickup.prior?.permission?.recipient===pickup.holder) {
+          for (const scene of memory.scenes) if (scene.location===location && sameAudience(loan,scene.witnesses))
+            scene.deferred=scene.deferred?.filter(line=>line!==loan.evidence);
+          loan.status="resolved";
+          loan.evidence=result.quote;
+          loan.fulfilledBy=actionId;
+        }
+      }
       // A short confirmation can omit the landmark. Reconcile only after
       // the validated custody receipt independently names that exact source.
       if (pickup && !simulated && resolved && !contested.has(i) && witnesses?.includes(playerId) &&

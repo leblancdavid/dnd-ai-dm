@@ -399,6 +399,26 @@ steps let `resumeOperation` reuse an untouched deferred request with the
 same owner and witnesses. See the shared object and comparison regressions
 in `story-state.test.ts`.
 
+### Borrowing equipment
+
+For a shared one-off, “Use Ben’s shortbow to hook the line” can prompt
+Ben to lend it. `story-operations.ts` checks the character sheets for a
+single weapon, then checks current custody. `story-local.ts` asks the
+recipient to accept or decline. An offer leaves the weapon with Ben.
+`story-effects.ts` binds permission to the deferred offer, recipient,
+location and witnesses. Travel clears permission. Withdrawal or refusal
+ends the offer. A witnessed pickup in `story-state.ts` settles that specific
+offer and preserves ownership. The recipient can select their original
+unfinished task again when it is unambiguous. The handoff earns no check
+or progress on that task.
+
+This tracks story custody only. Combat loadouts and inventory counts stay
+unchanged. Counted stacks, duplicate weapons, worn armor, ambiguous names
+and conditional offers need separate adjudication. Verify the equipment
+loan in `story-replay.test.ts` and the split-party backup round trip in
+`table.integration.test.ts`. Imports must remap both character IDs and
+witnesses while retaining the link to the saved action.
+
 ### Repeated unfinished requests
 
 `submitStoryRound` calls `resumeOperation` before registering new actions.

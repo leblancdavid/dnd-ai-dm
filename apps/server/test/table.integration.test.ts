@@ -1554,6 +1554,15 @@ describe("campaign plans and session decisions", () => {
     const memory=original.narrative ??= emptyMemory();
     const privateTask="Inspect the hidden manifest";
     memory.openingAccount={text:"A warning bell rings twice.",witnesses:[seat(cal)]};
+    const heroes=(await table(host.token)).characters;
+    const lender=heroes.find(h=>h.playerId===seat(ada))!.id;
+    const recipient=heroes.find(h=>h.playerId===seat(bri))!.id;
+    const witnesses=[seat(ada),seat(bri),seat(dev)];
+    const quote="Ada offers Bri the javelin on loan and waits for a reply.";
+    memory.custody=[{item:"javelin",holder:"ada",owner:"ada",holderId:lender,ownerId:lender,mode:"possession",
+      witnesses,quote,permission:{recipient:"bri",recipientId:recipient,location:"the market",witnesses,quote,loanActionId:"market-loan"}}];
+    (memory.actions??=[]).push({actionId:"market-loan",playerId:seat(ada),location:"the market",
+      witnesses,intent:"Lend Bri the javelin",status:"deferred",evidence:quote});
     memory.openingWitnesses=[{role:"sailor",quote:"A sailor by the quay waves.",witnesses:[seat(cal)]}];
     memory.openingCommunity={name:"Portland",witnesses:[seat(cal)]};
     (memory.actions ??= []).push({actionId:"wharf-inspection",playerId:seat(cal),location:"the wharf",
@@ -1579,6 +1588,14 @@ describe("campaign plans and session decisions", () => {
     const other=restored.state.players.find(p=>p.name==="Ada")!.id;
     assert.notEqual(owner,seat(cal));
     assert.deepEqual(imported.narrative?.openingAccount,{...memory.openingAccount,witnesses:[owner]});
+    const loan=imported.narrative!.custody![0];
+    assert.equal(loan.holderId,restored.state.characters.find(h=>h.playerId===other)!.id);
+    assert.notEqual(loan.permission?.recipientId,recipient);
+    assert.equal(loan.permission?.recipientId,restored.state.characters.find(h=>h.name==="Bri")!.id);
+    assert.deepEqual(loan.permission?.witnesses,loan.witnesses);
+    assert.ok(loan.witnesses.includes(other));
+    assert.equal(imported.narrative?.actions?.find(a=>a.actionId===loan.permission?.loanActionId)?.playerId,other);
+    assert.doesNotMatch(JSON.stringify(restored.state.play),/loanActionId|market-loan/);
     assert.deepEqual(imported.narrative?.openingWitnesses,[{...memory.openingWitnesses[0],witnesses:[owner]}]);
     assert.deepEqual(imported.narrative?.openingCommunity,{name:"Portland",witnesses:[owner]});
     assert.doesNotMatch(JSON.stringify(restored.state.play),/warning bell rings twice|openingAccount/);
