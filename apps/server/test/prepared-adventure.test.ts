@@ -109,6 +109,13 @@ test("distinct moving objects get separate checks without awarding the whole res
     assert.equal(batch([`Follow the ${direction}-moving ${plural} and inspect their destination.`,
       `Inspect the ${plural} sliding ${direction} for a cause or clue.`]).propose()?.kind,"decision");
     const topic=area.movingItems!.topics![0];
+    const trail=`Follow the ${direction} trail of sliding ${plural} and inspect where it leads.`;
+    const pull=`Inspect the ${direction}-moving ${plural} for a source of ${topic}.`;
+    const pursuit=batch([trail,pull]).propose();
+    assert.ok(pursuit?.kind==="decision");
+    assert.ok(pursuit.text.includes(area.movingItems!.motion!));
+    assert.ok(pursuit.text.includes(area.movingItems!.destination));
+    assert.equal(batch([trail.replace(direction,"unknown"),pull]).propose(),undefined);
     const moving=batch([`Follow the ${direction}-moving ${plural} and inspect what is pulling them.`,
       `Examine the ${plural} sliding ${direction} for their destination and any unusual contents.`]).propose();
     assert.ok(moving?.kind==="decision");
@@ -306,6 +313,41 @@ test("simultaneous public questions have one answer; already read leads leave th
       assert.ok(!proposal.prompt.suggestions.some(s=>actions.some(a=>a.text===s)));
       assert.ok(proposal.prompt.suggestions.some(s=>s.startsWith("Travel to ")));
     }
+  }
+});
+
+test("compatible cleanup saves both changes and leaves conflicting uses for adjudication",async()=>{
+  const generated=await generateScenario(christmas);
+  const {plan}=generated,area=plan.areas[1],party=benchmarkParty(2,3,BENCHMARK_PARTY);
+  const witnesses=party.map(h=>h.playerId!),view={areaId:area.id,location:area.name,witnesses};
+  const progress=campaignLobby(christmas,generated).play.progress!;
+  progress.currentAreaId=area.id;
+  for(const [container,channel,debris] of [["torn sack","blue tube","loose feathers"],["leaking barrel","mill race","wood chips"]]) {
+    if(channel==="mill race") area.jointCleanup={...area.jointCleanup!,
+      commands:["Seal","Plug"].map(v=>`${v} the ${container} and clear ${debris} from the ${channel}`),
+      changes:[{subject:container,result:"seal the leaking barrel with a cork plug."},
+        {subject:channel,result:"clear wood chips from the mill race."}]};
+    const task=area.jointCleanup!;
+    const prepare=(other:string,memory=emptyMemory())=>{
+      const actions=party.map((h,i)=>({characterId:h.id,playerId:h.playerId!,actionId:`${memory.actions?.length}-${i}`,
+        text:i?other:task.commands[0]}));
+      const round={actions,party:true,results:[]};
+      trackActions(memory,area.name,round,undefined,undefined,false,false,witnesses,party.map(h=>h.name));
+      const proposal=localProposal({actions,results:[],area,memory,party,plan,settled:new Set(),battleWon:false,puzzleScene:false});
+      return {proposal,round,memory};
+    };
+    assert.equal(prepare(`Plug the ${channel} with the ${container}.`).proposal,undefined);
+    assert.equal(prepare(task.commands[0]+" if safe").proposal,undefined);
+    const other=task.commands.at(-1)!;
+    const {proposal,round,memory}=prepare(other);
+    assert.ok(proposal?.kind==="decision",container);
+    const turn={plan,progress,memory,party,view,round,stages:[],victory:false,privateTurn:false,
+      text:proposal.text,update:proposal.prompt.story,question:proposal.prompt.question};
+    assert.ok(assessTurn(turn).accepted);
+    const saved=commitTurn(turn,true);
+    assert.equal(saved.actions?.filter(a=>a.status==="resolved").length,2);
+    for(const subject of [container,channel]) assert.deepEqual(saved.world?.find(w=>w.subject===subject)?.witnesses,witnesses);
+    assert.equal(prepare(other,saved).proposal,undefined);
   }
 });
 

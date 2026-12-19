@@ -10,7 +10,7 @@ import { puzzleQuestion, socketDecision, writtenClue } from "./story-puzzles";
 import { informationRound, proofFor, type InspectionProof } from "./story-round";
 import { blockedStations, preparedPassageGrant, travelObstacle, travelParty } from "./story-route";
 import { currentOption, preparedAppeal } from "./story-options";
-import { checkDisposition, copyWithdrawalPattern, deferredRetry, journeyOffer, journeyOptions, openAction, pendingDecision, preparedRelease, proposedTripText, superseded, withdrawIntent } from "./story-state";
+import { checkDisposition, controlSnapshot, copyWithdrawalPattern, deferredRetry, journeyOffer, journeyOptions, openAction, pendingDecision, preparedRelease, proposedTripText, superseded, unverifiedEnding, withdrawIntent } from "./story-state";
 
 type Action=SkillCheckRound["actions"][number] & {characterId:string};
 type LocalRound={
@@ -45,15 +45,20 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
   const parsed=actions.map(a=>movingRequest(items,area.name,a.text));
   if(parsed.some(p=>!p) || results.some(r=>r.skill!==check.skill || r.success===undefined || r.challengeId!==null ||
       !actions.some((a,i)=>a.playerId===r.playerId && parsed[i]?.kind==="catch"))) return;
+  const motionReaders=parsed.filter(p=>p && "motion" in p && p.motion);
+  const details=items.motion?.split(/(?<=[.!?])\s+/) ?? [];
+  const motion=(index:number)=>motionReaders.length===2 && actions.length===2 && details.length===2 ? details[index] : items.motion;
+  const exteriorSeen=parsed.some((p,i)=>p?.kind==="catch" && p.verb!=="open" &&
+    results.some(r=>r.playerId===actions[i].playerId && r.success));
   const outcomes:NonNullable<StoryUpdate["outcomes"]>=[];
   for(const [action,a] of actions.entries()) {
     const hero=names[action],request=parsed[action]!;
     if(request.kind!=="catch") {
       const quote=request.kind==="follow" ?
-        `${hero} follows the sliding ${plural} ${direction} to ${destination}${request.inspection ? ` and inspects ${request.inspection}` : ""}. ${request.motion?items.motion:items.arrival}` :
+        `${hero} follows the ${request.trail?`${direction} trail of sliding ${plural}`:`sliding ${plural} ${direction}`} to ${destination}${request.inspection ? ` and inspects ${request.inspection}` : ""}. ${request.motion?motion(action):items.arrival}` :
         request.kind==="source" ? `${hero} follows the trail of ${plural} back to their source: ${items.source}.` :
         [`${hero} inspects the ${plural} sliding ${direction}.`,request.source && `They come from ${items.source}.`,
-          request.destination && `They are headed for ${destination}.`,items.outside,request.motion && items.motion,
+          request.destination && `They are headed for ${destination}.`,!(exteriorSeen && request.motion) && items.outside,request.motion && motion(action),
           request.contents && items.concealed].filter(Boolean).join(" ");
       outcomes.push({action,status:"resolved",quote});
       continue;
@@ -69,6 +74,40 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
   if(outcomes.some(o=>o.quote.length>400) || checkDisposition({actions,results,party:true},outcomes,names)) return;
   return {kind:"decision",text:outcomes.map(o=>o.quote).join("\n\n"),prompt:{playerId:null,question:items.question,
     suggestions:items.suggestions,suggestionChecks:[null,null],story:{outcomes}}};
+}
+
+// Both players choose the same two operations in the same order. Distinct
+// physical receipts keep later inspections from restoring the old scene.
+function jointCleanup({plan,area,memory,actions,results}:LocalRound,names:string[],witnesses:string[]) {
+  const task=area.jointCleanup;
+  if(!task || !memory || memory.finale || results.length || actions.length!==2 ||
+      new Set(names.map(command)).size!==2 || actions[0].playerId===actions[1].playerId ||
+      actions[0].actionId===actions[1].actionId || plan.preparation?.puzzles.some(p=>p.areaId===area.id) ||
+      memory.actions?.some(r=>openAction(r) && !actions.some(a=>a.actionId===r.actionId)) ||
+      memory.developments?.some(d=>!d.shown && plan.preparation?.developments?.[d.index]?.areaId===area.id)) return;
+  const normalize=(s:string)=>s.trim().replace(/[.!]$/,"").toLowerCase();
+  const controls=controlSnapshot(memory);
+  for(const a of actions) {
+    const pending=memory.actions?.find(r=>r.actionId===a.actionId);
+    if(!a.actionId || a.operation || a.plannedCheck || !pending || pending.status!=="pending" || pending.check ||
+        pending.evidence || pending.controlSnapshot!==controls || pending.steps?.some(s=>s.done) || pending.location!==area.name || pending.intent!==a.text ||
+        pending.playerId!==a.playerId || pending.witnesses?.length!==witnesses.length ||
+        !witnesses.every(id=>pending.witnesses!.includes(id)) ||
+        !task.commands.some(c=>normalize(c)===normalize(a.text)) ||
+        !/^(?:seal|plug) the [\p{L} -]+ and clear [\p{L} -]+ from the [\p{L} -]+$/u.test(normalize(a.text)) ||
+        interpret(a.text).condition || interpret(a.text).excluded) return;
+    if([a.text,...clauses(a.text)].some(t=>authoredCheck(plan,area.id,t) || accessChallenge(plan,area.id,t) ||
+        investigationChallenge(plan,area.id,t) || plan.preparation?.branches?.some(b=>matchesAction(t,b.commands)))) return;
+  }
+  const touched=new Set(task.changes.flatMap(c=>[...words(c.subject),...words(c.result).filter(w=>w.length>3)]));
+  const changed=(s:string)=>words(s).some(w=>touched.has(w));
+  if(memory.world?.some(f=>changed(f.subject)) || memory.custody?.some(c=>changed(c.item))) return;
+  const world=task.changes.map(({subject,result},i)=>({subject,quote:`${i?"They":names.join(" and ")} ${result}`}));
+  const text=world.map(c=>c.quote).join(" ");
+  if(text.length>400 || superseded(memory,text) || unverifiedEnding([text,task.question,...task.suggestions].join(" "))) return;
+  const outcomes=actions.map((_,action)=>({action,status:"resolved" as const,quote:text,together:[0,1]}));
+  return {text,prompt:{playerId:null,question:task.question,suggestions:task.suggestions,
+    suggestionChecks:[null,null],story:{world,outcomes}}};
 }
 
 // A table may divide the visible documents between several readers.
@@ -272,6 +311,10 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
   if(area.movingItems && !puzzleScene && !danger && !conflict && !battleWon) {
     const batch=movingItemRound(turn,names,witnesses);
     if(batch && (batch.kind==="check" || valid(batch.text,batch.prompt.story))) return batch;
+  }
+  if(area.jointCleanup && !puzzleScene && !danger && !conflict && !battleWon) {
+    const batch=jointCleanup(turn,names,witnesses);
+    if(batch && valid(batch.text,batch.prompt.story)) return {kind:"decision",...batch};
   }
   if(!solo && puzzleScene && !danger && !conflict && !battleWon && !results.length) {
     const batch=sharedReadings(turn,names,witnesses);

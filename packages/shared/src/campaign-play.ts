@@ -229,6 +229,12 @@ export const CampaignBlueprintSchema = z.object({
       check:PlannedSkillCheckSchema,
       question:z.string().min(8).max(160),suggestions:z.array(key).length(2),
     }).optional().describe("First public turn only. Enough separate, freely openable moving objects for each hero. One catch never rescues the whole group."),
+    jointCleanup:z.object({
+      commands:z.array(z.string().trim().min(5).max(160)).min(1).max(8),
+      changes:z.array(z.object({subject:key,result:z.string().trim().min(10).max(150)})).length(2),
+      question:z.string().trim().min(8).max(160),
+      suggestions:z.array(z.string().trim().min(3).max(120)).length(2),
+    }).optional().describe("Two compatible requests to contain a spill and clear debris using freely available materials."),
     observations: z.array(z.object({
       kind: z.enum(["inspect","read","ask","collect","test"]).optional(),
       steadyToRead:z.object({hazard:key}).optional().describe("A flapping public notice that two readers can steady in place without taking it."),

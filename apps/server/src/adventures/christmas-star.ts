@@ -81,6 +81,13 @@ const square={
 };
 const shop={
   id:"shop",name:"Toy Shop",description:"Nell stands on a stool below a blue tube. A torn sack rests beside a toy goose. A paper trail leads to Star Tower.",
+  jointCleanup:{
+    commands:["Seal the torn feather sack and clear loose feathers from the blue tube",
+      "Seal the torn sack and clear loose feathers from the blue tube",
+      "Plug the torn sack and clear loose feathers from the blue tube"],
+    changes:[{subject:"torn sack",result:"seal the torn feather sack with a plug of folded paper."},
+      {subject:"blue tube",result:"clear loose feathers from the blue tube. One last sneeze echoes from high above."}],
+    question:"Do you visit the tower or ask Nell about that sneeze?",suggestions:["Travel to Star Tower","Ask Nell about the star"]},
   arrivals:{first:"A wooden goose sneezes a tiny feather onto Nell’s nose.",peaceful:"A line of toy ducks waddles round the bench.",urgent:"The tube gives a high whistle.",setback:"The goose sneezes again.",changed:"Nell sets a clean scarf over the goose."},
   observations:[
     {kind:"ask",onArrival:true,publicReply:true,subjects:["Nell","goose"],commands:["Ask Nell about the goose","Ask Nell about the feathers","Ask Nell about the star","Ask Nell about the tube"],

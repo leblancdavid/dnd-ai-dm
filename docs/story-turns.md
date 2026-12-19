@@ -151,6 +151,15 @@ readers to steady it in place. Both must ask to grab and read that notice.
 issuing the joint receipt. The validator regenerates that receipt; changed
 narration, taking the notice away or another hazard require adjudication.
 
+`jointCleanup` is an optional two-person task for sealing a container
+and clearing debris. Author equivalent commands in the same order, with
+materials already present and free to use. `story-local.ts` requires two
+fresh matching requests and no competing check, danger or change to the
+objects. It records separate witnessed `world` facts for the container
+and the channel. Reusing the container as a plug for the channel is a
+different plan. Never credit it as both operations. See the shop and mill
+cases in `prepared-adventure.test.ts`.
+
 For a three-way socket board with two written clues, leave the elimination
 to the players. `story-memory.ts` checks narration and prompts for explicit
 elimination of a pair. This catches common formulations, not every paraphrase.

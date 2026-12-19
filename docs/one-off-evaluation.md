@@ -1226,6 +1226,18 @@ Christmas turns after tightening validation changes two verdicts: this
 explicit elimination and the earlier unrecorded control move. Keep both
 original grades.
 
+On `9504bab` all eight games finished cleanly with unaided solves. The
+five Standard mixed-input games (four level-3 heroes, seed 42) had 50/50
+correct and valid submissions, 46/46 executable selections, narration 4.8,
+payoff 5 and 76 ms p95. The three impatient custom repeats (four level-4
+martial heroes, Challenging, seed 53) had 42/51 correct and valid, seven
+incorrect and two unclear. Pacing averaged 2.67 with two severe sessions,
+fulfillment 62.75%, p95 11726 ms. A missed trail inspection led to retries;
+compatible cleanup requests also stalled. The revised plan passed a
+targeted diagnostic on all three captured openings and the joint cleanup.
+The incompatible uses of the same sack still need adjudication. Neither
+the diagnostic nor the clean endings establish good custom pacing.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,

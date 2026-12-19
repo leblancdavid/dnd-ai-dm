@@ -543,6 +543,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   // a partial noun match as authority to resolve the player's action.
   const findings = area?.observations?.flatMap(o => {
     if (o.requires || o.kind && !["inspect","read"].includes(o.kind) || superseded(memory,o.finding)) return [];
+    if(memory?.world?.some(f=>o.subjects.some(s=>command(s)===command(f.subject)))) return [];
     return actions.some(a => /^(read|look|inspect|examine|study|check|search)$/.test(interpret(directRequest(a.text)).verb) &&
       o.subjects.some(s => ` ${command(a.text)} `.includes(` ${command(s)} `))) ? [o.finding] : [];
   });
@@ -720,7 +721,7 @@ export function sceneBlueprint(plan: CampaignPlan, progress: Progress, scene?: P
   const prep = plan.preparation;
   return {
     ...plan,
-    areas: plan.areas.map(({ id, name, pronunciation, scene: _scene, observations: _observations, arrivals: _arrivals, movingItems: _movingItems, geography, ...area }) => focus.has(id) ? { id, name, ...area, geography: id === local?.id ? geography : undefined } : { id, name }),
+    areas: plan.areas.map(({ id, name, pronunciation, scene: _scene, observations: _observations, arrivals: _arrivals, movingItems: _movingItems, jointCleanup: _cleanup, geography, ...area }) => focus.has(id) ? { id, name, ...area, geography: id === local?.id ? geography : undefined } : { id, name }),
     npcs: plan.npcs.map(({ areaId, name, role, pronunciation, agenda, conversation, ...npc }) =>
       focus.has(areaId) || text.includes(name.toLowerCase()) ? { areaId, name, role, ...npc, conversation: areaId === local?.id ? conversation : undefined } : { areaId, name, role }),
     mainStory: {
