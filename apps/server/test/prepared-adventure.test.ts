@@ -63,6 +63,16 @@ test("every Christmas observation alias gives an admissible public receipt at it
   }
 });
 
+test("previous discoveries leave follow-up menus only for a shared audience",async()=>{
+  const {plan}=await generateScenario(christmas);
+  const view={areaId:"shop",location:"Toy Shop",witnesses:["a","b"]};
+  const sack=preparedObservation(plan,"shop",emptyMemory(),"Inspect the torn sack","Ada","s",view.witnesses)!;
+  const saved=rememberScene(emptyMemory(),view,sack.text,sack.prompt.story,[],plan);
+  const follow=(ids:string[])=>preparedObservation(plan,"shop",saved,"Ask Nell about the goose","Ben","n",ids)!.prompt;
+  assert.deepEqual(follow(view.witnesses).suggestions,["Travel to Star Tower"]);
+  assert.ok(follow([...view.witnesses,"c"]).suggestions.includes("Inspect the torn sack"));
+});
+
 test("the Christmas rail needs a shared solve and never survives the bypass",async()=>{
   const {plan}=await generateScenario(christmas);
   const witnesses=["a","b"],memory=emptyMemory();
@@ -462,6 +472,19 @@ test(`${input.preparedAdventure}: both paid and solved paths require battle and 
     if (outcome==="bypassed") assert.equal(closing,undefined);
     else if(input===christmas) {
       assert.match(closing!.epilogue,route===0 ? /candles/ : /sunrise/);
+      const task=plan.mainStory.milestones[0].skillChallenges![0];
+      for(const status of ["success","failure"] as const){
+        memory.branchResults=[{subject:"parcels",outcome:status}];
+        const callback=()=>preparedEnding(play,progress,["climax"],true,view.witnesses)!.epilogue;
+        assert.equal(callback(),closing!.epilogue);
+        const evidence=status==="success"?task.success:task.setback;
+        memory.actions!.push({actionId:"rescue",playerId:"b",intent:"Catch the parcels",location:"Cookie Square",
+          status,evidence,check:"Roll recorded",witnesses:["b"]});
+        assert.equal(callback(),closing!.epilogue);
+        memory.actions!.at(-1)!.witnesses=view.witnesses;
+        assert.match(callback(),status==="success"?/little flag/:/sticky parcel/);
+        memory.actions!.pop();
+      }
     } else {
       assert.match(closing!.epilogue,/Alden/);
       assert.match(closing!.epilogue,route===0 ? /unsafe/ : /remain stone/);

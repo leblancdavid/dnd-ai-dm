@@ -183,6 +183,8 @@ const preparation = z.object({
     requestAreas: z.array(key).max(8).optional(),
     dispatch: z.object({ commands: z.array(key).min(1).max(6), result: detail }).optional(),
     success: detail, failure: detail, delay: detail, negotiation: detail, detour: detail,
+    publicCoda:z.object({success:z.string().trim().min(10).max(160),failure:z.string().trim().min(10).max(160)})
+      .optional().describe("One sentence per outcome, only for a public skill check witnessed by every ending listener."),
     followUps: z.array(z.object({ outcome: z.enum(["success","failure","delay","negotiation","detour"]),
       areaId: key, subject: key, change: z.string().trim().min(4).max(400), condition: key.optional() })).max(10).optional(),
     affects: key, minutes: z.number().int().positive(), npc: z.number().int().nonnegative().optional(),

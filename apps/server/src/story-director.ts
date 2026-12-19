@@ -218,7 +218,14 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
     `${actor} ${action} ${label}.`;
   const text = `${lead} ${finding}`;
   if (text.length > 400) return;
-  return { text, prompt: { playerId: null, question, suggestions, suggestionChecks: suggestions.map(() => null),
+  // Keep explicit re-inspections available, but stop prompting the whole
+  // table to rediscover a lead every listener has already heard.
+  const spent=new Set(area.observations?.flatMap(o=>known.some(e=>e.quote===o.finding)
+    ? o.commands?.map(command) ?? [] : []));
+  const fresh=suggestions.filter(s=>!spent.has(command(s)));
+  const options=fresh.length ? fresh : suggestions;
+  return { text, prompt: { playerId: null, question:options.length===suggestions.length ? question : `What do you do next at ${area.name}?`,
+    suggestions:options, suggestionChecks: options.map(() => null),
     story: { fact: finding, ...(speaker && {callback:{npc:speaker.index,quote:finding}}),
       ...(kind === "collect" && prerequisite && { world: [{ subject: prerequisite.subject, quote: lead }] }),
       outcomes: [{ action: 0, status: "resolved" as const, quote: text }] } } };

@@ -358,6 +358,30 @@ export function victoryInstruction(index:number,route:number,evidence:string) {
   return `Close the story with record_story_checkpoint, index ${index}, resolved, questStatus completed, route ${route}. Begin the outcome with this exact sentence and cite it as text: ${evidence} Use only public evidence. Keep each action with its actor. If people were waiting in the opening, say what they can do now and what still needs doing. Release does not imply transport or reunion. An open route does not prove a journey. Give a separate personal epilogue and quote it as epilogue.`;
 }
 
+// A private branch result alone cannot supply a public callback. Require the
+// actual checked action, its full authored result and the ending audience.
+function branchCoda(plan:CampaignPlan,memory:NarrativeMemory,witnesses:string[]) {
+  for(const branch of plan.preparation?.branches ?? []) {
+    if(!branch.publicCoda || branch.dispatch) continue;
+    const outcome=memory.branchResults?.find(r=>r.subject===branch.subject)?.outcome;
+    if(outcome!=="success" && outcome!=="failure") continue;
+    const area=plan.areas.find(a=>a.id===branch.areaId);
+    const receipts=memory.actions?.filter(a=>a.location===area?.name && a.status===outcome && a.check &&
+      a.evidence && a.witnesses?.includes(a.playerId) && witnesses.every(id=>a.witnesses!.includes(id)) &&
+      branch.commands.some(c=>command(c)===command(a.intent)));
+    if(receipts?.length!==1) continue;
+    const [receipt]=receipts;
+    const checks=plan.mainStory.milestones.flatMap(m=>m.skillChallenges?.filter(c=>
+      (c.areaId ?? m.areaId)===branch.areaId && c.commands?.some(label=>command(label)===command(receipt.intent))) ?? []);
+    if(checks.length!==1 || !receipt.evidence!.includes(outcome==="success"?checks[0].success:checks[0].setback) ||
+        superseded(memory,receipt.evidence!)) continue;
+    const line=branch.publicCoda[outcome];
+    const npc=branch.npc!==undefined && plan.npcs[branch.npc];
+    if(npc && line.startsWith(npc.name.split(" ")[0]+" ") && /^\p{Lu}[\p{L} ’',;–—-]+[.!]$/u.test(line) &&
+        !/\b(?:if|unless|secret|hidden|private|reveal|describe|narrate|players|otherwise)\b/i.test(line)) return line;
+  }
+}
+
 /** Only a public one-shot with a saved proof and a speakable prepared coda
  * can close immediately. Leave instructions and conditional costs to the DM. */
 export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, stages:(StoryStage|null)[],
@@ -375,7 +399,9 @@ export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, sta
       narrative.relationships?.some(r=>["promise","grievance","favor","trade","broken","fulfilled"].includes(r.facet))) return;
   const source = narrative.actions?.find(a => a.actionId === finale.proof!.actionId);
   const objective = plan.mainStory.climax.routes?.[finale.route]?.objective;
-  const epilogue = publicAftermath(plan,finale.route)?.text;
+  const ending=publicAftermath(plan,finale.route);
+  const callback=ending?.later && branchCoda(plan,narrative,witnesses);
+  const epilogue=callback && ending?.later ? ending.text.replace(ending.later,`${callback} ${ending.later}`) : ending?.text;
   if (narrative.actions?.some(a=>a.release)) return;
   if (epilogue && plan.mainStory.climax.routes?.some(r=>{
     return r.objective?.commands.some(label=>{

@@ -3,6 +3,7 @@ import { CampaignDifficultySchema } from "@dnd/shared";
 import { followThrough } from "./story-intent";
 import { journalHash } from "./story-restart";
 import { passageGrant } from "./story-route";
+import { auditCounts } from "./story-intent-audit";
 
 const count = z.number().int().nonnegative();
 const score = z.number().int().min(1).max(5);
@@ -420,12 +421,22 @@ export function storyReport(logs:string[]) {
   const bucket=()=>({submissions:0,fulfilled:0,rejected:0,refused:0});
   const byChoiceSource={suggestion:bucket(),custom:bucket(),"no-options":bucket(),unknown:bucket()};
   const suggestionOutcomes:Record<string,number>={};
+  const independent=auditCounts([],undefined);
+  const calibration:{runId?:string;differences:Partial<Record<QualityKey,number>>;severeDisagreement:boolean}[]=[];
+  const completeAudit=(expected:Parameters<typeof auditCounts>[0],value:unknown)=>{
+    const counts=auditCounts(expected,value);
+    for(const k of Object.keys(independent) as (keyof typeof independent)[]) independent[k]+=counts[k];
+    expected.length=0;
+  };
   let solo=0, invalidSolo=0, invalidSimultaneous=0, cleanEndings=0, adventures=0;
   for (const log of logs) {
     const initial = runs.length;
     let turns = 0, reviewed = false, finished = false, malformedRun=false, started=false;
     const observed=new Map<string,number>();
     let suggestions=0, deliveredSuggestions=0;
+    const expected:Parameters<typeof auditCounts>[0]=[];
+    const audits:unknown[]=[];
+    const repeats:unknown[]=[];
     const groups = new Map<number,Set<string>>();
     const trials = new Set<number>();
     const rows:unknown[]=[];
@@ -493,6 +504,7 @@ export function storyReport(logs:string[]) {
           const status=invalid ? "rejected" : byAction.get(i) ?? "omitted";
           const source:unknown=row.submissions[i]?.choiceSource;
           const group=byChoiceSource[source==="suggestion" || source==="custom" || source==="no-options" ? source : "unknown"];
+          expected.push({ref:`${turns}:${i}`,suggestion:source==="suggestion"});
           group.submissions++;
           if (group===byChoiceSource.suggestion) {
             suggestions++;
@@ -509,6 +521,10 @@ export function storyReport(logs:string[]) {
           if (status==="omitted") omitted++;
         }
         turns++;
+      } else if (row.repeatReview) {
+        repeats.push(row.repeatReview);
+      } else if (row.intentAudit) {
+        audits.push(row.intentAudit);
       } else if (row.review) {
         if (reviewed) incomplete++;
         reviews.push(review.parse(row.review));
@@ -535,6 +551,8 @@ export function storyReport(logs:string[]) {
       } else if (row.termination) {
         const run = summary.parse(row);
         const events=trace.safeParse(rows).data;
+        completeAudit(expected,audits.length===1 && events?.every(e=>e.runId===row.runId) ? audits[0] : undefined);
+        audits.length=0;
         const cursor={ordinal:0};
         verified=verifiedTrace(events,run,"release",cursor);
         if (run.termination==="defeat" && row.battleWon!==false) verified=undefined;
@@ -582,6 +600,15 @@ export function storyReport(logs:string[]) {
             p.refused<0 || !Number.isFinite(p.fulfillmentRate) || p.fulfillmentRate<0 ||
             p.fulfillmentRate+p.refused/p.submissions>1.000001) { missingActions++; malformedRun=true; }
         const audit=reviewed ? reviews.at(-1) : undefined;
+        const repeated=review.safeParse(repeats.length===1 ? repeats[0] : null);
+        repeats.length=0;
+        if(audit && repeated.success) {
+          const second=repeated.data;
+          const differences=Object.fromEntries(qualityKeys.flatMap(k=>audit[k]!=null && second[k]!=null ?
+            [[k,second[k]-audit[k]]] : []));
+          const severe=(r:typeof second)=>qualityKeys.some(k=>(r[k] ?? 5)<=2);
+          calibration.push({runId:row.runId,differences,severeDisagreement:severe(audit)!==severe(second)});
+        }
         const game=verified ?? verifiedTrace(events,run,"game");
         const reasons=new Set<string>();
         if (!run.reachedEnding) reasons.add("unfinished");
@@ -652,6 +679,9 @@ export function storyReport(logs:string[]) {
           termination:"interrupted",gameVerified:false,reasons:["missing-summary"],withdrawals:0,failedChecks:0,retries:0});
         else if (row.matrixRun.status!==0) diagnosis.reasons.push("child-exit");
         if (!finished) {
+          repeats.length=0;
+          completeAudit(expected,undefined);
+          audits.length=0;
           incomplete++;
           if (!started && row.matrixRun.runId) adventures++;
           // A failed child's partial evidence cannot belong to the next run.
@@ -677,6 +707,7 @@ export function storyReport(logs:string[]) {
         finished = false;
       }
     }
+    completeAudit(expected,undefined);
     if (turns || reviewed || groups.size || trials.size || rows.length || runs.length === initial) incomplete++;
   }
   const n = samples.length;
@@ -694,6 +725,9 @@ export function storyReport(logs:string[]) {
     affectedSessions:diagnostics.filter(d=>d.reasons.length).length,
     consistency:sessionConsistency(sessions,adventures),
     byChoiceSource,suggestionOutcomes,
+    calibration,
+    independent:{...independent,correctRate:independent.submissions===independent.unclear ? null : ratio(independent.correct,independent.submissions),
+      executableRate:independent.suggestions===independent.unknownSuggestions ? null : ratio(independent.executable,independent.suggestions)},
     distinctPlans:plans.size,revisions:revisions.size,badSources,matrixRuns,missingSnapshots,missingActions,missingEvidence,
     simultaneous,privateTurns,reconnections,timingErrors,actionErrors,budgetErrors,
     submissions,fulfilled,refused,rejected,omitted,cleanEndings,cleanEndingRate:ratio(cleanEndings,adventures),

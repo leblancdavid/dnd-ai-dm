@@ -1059,6 +1059,27 @@ unselected suggestion was executable.
 
 ### Initial family pilot evidence
 
+Two optional diagnostics require `--grade` and autonomous play. `--repeat-grade`
+requests a second review of the same transcript and records score differences
+and disagreement about serious findings in `calibration`. Only the first
+review counts toward release. `--intent-audit` sends the synthetic plan and
+transcript to a separate reviewer call. `independent` counts each story
+submission by turn and position, including retries. Missing, misordered and
+duplicate judgments leave the entire child's actions unknown. Rates are null
+without any classified evidence; otherwise unknowns remain in the denominator.
+This covers selected story actions only. Travel, battle policy and unselected
+options need separate tests. Neither call supplies human calibration.
+
+From `apps/server`, run `node --import tsx src/prepared-combat-cli.ts christmas-star standard 50 1729`
+and repeat with `story` and `challenging`. Each branch has 4,200 battles
+(28 tables × three party profiles × 50 seeds), with fresh heroes and average
+tactics. On the first roster with mechanical cover, win rates without/with
+cover were Story 99.71/99.86%, Standard 99.12/99.21%, Challenging 98.71/99.14%.
+Standard and Challenging exceed their intended bands. Close fights with
+cover were 6.2%, 23.9% and 38.1% respectively. The level-2 support duo won
+80% on Standard with cover, so increasing every roster risks hurting small
+parties. Preserve per-table output alongside aggregate results.
+
 On `c703d12`, five mixed-input profiles with two level-3 heroes, mixed party,
 Standard, combat seed 42: 5/5 clean victories, 53/53 valid turns, 57/65
 fulfilled submissions, zero critical continuity errors, 5/5 unaided puzzle

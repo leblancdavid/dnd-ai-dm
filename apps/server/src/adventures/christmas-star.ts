@@ -172,7 +172,7 @@ const scenario={
         alternatives:"Take cover if earned, draw the toys away from a friend or focus on a single toy. Retreat leaves the switches guarded.",
         prep:{layout:"close-quarters",act:1,partyVariants:[],trigger:"After puzzle 0 is solved or bypassed, the guards attack anyone approaching the switches.",
           aftermath:"The last spring pops out. The switches are clear. "+choice,
-          challenge:{kind:"protect",rounds:1,goal:"Keep the whole party on their feet.",success:"Everyone stays on their feet.",failure:"A hero falls during the fight."}}},
+          challenge:{kind:"protect",rounds:1,goal:"Finish with everyone on their feet.",success:"Everyone is on their feet when the last spring stops ticking.",failure:"The last spring stops ticking. A hero is still down."}}},
     ],
     sideStories:[{title:"Pink Parcels",areaId:"square",hook:"The parcels are sliding into the cake icing.",outcome:"Saved parcels keep their bright paper. Otherwise Pip has some sticky work to do."}],
     detourGuidance:"Let players invent a new Christmas tradition or name the goose. The list and Pip both point to Nell. Follow the tube without a roll. The tower labels give the prices. Never assume the parcels were saved.",
@@ -180,6 +180,8 @@ const scenario={
       invitations:[{areaId:"square",aptitudes:["sleightOfHand"],opportunity:"Catch the parcels.",dilemma:"Help Pip or chase the light.",payoff:"Pip has less wrapping to do."},
         {areaId:"tower",aptitudes:["investigation","perception"],opportunity:"Read different sources aloud.",dilemma:"Save the clock or break it.",payoff:"A raised rail offers cover."}],
       branches:[{areaId:"square",affects:"square",npc:0,subject:"parcels",commands:["Catch the parcels","Ask Pip to catch the parcels"],minutes:10,
+        publicCoda:{success:"Pip hangs a scrap of the bright, dry wrapping paper on the Christmas tree like a little flag.",
+          failure:"Pip ties a pink bow round the last sticky parcel and licks the icing off his thumb."},
         success:"Pip puts away the dry parcels.",failure:"Pip starts wrapping sticky parcels again.",delay:"The icing sets on the paper.",
         negotiation:"Pip dives for the parcels.",detour:"Pip works alone at the stall.",
         followUps:["The parcels sit in a neat dry row.","Pink paper hangs up to dry.","Pip scrapes hard icing off a box.","Pip brushes sugar off his coat.","Pip is still sorting the last boxes."].map((change,i)=>

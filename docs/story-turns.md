@@ -68,6 +68,13 @@ An early pull leaves the selection unchanged and offers all three spring
 keys only when every press would bind to that producer. See the casting
 regression in `story-key-bank.test.ts`.
 
+The optional branch `publicCoda` gives a checked side task a short callback
+before the route's final sentence. `preparedEnding` requires a matching
+branch result, a unique checked action, the full authored success or setback
+and a shared audience. A branch flag on its own cannot expose an outcome.
+The original route price and restrictions on automatic endings still apply.
+See `prepared-adventure.test.ts` for partial audiences and both roll results.
+
 When a replay fails, describe the missing capability without proper names,
 locations or quoted commands. For example, “a group can travel with a
 guide after a witnessed preparation and explicit agreement” applies to

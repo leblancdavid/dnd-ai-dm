@@ -3,6 +3,22 @@ import test from "node:test";
 import {randomUUID} from "node:crypto";
 import { storyReport } from "../src/story-report";
 import {compareScheduled,scheduledResults} from "../src/story-comparison";
+import {auditCounts} from "../src/story-intent-audit";
+
+test("a fair failure can be correct; ambiguous and missing independent judgments remain unknown",()=>{
+  const expected=[{ref:"0:0",suggestion:true},{ref:"1:0",suggestion:false}];
+  const failed={ref:"0:0",disposition:"correct",routine:false,executable:"yes",reason:"The recorded roll failed."};
+  const lost={...failed,ref:"1:0",routine:true,disposition:"incorrect",reason:"An accessible document was ignored."};
+  const counts=auditCounts(expected,{judgments:[failed,lost]});
+  assert.equal(counts.correct,1);
+  assert.equal(counts.incorrectRoutine,1);
+  assert.equal(counts.executable,1);
+  for(const judgments of [[failed],[failed,failed],[lost,failed],[]]) {
+    const missing=auditCounts(expected,{judgments});
+    assert.equal(missing.unclear,2);
+    assert.equal(missing.unknownSuggestions,1);
+  }
+});
 import { journalHash } from "../src/story-restart";
 
 test("paired comparisons keep unstarted and failed children and reject changed settings",()=>{
@@ -33,6 +49,16 @@ function adventure(durations:number[],unresolved:number) {
       performance:{routineActions:durations.length,unresolvedRoutine:unresolved,openActions:unresolved}},
   ].map(row=>JSON.stringify(row)).join("\n");
 }
+
+test("a second grader measures disagreement without changing the original rating",()=>{
+  const rows=adventure([100],0).split("\n");
+  const repeatReview={...JSON.parse(rows[1]).review,narration:2};
+  rows.splice(2,0,JSON.stringify({repeatReview}));
+  const {metrics}=storyReport([rows.join("\n")]);
+  assert.equal(metrics.narration,5);
+  assert.equal(metrics.calibration[0].differences.narration,-3);
+  assert.equal(metrics.calibration[0].severeDisagreement,true);
+});
 
 test("combat participation distinguishes lost actions from misses and unmeasured old logs",()=>{
   const run=JSON.parse(adventure([100],0).split("\n").at(-1)!);

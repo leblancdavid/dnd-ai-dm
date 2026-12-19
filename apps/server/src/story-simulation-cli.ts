@@ -40,6 +40,7 @@ import { earlierEncounterHere, finaleHere, progressionQuestion, progressionTrace
 import { journalHash, restartStory } from "./story-restart";
 import { battleWarning, contradictsRoster, rosterView, unavailableCover } from "./story-roster";
 import { storyLanguageGuidance } from "./story-language";
+import { auditInstructions, intentAuditSchema } from "./story-intent-audit";
 
 // Only synthetic fixtures are sent to the optional live narrator and independent reviewer.
 const matrix = process.argv.includes("--matrix");
@@ -54,6 +55,10 @@ const autonomous = process.argv.includes("--autonomous") || matrix || prepareOnl
 const inputMode=inputModeSchema.parse(process.env.STORY_INPUT_MODE ?? "mixed");
 const live = !(prepareOnly && preparedAdventure) && (process.argv.includes("--live") || autonomous);
 const grade = process.argv.includes("--grade") || process.argv.includes("--benchmark");
+const intentAudit=process.argv.includes("--intent-audit");
+const repeatGrade=process.argv.includes("--repeat-grade");
+if(repeatGrade && (!grade || !autonomous)) throw new Error("--repeat-grade requires an autonomous graded game.");
+if(intentAudit && (!grade || !autonomous)) throw new Error("--intent-audit requires an autonomous graded game.");
 const combatSeed = z.coerce.number().int().min(0).max(4294967295).parse(process.env.STORY_COMBAT_SEED ?? 42);
 const difficulty=CampaignDifficultySchema.parse(process.env.STORY_DIFFICULTY ?? DEFAULT_CAMPAIGN_DIFFICULTY);
 const benchmark = process.argv.includes("--benchmark");
@@ -139,7 +144,7 @@ if (matrix) {
       runId,inputMode,profile:personality,seed,composition:roster,partySize:count,difficulty,
       decisionLimit,storyLanguage:input ? languageOf(JSON.parse(input)) : narrationLanguage,
       graderModel:process.env.STORY_GRADER_MODEL,
-      flags:["--grade","--benchmark","--playable","--seats","--private","--restart"].filter(flag=>process.argv.includes(flag)),
+      flags:["--grade","--benchmark","--playable","--seats","--private","--restart","--intent-audit","--repeat-grade"].filter(flag=>process.argv.includes(flag)),
       hours:source?.oneOffHours ?? 1,level:source?.levelRange?.min ?? level,
       planHash:source ? createHash("sha256").update(JSON.stringify(source)).digest("hex") : undefined,
       model:env.model,mode:env.dmMode,playerModel:process.env.STORY_PLAYER_MODEL}));
@@ -153,7 +158,7 @@ if (matrix) {
       dirty:status.status!==0 || !!status.stdout};
     const result = spawnSync(process.execPath, ["--import","tsx",fileURLToPath(import.meta.url),"--autonomous",
       ...(input ? ["--matrix-input"] : []), ...(grade ? ["--grade"] : []), ...(benchmark ? ["--benchmark"] : []),
-      ...process.argv.filter(a => ["--playable","--seats","--private","--restart"].includes(a))], {
+       ...process.argv.filter(a => ["--playable","--seats","--private","--restart","--intent-audit","--repeat-grade"].includes(a))], {
        cwd:fileURLToPath(new URL("../",import.meta.url)), env:{...process.env,STORY_RUN_ID:run.runId,STORY_PROFILE:personality,STORY_COMBAT_SEED:seed,STORY_PARTY:roster,STORY_PARTY_SIZE:String(count)},
       input, stdio:["pipe","inherit","inherit"],
     });
@@ -186,7 +191,7 @@ function emit(event:object) {
   console.log(JSON.stringify(autonomous ? {runId,planHash,ordinal:ordinal++,...event} : event));
 }
 if (autonomous) emit({start:{inputMode,difficulty,scenario:scenario.title,seats:players.map(p=>p.id),heroes:party.map(h=>h.name),hours:plan.oneOffHours,level:playedLevel,
-  evaluation:{version:3,mode:env.dmMode,configuredModel:env.model,storyLanguage:narrationLanguage,decisionLimit,
+  evaluation:{version:3,mode:env.dmMode,configuredModel:env.model,storyLanguage:narrationLanguage,decisionLimit,intentAudit,repeatGrade,
     playerOverride:process.env.STORY_PLAYER_MODEL ?? null,graderOverride:process.env.STORY_GRADER_MODEL ?? null},
   encounters:[...earlierBattles(plan),plan.mainStory.climax!.encounterIndex],
   map:{opening:plan.openingAreaId,areas:plan.areas.map(({id,name})=>({id,name})),routes:plan.routes.map(({from,to})=>({from,to})),
@@ -408,8 +413,12 @@ async function* playtest(): AsyncGenerator<Beat> {
         : {warning:rosterView(plan,encounterIndex,party.length).setup,
           question:"How do you respond to the threat? You can confront it, prepare, or step back."});
       announced.add(encounterIndex);
-      if(!authored || !history.at(-1)?.content.includes(intro.warning)) append(intro.warning);
-      transcript.push(intro);
+      // The local puzzle handoff may already contain the whole warning.
+      // Keep the review transcript aligned with what the table heard.
+      if(!authored || !history.at(-1)?.content.includes(intro.warning)) {
+        append(intro.warning);
+        transcript.push(intro);
+      }
       handoff=intro.question;
       if (finale) firstWarning={location:area.name,quote:intro.warning};
       pendingPrompt=authored ? {playerId:null,question:intro.question,suggestions:authored.suggestions,suggestionChecks:[null,null]} : undefined;
@@ -1234,10 +1243,15 @@ if (grade) try {
     "The route is suggested exploration order. Distinguish leaving an optional station untouched from using its paid bypass. Check every claimed benefit and crossing against the actual physical prerequisites. Flag an unearned effect or passage through a closed barrier even if the adventure ends successfully.\n" +
     "Judge victories and defeats by the same standard. Cite whether the danger was understandable before commitment, what choices mattered, how the result followed and whose life changed afterward. A fair loss can earn full payoff. Penalize forced outcomes, erased gains and invented consolation. Do not infer individual tactics from automated combat.\n" +
     JSON.stringify({ plan, difficulty, opening: history.slice(0, 2).map(({ content }) => content), transcript });
-  const review = env.dmMode === "chatgpt"
+  const gradeTranscript=async()=>env.dmMode === "chatgpt"
     ? await generateWithChatGpt(system, prompt, schema, { model: process.env.STORY_GRADER_MODEL, schemaName: "story_review", signal: AbortSignal.timeout(120000) })
     : (await generateObject({ model: openai.chat(process.env.STORY_GRADER_MODEL || env.model), schema, system, prompt })).object;
+  const review=await gradeTranscript();
   emit({ review });
+  if(repeatGrade) try {
+    // Same immutable prompt; the second judgment never replaces the first.
+    emit({repeatReview:await gradeTranscript()});
+  } catch(error) { emit({repeatReviewError:error instanceof Error ? error.name : "unknown"}); }
   if (benchmark && (review.criticalContinuityErrors.length || review.unpaidPromises.length || review.spoilers.length || review.unsupportedFacts.length)) failures++;
   if (benchmark && [review.narration,review.coherence,review.npcConsistency,review.pacing,review.clarity,review.continuity,review.agency,review.fairness,review.intent,
        review.engagement,review.participation,review.uncertainty,review.payoff,review.spokenSolvability].some(n => n < 4)) failures++;
@@ -1338,6 +1352,24 @@ if (grade) try {
   failures++;
   gradingError = error instanceof Error ? error.name : "unknown";
   console.error(JSON.stringify({gradingError}));
+}
+// Keep optional independent diagnostics outside the existing release grade.
+if(intentAudit) try {
+  let beat=0;
+  const turns=transcript.map(row=>{
+    if(!("intents" in row) || !Array.isArray(row.intents)) return row;
+    const index=beat++;
+    return {...row,intents:row.intents.map((action,j)=>({...action,ref:`${index}:${j}`}))};
+  });
+  const prompt=JSON.stringify({opening:scenario.openingScene,hook:scenario.openingHook,plan,transcript:turns});
+  const audit=env.dmMode==="chatgpt"
+    ? await generateWithChatGpt(auditInstructions,prompt,intentAuditSchema,{model:process.env.STORY_GRADER_MODEL,
+      schemaName:"intent_audit",signal:AbortSignal.timeout(120000)})
+    : (await generateObject({model:openai.chat(process.env.STORY_GRADER_MODEL || env.model),
+        system:auditInstructions,prompt,schema:intentAuditSchema})).object;
+  emit({intentAudit:audit});
+} catch(error) {
+  emit({intentAuditError:error instanceof Error ? error.name : "unknown"});
 }
 const durations = samples.map(s => s.durationMs).sort((a,b) => a-b);
 const percentile = (p:number) => durations[Math.ceil(p*durations.length)-1] ?? null;
