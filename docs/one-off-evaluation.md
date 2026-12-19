@@ -1340,6 +1340,19 @@ batch and one unrecorded clock operation. With the two older differences,
 that gives 34 differences across 1,709 frozen Christmas turns through
 batch 22. The 4,078 other historical turns retain the same 16 differences.
 
+Batch 23 (`1528f57`, same schedule) verified 14/15 games. Mixed finished
+5/5 clean, 60/61 correct and valid, 55/55 executable. Custom finished
+8/10 clean, 105/114 correct and valid, with two severe sessions. One
+explicit control operation was deferred twice. Another game recorded a
+successful Medicine roll without applying treatment. Its reviewer also
+lacked evidence of the wizard's prepared spells. Retain both findings.
+
+Evaluation version 4 adds `afterRolls` snapshots (HP, life status and
+prepared spells) to the review and intent audit after Medicine checks and
+victories. Blind listeners still use only spoken history. The manifest
+and child settings must agree on version; do not pair across this change
+or the new Christmas plan hash. The first version 4 run starts a new baseline.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,

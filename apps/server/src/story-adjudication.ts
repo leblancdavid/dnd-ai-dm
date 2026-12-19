@@ -1,11 +1,11 @@
 import type { CampaignPlan, CampaignProgress, Character, NarrativeMemory, RequestDecisionInput, SkillCheckRound, StoryStage } from "@dnd/shared";
 import { currentOption, selectedMove } from "./story-options";
 export { selectedTerms } from "./story-options";
-import { benefitError, challengeId, heroStatus } from "./story-benefits";
+import { benefitError, challengeId, heroStatus, stabilizationTarget } from "./story-benefits";
 import { passageCheckId, passageId } from "./story-passage";
 import { checkStoryUpdate, puzzlePromptError, uncoveredActions, type StoryUpdate, type viewpoint } from "./story-memory";
 import { characterNarrationName, storyNarration } from "./story-narration";
-import { command, inspectionKey } from "./story-intent";
+import { aidRequest, command, inspectionKey } from "./story-intent";
 import { preparedMove, resumeOperation } from "./story-puzzles";
 import { inspectionOffer, inspectionProof } from "./story-round";
 import { unavailableCover } from "./story-roster";
@@ -202,8 +202,17 @@ export function storyAdjudication(turn: Turn) {
     }
     return {ok:true as const,input,story,addressed,redirect};
   }
-  function operationCheck(action:SkillCheckRound["actions"][number],check:{skill?:string;dc:number;reason:string}) {
+  function operationCheck(action:SkillCheckRound["actions"][number] & {characterId?:string},check:{skill?:string;dc:number;reason:string}) {
     if (stale) return "The scene changed. Ask for a fresh choice before rolling.";
+    if(plan?.length==="one-off") {
+      const care=aidRequest(action.text);
+      if(care && action.characterId && stabilizationTarget(party,{...action,characterId:action.characterId},view.witnesses)) {
+        if(check.skill!=="medicine" || check.dc!==10) return "Stabilization requires DC 10 Medicine.";
+      } else if(check.skill==="medicine" && (care ||
+          /\b(?:stabili[sz]\w*|first aid|apply pressure)\b/i.test(check.reason))) {
+        return "No unique dying patient for direct first aid. Check the party's condition and ask for “Stabilize <name>” before rolling. Keep other requests pending.";
+      }
+    }
     if (action.operation?.kind==="passage") {
       const terms=action.plannedCheck;
       if (!terms || check.skill!==terms.skill || check.dc!==terms.dc || check.reason!==terms.reason)

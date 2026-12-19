@@ -91,6 +91,7 @@ const climax = z.object({
     approach: detail, consequence: detail,
     readyTarget:key.optional().describe("Only if a route requires a physical selection before battle: plain noun phrase for 'Ready ...'. Omit for unrestricted routes."),
     objective: z.object({ condition: key, commands: z.array(key).min(1).max(6), result: z.string().trim().min(4).max(200),
+      resource:key.optional().describe("Exact public noun phrase for a resource spent by this operation."),
       explanation: z.string().max(240).optional(), aftermath: z.string().max(300).optional() }).optional(),
     discovery: z.number().int().min(0).max(11).optional(),
     puzzle: z.number().int().min(0).max(7).optional(),

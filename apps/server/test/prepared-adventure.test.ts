@@ -141,6 +141,12 @@ test("first aid after victory reflects the actual patient's condition and moves 
         text:p.text,update:p.prompt.story,question:p.prompt.question};
       const verdict=assessTurn(turn);
       assert.ok(verdict.accepted,JSON.stringify(verdict));
+      const guard=storyAdjudication({...turn,allowInspection:false,round:{...turn.round,results:[]}}).operationCheck;
+      const care={skill:"medicine",dc:10,reason:"Stabilize Ben"};
+      assert.equal(!!guard(actions[0],care),success);
+      assert.ok(guard(actions[0],{...care,dc:8}));
+      assert.ok(guard({...actions[0],text:"Ask someone to help Ben."},care));
+      assert.equal(guard({...actions[0],text:"Inspect Ben for wounds."},{...care,reason:"Diagnose injuries"}),null);
       assert.equal(commitTurn(turn,true).custody?.length ?? 0,0);
       const falseClaim=success?"Ben is still dying.":"Ben is no longer dying.";
       assert.match(assessTurn({...turn,text:`${p.text} ${falseClaim}`}).error!,/still dying|stable at zero/);
@@ -341,6 +347,10 @@ test("distinct moving objects get separate checks without awarding the whole res
     assert.equal(batch([`Follow the ${direction}-moving ${plural} and inspect their destination.`,
       `Inspect the ${plural} sliding ${direction} for a cause or clue.`]).propose()?.kind,"decision");
     const topic=area.movingItems!.topics![0];
+    const chase=`Follow the ${direction}-sliding ${plural} and inspect what is pulling them.`;
+    const examine=`Examine the ${direction}-sliding ${plural} for their destination and any clue to ${topic}.`;
+    assert.equal(batch([chase,examine]).propose()?.kind,"decision");
+    assert.equal(batch([chase,examine.replace(topic,"a secret doorway")]).propose(),undefined);
     const guess=`Follow the ${direction} trail of ${plural} toward ${topic}.`;
     const pursuitCheck=batch([guess,second]);
     pursuitCheck.round.results.push({playerId:witnesses[1],skill:"sleightOfHand",success:true,summary:"Caught one.",challengeId:null});
@@ -820,9 +830,11 @@ test("eight investigators hear each shared lead once and keep individual receipt
 test("a control can include its offered purpose, never a different effect or a second action",async()=>{
   const {plan}=await generateScenario(christmas);
   const cord=plan.mainStory.climax!.routes![1].objective!;
-  const valve={commands:["Open the sluice"],result:"Water rushes into the fields.",
+  const valve={commands:["Open the sluice"],result:"Water rushes into the fields.",resource:"the stored water",
     explanation:"Open the sluice to fill the irrigation channels. The reservoir runs dry."};
   for(const [objective,request] of [[cord,"Pull the lantern cord to light every home tonight."],
+    [cord,"Pull the lantern cord to use the star’s last flash."],
+    [valve,"Open the sluice to spend the stored water."],
     [valve,"Open the sluice to fill the irrigation channels."]] as const) {
     const direct=objectivePassage(objective.commands[0],objective,"Cora");
     assert.ok(direct);
@@ -1002,6 +1014,8 @@ test("a safe light test and a clue reading leave the socket deduction to the pla
   const right=move("Place the peg in the right socket to test it.");
   assert.equal(right?.kind,"progress");
   assert.equal(right?.moves?.length,1);
+  assert.deepEqual(move("Place the peg in the right socket and preview it"),right);
+  assert.equal(move("Place the peg in the right socket and preview it if safe."),undefined);
   assert.equal(move("Place the peg in the right socket to test it if safe."),undefined);
   assert.deepEqual(preview,move("Place the peg in the left socket"));
   assert.equal(move("Place the peg in the left socket to test its light if safe."),undefined);

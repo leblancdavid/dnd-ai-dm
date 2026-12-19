@@ -100,6 +100,7 @@ test("direct first aid stages one Medicine roll and only its success stabilizes 
   assert.equal(stabilizationTarget(party,{...action,text:"Ask someone to stabilize Ada."}),undefined);
   const requests=["Stabilize Ada with first aid.","Give Ada first aid.","Give first aid to Ada.",
     "Administer first aid to stabilize Ada.", "Stabilize Ada immediately.", "Tend to Ada and stabilize her.",
+    "Stabilize Ada with immediate first aid.",
     "Apply pressure to Ada’s wounds.", "Give Ada immediate first aid to stabilize her breathing.",
     "Stabilize Ada and choose the river path."];
   for(const text of requests) {

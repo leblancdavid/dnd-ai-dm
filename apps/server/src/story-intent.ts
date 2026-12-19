@@ -13,7 +13,7 @@ export function aidRequest(text:string) {
   if(/[?;,"“”!.]|\b(?:if|unless|before|after|without|or|instead|then|not)\b/i.test(request)) return;
   const choice=request.match(/^stabili[sz]e ([\p{L} ’'-]+?) and choose (the [\p{L} ’'-]+)$/iu);
   if(choice && !/\band\b/i.test(choice[1]+choice[2])) return {name:choice[1],choice:choice[2]};
-  const name=request.match(/^stabili[sz]e ([\p{L} ’'-]+?)(?: with first aid)?$/iu)?.[1] ??
+  const name=request.match(/^stabili[sz]e ([\p{L} ’'-]+?)(?: with (?:immediate |urgent )?first aid)?$/iu)?.[1] ??
     request.match(/^(?:give|administer|apply|provide) (?:immediate )?first aid to (?:stabili[sz]e )?([\p{L} ’'-]+)$/iu)?.[1] ??
     request.match(/^give ([\p{L} ’'-]+?) (?:immediate )?first aid(?: to stabili[sz]e (?:him|her|them|(?:his|her|their) breathing))?$/iu)?.[1] ??
     request.match(/^tend to ([\p{L} ’'-]+) and stabili[sz]e (?:him|her|them)$/iu)?.[1] ??
@@ -126,7 +126,7 @@ export function matchesAction(text: string, commands: string[]) {
   return !!matchingCommand(text,commands);
 }
 
-type Objective = {commands:string[]; result:string; explanation?:string};
+type Objective = {commands:string[]; result:string; explanation?:string; resource?:string};
 
 /** Legacy routes may describe the complete sequence in their public
  * explanation. Require both steps in order, including the stated cost. */
@@ -151,6 +151,10 @@ export function objectiveCommand(text:string, objective:Objective) {
   const sequence=preparedSequence(text,objective,"");
   if (sequence) return sequence.label;
   if (/[?;"“”]|[.!]\s*\S/.test(text) || interpret(text).excluded || interpret(text).condition) return;
+  const spend=text.trim().match(/^([\p{L} ’'-]+?) to (?:use|spend) ([\p{L} ’'-]+)[.!]?$/iu);
+  if(spend && objective.resource && !/\b(?:and|then|or|not|to|without|unless|if)\b/i.test(spend[2]) &&
+      keyOf(spend[2].replace(/’/g,"'"))===keyOf(objective.resource.replace(/’/g,"'")))
+    return matchingCommand(spend[1],objective.commands);
   // A stated purpose must be the very effect the player was offered. Never
   // strip a second command or infer an unnamed target from a similar noun.
   const offered=objective.explanation?.split(/[.!?]/,1)[0].trim();

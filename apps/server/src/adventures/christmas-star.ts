@@ -39,12 +39,12 @@ const openingDecision={question:"A stack of parcels slides uphill past your boot
 const choice="The star has one big flash left. Open the sky hatch to guide the Christmas sleigh here tonight. The village will eat by candlelight. Or pull the lantern cord to light every home. The sleigh will have to wait for daylight.";
 const routeChoices=[
   {approach:"Send the flash up through the roof.",consequence:"The sleigh arrives tonight. The house lamps stay dark until dawn.",
-    objective:{condition:"sky-beacon",commands:["Open the sky hatch","Raise the sky hatch","Lift the sky hatch"],
+    objective:{condition:"sky-beacon",resource:"the star’s last flash",commands:["Open the sky hatch","Raise the sky hatch","Lift the sky hatch"],
       result:"The sky hatch opens and a gold beam shoots up through the snow.",
       explanation:"Open the sky hatch to guide the sleigh here tonight. The village will have to eat by candlelight.",
       aftermath:"Pip catches a red parcel as the sleigh skims the rooftops. Later, families pass candles down the long supper table so everyone can see to open their gifts."}},
   {approach:"Share the flash among all the houses.",consequence:"Every home shines tonight. Gifts arrive in the morning.",
-    objective:{condition:"home-lights",commands:["Pull the lantern cord","Tug the lantern cord","Draw the lantern cord"],
+    objective:{condition:"home-lights",resource:"the star’s last flash",commands:["Pull the lantern cord","Tug the lantern cord","Draw the lantern cord"],
       result:"The lantern cord drops and warm lights bloom in every window.",
       explanation:"Pull the lantern cord to light every home tonight. The sleigh must wait until morning to bring the gifts.",
       aftermath:"Pip spots a little face grinning in every bright window. Later, the children leave warm socks for the driver and wake to the sound of a sleigh at sunrise."}},

@@ -152,5 +152,7 @@ export function movingRequest(items:Supply,location:string,input:string):Request
       return {kind:"observe",source:true};
     if(source && items.motion && topics.some(topic=>tail===` for their source and any connection to ${topic}`))
       return {kind:"observe",source:true,motion:true};
+    if(items.motion && topics.some(topic=>tail===` for their destination and any clue to ${topic}`))
+      return {kind:"observe",destination:true,motion:true};
   }
 }

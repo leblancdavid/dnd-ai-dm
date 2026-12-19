@@ -56,6 +56,7 @@ const inputMode=inputModeSchema.parse(process.env.STORY_INPUT_MODE ?? "mixed");
 const live = !(prepareOnly && preparedAdventure) && (process.argv.includes("--live") || autonomous);
 const grade = process.argv.includes("--grade") || process.argv.includes("--benchmark");
 const intentAudit=process.argv.includes("--intent-audit");
+const evaluationVersion=4;
 const repeatGrade=process.argv.includes("--repeat-grade");
 if(repeatGrade && (!grade || !autonomous)) throw new Error("--repeat-grade requires an autonomous graded game.");
 if(intentAudit && (!grade || !autonomous)) throw new Error("--intent-audit requires an autonomous graded game.");
@@ -146,7 +147,7 @@ if (matrix) {
       runId,inputMode,profile:personality,seed,composition:roster,partySize:count,difficulty,goal,
       scenarioHash:input ? scenarioDigest(JSON.parse(input).scenario) : undefined,
       decisionLimit,storyLanguage:input ? languageOf(JSON.parse(input)) : narrationLanguage,
-      graderModel:process.env.STORY_GRADER_MODEL,
+      graderModel:process.env.STORY_GRADER_MODEL,evaluationVersion,
       flags:["--grade","--benchmark","--playable","--seats","--private","--restart","--intent-audit","--repeat-grade"].filter(flag=>process.argv.includes(flag)),
       hours:source?.oneOffHours ?? 1,level:source?.levelRange?.min ?? level,
       planHash:source ? createHash("sha256").update(JSON.stringify(source)).digest("hex") : undefined,
@@ -196,7 +197,7 @@ function emit(event:object) {
 }
 if (autonomous) emit({start:{inputMode,difficulty,goal,scenarioHash:generated ? scenarioDigest(scenario) : undefined,
   scenario:scenario.title,seats:players.map(p=>p.id),heroes:party.map(h=>h.name),hours:plan.oneOffHours,level:playedLevel,
-  evaluation:{version:3,mode:env.dmMode,configuredModel:env.model,storyLanguage:narrationLanguage,decisionLimit,intentAudit,repeatGrade,
+  evaluation:{version:evaluationVersion,mode:env.dmMode,configuredModel:env.model,storyLanguage:narrationLanguage,decisionLimit,intentAudit,repeatGrade,
     playerOverride:process.env.STORY_PLAYER_MODEL ?? null,graderOverride:process.env.STORY_GRADER_MODEL ?? null},
   encounters:[...earlierBattles(plan),plan.mainStory.climax!.encounterIndex],
   map:{opening:plan.openingAreaId,areas:plan.areas.map(({id,name})=>({id,name})),routes:plan.routes.map(({from,to})=>({from,to})),
@@ -1105,6 +1106,8 @@ for await (const beat of playtest()) {
   if (closed) automaticCoda=closed;
   const closingNow=closed || (autonomous && !!ending);
   transcript.push({ scene, transition, withdrawals, intents: actions, rolls: round.results, accepted, text, question:closingNow ? undefined : question,
+    afterRolls:battleWon || round.results.some(r=>r.skill==="medicine") ?
+      party.map(h=>({name:h.name,hp:h.hp,status:heroStatus(h),preparedSpells:h.preparedSpells})) : undefined,
     options:closingNow ? undefined : Object.fromEntries(addressed),update, violations });
   const startedMs=Math.round(start-sessionStart), finishedMs=Math.round(performance.now()-sessionStart);
   const durationMs = finishedMs-startedMs;

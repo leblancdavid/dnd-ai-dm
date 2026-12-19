@@ -209,6 +209,15 @@ claims that contradict a dying character sheet and vice versa. After a
 failed roll, the next prompt must allow another attempt. A successful
 diagnosis alone does not treat the patient. The prepared coda acknowledges
 stable heroes who still need care.
+`operationCheck` guards both live and simulated first aid before a roll:
+if the check proposes stabilization without a uniquely bound dying ally,
+ask for a direct command. A diagnosis remains possible separately.
+
+An objective can name a public `resource` consumed by its operation.
+`objectiveCommand` accepts “Open the sluice to spend the stored water”
+only when the command and resource match the same route. The resource
+alone never selects a route, creates inventory or supplies ending proof.
+See the offered-purpose test in `prepared-adventure.test.ts`.
 
 `groupInspection` binds a plural catch followed by inspection to an
 existing group challenge. `inspectedGroupResult` requires the corresponding

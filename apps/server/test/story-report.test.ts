@@ -39,6 +39,7 @@ test("paired comparisons keep unstarted and failed children and reject changed s
   assert.deepEqual(paired.pairs[0].left?.reasons,["missing-summary"]);
   assert.throws(()=>compareScheduled(baseline,baseline),/Unmatched/);
   assert.throws(()=>compareScheduled(baseline,scheduledResults([{...other,seed:"53"}],"")),/Unmatched/);
+  assert.throws(()=>compareScheduled(baseline,scheduledResults([{...other,evaluationVersion:4}],"")),/Unmatched/);
   assert.throws(()=>scheduledResults([{...trial,inputMode:"custom"}],failed),/mismatched/);
   assert.throws(()=>scheduledResults([trial],JSON.stringify({runId:trial.runId,planHash:trial.planHash,
     start:{profile:"disruptive"}})+"\n"+failed),/settings/);
