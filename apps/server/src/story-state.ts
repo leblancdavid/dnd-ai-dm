@@ -392,6 +392,7 @@ export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, sta
   const finale = narrative?.finale;
   if (!won || plan?.length !== "one-off" || !plan.mainStory.climax?.requiredBattle || !narrative || !finale?.proof ||
       progress.currentAreaId !== climaxArea(plan) || progress.quests[0]?.status !== "active" ||
+      party.some(h=>h.playerId && witnesses.includes(h.playerId) && heroStatus(h)==="dying") ||
       stages.length !== plan.mainStory.milestones.length || stages.at(-1) !== "climax" ||
       play.session.partyScenes?.length || !witnesses.length ||
       narrative.mechanisms?.some(m => m.outcome === "bypassed") || narrative.transports?.length ||

@@ -10,6 +10,7 @@ import { locationEvidence, npcNames, npcPresence } from "./story-presence";
 import { actorMention, preparedSequence, subjectMatch, command, thwarted, checkSetback, causalResult, matchesAction, objectiveCommand, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence, introductionQuestion, introExchange, executesUnconfirmed, fasteningPassage, approachedFastening, nonEvent } from "./story-intent";
 import { climaxArea, direct, localContacts, observationSubject, oppositionAt, record, requestedServing } from "./story-director";
 import { caughtObjectFinding, helpAndAsk, helpExchange } from "./story-intent";
+import { validRescueCall } from "./story-benefits";
 import { pulledClear } from "./moving-items";
 import type { InspectionProof } from "./story-round";
 import { unavailableCover } from "./story-roster";
@@ -829,8 +830,10 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
     }
     // The rehearsed passage proves the actor, ordered operations, cost and
     // result. Generic clause matching can lose the "visible" modifier.
-    if (hero && parts.length > 1 && routes?.some(r => r.objective &&
+    if (hero && routes?.some(r => r.objective &&
         preparedSequence(intent,r.objective,characterNarrationName(hero,party))?.quote === entry.quote)) {
+      if(!validRescueCall(intent,hero,party,view.witnesses))
+        return "Name a different standing companion and a dying patient present here. Do not assume anyone answers the call.";
       if (entry.status === "partial") return "The complete sequence cannot be recorded as partial.";
       continue;
     }

@@ -102,6 +102,9 @@ export function movingRequest(items:Supply,location:string,input:string):Request
   }
   if(text.startsWith("catch ")) {
     const target=text.slice(6);
+    const followed=target.match(/^(.+?) and (inspect|examine) it(.*)$/);
+    if(followed && single.includes(followed[1]) && purposes.includes(followed[3]))
+      return {kind:"catch",target:followed[1],verb:followed[2],purpose:followed[3]};
     if(single.includes(target) || target===`the ${singular} sliding toward ${normalize(items.destination)}`)
       return {kind:"catch",target,purpose:""};
     const deadline=target.match(/^(.+?) before it lands in the ([\p{L} -]+)$/u);

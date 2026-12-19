@@ -136,9 +136,25 @@ export function matchesAction(text: string, commands: string[]) {
 
 type Objective = {commands:string[]; result:string; explanation?:string; resource?:string};
 
+// Calling for aid is speech. It cannot spend the helper's turn or determine
+// whether they respond, and the objective still needs its exact operation.
+export function rescueCall(text:string) {
+  const match=text.trim().match(/^([\p{L} ’'-]+?) and call for ([\p{L}'’-]+) to stabili[sz]e ([\p{L}'’-]+)[.!]?$/iu);
+  if(match && !interpret(match[1]).clarify && !interpret(match[2]).clarify && !interpret(match[3]).clarify)
+    return {operation:match[1],helper:match[2],patient:match[3]};
+}
+
 /** Legacy routes may describe the complete sequence in their public
  * explanation. Require both steps in order, including the stated cost. */
 export function preparedSequence(text:string,objective:Objective,actor:string) {
+  const call=rescueCall(text);
+  if(call) {
+    const label=matchingCommand(call.operation,objective.commands);
+    if(!label) return;
+    const passage=directPassage(label,objective,actor);
+    if(passage) return {label,quote:`${passage} ${actor} calls for ${call.helper} to stabilize ${call.patient}.`};
+    return;
+  }
   const plan=objective.explanation?.match(/^(?:After defeating the defenders, )?place the (?:visible )?(\p{L}+) (beneath|under|against|on) the (\p{L}+) and (open|close|release|lift|lower) the ([\p{L} -]+)\. The \3 stays put, but the ([^.!?]+[.])$/iu);
   if (!plan || /[?;"“”]|[.!]\s*\S/.test(text) || interpret(text).condition || interpret(text).excluded) return;
   const [,tool,where,target,verb,object,cost]=plan;
@@ -205,14 +221,19 @@ export function objectiveCommand(text:string, objective:Objective) {
 }
 
 export const objectiveVerbs = "pull turn free open release brace secure wedge press lift close push set share light direct preserve protect divert raise lower ring unlock restore seal activate place remove return repair connect align".split(" ");
+function directPassage(label:string,objective:Objective,actor:string) {
+  const operation = label.match(/^(\p{L}+) ([\p{L} ’'-]+)[.!]?$/u);
+  if (!operation || !objectiveVerbs.includes(operation[1].toLowerCase()) || /\b(?:or|then|and|unless|if|before|after)\b/i.test(operation[2])) return;
+  const v = operation[1].toLowerCase();
+  return `${actor} ${v}${/s$|sh$/.test(v) ? "es" : "s"} ${operation[2]}. ${objective.result}`;
+}
+
 /** The generator and runtime rehearse the same short, single-actor ending. */
 export function objectivePassage(text:string, objective:Objective, actor:string) {
   const label = objectiveCommand(text,objective);
-  const operation = label?.match(/^(\p{L}+) ([\p{L} ’'-]+)[.!]?$/u);
-  if (!operation || !objectiveVerbs.includes(operation[1].toLowerCase()) || /\b(?:or|then|and|unless|if|before|after)\b/i.test(operation[2])) return;
-  const v = operation[1].toLowerCase();
-  const quote = preparedSequence(text,objective,actor)?.quote ??
-    `${actor} ${v}${/s$|sh$/.test(v) ? "es" : "s"} ${operation[2]}. ${objective.result}`;
+  const direct=label && directPassage(label,objective,actor);
+  if(!direct) return;
+  const quote = preparedSequence(text,objective,actor)?.quote ?? direct;
   if (quote.length <= 400 && causalResult(text,quote,objective,actor)) return quote;
 }
 

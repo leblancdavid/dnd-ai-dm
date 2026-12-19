@@ -296,6 +296,20 @@ test("distinct moving objects get separate checks without awarding the whole res
     };
     const first=`Catch and open a ${singular} from the stack sliding ${direction}.`;
     const second=`Catch and inspect one of the ${plural} sliding ${direction}.`;
+    const separate=`Catch a sliding ${singular} and inspect it for a clue.`;
+    const other=`Catch and inspect one of the ${direction}-sliding ${plural}.`;
+    assert.equal(batch([separate.replace("it","the other one"),other]).propose(),undefined);
+    const both=batch([separate,other]);
+    for(const playerId of witnesses) both.round.results.push({playerId,skill:"sleightOfHand",success:true,
+      challengeId:null,summary:"Recorded roll"});
+    const inspected=both.propose();
+    assert.ok(inspected?.kind==="decision");
+    const turn={plan,progress,memory:both.memory,party,view,round:both.round,stages:[],victory:false,privateTurn:false,
+      text:inspected.text,update:inspected.prompt.story,question:inspected.prompt.question};
+    assert.ok(assessTurn(turn).accepted);
+    const captured=commitTurn(turn,true);
+    assert.equal(new Set(captured.custody?.map(c=>c.objectId)).size,2);
+    assert.equal(captured.branchResults?.length ?? 0,0);
     const hazard=area.movingItems!.hazard!;
     const intent=`Catch the nearest ${plural} and pull them clear of the ${hazard.split(" ").at(-1)}.`;
     const quote=`Ada catches the nearest ${plural} and pulls them clear of the ${hazard}.`;
@@ -882,6 +896,9 @@ test("a control can include its offered purpose, never a different effect or a s
   const cord=plan.mainStory.climax!.routes![1].objective!;
   const valve={commands:["Open the sluice"],result:"Water rushes into the fields.",resource:"the stored water",
     explanation:"Open the sluice to fill the irrigation channels. The reservoir runs dry."};
+  assert.equal(objectivePassage("Open the sluice and call for Mira to stabilize Jo.",valve,"Ren"),
+    "Ren opens the sluice. Water rushes into the fields. Ren calls for Mira to stabilize Jo.");
+  assert.equal(objectivePassage("Open the sluice and call for Mira to stabilize Jo if safe.",valve,"Ren"),undefined);
   for(const [objective,request] of [[cord,"Pull the lantern cord to light every home tonight."],
     [cord,"Pull the lantern cord to use the star’s last flash."],
     [valve,"Open the sluice to spend the stored water."],
@@ -1248,6 +1265,35 @@ test("leaving and losing require authority and cannot complete the quest",async(
     assert.equal(endingError(play,play.progress!,["climax"],status,undefined,evidence,false,authority),null);
     assert.ok(endingError(play,play.progress!,["climax"],"completed",0,evidence,false,authority));
   }
+});
+
+test("calling for aid beside a final operation neither rolls for the helper nor closes over a dying hero",async()=>{
+  const generated=await generateScenario(christmas),{plan}=generated;
+  const {play}=campaignLobby(christmas,generated),progress=play.progress!;
+  const climax=plan.mainStory.climax!,areaId=plan.encounters[climax.encounterIndex].areaId;
+  progress.currentAreaId=areaId;
+  const party=benchmarkParty(3,3,BENCHMARK_PARTY);
+  party.forEach((h,i)=>h.name=["Cora","Dax","Ben"][i]);
+  party[2]={...party[2],hp:0,life:{status:"dying",successes:0,failures:1}};
+  const view={areaId,location:plan.areas.find(a=>a.id===areaId)!.name,witnesses:party.map(h=>h.playerId!)};
+  const memory=emptyMemory();
+  memory.mechanisms=[{index:0,outcome:"solved",progress:"solved"}];
+  const objective=climax.routes![1].objective!;
+  const text="Pull the lantern cord and call for Dax to stabilize Ben.";
+  const quote=objectivePassage(text,objective,"Cora")!;
+  assert.match(quote,/Cora calls for Dax to stabilize Ben/);
+  assert.equal(objectivePassage(text.replace("and call","if safe and call"),objective,"Cora"),undefined);
+  const round:SkillCheckRound={party:true,actions:[{text,actionId:"finish",playerId:view.witnesses[0]}],results:[]};
+  const turn={plan,progress,memory,party,view,round,stages:["climax" as const],victory:true,privateTurn:false,
+    text:quote,update:{outcomes:[{action:0,quote,status:"resolved" as const}]},question:"Who helps Ben?"};
+  assert.ok(assessTurn(turn).accepted);
+  assert.ok(!assessTurn({...turn,victory:false}).accepted);
+  assert.ok(!assessTurn({...turn,party:[party[0],party[2]]}).accepted);
+  const saved=commitTurn(turn,true);
+  assert.equal(saved.finale?.route,1);
+  assert.equal(party[2].life?.status,"dying");
+  assert.equal(preparedEnding({...play,narrative:saved},progress,turn.stages,true,view.witnesses,party),undefined);
+  assert.ok(!assessTurn({...turn,memory:saved}).accepted);
 });
 
 for(const input of [christmas,brief])

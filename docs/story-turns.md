@@ -227,6 +227,13 @@ fresh choice of present patients. No roll or item transfer follows from a
 missing target. See `chatgpt.integration.test.ts` and the post-victory
 first-aid test in `prepared-adventure.test.ts`.
 
+A player may append “and call for Mira to stabilize Jo” to a direct
+ending operation. `preparedSequence` cites both the operation and the
+call. `validRescueCall` requires a distinct standing helper and a dying
+patient in the scene. The call never accepts on Mira's behalf, rolls for
+her or stabilizes Jo. Preserve the earned route proof while the table
+decides how to respond. `preparedEnding` waits for rescue to be resolved.
+
 `visibleObservation` in `story-director.ts` binds a hands-off look or a
 room-qualified reading only to a unique unconditional arrival observation
 with a matching command. Secondary discoveries use the same subject lookup

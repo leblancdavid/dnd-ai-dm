@@ -44,7 +44,7 @@ import { npcNameCandidates } from "./npc-names";
 import { characterNarrationName, checkpointExcerpt, storyNarration } from "./story-narration";
 import { sceneCuePrefix, sceneCueStream } from "./scene-cue";
 import { adjacentExits, confrontationGuidance, publicPayoff, revealedExit, revisitedChecks, sceneBlueprint, scenePacket, turnBrief, turnTools, witnessedCast } from "./turn-brief";
-import { authoredCheck, preparedBenefits, heroStatus, inspectionMethod, inspectionSubject, investigationChallenge, accessChallenge, stabilizationTarget } from "./story-benefits";
+import { authoredCheck, preparedBenefits, heroStatus, inspectionMethod, inspectionSubject, investigationChallenge, accessChallenge, stabilizationTarget, validRescueCall } from "./story-benefits";
 import { accompaniment, clarifyJourney, localProposal } from "./story-local";
 import { boundedAttempt, limitSchema } from "./story-ruling";
 import { appealCitation, helpAndAsk, inspectionCitation } from "./story-intent";
@@ -215,6 +215,7 @@ export async function runDmTurn(args: SkillActions & {
   const objective = choices?.length === 1 ? choices[0].objective : undefined;
   const actorForObjective = objective && solo && context.party.find(h=>h.id===solo.characterId && h.playerId===solo.playerId);
   const preparedResult = objective && solo && actorForObjective &&
+    validRescueCall(solo.text,actorForObjective,context.party,args.scene?.playerIds ?? context.party.flatMap(h=>h.playerId?[h.playerId]:[])) &&
     objectivePassage(solo.text,objective,characterNarrationName(actorForObjective,context.party));
   if (contested && args.skillActions && args.localCheck && !args.recordedChecks?.length && !context.combat?.active &&
       !args.aftermath && !args.conclusion && !args.skillActions.some(a => a.plannedCheck) &&

@@ -1406,6 +1406,16 @@ severe. Two began repeating first aid in third person. The third retained
 an unresolved hands-off inspection after a differently worded retry.
 Keep the original failures and every repeated submission in the totals.
 
+Batch 26 (`de73951`, version 5, level 3, four mixed heroes, Standard):
+10/10 mixed games clean across combat seeds 211 and 419, 109/110 correct
+and valid, 99/99 selected suggestions executable. Custom on seed 211
+finished 9/10 clean, 91/95 correct and valid. Two custom sessions had
+severe reviews: a rejected dual catch and a verified ending with a
+deferred call for help and five failed rescue checks. The latter matters
+for pacing even though the rolls were legal. All four groups achieved
+100% unaided listener solves on encountered puzzles. These are synthetic
+rehearsals; the listener does not measure child comprehension.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,

@@ -1,6 +1,6 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import { lifeAtZero, stabilizeHero } from "@dnd/rules-engine";
-import { aidRequest, carefulAccess, command, directRequest, helpAndAsk, interpret, matchesAction } from "./story-intent";
+import { aidRequest, carefulAccess, command, directRequest, helpAndAsk, interpret, matchesAction, rescueCall } from "./story-intent";
 import type { StoryUpdate } from "./story-memory";
 import { groupInspection } from "./moving-items";
 
@@ -322,6 +322,16 @@ export function firstAidPatient(party:Character[],action:SkillCheckRound["action
   if (!name) return;
   const targets=present.filter(h=>h.name.toLowerCase()===name.toLowerCase());
   if (medic && heroStatus(medic)==="standing" && targets.length===1 && targets[0].id!==medic.id) return targets[0];
+}
+
+export function validRescueCall(text:string,actor:Character,party:Character[],audience:string[]) {
+  const call=rescueCall(text);
+  if(!call) return true;
+  const named=(name:string)=>party.filter(h=>h.playerId && audience.includes(h.playerId) &&
+    h.name.toLowerCase()===name.toLowerCase());
+  const helpers=named(call.helper),patients=named(call.patient);
+  return helpers.length===1 && helpers[0].id!==actor.id && heroStatus(helpers[0])==="standing" &&
+    patients.length===1 && heroStatus(patients[0])==="dying";
 }
 
 export function inspectedGroupResult(plan:CampaignPlan,area:string,action:SkillCheckRound["actions"][number],

@@ -617,6 +617,10 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
       actions.some(a=>interpret(a.text).verb==="help" && (danger || localContacts(plan,memory,view,a.text).length!==1))) return;
   const text=compiled.outcomes.filter(o=>!o.together || o.together[0]===o.action).map(o=>o.quote).join("\n\n");
   const cover=compiled.effects.some(e=>e.cover);
+  const moving=area.movingItems;
+  if(moving && area.id===plan.openingAreaId && !battleWon && !danger && !conflict &&
+      compiled.effects.length && actions.every(a=>command(a.text)===`catch ${moving.plural}`))
+    return shared(text,moving.question,moving.suggestions,compiled.outcomes);
   const target=solo && !compiled.effects.length && fasteningTarget(solo.text);
   return shared(text,cover ? "Do you use the sheltered approach or keep exploring here?" :
     `What do you do next at ${area.name} in light of that result?`,
