@@ -1179,6 +1179,14 @@ correct submissions. Two independent catches were treated as a dispute
 about a single object. The opening supply rule changes the plan, so later
 rehearsals must be reported separately from this batch.
 
+On `77364c9` two of three custom repeats reached verified endings,
+one clean. The grader flagged a wrong destination in the other game.
+Only 17/26 submissions were both valid and judged correct. All three
+opening rounds fell outside the first version of the moving item rule:
+two used a different word order for pursuit, and one named an
+investigative purpose. Preserve the results separately from tests that
+apply a revised plan to those opening requests.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,

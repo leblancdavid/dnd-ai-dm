@@ -4,6 +4,7 @@ import { localContacts, preparedObservation } from "./story-director";
 import { command, fasteningPassage, interpret, matchesAction, words } from "./story-intent";
 import { checkStoryUpdate, uncoveredActions, type StoryUpdate } from "./story-memory";
 import { characterNarrationName } from "./story-narration";
+import { movingRequest } from "./moving-items";
 import { clauses, equipmentOffer, namedTool, permissionFor } from "./story-operations";
 import { puzzleQuestion, socketDecision, writtenClue } from "./story-puzzles";
 import { informationRound, proofFor, type InspectionProof } from "./story-round";
@@ -41,31 +42,25 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
   if(![singular,plural,direction].every(s=>/^[\p{L}-]+$/u.test(s)) ||
       memory.world?.some(f=>words(f.subject).some(w=>w===singular || w===plural)) ||
       [items.outside,items.inside,items.arrival].some(s=>superseded(memory,s))) return;
-  const targets=[`${plural}`,`${plural} sliding ${direction}`,`${direction}-moving ${plural}`,`${direction}-sliding ${plural}`,`sliding ${plural}`];
-  const one=[singular,`${direction}-sliding ${singular}`,`${direction}-moving ${singular}`,
-    `sliding ${singular}`,`${singular} from the stack sliding ${direction}`]
-    .map(label=>`${/^[aeiou]/i.test(label)?"an":"a"} ${label}`).concat(targets.map(s=>`one of the ${s}`));
-  const parsed=actions.map(a=>{
-    const text=a.text.trim().replace(/[.!]$/,"").toLowerCase();
-    const catchOne=text.match(/^catch and (open|inspect|examine) (.+?)(?: for clues)?$/);
-    if(catchOne && one.includes(catchOne[2])) return {verb:catchOne[1],target:catchOne[2]};
-    if(targets.some(s=>text===`follow the ${s} and inspect their destination`)) return {verb:"follow"};
-    if(targets.some(s=>[""," for clues"," for a cause or clue"].some(end=>text===`inspect the ${s}${end}`))) return {verb:"observe"};
-  });
+  const parsed=actions.map(a=>movingRequest(items,area.name,a.text));
   if(parsed.some(p=>!p) || results.some(r=>r.skill!==check.skill || r.success===undefined || r.challengeId!==null ||
-      !actions.some((a,i)=>a.playerId===r.playerId && parsed[i]?.target))) return;
+      !actions.some((a,i)=>a.playerId===r.playerId && parsed[i]?.kind==="catch"))) return;
   const outcomes:NonNullable<StoryUpdate["outcomes"]>=[];
   for(const [action,a] of actions.entries()) {
-    const hero=names[action],{verb,target}=parsed[action]!;
-    if(!target) {
-      const lead=verb==="follow" ? `${hero} follows the ${plural} ${direction} and inspects their destination at ${destination}.` :
-        `${hero} inspects the ${plural} sliding ${direction}.`;
-      outcomes.push({action,status:"resolved",quote:`${lead} ${verb==="follow"?items.arrival:items.outside}`});
+    const hero=names[action],request=parsed[action]!;
+    if(request.kind!=="catch") {
+      const quote=request.kind==="follow" ?
+        `${hero} follows the sliding ${plural} ${direction} and inspects ${request.inspection}: ${destination}. ${items.arrival}` :
+        request.kind==="source" ? `${hero} follows the trail of ${plural} back to their source: ${items.source}.` :
+        `${hero} inspects the ${plural} sliding ${direction}.${request.source?` They come from ${items.source}.`:""} ${items.outside}`;
+      outcomes.push({action,status:"resolved",quote});
       continue;
     }
+    const {verb,target,purpose}=request;
     const roll=results.find(r=>r.playerId===a.playerId);
     if(!roll) return {kind:"check",check:{...check,characterId:a.characterId}};
-    const quote=roll.success ? `${hero} catches one ${singular}. ${hero} ${verb}s ${target.replace(/^an? /,"the ")}. ${verb==="open"?items.inside:items.outside}` :
+    const subject=verb==="open" ? target.replace(/^an? /,"the ") : `the ${singular}`;
+    const quote=roll.success ? `${hero} catches one ${singular}. ${hero} ${verb}s ${subject}${purpose}. ${verb==="open"?items.inside:items.outside}` :
       `${hero} cannot catch ${target}. It slips past, out of reach.`;
     outcomes.push({action,status:roll.success?"success":"failure",quote});
   }

@@ -55,6 +55,7 @@ test("distinct moving objects get separate checks without awarding the whole res
   const view={areaId:area.id,location:area.name,witnesses};
   for(const [singular,plural,direction] of [["parcel","parcels","uphill"],["bottle","bottles","downstream"]]) {
     if(singular==="bottle") area.movingItems={...area.movingItems!,singular,plural,direction,destination:"the mill",
+      source:"a raft by the bridge",topics:["the strange current"],
       outside:"A blue mark shows the miller's seal.",inside:"Inside is a rolled scrap of paper.",
       arrival:"The mill wheel is churning the water."};
     const batch=(texts:string[])=>{
@@ -89,6 +90,22 @@ test("distinct moving objects get separate checks without awarding the whole res
     }
     assert.equal(batch([`Follow the ${direction}-moving ${plural} and inspect their destination.`,
       `Inspect the ${plural} sliding ${direction} for a cause or clue.`]).propose()?.kind,"decision");
+    const topic=area.movingItems!.topics![0];
+    const destination=batch([`Follow the sliding ${plural} ${direction} and inspect where they lead.`,
+      `Inspect the ${plural} sliding ${direction} for a clue to ${topic.replace("’","'")}.`]).propose();
+    assert.ok(destination?.kind==="decision");
+    assert.ok(destination.text.includes(area.movingItems!.destination));
+    const source=batch([`Follow the ${direction}-sliding ${plural} to their source in ${area.name}.`,second]);
+    source.round.results.push({playerId:witnesses[1],skill:"sleightOfHand",success:true,summary:"Caught one.",challengeId:null});
+    const traced=source.propose();
+    assert.ok(traced?.kind==="decision" && traced.text.includes(area.movingItems!.source!));
+    const purpose=`Catch and open a sliding ${singular} to investigate ${topic}`;
+    const pair=batch([purpose,second]);
+    for(const playerId of witnesses) pair.round.results.push({playerId,skill:"sleightOfHand",success:true,summary:"Caught one.",challengeId:null});
+    assert.equal(pair.propose()?.kind,"decision");
+    for(const suffix of [" and take it"," if it is safe"," with help"," or sell it"])
+      assert.equal(batch([purpose+suffix,second]).propose(),undefined);
+    assert.equal(batch([`Catch and open the ${plural}.`,second]).propose(),undefined);
     assert.equal(batch([first,`Catch and open the same ${singular}.`]).propose(),undefined);
     const stale=batch([first,second]);
     stale.memory.actions!.push({...stale.memory.actions![0],actionId:"prior",status:"resolved"});

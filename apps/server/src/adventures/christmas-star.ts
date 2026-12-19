@@ -53,6 +53,7 @@ const routeChoices=[
 const square={
   id:"square",name:"Cookie Square",description:"A Christmas tree stands between a cake stall and the Toy Shop. A delivery list flaps on the stall.",
   movingItems:{singular:"parcel",plural:"parcels",direction:"uphill",destination:"the cake stall",
+    source:"Pip’s open mailbag beside the tree",topics:["the star’s sneeze","the strange force","the strange pull","the missing lights"],
     arrival:"The nearest parcels are headed straight for a bowl of pink icing. A delivery list flaps above it.",
     outside:"A white feather sticks to the ribbon. The label shows a tiny toy goose.",
     inside:"Inside is a wooden whistle shaped like a goose. A white feather tickles your nose.",

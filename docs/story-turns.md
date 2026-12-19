@@ -125,6 +125,10 @@ slips out of reach. Keep the group rescue and its later payoff separate.
 Earlier actions, particular contested objects, other operations and
 unsupported checks need normal adjudication. The prepared adventure
 regression covers every pair of die outcomes with parcels and bottles.
+`moving-items.ts` binds the full target and distinguishes following a
+trail back to its source from watching where it goes. A listed topic
+can qualify a search; the finding still comes from the item, and a
+purpose cannot add a new operation, a condition or another person's help.
 
 An inspection of an object and a detail at its edge can use one finding
 when the authored command and both subject aliases match at the same site.
