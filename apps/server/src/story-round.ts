@@ -1,6 +1,6 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import { accessChallenge, authoredCheck, challengeId, heroStatus, investigationChallenge, recordedOutcomes } from "./story-benefits";
-import { observationSubject, pairedObservations, preparedObservation } from "./story-director";
+import { observationSubject, pairedObservations, preparedObservation, publicInspection } from "./story-director";
 import { actorMention, command, completedIntent, inspectionKey, interpret, matchesAction, nonEvent, objectiveCommand, subjectMatch, surveyRequest, words } from "./story-intent";
 import type { StoryUpdate } from "./story-memory";
 import { checkDisposition, clarificationDecision, controlSnapshot, openAction, superseded, unverifiedEnding } from "./story-state";
@@ -339,7 +339,7 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
       continue;
     }
     const survey=surveyRequest(a.text);
-    const key=inspectionKey(a.text);
+    const key=inspectionKey(a.text) ?? publicInspection(area,a.text);
     if (!key && !survey && interpret(a.text).verb!=="ask") return;
     const observation=preparedObservation(plan,areaId,snapshot,a.text,names[action],undefined,audience);
     if (!observation) return;

@@ -129,6 +129,16 @@ regression covers every pair of die outcomes with parcels and bottles.
 trail back to its source from watching where it goes. A listed topic
 can qualify a search; the finding still comes from the item, and a
 purpose cannot add a new operation, a condition or another person's help.
+For an earlier deferred grab, `trackActions` can link a later checked catch
+by the same hero when its evidence explicitly beats the authored hazard.
+Require the same nearest group, scene, witnesses and control state. A
+different deadline or a second unfinished operation stays open.
+
+Public inspection commands may identify visible contents and a nearby
+landmark. `pairedObservations` merges these readings only when both bind
+to the same unconditional arrival observation. Keep each reader's receipt
+and say the finding once. See the basket and sack tests in
+`prepared-adventure.test.ts`.
 
 An inspection of an object and a detail at its edge can use one finding
 when the authored command and both subject aliases match at the same site.

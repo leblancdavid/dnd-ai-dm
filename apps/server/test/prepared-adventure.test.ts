@@ -113,6 +113,51 @@ test("distinct moving objects get separate checks without awarding the whole res
   }
 });
 
+test("a witnessed catch settles only its owner's matching deferred deadline",async()=>{
+  const {plan}=await generateScenario(christmas),area=plan.areas[0];
+  const witnesses=["a","b"];
+  for(const [target,hazard] of [["parcels","pink icing"],["bottles","deep water"]]) {
+    area.movingItems={...area.movingItems!,plural:target,hazard};
+    const intent=`Grab the nearest ${target} before they slide into the ${hazard}.`;
+    const quote=`Ada catches the nearest ${target} before they reach the ${hazard.split(" ")[1]}.`;
+    const retry=(earlier:string,evidence:string,owner="a",audience=witnesses)=>{
+      const memory=emptyMemory();
+      trackActions(memory,area.name,{actions:[{playerId:owner,actionId:"old",text:earlier}],party:true,results:[]},
+        [{action:0,status:"deferred",quote:"The request remains open."}],undefined,false,false,audience);
+      trackActions(memory,area.name,{actions:[{playerId:"a",actionId:"new",text:`Catch the nearest ${target}.`}],
+        party:true,results:[{playerId:"a",success:true,challengeId:null,summary:"Caught.",skill:"sleightOfHand"}]},
+        [{action:0,status:"success",quote:evidence}],undefined,false,false,witnesses,["Ada"],area.id,plan);
+      return memory.actions!.find(a=>a.actionId==="old")!;
+    };
+    assert.equal(retry(intent,quote).fulfilledBy,"new");
+    assert.equal(retry(intent,quote,"b").status,"deferred");
+    assert.equal(retry(intent,quote,"a",["a"]).status,"deferred");
+    assert.equal(retry(intent,quote.replace("before","after")).status,"deferred");
+    assert.equal(retry(intent.replace("nearest","last"),quote).status,"deferred");
+  }
+});
+
+test("visible contents and a landmark can identify the same public inspection",async()=>{
+  const {plan}=await generateScenario(christmas),area=plan.areas[1];
+  const party=benchmarkParty(2,3,BENCHMARK_PARTY),witnesses=party.map(h=>h.playerId!);
+  for(const [object,landmark,finding] of [["torn sack","toy goose",area.observations![1].finding],
+    ["open basket","fountain","The open basket holds a pair of wet gloves."]]) {
+    const texts=[`Inspect the ${object} and its contents`,`Inspect the ${object} beside the ${landmark} for clues`];
+    area.observations=[{kind:"inspect",onArrival:true,subjects:[object],commands:texts,finding,
+      question:"Do you examine the floor or leave?",suggestions:["Check the floor","Look around"]}];
+    const actions=party.map((h,i)=>({actionId:`s-${i}`,playerId:h.playerId!,characterId:h.id,text:texts[i]}));
+    const memory=emptyMemory(),round={actions,results:[],party:true};
+    trackActions(memory,area.name,round,undefined,undefined,false,false,witnesses,party.map(h=>h.name));
+    const propose=()=>localProposal({plan,area,memory,party,results:[],actions,settled:new Set(),battleWon:false,puzzleScene:false});
+    const proposal=propose();
+    assert.ok(proposal?.kind==="decision");
+    assert.equal(proposal.text.split(finding).length,2);
+    assert.equal(proposal.prompt.story.outcomes?.length,2);
+    area.observations[0].requires="The owner opens it.";
+    assert.equal(propose(),undefined);
+  }
+});
+
 test("a detail at an object's edge needs a matching public inspection of both subjects",async()=>{
   const {plan}=await generateScenario(brief);
   const area=plan.areas[0];

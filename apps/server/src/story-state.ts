@@ -13,6 +13,7 @@ import { applyFollowUps, branchEffects, climaxArea, oppositionAt, witnessedTerms
 import { requestsControl } from "./story-puzzles";
 import { heroStatus } from "./story-benefits";
 import { characterNarrationName } from "./story-narration";
+import { caughtBeforeDeadline } from "./moving-items";
 import { keyOf } from "./story-intent";
 import { settledPuzzles } from "./story-progression";
 export { keyOf, settledPuzzles };
@@ -1211,6 +1212,24 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
           prior.evidence=result.quote;
           prior.steps?.forEach(s=>s.done=true);
         }
+      }
+    }
+    const supply=areaId && plan?.length==="one-off" && plan.openingAreaId===areaId &&
+      plan.areas.find(a=>a.id===areaId && a.name===location)?.movingItems;
+    if(supply && !simulated && !combat && !contested.has(i) && actor && witnesses && result?.status==="success" &&
+        roll?.success && roll.skill===supply.check.skill && roll.challengeId===null && !previous?.conflict) {
+      const snapshot=controlSnapshot(memory);
+      const matching=records.filter(r=>untouched(r) && !r.steps?.length && r.playerId===playerId &&
+        r.location===location && sameAudience(r,witnesses) && r.controlSnapshot===snapshot &&
+        !round.actions.some(a=>a.actionId===r.actionId) && caughtBeforeDeadline(supply,actor,r.intent,text,result.quote));
+      if(matching.length===1) {
+        const [prior]=matching;
+        for(const scene of memory.scenes) if(scene.location===location && scene.witnesses.length===witnesses.length &&
+            witnesses.every(id=>scene.witnesses.includes(id)))
+          scene.deferred=scene.deferred?.filter(line=>line!==prior.evidence);
+        prior.status="resolved";
+        prior.fulfilledBy=actionId;
+        prior.evidence=result.quote;
       }
     }
     // A later, independently validated submission can finish the next step.

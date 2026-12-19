@@ -10,6 +10,21 @@ type Request=
 
 const normalize=(s:string)=>s.trim().replace(/[.!]$/,"").replace(/’/g,"'").toLowerCase();
 
+/** A shortened retry can settle a deadline only when the same hero
+ * demonstrably beat it. Never credit a different target or a second task. */
+export function caughtBeforeDeadline(items:Supply,actor:string,prior:string,attempt:string,evidence:string) {
+  const target=`the nearest ${items.plural}`;
+  if(normalize(attempt)!==`catch ${target}`) return false;
+  const deadline=normalize(prior).match(/^(?:grab|catch) (.+) before they slide into the ([\p{L} -]+)$/u);
+  const result=normalize(evidence.split(/(?<=[.!])\s+/)[0]);
+  const prefix=`${normalize(actor)} catches ${target} before they reach the `;
+  if(!deadline || deadline[1]!==target || !result.startsWith(prefix)) return false;
+  const hazard=result.slice(prefix.length);
+  return /^[\p{L}-]+$/u.test(hazard) && ` ${deadline[2]}`.endsWith(` ${hazard}`) &&
+    !/\b(?:and|then|or|unless|if|without|with)\b/.test(deadline[2]) &&
+    items.hazard?.toLowerCase()===deadline[2];
+}
+
 // Bind the entire object first. An explicit purpose can narrow an observation
 // but must never discard a condition, a second operation or a request for aid.
 export function movingRequest(items:Supply,location:string,input:string):Request|undefined {

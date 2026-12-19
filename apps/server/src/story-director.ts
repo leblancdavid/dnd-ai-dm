@@ -45,6 +45,18 @@ export function observationSubject(plan:CampaignPlan,memory:NarrativeMemory|unde
   return item;
 }
 
+// An authored inspection may explicitly cover visible contents or name
+// the adjacent landmark. Only merge labels bound to the same public fact.
+export function publicInspection(area:CampaignPlan["areas"][number],text:string) {
+  const request=text.trim().replace(/[.!]$/,"").toLowerCase();
+  const match=request.match(/^(?:inspect|examine) the ([\p{L} -]+?)(?: and its contents| beside the [\p{L} -]+)?(?: for clues)?$/u);
+  if(!match || interpret(match[1]).clarify || interpret(request.replace(" and its contents","")).clarify) return;
+  const choices=area.observations?.filter(o=>o.kind==="inspect" && o.onArrival && !o.requires &&
+    o.subjects[0].toLowerCase()===match[1] &&
+    o.commands?.some(c=>c.toLowerCase()===request || c.toLowerCase()===request.replace(/ for clues$/,"")));
+  if(choices?.length===1) return choices[0];
+}
+
 /** Prepared first observations and witnessed recalls. Changes and danger need adjudication. */
 export function preparedObservation(plan: CampaignPlan, areaId: string | null, memory: NarrativeMemory | undefined,
   intent: string, actor: string, actionId?: string, audience: string[] = []) {
@@ -53,6 +65,7 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
   const lift = command(intent).match(/^(?:carefully )?lift ((?:\p{L}+ ){0,2}(\p{L}+))(?: (?:and |to )(?:inspect|look|check) (behind|under|beneath|underneath)(?: it)?)?$/u);
   const survey=surveyRequest(intent);
   const area = plan.areas.find(a => a.id === areaId);
+  const explicit=area && publicInspection(area,intent);
   // A thing and a detail on it may be one authored inspection. Require
   // both exact subject aliases on the same observation, including the
   // referent of "its". Never drop a second operation or a condition.
@@ -62,7 +75,7 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
       o.commands?.some(c=>command(c)===command(intent)) &&
       [pair[1],`${pair[2]} at the ${pair[3]} of the ${pair[1]}`].every(label=>
         o.subjects.some(s=>command(s)===command(label))));
-  if (!lift && !survey && interpret(intent).clarify && (!detail || detail.length!==1)) return;
+  if (!lift && !survey && !explicit && interpret(intent).clarify && (!detail || detail.length!==1)) return;
   const subject = command(intent).match(/^(?:inspect|examine|study|look at|check|read|recall|remember|revisit|test|collect|take|ask) (.+)$/)?.[1];
   const recallResult=plan.length==="one-off" && /^(?:inspect|examine|check|look at) result$/.test(command(intent));
   if (!area || memory?.scenes.some(s => s.location === area.name && s.danger) ||
@@ -151,7 +164,7 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
     if (recall) return ["inspect","read","ask"].includes(kind) && known.some(e => e.quote === o.finding) &&
       o.subjects.some(alias => command(alias) === subject);
     if (kind === "inspect" || kind === "read") return (/^(inspect|examine|study|look|check)$/.test(verb) || kind === verb) &&
-      (detail && detail.includes(o) || o.subjects.some(alias => command(alias) === (subjectHere ?? subject)) || matches(intent,o.commands ?? []));
+      (o===explicit || detail && detail.includes(o) || o.subjects.some(alias => command(alias) === (subjectHere ?? subject)) || matches(intent,o.commands ?? []));
     if (kind==="ask" && help && o.publicIntroduction && !o.requires && memory?.openingCommunity &&
         shared(memory.openingCommunity) && command(memory.openingCommunity.name)===help[2] &&
         command(o.subjects[0])===help[1] && o.commands?.some(c=>command(c)===`ask ${help[1]} what needs attention`)) return true;
@@ -221,7 +234,7 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
       memory?.world?.some(f => f !== prerequisite && subjects.some(alias => command(`${f.subject} ${f.quote}`).includes(command(alias))))) return;
   const action = recall ? "recalls the" : { inspect: "examines the", collect: "takes the", test: "tests the",
     read:verb==="read" ? "reads the" : "examines the", ask: "asks" }[kind];
-  const label=detail || subjectHere && subjectHere!==subject ? intent.trim().replace(/^(?:I )?(?:read|inspect|examine|study|look at|check) (?:the )?/i,"").replace(/[.!]$/,"") :
+  const label=explicit || detail || subjectHere && subjectHere!==subject ? intent.trim().replace(/^(?:I )?(?:read|inspect|examine|study|look at|check) (?:the )?/i,"").replace(/[.!]$/,"") :
     kind==="read" ? subjects.find(s=>command(s)===subject && /\bthe\b/i.test(s))?.replace(/^the /i,"") ?? subject : subject;
   const lead = speaker ? `${actor} asks ${intent.trim().replace(/^(?:I )?ask /i,"").replace(/[.!]$/,"")}.` :
     `${actor} ${action} ${label}.`;
@@ -268,10 +281,13 @@ export function witnessedReplies(plan:CampaignPlan,areaId:string,memory:Narrativ
  * Neither hero can unlock a prerequisite for the other in this pass. */
 export function pairedObservations(plan:CampaignPlan,areaId:string,memory:NarrativeMemory,
   actions:SkillCheckRound["actions"],names:string[],audience:string[]) {
+  const area=plan.areas.find(a=>a.id===areaId);
+  const source=area && actions.length===2 && publicInspection(area,actions[0].text);
+  const same=area && source && source===publicInspection(area,actions[1].text);
   if (actions.length!==2 || new Set(actions.map(a=>a.playerId)).size!==2 ||
       plan.preparation?.puzzles.some(p=>p.areaId===areaId) || memory.finale ||
       actions.some((a,i)=>!a.actionId || !names[i] || a.plannedCheck || !audience.includes(a.playerId) ||
-        !inspectionKey(a.text) ||
+        !same && !inspectionKey(a.text) ||
         plan.mainStory.milestones.some(m=>m.skillChallenges?.some(c=>matches(a.text,[c.trigger,...c.commands ?? []]))))) return;
   const snapshot={...memory,actions:memory.actions?.filter(r=>!actions.some(a=>a.actionId===r.actionId &&
     a.playerId===r.playerId && r.status==="pending" && !r.check && !r.conflict && !r.evidence))};
@@ -281,8 +297,11 @@ export function pairedObservations(plan:CampaignPlan,areaId:string,memory:Narrat
     const fact=first.prompt.story.fact;
     const [a,b]=actions.map(action=>inspectionKey(action.text)!);
     if (!fact || !first.text.endsWith(fact) || !second.text.endsWith(fact) || names[0]===names[1] ||
-        a.kind!==b.kind || a.subject!==b.subject) return;
-    const quote=`${names[0]} and ${names[1]} ${first.text.slice(names[0].length+1).replace(/^(examines|reads) /,(_,v:string)=>v.slice(0,-1)+" ")}`;
+        !same && (a.kind!==b.kind || a.subject!==b.subject)) return;
+    const lead=same && actions.some(a=>/\band its contents\b/i.test(a.text)) ?
+      `examine the ${source.subjects[0]} and its contents. ${fact}` :
+      first.text.slice(names[0].length+1).replace(/^(examines|reads) /,(_,v:string)=>v.slice(0,-1)+" ");
+    const quote=`${names[0]} and ${names[1]} ${lead}`;
     if (quote.length>400) return;
     return {text:quote,prompt:{...first.prompt,story:{fact,outcomes:[0,1].map(action=>({
       action,together:[0,1],status:"resolved" as const,quote}))}}};

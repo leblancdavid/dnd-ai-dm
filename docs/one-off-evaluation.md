@@ -1187,6 +1187,13 @@ two used a different word order for pursuit, and one named an
 investigative purpose. Preserve the results separately from tests that
 apply a revised plan to those opening requests.
 
+The first `7735812` custom batch produced three verified endings, two
+clean. All three listeners solved unaided. The audit credited 33/37
+submissions; narration averaged 4 and payoff 3.67. A shortened retry
+left a successful catch listed as unfinished. The third game scored 2
+on pacing after a simultaneous inspection stalled. A zero matrix exit
+does not establish a clean review or meet the release criteria.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,
