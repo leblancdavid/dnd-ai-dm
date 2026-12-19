@@ -82,7 +82,7 @@ export function movingRequest(items:Supply,location:string,input:string):Request
   if(inspect) for(const label of [...group,`nearest ${singular} sliding ${direction}`,`nearest ${direction}-moving ${singular}`,`nearest ${direction}-sliding ${singular}`]) {
     if(!inspect[1].startsWith(label)) continue;
     const tail=inspect[1].slice(label.length);
-    if(/^ for (?:a clue|clues) (?:to|about) what is (?:moving|pulling|pushing) (?:it|them)$/.test(tail) && items.motion)
+    if(/^ for (?:a clue|clues) (?:to|about) (?:their movement|what is (?:moving|pulling|pushing) (?:it|them))$/.test(tail) && items.motion)
       return {kind:"observe",motion:true};
     if(purposes.includes(tail)) return {kind:"observe",motion:!!tail && !!items.motion};
     const route=tail.match(/^ for their (source|destination)( and (?:any )?(?:unusual )?contents)?$/);
@@ -90,7 +90,7 @@ export function movingRequest(items:Supply,location:string,input:string):Request
       return {kind:"observe",source:route[1]==="source",destination:route[1]==="destination",contents:!!route[2]};
     if(/^ for (?:a (?:visible )?clue to their destination|a trail or clue|their destination and any (?:visible )?clues?)$/.test(tail))
       return {kind:"observe",destination:true};
-    if(source && /^ for (?:their source and any (?:visible )?clues?|a visible source or clue)$/.test(tail))
+    if(source && /^ for (?:their source and any (?:visible )?(?:clues?|markings)|a visible source or clue)$/.test(tail))
       return {kind:"observe",source:true};
     if(source && items.motion && topics.some(topic=>tail===` for their source and any connection to ${topic}`))
       return {kind:"observe",source:true,motion:true};

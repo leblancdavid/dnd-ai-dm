@@ -358,6 +358,49 @@ test("the Christmas rail needs a shared solve and never survives the bypass",asy
   assert.equal(availableCover(broken,"tower",witnesses),undefined);
 });
 
+test("an opening witness can answer custom questions and attempt a requested catch once",async()=>{
+  const generated=await generateScenario(christmas);
+  const {plan}=generated,area=plan.areas[0],party=benchmarkParty(2,3,BENCHMARK_PARTY);
+  const progress=campaignLobby(christmas,generated).play.progress!;
+  const witnesses=party.map(h=>h.playerId!),view={areaId:area.id,location:area.name,witnesses};
+  const branch=plan.preparation!.branches![0],intro=area.observations!.find(o=>o.publicIntroduction)!;
+  const ask=(text:string)=>JSON.parse(turnBrief(plan,{...progress,areas:[],paths:[]},undefined,emptyMemory(),party,false,
+    [{actionId:"q",playerId:witnesses[0],text}],true).split("\n").at(-1)!).publicAnswers;
+  assert.equal(ask("Ask Pip Snow what he knows about the sneeze.").answers[0].account,intro.finding);
+  assert.equal(ask("Ask Pip to catch the parcels."),undefined);
+  for(const [helper,plural,destination] of [["Pip","parcels","the cake stall"],["Jo","bottles","the mill"]]) {
+    if(helper==="Jo") {
+      plan.npcs[0].name="Jo Brook";
+      Object.assign(area.movingItems!,{singular:"bottle",plural,destination});
+      Object.assign(branch,{subject:plural,commands:["Ask Jo to catch the bottles","Ask Jo to catch the bottles sliding toward the mill"],
+        negotiation:"Jo reaches out for the bottles."});
+    }
+    const prepare=(count:number,target=destination,memory=emptyMemory())=>{
+      const actions=party.slice(0,count).map((h,i)=>({characterId:h.id,playerId:h.playerId!,actionId:`${memory.actions?.length}-${i}`,
+        text:`Ask ${helper} to catch the ${plural}${i?` sliding toward ${target}`:""}.`}));
+      const round={actions,party:true,results:[]};
+      trackActions(memory,area.name,round,undefined,undefined,false,false,witnesses,party.map(h=>h.name));
+      return {memory,round,proposal:localProposal({plan,area,memory,party,actions,results:[],settled:new Set(),battleWon:false,puzzleScene:false})};
+    };
+    assert.equal(prepare(2,"the bridge").proposal,undefined);
+    branch.immediateHelp=undefined;
+    assert.equal(prepare(2).proposal,undefined);
+    branch.immediateHelp=true;
+    for(const count of [1,2]) {
+      const {memory,round,proposal}=prepare(count);
+      assert.ok(proposal?.kind==="decision");
+      assert.equal(proposal.text.split(branch.negotiation).length,2);
+      const turn={plan,progress,memory,party,view,round,stages:[],victory:false,privateTurn:false,
+        text:proposal.text,update:proposal.prompt.story,question:proposal.prompt.question};
+      assert.ok(assessTurn(turn).accepted);
+      const saved=commitTurn(turn,true);
+      assert.deepEqual(saved.branchResults,[{subject:plural,outcome:"negotiation"}]);
+      assert.equal(saved.actions?.filter(a=>a.status==="resolved").length,count);
+      assert.equal(prepare(count,destination,saved).proposal,undefined);
+    }
+  }
+});
+
 test("a parcel roll and a public lead keep separate results and the correct branch",async()=>{
   const {plan}=await generateScenario(christmas);
   const area=plan.areas[0],party=benchmarkParty(2,3,BENCHMARK_PARTY);

@@ -180,6 +180,7 @@ const preparation = z.object({
   })).max(16).optional(),
   branches: z.array(z.object({
     areaId: key, subject: key, commands: z.array(key).min(1).max(6),
+    immediateHelp:z.literal(true).optional().describe("The local witness immediately attempts the requested catch. Only the negotiation result applies."),
     requestAreas: z.array(key).max(8).optional(),
     dispatch: z.object({ commands: z.array(key).min(1).max(6), result: detail }).optional(),
     success: detail, failure: detail, delay: detail, negotiation: detail, detour: detail,

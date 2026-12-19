@@ -168,6 +168,12 @@ different speaker, absent contact or gated account cannot supply this
 context. Physical receipts following a completed quotation must still
 stand on their own outside the quotation. Exercise both seat orders in
 the checked parcel and public lead regression.
+Opening witnesses use the same brief rule only before leaving the opening
+area. Asking a witness to intervene is separate from asking what they know.
+`immediateHelp` opts a local moving-object branch into an immediate attempt
+by its named NPC. One or two exact requests can share the same attempt.
+`branchEffects` records negotiation once, never a successful player check.
+See the parcel and bottle cases in `prepared-adventure.test.ts`.
 
 `jointCleanup` is an optional two-person task for sealing a container
 and clearing debris. Author equivalent commands in the same order, with

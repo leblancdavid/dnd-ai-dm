@@ -137,7 +137,7 @@ const tower={
 
 const pip={name:"Pip Snow",role:"Postmaster",areaId:"square",motive:"Help the last sleigh land safely.",
   portrayal:"Quick rhymes and a twitching red cap. Knows the deliveries, not the controls.",
-  conversation:{knows:"The lights went up the tube after the sneeze.",suspects:"The shop has a clue.",mistaken:"Pip thinks the wind blew out the lights.",
+  conversation:{knows:"A sneeze came from the tower. The lights flew up the blue tube that Nell built. The parcels slide toward the cake stall.",suspects:"The shop has a clue.",mistaken:"Pip thinks the wind blew out the lights.",
     conceals:"He saved a cookie for the driver.",trade:"Offers directions freely.",initiates:"Asks who can check the list.",voice:"Short and bouncy.",
     reaction:"Straightens his cap when surprised.",changesMind:"A feather trail points to the goose.",routine:"Collects parcels and lights candles."},
   agenda:{fear:"No sleigh tonight.",belief:"No home should be forgotten.",offstage:"Puts out candles.",leverage:"Helping with parcels earns a smile."}};
@@ -204,7 +204,8 @@ const scenario={
     preparation:{
       invitations:[{areaId:"square",aptitudes:["sleightOfHand"],opportunity:"Catch the parcels.",dilemma:"Help Pip or chase the light.",payoff:"Pip has less wrapping to do."},
         {areaId:"tower",aptitudes:["investigation","perception"],opportunity:"Read different sources aloud.",dilemma:"Save the clock or break it.",payoff:"A raised rail offers cover."}],
-      branches:[{areaId:"square",affects:"square",npc:0,subject:"parcels",commands:["Catch the parcels","Ask Pip to catch the parcels"],minutes:10,
+      branches:[{areaId:"square",affects:"square",npc:0,subject:"parcels",commands:["Catch the parcels","Ask Pip to catch the parcels",
+        "Ask Pip to catch the parcels sliding toward the cake stall"],minutes:10,immediateHelp:true,
         publicCoda:{success:"Pip hangs a scrap of the bright, dry wrapping paper on the Christmas tree like a little flag.",
           failure:"Pip ties a pink bow round the last sticky parcel and licks the icing off his thumb."},
         success:"Pip puts away the dry parcels.",failure:"Pip starts wrapping sticky parcels again.",delay:"The icing sets on the paper.",

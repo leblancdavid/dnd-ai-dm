@@ -22,6 +22,62 @@ type Proposal=
   | {kind:"check"; check:NonNullable<Action["plannedCheck"]> & {characterId:string}}
   | {kind:"decision"; text:string; prompt:RequestDecisionInput & {story:StoryUpdate}};
 
+// Fresh public actions only. A resumed roll or partly completed request
+// needs its own recovery policy, even when its wording matches a new task.
+function freshRequests(memory:NarrativeMemory,area:LocalRound["area"],actions:Action[],witnesses:string[]) {
+  const controls=controlSnapshot(memory);
+  return new Set(actions.map(a=>a.actionId)).size===actions.length &&
+    new Set(actions.map(a=>a.playerId)).size===actions.length &&
+    !memory.actions?.some(r=>openAction(r) && !actions.some(a=>a.actionId===r.actionId)) &&
+    actions.every(a=>{
+      const pending=memory.actions?.find(r=>r.actionId===a.actionId);
+      return a.actionId && !a.operation && !a.plannedCheck && pending?.status==="pending" &&
+        !pending.conflict && !pending.check && !pending.evidence && !pending.steps?.some(s=>s.done) &&
+        pending.playerId===a.playerId && pending.intent===a.text && pending.location===area.name &&
+        pending.controlSnapshot===controls && pending.witnesses?.length===witnesses.length &&
+        witnesses.every(id=>pending.witnesses!.includes(id));
+    });
+}
+
+// Several seats may request the same intervention. The NPC's authored
+// attempt is the negotiation outcome, never the heroes' successful check.
+function requestCatch({plan,area,memory,actions,results}:LocalRound,names:string[],witnesses:string[]):Proposal|undefined {
+  const items=area.movingItems;
+  if(!items || !memory || memory.finale || results.length || actions.length>2 ||
+      area.id!==plan.openingAreaId || new Set(names.map(command)).size!==actions.length ||
+      !freshRequests(memory,area,actions,witnesses) || memory.actions?.some(r=>r.location!==area.name) ||
+      memory.world?.some(f=>words(f.subject).some(w=>w===items.plural || w===items.singular)) ||
+      memory.custody?.some(c=>words(c.item).some(w=>w===items.plural || w===items.singular))) return;
+  const branches=plan.preparation?.branches?.filter(b=>b.areaId===area.id && b.subject===items.plural);
+  if(branches?.length!==1) return;
+  const [branch]=branches;
+  if(!branch.immediateHelp || branch.dispatch || branch.affects!==area.id || branch.npc===undefined ||
+      memory.branchResults?.some(r=>r.subject===branch.subject) || memory.commitments?.some(c=>c.subject===branch.subject) ||
+      memory.ledger?.some(e=>e.kind==="branch" && e.subject===branch.subject) ||
+      memory.relationships?.some(r=>r.npc===branch.npc && ["broken","grievance","promise"].includes(r.facet)) ||
+      superseded(memory,branch.negotiation) || unverifiedEnding(branch.negotiation)) return;
+  const view={areaId:area.id,location:area.name,witnesses};
+  let request="";
+  for(const a of actions) {
+    const text=a.text.trim().replace(/[.!]$/,"");
+    const match=text.match(/^ask ([\p{L} ’'-]+) to catch the (.+)$/iu);
+    if(!match ||
+        !branch.commands.some(c=>c.toLowerCase()===text.toLowerCase()) ||
+        ![items.plural,`${items.plural} sliding toward ${items.destination}`].includes(match[2].toLowerCase()) ||
+        authoredCheck(plan,area.id,text) || accessChallenge(plan,area.id,text) || investigationChallenge(plan,area.id,text)) return;
+    const contacts=localContacts(plan,memory,view,match[1]);
+    if(contacts.length!==1 || contacts[0].index!==branch.npc || !contacts[0].names.includes(command(match[1])) ||
+        !contacts[0].names.some(n=>command(branch.negotiation).startsWith(n+" "))) return;
+    if(text.length>request.length) request=text.slice(4);
+  }
+  const text=`${names.join(" and ")} ${names.length===1?"asks":"ask"} ${request}. ${branch.negotiation}`;
+  if(text.length>400) return;
+  const outcomes=actions.map((_,action)=>({action,status:"resolved" as const,quote:text,
+    ...(actions.length===2 && {together:[0,1]})}));
+  return {kind:"decision",text,prompt:{playerId:null,question:items.question,suggestions:items.suggestions,
+    suggestionChecks:[null,null],story:{outcomes}}};
+}
+
 // Independent objects in the opening scene. The authored permission expires
 // after this round; a later visit cannot replenish them or repeat the catch.
 function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:string[],witnesses:string[]):Proposal|undefined {
@@ -48,6 +104,7 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
   if(parsed.some(p=>!p) || results.some(r=>r.skill!==check.skill || r.success===undefined || r.challengeId!==null ||
       !actions.some((a,i)=>a.playerId===r.playerId && parsed[i]?.kind==="catch"))) return;
   const motionReaders=parsed.filter(p=>p && "motion" in p && p.motion);
+  const sharedExterior=parsed.length===2 && parsed.every(p=>p?.kind==="observe") && motionReaders.length===1;
   const details=items.motion?.split(/(?<=[.!?])\s+/) ?? [];
   const motion=(index:number)=>motionReaders.length===2 && actions.length===2 && details.length===2 ? details[index] : items.motion;
   const exteriorSeen=parsed.some((p,i)=>p?.kind==="catch" && p.verb!=="open" &&
@@ -60,7 +117,7 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
         `${hero} follows the ${request.trail?`${direction} trail of sliding ${plural}`:`sliding ${plural} ${direction}`}${request.visual?" by sight":""} to ${destination}${request.inspection ? ` and inspects ${request.inspection}` : ""}. ${request.motion?motion(action):items.arrival}` :
         request.kind==="source" ? `${hero} follows the trail of ${plural} back to their source: ${items.source}.` :
         [`${hero} inspects the ${plural} sliding ${direction}.`,request.source && `They come from ${items.source}.`,
-          request.destination && `They are headed for ${destination}.`,!(exteriorSeen && request.motion) && items.outside,request.motion && motion(action),
+          request.destination && `They are headed for ${destination}.`,!((sharedExterior || exteriorSeen) && request.motion) && items.outside,request.motion && motion(action),
           request.contents && items.concealed].filter(Boolean).join(" ");
       outcomes.push({action,status:"resolved",quote});
       continue;
@@ -84,19 +141,12 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
 function jointCleanup({plan,area,memory,actions,results}:LocalRound,names:string[],witnesses:string[]) {
   const task=area.jointCleanup;
   if(!task || !memory || memory.finale || results.length || actions.length!==2 ||
-      new Set(names.map(command)).size!==2 || actions[0].playerId===actions[1].playerId ||
-      actions[0].actionId===actions[1].actionId || plan.preparation?.puzzles.some(p=>p.areaId===area.id) ||
-      memory.actions?.some(r=>openAction(r) && !actions.some(a=>a.actionId===r.actionId)) ||
+      new Set(names.map(command)).size!==2 || !freshRequests(memory,area,actions,witnesses) ||
+      plan.preparation?.puzzles.some(p=>p.areaId===area.id) ||
       memory.developments?.some(d=>!d.shown && plan.preparation?.developments?.[d.index]?.areaId===area.id)) return;
   const normalize=(s:string)=>s.trim().replace(/[.!]$/,"").toLowerCase();
-  const controls=controlSnapshot(memory);
   for(const a of actions) {
-    const pending=memory.actions?.find(r=>r.actionId===a.actionId);
-    if(!a.actionId || a.operation || a.plannedCheck || !pending || pending.status!=="pending" || pending.check ||
-        pending.evidence || pending.controlSnapshot!==controls || pending.steps?.some(s=>s.done) || pending.location!==area.name || pending.intent!==a.text ||
-        pending.playerId!==a.playerId || pending.witnesses?.length!==witnesses.length ||
-        !witnesses.every(id=>pending.witnesses!.includes(id)) ||
-        !task.commands.some(c=>normalize(c)===normalize(a.text)) ||
+    if(!task.commands.some(c=>normalize(c)===normalize(a.text)) ||
         !/^(?:seal|plug) the [\p{L} -]+ and clear [\p{L} -]+ from the [\p{L} -]+$/u.test(normalize(a.text)) ||
         interpret(a.text).condition || interpret(a.text).excluded) return;
     if([a.text,...clauses(a.text)].some(t=>authoredCheck(plan,area.id,t) || accessChallenge(plan,area.id,t) ||
@@ -312,7 +362,7 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
     ({kind:"decision",text,prompt:{playerId:null,question,suggestions,suggestionChecks:suggestions.map(()=>null),story:{outcomes}}});
 
   if(area.movingItems && !puzzleScene && !danger && !conflict && !battleWon) {
-    const batch=movingItemRound(turn,names,witnesses);
+    const batch=movingItemRound(turn,names,witnesses) ?? requestCatch(turn,names,witnesses);
     if(batch && (batch.kind==="check" || valid(batch.text,batch.prompt.story))) return batch;
   }
   if(area.jointCleanup && !puzzleScene && !danger && !conflict && !battleWon) {

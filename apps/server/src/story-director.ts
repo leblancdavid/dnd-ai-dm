@@ -81,7 +81,9 @@ export function publicAnswers(plan:CampaignPlan,memory:NarrativeMemory|undefined
   const area=plan.areas.find(a=>a.id===view.areaId);
   if(!area || !view.witnesses.length || memory?.finale || plan.length!=="one-off") return [];
   return area.observations?.flatMap(o=>{
-    if(!o.publicReply || o.requires || o.kind!=="ask" || superseded(memory,o.finding)) return [];
+    const opening=o.publicIntroduction && area.id===plan.openingAreaId &&
+      !memory?.actions?.some(a=>a.location!==area.name);
+    if(!(opening || o.publicReply) || o.requires || o.kind!=="ask" || superseded(memory,o.finding)) return [];
     const asked=actions.flatMap((a,index)=>{
       if(!view.witnesses.includes(a.playerId)) return [];
       const intent=directRequest(a.text);

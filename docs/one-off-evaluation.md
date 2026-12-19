@@ -1287,6 +1287,15 @@ spent four of seven operations attempting travel and stopped before the
 final commitment. Retain that failed trial. Executability judgments alone
 cannot establish successful delivery in every seat order.
 
+Batch 18 (`b53f154`, same family settings) reached ten clean verified
+endings with ten unaided listener solves and no severe sessions. Mixed:
+51/51 correct and valid, 46/46 executable selections, narration 4.6,
+payoff 5, pacing 5, p95 109 ms. Custom: 46/49 correct and valid, narration
+4, payoff 4.8, pacing 4, p95 9517 ms. All three audit misses involved
+the opening witness. Manual review also found one incorrect parcel
+destination that the automated review missed. This is one batch at one
+party composition and seed; retain batch 17 alongside it.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,
