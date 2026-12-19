@@ -1247,6 +1247,13 @@ person and a transfer. Keep the original captures and the failing exit code.
 Compare the paths and messages as well as the count: an equal total can
 hide a new failure if an older difference disappears.
 
+The socket spoiler check on `ac6c260` added four false rejections to
+that corpus. A comparison can mention two positions while excluding a
+service from just one. Binding the pair to the elimination verb restored
+the same 16 complete error reports. Of 740 Christmas turns through batch
+14, two still differ: the unrecorded move and explicit pair elimination.
+See the safe light test in `prepared-adventure.test.ts`.
+
 Round 39 (`58c1e28`, previous ten generated inputs) yielded seven verified
 game endings, five clean endings, 266/326 fulfilled submissions and five
 critical continuity findings. Three children exited nonzero. Different

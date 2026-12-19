@@ -569,10 +569,15 @@ export function canFinishByNote(a:SavedAction,plan:CampaignPlan|null,view:View,p
 
 // Removing two choices gives away a three-way deduction even in a leading question.
 function eliminatesPair(text:string) {
-  return text.split(/(?<=[.!?])\s+/).some(line=>
-    /\b(?:rule[sd]? out|eliminates?|exclude[sd]?|can cross off)\b/i.test(line) &&
-    (/\b(?:those|these|both) (?:sockets|positions|options|choices)\b/i.test(line) ||
-      new Set(line.toLowerCase().match(/\b(?:left|middle|right)\b/g)).size===2));
+  // "Rules out flame on the left, while the log assigns stone to the
+  // right" reports two facts. Only match the object of the elimination.
+  for(const match of text.matchAll(/\b(?:rule[sd]? out|eliminates?|exclude[sd]?|can cross off)\s+/gi)) {
+    const object=text.slice(match.index+match[0].length);
+    if(/^(?:those|these|both) (?:sockets|positions|options|choices)\b/i.test(object)) return true;
+    const pair=object.match(/^(?:both )?(?:the )?(left|middle|right)(?: socket)?,? and (?:the )?(left|middle|right)\b/i);
+    if(pair && pair[1].toLowerCase()!==pair[2].toLowerCase()) return true;
+  }
+  return false;
 }
 
 /** Never single out a solution in a handoff. A menu listing every possible

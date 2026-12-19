@@ -640,6 +640,9 @@ test("a safe light test and a clue reading leave the socket deduction to the pla
   assert.equal(validate(" Which options can you rule out?"),null);
   assert.match(validate(" Together, the two clues rule out those sockets for the bells.")!,/eliminate options/);
   assert.match(validate(" You can cross off left and middle.")!,/eliminate options/);
+  assert.match(validate(" We can rule out the left socket and the middle socket.")!,/eliminate options/);
+  assert.equal(validate(" The tag rules out bells in the middle, while the songbook assigns the drum to the left."),null);
+  assert.equal(validate(" The songbook puts the drum on the left and the tag excludes bells from the middle."),null);
   const prompt=(question:string)=>puzzlePromptError(plan,area.id,emptyMemory(),[],question,[]);
   assert.equal(prompt("Which two options can you rule out?"),undefined);
   assert.match(prompt("Can you rule out left and middle?")!,/eliminating options/);
