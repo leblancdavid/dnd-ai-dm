@@ -9,7 +9,7 @@ import { activePlayMs, oneOffDirection, restoredClock, setPlayClock } from "../s
 import { dependencyPassages, finaleRehearsal, rosterPassages } from "../src/scenario";
 import { CampaignEncounterReviewError } from "../src/campaign-encounter-review";
 import { comparisonQuestion, inspectControls, inspectPreview, witnessClue } from "../src/story-puzzles";
-import { causalResult, checkSetback, completedIntent, followThrough, helpExchange, inspectionResult, matchesAction, prematureEndingClaim, repeatedState } from "../src/story-intent";
+import { assertedEvidence, causalResult, checkSetback, completedIntent, followThrough, helpExchange, inspectionResult, matchesAction, prematureEndingClaim, repeatedState } from "../src/story-intent";
 import { blockAfterDeath, liveVictory, objectiveError, preparedEnding, preparedRelease, superseded, victoryDecision, witnessTravel } from "../src/story-state";
 import type { Character, CombatState } from "@dnd/shared";
 import { advanceDevelopments, availableRoutes, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, pendingBattlePuzzle, unverifiedEnding,
@@ -42,6 +42,18 @@ test("the simulation distinguishes a prerequisite from a premature victory",()=>
   assert.equal(prematureEndingClaim("The ferry stays closed until the town is saved."),false);
   assert.equal(prematureEndingClaim(gate+" The guardians are defeated."),true);
   assert.equal(prematureEndingClaim("The heroes win. "+gate),true);
+});
+
+test("a physical receipt may follow completed speech but cannot be borrowed from it",()=>{
+  const result="Ben catches the crate.";
+  for(const [left,right] of [["“","”"],['"','"']]) {
+    const speech=`The sailor says, ${left}Look out! The tide is rising!${right}`;
+    assert.equal(assertedEvidence(`${speech}\n\n${result}`,result),true);
+    assert.equal(assertedEvidence(`The sailor says, ${left}Look out! ${result} Or so I hope.${right}`,result),false);
+    assert.equal(assertedEvidence(`The sailor reads aloud, ${left}Look out!${right} ${result}`,result),false);
+    assert.equal(assertedEvidence(`${speech} ${result} That was only a dream.`,result),false);
+    assert.equal(assertedEvidence(`${speech} ${result} ${result}`,result),false);
+  }
 });
 
 test("an attached detail does not undo a checked catch",()=>{

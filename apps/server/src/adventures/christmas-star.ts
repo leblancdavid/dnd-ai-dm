@@ -51,7 +51,7 @@ const routeChoices=[
 ];
 
 const square={
-  id:"square",name:"Cookie Square",description:"A Christmas tree stands between a cake stall and the Toy Shop. A delivery list flaps on the stall.",
+  id:"square",name:"Cookie Square",description:"A Christmas tree stands between a cake stall and the Toy Shop. A delivery list flaps on the stall. You can read it without holding it still.",
   movingItems:{singular:"parcel",plural:"parcels",direction:"uphill",destination:"the cake stall",
     source:"Pip’s open mailbag beside the tree",hazard:"pink icing",topics:["the star’s sneeze","the strange force","the strange pull","the missing lights","where the light went","the star"],
     motion:"Each tug is followed by a tiny sniff from the tower. Even the loose ribbons point uphill.",
@@ -143,7 +143,7 @@ const pip={name:"Pip Snow",role:"Postmaster",areaId:"square",motive:"Help the la
   agenda:{fear:"No sleigh tonight.",belief:"No home should be forgotten.",offstage:"Puts out candles.",leverage:"Helping with parcels earns a smile."}};
 const nell={name:"Nell Bell",role:"Toy maker",areaId:"shop",motive:"Put right the goose accident.",
   portrayal:"Soft voice. Imitate the goose when nervous. Knows the tube, not the puzzle answer.",
-  conversation:{knows:"A feather flew to the star and a sneeze drew the lights inside.",suspects:"Only one flash is left.",mistaken:"She thought the feathers were too heavy to fly.",
+  conversation:{knows:"A feather flew to the star. The sneeze drew the lights inside. A switch in Star Tower releases them.",suspects:"Only one flash is left.",mistaken:"She thought the feathers were too heavy to fly.",
     conceals:"She is embarrassed about the torn sack.",trade:"Freely explains the goose and tube.",initiates:"Asks whether anyone saw a feather.",
     voice:"Whispers and honks.",reaction:"Laughs at gentle jokes.",changesMind:"A feather in the tube confirms the cause.",routine:"Mends the sack."},
   agenda:{fear:"Spoiling Christmas.",belief:"Toys are for sharing.",offstage:"Stops loose feathers.",leverage:"An offer to help gets her talking."}};

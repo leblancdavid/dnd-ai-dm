@@ -69,6 +69,36 @@ export function publicInspection(area:CampaignPlan["areas"][number],text:string)
   if(choices?.length===1) return choices[0];
 }
 
+function publicAccount(finding:string,names:string[]) {
+  return names.some(n=>command(finding).startsWith(n+" ")) && /[“"][^“”"]{8,}[”"]/.test(finding) &&
+    !/\b(?:secret|privately|promise|give|accept|agree|hand over)\b/i.test(finding);
+}
+
+/** A custom question can use the same public knowledge as a menu reply.
+ * This is narrator context only; it grants neither disclosure nor a receipt. */
+export function publicAnswers(plan:CampaignPlan,memory:NarrativeMemory|undefined,view:View,
+  actions:SkillCheckRound["actions"]) {
+  const area=plan.areas.find(a=>a.id===view.areaId);
+  if(!area || !view.witnesses.length || memory?.finale || plan.length!=="one-off") return [];
+  return area.observations?.flatMap(o=>{
+    if(!o.publicReply || o.requires || o.kind!=="ask" || superseded(memory,o.finding)) return [];
+    const asked=actions.flatMap((a,index)=>{
+      if(!view.witnesses.includes(a.playerId)) return [];
+      const intent=directRequest(a.text);
+      const question=command(intent).match(/^ask (.+?) (?:about|what|why|where|whether|how|when|who) /);
+      if(!question) return [];
+      const contacts=localContacts(plan,memory,view,intent).filter(c=>c.names.includes(question[1]));
+      if(contacts.length!==1) return [];
+      const [speaker]=contacts;
+      if(plan.npcs[speaker.index].areaId!==area.id || !speaker.names.includes(command(o.subjects[0])) ||
+          !publicAccount(o.finding,speaker.names) ||
+          memory?.relationships?.some(r=>r.npc===speaker.index && ["broken","grievance","promise","availability"].includes(r.facet))) return [];
+      return [index];
+    });
+    return asked.length ? [{actions:asked,speaker:o.subjects[0],account:o.finding}] : [];
+  }) ?? [];
+}
+
 /** Prepared first observations and witnessed recalls. Changes and danger need adjudication. */
 export function preparedObservation(plan: CampaignPlan, areaId: string | null, memory: NarrativeMemory | undefined,
   intent: string, actor: string, actionId?: string, audience: string[] = []) {
@@ -201,7 +231,7 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
   if ((publicIntroduction || publicReply) && !recall && (kind!=="ask" || publicIntroduction && areaId!==plan.openingAreaId || !audience.length ||
       publicReply && (requires || plan.length!=="one-off" || !speaker || plan.npcs[speaker.index]?.areaId!==areaId) ||
       !/^ask [\p{L} ’'-]+ (?:about|what|why|where|whether|how) /u.test(command(intent)) ||
-      !/[“"][^“”"]{8,}[”"]/.test(finding) || /\b(?:secret|privately|promise|give|accept|agree|hand over)\b/i.test(finding) ||
+      !speaker || !publicAccount(finding,speaker.names) ||
       memory?.finale || memory?.callbacks.some(c=>c.npc===speaker?.index) ||
       publicIntroduction && memory?.actions?.some(a=>a.actionId!==actionId && a.location!==area.name) ||
       plan.mainStory.milestones.some(m=>m.skillChallenges?.some(c=>matches(intent,c.commands ?? []))))) return;

@@ -1276,6 +1276,17 @@ means there was no transcript review. `postgame-audit` includes failures
 after that review. Keep the failed exit and the original clean-ending gate
 in either case. Old logs may have no stage.
 
+Batch 17 (`3ac8524`, same two family modes) had five verified custom
+endings, three clean, and 44/51 correct and valid submissions. One critic
+read optional steadying as mandatory. Custom answers also contradicted
+the toy maker's prepared knowledge. Mixed input had four verified games,
+three clean, 43/45 correct and valid and 42/42 selections judged executable.
+The failed turn put dialogue before a checked action; the receipt validator
+missed the closing quotation mark. The separate listener in another game
+spent four of seven operations attempting travel and stopped before the
+final commitment. Retain that failed trial. Executability judgments alone
+cannot establish successful delivery in every seat order.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,

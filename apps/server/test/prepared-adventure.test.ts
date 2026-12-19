@@ -49,6 +49,33 @@ test("a public route needs a unique adjacent destination and consent on this leg
   assert.equal(play.progress!.currentAreaId,from);
 });
 
+test("custom questions receive the local speaker's public account only for the asking seats",async()=>{
+  const {plan}=await generateScenario(christmas);
+  const area=plan.areas[1],reply=area.observations!.find(o=>o.publicReply)!;
+  const npc=plan.npcs.find(n=>n.name.startsWith(reply.subjects[0]+" "))!;
+  const party=benchmarkParty(2,3,BENCHMARK_PARTY),memory=emptyMemory();
+  const progress={currentAreaId:area.id,quests:[],revision:0,areas:[],paths:[],elapsedMinutes:0,exploration:[]};
+  const brief=(text:string)=>JSON.parse(turnBrief(plan,progress,undefined,memory,party,false,
+    [{actionId:"first",playerId:party[0].playerId!,text:"Look around."},
+      {actionId:"second",playerId:party[1].playerId!,text}],true).split("\n").at(-1)!).publicAnswers;
+  for(const [name,topic] of [["Nell","free the lights"],["Fara","open the canal gate"]]) {
+    if(name==="Fara") {
+      npc.name="Fara Stone";
+      reply.subjects=[name];
+      reply.finding="Fara says, “The lock keeper opens the canal gate every morning.”";
+    }
+    const ask=`Ask ${name} how to ${topic}.`;
+    assert.deepEqual(brief(ask).answers,[{actions:[1],speaker:name,account:reply.finding}]);
+    assert.equal(brief(`Ask someone about ${name}.`),undefined);
+    reply.requires="Recover the letter.";
+    assert.equal(brief(ask),undefined);
+    delete reply.requires;
+    npc.areaId=plan.openingAreaId;
+    assert.equal(brief(ask),undefined);
+    npc.areaId=area.id;
+  }
+});
+
 test("the opening brief separates visible movement from unopened contents",async()=>{
   const {plan}=await generateScenario(christmas);
   const area=plan.areas[0],items=area.movingItems!,memory=emptyMemory();
@@ -347,6 +374,11 @@ test("a parcel roll and a public lead keep separate results and the correct bran
     const outcomes=proposal.prompt.story.outcomes!;
     assert.deepEqual(outcomes.map(o=>o.status),[success?"success":"failure","resolved"]);
     assert.ok(proposal.text.includes(o.finding));
+    actions.reverse();
+    const reversed=compile();
+    assert.ok(reversed?.kind==="decision",o.commands![0]);
+    assert.deepEqual(reversed.prompt.story.outcomes!.map(o=>o.status),["resolved",success?"success":"failure"]);
+    actions.reverse();
     results[0].playerId=actions[1].playerId;
     assert.equal(compile()?.kind,"check"); // the first seat still owes its own roll
     results[0].playerId=actions[0].playerId;

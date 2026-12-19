@@ -157,6 +157,17 @@ asked to steady it as handlers. `above` lists valid landmark descriptions.
 `informationRound` checks the authored hazard, access and custody before
 issuing the joint receipt. The validator regenerates that receipt; changed
 narration, taking the notice away or another hazard require adjudication.
+The steadying action is optional. A plain reading follows the observation's
+own prerequisites.
+
+Keep a speaker's `conversation.knows` consistent with their public replies.
+For direct custom questions, `publicAnswers` gives the narrator the
+unconditional account and the relevant action indices, including questions
+beside another hero's inspection. It grants no automatic delivery. A
+different speaker, absent contact or gated account cannot supply this
+context. Physical receipts following a completed quotation must still
+stand on their own outside the quotation. Exercise both seat orders in
+the checked parcel and public lead regression.
 
 `jointCleanup` is an optional two-person task for sealing a container
 and clearing debris. Author equivalent commands in the same order, with

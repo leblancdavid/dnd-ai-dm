@@ -542,10 +542,13 @@ export function assertedEvidence(spoken:string, quote:string) {
   const start = spoken.indexOf(quote);
   if (!quote || start < 0 || start !== spoken.lastIndexOf(quote)) return false;
   const before = spoken.slice(0,start).trimEnd(), after = spoken.slice(start+quote.length);
-  if (before && !/[.!?]$/.test(before)) return false;
+  // Dialogue can end the previous hero's paragraph. A sentence inside
+  // the speech is not evidence of a physical action in the scene.
+  const outside=before.replace(/“[^“”]*”|"[^"]*"/g,"");
+  if (/[“”"]/.test(outside) || before && !/[.!?][”"]?$/.test(before)) return false;
   if (after && !/^(?:[.!?](?:\s|$)|\s)/.test(after)) return false;
   if (after && !/[.!?]$/.test(quote) && !/^[.!?]/.test(after)) return false;
-  const lead = before.split(/(?<=[.!?])\s+/).at(-1) ?? "";
+  const lead = outside.trimEnd().split(/(?<=[.!?])\s+/).at(-1) ?? "";
   return !nonEvent(`${lead} ${quote}`) && !/^\s*(?:but|however|instead)\b/i.test(after) &&
     !/(?:^|[.!?])\s*(?:(?:the )?(?:whole |entire |first )?(?:scene|paragraph|sequence)|both events|all of (?:this|that)|this|that|it) (?:is|was|were|are) (?:only |just |all )?(?:a |an )?(?:fiction\w*|imagined|hypothetical|rehearsal|story|dream|simulation)\b/i.test(`${quote} ${after}`) &&
     !/^\s*(?:that|this|it|none of (?:this|that)|neither event) (?:was only|was just|never|did not|actually happens)/i.test(after) &&
