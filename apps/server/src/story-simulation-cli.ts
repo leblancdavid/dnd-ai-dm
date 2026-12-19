@@ -692,6 +692,7 @@ async function* playtest(): AsyncGenerator<Beat> {
         continue;
       }
       battleWon = true;
+      blockAfterDeath(play,party,"victory");
       retireOpposition(plan,memory,view);
       const index = plan.mainStory.milestones.length - 1;
       play.progress!.storyCheckpoints = [...(play.progress!.storyCheckpoints ?? []).filter(c => c.index !== index),{index,stage:"climax"}];

@@ -1122,8 +1122,11 @@ function insertCombatMessage(message: ChatMessage, combat: CombatState, narrate 
   const outcome = message.toolEvents.find(({ name }) => name === "encounter_aftermath");
   const challenge = (outcome?.result as { challenge?: ReturnType<typeof combatChallenge> } | undefined)?.challenge;
   const encounter=combat.storyEncounter;
-  const result=(outcome?.result as {outcome?:string}|undefined)?.outcome;
-  const blocked= combat.storyClimax && result==="defeat" && blockAfterDeath(play,getCharacters(message.campaignId));
+   const aftermath=outcome?.result as {outcome?:string;storyClimax?:boolean}|undefined;
+   const result=aftermath?.outcome;
+   const blocked=combat.storyClimax && (result==="defeat" || result==="victory" && aftermath?.storyClimax) &&
+     blockAfterDeath(play,getCharacters(message.campaignId).filter(h=>result==="defeat" ||
+       h.playerId && combat.combatants.some(c=>c.kind==="pc" && c.id===h.id)),result);
   if (encounter!==undefined && play.plan && !combat.storyClimax && earlierBattles(play.plan).includes(encounter) &&
       result==="victory") {
     const memory=play.narrative ??= emptyMemory();

@@ -1268,16 +1268,19 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
 export const openAction = (entry: Action) => ["pending", "attempted", "awaiting-roll", "deferred", "interrupted", "pending-effect"].includes(entry.status)
   || (entry.status === "partial" && (!entry.steps?.length || entry.steps.some(s => !s.done)));
 
-/** Only after a recorded climactic defeat. Retain the original evidence,
+/** Only after a recorded climactic outcome. Retain the original evidence,
  * audience, costs and completed steps; death is neither success nor consent. */
-export function blockAfterDeath(play:CampaignPlay,party:Character[]) {
+export function blockAfterDeath(play:CampaignPlay,party:Character[],result:"victory"|"defeat"="defeat") {
   if (play.plan?.length!=="one-off" || play.session.partyScenes?.length ||
-      !party.length || party.some(h=>!h.playerId || heroStatus(h)!=="dead")) return false;
-  const dead=new Set(party.map(h=>h.playerId));
+      !party.length || party.some(h=>!h.playerId) || new Set(party.map(h=>h.playerId)).size!==party.length) return false;
+  const dead=new Set(party.filter(h=>heroStatus(h)==="dead").map(h=>h.playerId));
+  if(result==="defeat" ? dead.size!==party.length : !party.some(h=>heroStatus(h)==="standing")) return false;
   let changed=false;
   for (const action of play.narrative?.actions ?? []) {
     if (!dead.has(action.playerId) || !openAction(action) ||
         action.status==="pending-effect" || action.status==="awaiting-roll" || action.pendingCommand) continue;
+    if(result==="victory" && (action.conflict || action.proposedJourney || action.nextJourney || action.nextEscort ||
+        action.release || !action.witnesses?.includes(action.playerId))) continue;
     action.status="blocked";
     changed=true;
     action.evidence ??= "The hero died before finishing this action.";

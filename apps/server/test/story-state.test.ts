@@ -1935,6 +1935,23 @@ test("terminal defeat blocks unfinished personal actions without erasing work or
   assert.ok(endingError(play,progress,["climax"],"failed",undefined,"The tide overwhelms the party.",false));
 });
 
+test("victory cannot leave an unfinished request waiting for a dead player to withdraw it",()=>{
+  const {play,memory}=fixture();
+  const dead={hp:0,playerId:"a",life:{status:"dead"}} as Character;
+  const survivor={hp:4,playerId:"b"} as Character;
+  const down={hp:0,playerId:"c"} as Character;
+  const action={actionId:"search",playerId:"a",location:"Inn",intent:"Search the cellar",witnesses:["a","b","c"],
+    status:"deferred" as const,evidence:"Ada stopped at the cellar door."};
+  memory.actions=[action,{...action,actionId:"other",playerId:"b"},{...action,actionId:"down",playerId:"c"},
+    {...action,actionId:"cost",status:"pending-effect"},{...action,actionId:"roll",status:"awaiting-roll"}];
+  const party=[dead,survivor,down];
+  assert.equal(blockAfterDeath(play,party,"defeat"),false);
+  assert.equal(blockAfterDeath(play,party,"victory"),true);
+  assert.equal(blockAfterDeath(play,party,"victory"),false);
+  assert.deepEqual(memory.actions.map(a=>a.status),["blocked","deferred","deferred","pending-effect","awaiting-roll"]);
+  assert.equal(memory.actions[0].evidence,"Ada stopped at the cellar door.");
+});
+
 test("matching hospitality requests require one witnessed gift, not a conflict or two transfers",()=>{
   const {plan,memory}=fixture();
   const view={areaId:"inn",location:"Inn",witnesses:["a","b"]};

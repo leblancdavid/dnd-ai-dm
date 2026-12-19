@@ -90,6 +90,14 @@ doesn't authorize the control. The existing battle and proof gates still
 apply. `preparedEnding` checks the current party for deaths among the public
 witnesses; an earlier fall alone does not justify a memorial.
 
+A victorious party can include a dead hero. An outstanding personal request
+from that seat used to prevent closure forever because only standing heroes
+could answer a withdrawal prompt. After a recorded climactic victory both
+the server and simulator call `blockAfterDeath` to mark that hero's ordinary
+unfinished work blocked. Preserve evidence, completed steps, pending rolls,
+paid effects, disputed actions and escort decisions. Never mark it successful
+or withdrawn. See the victory regression in `story-state.test.ts`.
+
 If the narrator cites just the first sentence of a checked action followed
 by an inspection, `expandEvidence` can recover the unique complete actor
 paragraph. It must pass the usual validation. If the response ends with
