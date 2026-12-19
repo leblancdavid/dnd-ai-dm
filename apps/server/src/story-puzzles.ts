@@ -1154,12 +1154,19 @@ function handleRequest(puzzle:Puzzle,text:string) {
   // A player may name the device while operating its handle. Only use
   // a name the station itself supplies; keep any stated peg position so
   // the transition still checks it against the witnessed setting.
-  const pull=text.trim().match(/^pull (?:the )?(?:([\p{L}-]+(?: [\p{L}-]+){0,3})['’]s )?handle(?: firmly)?( with the peg in the (?:left|middle|right) socket)?[.!]?$/iu);
+  const pull=text.trim().match(/^pull (?:the )?(?:([\p{L}-]+(?: [\p{L}-]+){0,3})(?:['’]s)? )?handle(?: firmly)?( with the peg in the (?:left|middle|right) socket)?[.!]?$/iu);
   const mechanism=puzzle.mechanics;
   if(pull && mechanism?.socketBoard?.commit==="handle" &&
       mechanism.moves?.some(m=>m.at===1 && command(m.action)==="pull handle")) {
-    if(pull[1] && !mechanism.moves.some(m=>m.effect==="bypass" &&
-        m.action.toLowerCase()===`break the ${pull[1].toLowerCase()}`)) return;
+    if(pull[1]) {
+      const device=pull[1].toLowerCase();
+      const matches=mechanism.moves.filter(m=>m.effect==="bypass" && /^break the /i.test(m.action) &&
+        (m.action.toLowerCase()===`break the ${device}` ||
+          /^\p{L}{4,}$/u.test(device) && m.action.toLowerCase().endsWith(` ${device}`) &&
+          ` ${command(puzzle.setup)} `.includes(` ${device} `)));
+      // The same bypass may be available both before and after placement.
+      if(new Set(matches.map(m=>command(m.action))).size!==1) return;
+    }
     return `Pull the handle${pull[2] ?? ""}`;
   }
 }

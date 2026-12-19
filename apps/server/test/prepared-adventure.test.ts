@@ -6,7 +6,7 @@ import { localProposal } from "../src/story-local";
 import { battleWarning, rosterView, unavailableCover } from "../src/story-roster";
 import { availableCover, recordedStabilization, stabilizationTarget } from "../src/story-benefits";
 import { transfer } from "../src/story-operations";
-import { storyAdjudication } from "../src/story-adjudication";
+import { actionCheckId, storyAdjudication } from "../src/story-adjudication";
 import { sceneBlueprint, turnBrief } from "../src/turn-brief";
 import { deferredOutcomes } from "../src/story-round";
 import { assessTurn, commitTurn } from "../src/story-replay";
@@ -18,7 +18,7 @@ import { checkStoryUpdate, puzzlePromptError, rememberScene } from "../src/story
 import { loadAdventure } from "../src/prepared-adventure";
 import { generateScenario } from "../src/scenario";
 import { achieved, applyFollowUps, branchEffects } from "../src/story-director";
-import { objectivePassage } from "../src/story-intent";
+import { checkSetback, objectivePassage } from "../src/story-intent";
 import { pendingBattlePuzzle } from "../src/story-progression";
 import { bypassDecision, compareHeardClues, locksBoard, preparedMove, preparedPassage, requestsControl, socketDecision, solvedMoves, writtenClue } from "../src/story-puzzles";
 import { blockAfterDeath, emptyMemory, endingError, preparedEnding, recoveryDecision, trackActions, victoryDecision, withdrawIntent } from "../src/story-state";
@@ -116,6 +116,7 @@ test("the opening brief separates visible movement from unopened contents",async
 test("first aid after victory reflects the actual patient's condition and moves no equipment",async()=>{
   assert.equal(transfer("Give Ben first aid."),undefined);
   assert.equal(transfer("Give first aid to Ben."),undefined);
+  assert.equal(transfer("Give Ben immediate first aid to stabilize his breathing."),undefined);
   assert.equal(transfer("Give Ben the first aid kit.")?.item,"first aid kit");
   for(const input of [christmas,brief]) {
     const generated=await generateScenario(input),{plan}=generated,area=plan.areas.at(-1)!;
@@ -141,10 +142,62 @@ test("first aid after victory reflects the actual patient's condition and moves 
       const verdict=assessTurn(turn);
       assert.ok(verdict.accepted,JSON.stringify(verdict));
       assert.equal(commitTurn(turn,true).custody?.length ?? 0,0);
+      const falseClaim=success?"Ben is still dying.":"Ben is no longer dying.";
+      assert.match(assessTurn({...turn,text:`${p.text} ${falseClaim}`}).error!,/still dying|stable at zero/);
       if(success) {
         const quote="Dax gives Ben first aid. Ben is no longer dying, but remains unconscious.";
         assert.ok(assessTurn({...turn,text:quote,update:{outcomes:[{action:0,status:"success",quote}]}}).accepted);
       }
+    }
+  }
+});
+
+test("a diagnosis can succeed without treating the patient",()=>{
+  for(const name of ["Ben","Mira"]) {
+    const exam=`Examine ${name} for wounds.`;
+    const finding=`Ada examines ${name} and finds treatable wounds, but examining them has not stopped ${name} from dying.`;
+    assert.equal(checkSetback(exam,finding),false);
+    assert.ok(checkSetback(`Examine ${name} for wounds and treat them.`,finding));
+    assert.ok(checkSetback(exam,finding.replace("finds","cannot find")));
+  }
+});
+
+test("a plural catch and inspection needs the group check and cannot grant individual custody",async()=>{
+  const generated=await generateScenario(christmas);
+  const {plan}=generated,area=plan.areas[0],progress=campaignLobby(christmas,generated).play.progress!;
+  const party=benchmarkParty(2,3,BENCHMARK_PARTY),witnesses=party.map(h=>h.playerId!);
+  const view={areaId:area.id,location:area.name,witnesses};
+  for(const [plural,direction] of [["parcels","uphill"],["bottles","downstream"]]) {
+    if(plural==="bottles") {
+      Object.assign(area.movingItems!,{plural,singular:"bottle",direction,destination:"the mill",
+        arrival:"The bottles drift past a small rock.",outside:"Blue corks seal the bottles."});
+      Object.assign(plan.mainStory.milestones[0].skillChallenges![0],{commands:["Catch the bottles"],
+        success:"The bottles stay intact.",setback:"The bottles drift away."});
+      Object.assign(plan.preparation!.branches![0],{commands:["Catch the bottles"],subject:plural});
+    }
+    const memory=emptyMemory();
+    const actions=party.map((h,i)=>({playerId:witnesses[i],characterId:h.id,actionId:`act-${i}`,
+      text:i?`Catch and inspect the ${plural} sliding ${direction}.`:`Follow the sliding ${plural} ${direction}.`}));
+    const round:SkillCheckRound={actions,party:true,results:[]};
+    trackActions(memory,area.name,round,undefined,undefined,false,false,witnesses,party.map(h=>h.name));
+    const propose=()=>localProposal({plan,area,memory,party,actions,results:round.results,settled:new Set(),battleWon:false,puzzleScene:false});
+    const check=propose();
+    assert.ok(check?.kind==="check");
+    const challengeId=actionCheckId(plan,area.id,actions[1],check.check);
+    assert.equal(challengeId,"check:0:0");
+    for(const success of [true,false]) {
+      round.results=[{playerId:witnesses[1],skill:check.check.skill,success,summary:"Recorded roll",challengeId:null}];
+      assert.equal(propose(),undefined);
+      round.results[0].challengeId=challengeId;
+      const p=propose();
+      assert.ok(p?.kind==="decision");
+      assert.equal(p.text.includes(area.movingItems!.outside),success);
+      const turn={plan,progress,memory,party,view,round,stages:[],victory:false,privateTurn:false,
+        text:p.text,update:p.prompt.story,question:p.prompt.question};
+      assert.ok(assessTurn(turn).accepted);
+      const saved=commitTurn(turn,true);
+      assert.deepEqual(saved.branchResults,[{subject:plural,outcome:success?"success":"failure"}]);
+      assert.equal(saved.custody?.length ?? 0,0);
     }
   }
 });
@@ -1090,6 +1143,10 @@ test(`${input.preparedAdventure}: every socket resets; a wrong commitment locks 
     const result=preparedMove(plan,area,"Pull the handle",new Set(),[state])!;
     const device=damage.slice("Break the ".length);
     const named=`Pull the ${device}'s handle`;
+    if(input===christmas) {
+      assert.deepEqual(preparedMove(plan,area,"Pull the clock handle.",new Set(),[state]),result);
+      assert.equal(preparedMove(plan,area,"Pull the clock handle if safe.",new Set(),[state]),undefined);
+    }
     assert.ok(requestsControl(p,named));
     if(i===answer) {
       const party=benchmarkParty(2,3,BENCHMARK_PARTY),witnesses=party.map(h=>h.playerId!);
@@ -1157,6 +1214,8 @@ test(`${input.preparedAdventure}: both paid and solved paths require battle and 
       const lost={...benchmarkParty(1,3,BENCHMARK_PARTY)[0],name:"Dax",playerId:"b",hp:0,life:{status:"dead" as const}};
       const ending=(hero:typeof lost)=>preparedEnding(play,progress,["climax"],true,view.witnesses,[hero])!.epilogue;
       assert.match(ending(lost),/Dax, who died/);
+      const stable={...lost,life:{status:"stable" as const}};
+      assert.match(preparedEnding(play,progress,["climax"],true,view.witnesses,[stable])!.epilogue,/Dax is breathing steadily/);
       assert.equal(ending({...lost,hp:4}),closing!.epilogue);
       assert.equal(ending({...lost,playerId:"elsewhere"}),closing!.epilogue);
       const pending=structuredClone(play);

@@ -1329,6 +1329,17 @@ hero; both successful rolls left the patient dying. The third rejected a
 catch and pull sharing one actor and object. Keep all three failed exits
 when comparing changes, even if their captured drafts later validate.
 
+Batch 22 (`4bc2ade`, four level-3 mixed heroes, Standard, seed 211)
+finished 5/5 mixed games clean with 57/57 correct and valid and 53/53
+executable selections. Two custom batches finished 3/5 and 2/5 clean,
+63/132 and 54/113 correct and valid, with four severe sessions total.
+Repeated rescue prompts magnified the cost of accepting medical claims
+without the corresponding character update. Keep every repeated turn in
+the denominator. The revised validator rejects 31 such claims from this
+batch and one unrecorded clock operation. With the two older differences,
+that gives 34 differences across 1,709 frozen Christmas turns through
+batch 22. The 4,078 other historical turns retain the same 16 differences.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,

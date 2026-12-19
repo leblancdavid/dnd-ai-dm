@@ -6,6 +6,8 @@ import { actorMention, causalResult, command, completed, confirmsVerb, directReq
 import { currentFact, decisionKey, openAction, superseded, unverifiedEnding } from "./story-state";
 import { freeEvidence, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 import { servingQuote, sharedServing } from "./story-operations";
+import { groupInspection } from "./moving-items";
+import { inspectedGroupResult } from "./story-benefits";
 
 type View = { areaId?: string | null; location: string; witnesses: string[] };
 type Entry = NonNullable<NarrativeMemory["ledger"]>[number];
@@ -448,7 +450,7 @@ export function achieved(plan: CampaignPlan | null, view: View, round: SkillChec
 }
 
 export function branchEffects(plan: CampaignPlan, memory: NarrativeMemory, view: View,
-  round?: SkillCheckRound, outcomes?: StoryUpdate["outcomes"], clock?: { minute: number; departed: boolean }) {
+  round?: SkillCheckRound, outcomes?: StoryUpdate["outcomes"], clock?: { minute: number; departed: boolean },actors?:string[]) {
   for (const branch of plan.preparation?.branches ?? []) {
     if (memory.ledger?.some(e => e.kind === "branch" && e.subject === branch.subject)) continue;
     const prior = memory.commitments?.find(c => c.subject === branch.subject);
@@ -456,7 +458,13 @@ export function branchEffects(plan: CampaignPlan, memory: NarrativeMemory, view:
     const arrival = clock && prior?.phase === "dispatched" && view.areaId === branch.affects;
     if (!local && !arrival && !branch.requestAreas?.includes(view.areaId ?? "")) continue;
     const outcome = round && outcomes?.find(o => {
-      const text = round.actions[o.action]?.text;
+      const action = round.actions[o.action];
+      const group=action && local && view.areaId===plan.openingAreaId &&
+        groupInspection(plan.areas.find(a=>a.id===view.areaId),action.text);
+      if(group && actors?.[o.action] && matches(group.task,branch.commands) && ["success","failure"].includes(o.status) &&
+          round.results.some(r=>r.playerId===action.playerId && r.success===(o.status==="success") &&
+            o.quote===inspectedGroupResult(plan,branch.areaId,action,r,actors[o.action]))) return true;
+      const text = action?.text;
       // A destination in an exact request for help can look like an
       // exclusion ("toward the mill"). Require the witnessed attempt too.
       if(text && local && branch.immediateHelp && !branch.dispatch && /^ask /i.test(text.trim()) &&
@@ -465,7 +473,9 @@ export function branchEffects(plan: CampaignPlan, memory: NarrativeMemory, view:
       return !!text && ((local || /^(ask|persuade|negotiate|bargain|offer)/.test(command(text))) && matches(text, branch.commands) ||
         (prior?.phase === "accepted" && view.witnesses.every(id => prior.witnesses.includes(id)) && matches(text, branch.dispatch?.commands ?? [])));
     });
-    const intent = outcome && round?.actions[outcome.action]?.text;
+    const submitted = outcome && round?.actions[outcome.action]?.text;
+    const intent = submitted && view.areaId===plan.openingAreaId ?
+      groupInspection(plan.areas.find(a=>a.id===view.areaId),submitted)?.task ?? submitted : submitted;
     const negotiation = intent && /^(ask|persuade|negotiate|bargain|offer)/.test(command(intent));
     if (outcome && round && intent && branch.dispatch && completed(round,outcome.action,outcome.status) && !thwarted(outcome.quote)) {
       const phase = negotiation && !prior && /\b(?:agrees?|accepts?|promises?|i['’]ll|i will)\b/i.test(outcome.quote)

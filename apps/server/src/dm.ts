@@ -49,7 +49,7 @@ import { accompaniment, clarifyJourney, localProposal } from "./story-local";
 import { boundedAttempt, limitSchema } from "./story-ruling";
 import { appealCitation, helpAndAsk, inspectionCitation } from "./story-intent";
 import { canFinishByNote, decisionStorySchema, expandEvidence, outcomesSchema, recallScene, viewpoint, type StoryUpdate } from "./story-memory";
-import { availableRoutes, openAction, pendingDecision, superseded } from "./story-state";
+import { availableRoutes, openAction, pendingDecision, superseded, victoryDecision } from "./story-state";
 import { preparation, preparationClarification } from "./story-readiness";
 import { finaleHere, remainingControls, settledPuzzles, storyProgression } from "./story-progression";
 import { actorMention, objectivePassage, command, followThrough, introductionQuestion, introExchange, subjectMatch, thwarted, matchesAction, objectiveCommand, interpret, witnessedResult, spokenQuestion, resemblesObjective, words } from "./story-intent";
@@ -238,7 +238,10 @@ export async function runDmTurn(args: SkillActions & {
       !args.preparedTest && !args.progress?.explorationSpells?.length && !context.combat?.active && !contested &&
       offeredTools.ask_player && args.skillActions?.length && !objective && !access) {
     const proposal=localProposal({plan:args.plan,area:local,memory:args.memory,party:context.party,
-      actions:args.skillActions,results:args.recordedChecks ?? [],settled,puzzleScene:!!puzzleScene,battleWon:!!args.battleWon});
+      actions:args.skillActions,results:args.recordedChecks ?? [],settled,puzzleScene:!!puzzleScene,battleWon:!!args.battleWon,
+      previousDecisionKey:args.previousDecisionKey,
+      victoryMenu:args.battleWon && stages && args.progress ? victoryDecision(args.plan,args.memory,stages,args.progress,true,
+        context.party.flatMap(h=>h.playerId?[h.playerId]:[])) : undefined});
     if (proposal?.kind==="check") {
       const check=offeredTools.request_skill_check as {execute(input:unknown):Promise<{ok:boolean}>}|undefined;
       if (check && (await check.execute(proposal.check)).ok) return {text:"",toolEvents:[]};

@@ -2,7 +2,7 @@ import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "
 import { WeaponKeySchema, gearQuantity } from "@dnd/shared";
 import { characterNarrationName } from "./story-narration";
 import { passageRequest } from "./story-passage";
-import { carefulAccess, command, directRequest, interpret, words, thwarted, spokenQuestion } from "./story-intent";
+import { aidRequest, carefulAccess, command, directRequest, interpret, words, thwarted, spokenQuestion } from "./story-intent";
 
 // IDs are derived from immutable plan coordinates, never model-generated names.
 // Rebuild the private lookup on load, including for campaigns predating this index.
@@ -120,8 +120,7 @@ export function custodyLabel(memory:NarrativeMemory | undefined,item:string) {
 }
 
 export function nonPossessive(verb:string,object:string) {
-  if (/^gives?$/.test(verb) && /^(?:first aid(?: to [\p{L} ’'-]+)?|[\p{L}'’-]+(?: [\p{L}'’-]+)? first aid)$/u.test(object) &&
-      !/\b(?:and|or|then|kit|bag|box|supplies)\b/.test(object)) return true;
+  if (/^gives?$/.test(verb) && (object==="first aid" || aidRequest(`give ${object}`))) return true;
   if (/^gives?$/.test(verb) && /^(?:their|his|her|my|our|your) names?(?: for [\p{L} ]+)?$/u.test(object)) return true;
   if (/^keeps?$/.test(verb) && /^(?:clear(?: of\b.*)?|[\p{L} -]+ clear of [\p{L} -]+)$/u.test(object)) return true;
   return /^keeps?$/.test(verb) && /^(?:(?:forcing|trying|moving|working|walking|going|looking|pulling|pushing|watching|asking|searching|attempting)\b|(?:his|her|their|my|our) balance\b|.+ (?:closed|open|intact|safe|quiet|still)$)/.test(object) ||
@@ -289,7 +288,7 @@ export function openingHandoff(text:string) {
 }
 
 export function transfer(text:string) {
-  if (interception(text)) return;
+  if (interception(text) || /^give /i.test(text) && aidRequest(text)) return;
   const handoff=openingHandoff(text);
   const first = handoff?.action ?? directRequest(promisedCollection(text)?.collection ?? clauses(text)[0]);
   if (interpret(first).clarify || /[.!]\s*\S/.test(first)) return;

@@ -5,6 +5,22 @@ export const keyOf = (value: string) => value.trim().toLowerCase().replace(/\s+/
 export const words = (value: string): string[] => value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 export const command = (value: string) => words(value).filter(w => !/^(i|we|the|a|an|please)$/.test(w)).join(" ");
 
+/** Direct treatment only. A request for someone else's help, diagnosis,
+ * or a conditional plan never identifies a patient for a mechanical roll. */
+export function aidRequest(text:string) {
+  const request=text.trim().replace(/^(?:I )?(?:try (?:again )?to )?/i,"").replace(/[.!]$/,"")
+    .replace(/^(?:immediately|quickly) /i,"").replace(/ (?:immediately|right away|at once|again)$/i,"");
+  if(/[?;,"“”!.]|\b(?:if|unless|before|after|without|or|instead|then|not)\b/i.test(request)) return;
+  const choice=request.match(/^stabili[sz]e ([\p{L} ’'-]+?) and choose (the [\p{L} ’'-]+)$/iu);
+  if(choice && !/\band\b/i.test(choice[1]+choice[2])) return {name:choice[1],choice:choice[2]};
+  const name=request.match(/^stabili[sz]e ([\p{L} ’'-]+?)(?: with first aid)?$/iu)?.[1] ??
+    request.match(/^(?:give|administer|apply|provide) (?:immediate )?first aid to (?:stabili[sz]e )?([\p{L} ’'-]+)$/iu)?.[1] ??
+    request.match(/^give ([\p{L} ’'-]+?) (?:immediate )?first aid(?: to stabili[sz]e (?:him|her|them|(?:his|her|their) breathing))?$/iu)?.[1] ??
+    request.match(/^tend to ([\p{L} ’'-]+) and stabili[sz]e (?:him|her|them)$/iu)?.[1] ??
+    request.match(/^apply (?:firm )?pressure to ([\p{L} ’'-]+)['’]s (?:bleeding )?wounds?$/iu)?.[1];
+  if(name && !/\b(?:and|with|to|while|using|kit|supplies)\b/i.test(name)) return {name};
+}
+
 /** A survey is observation only. Never turn a search for something specific
  * or an instruction to move around into a completed inspection. */
 export function surveyRequest(text:string) {
@@ -440,6 +456,17 @@ export function checkSetback(intent:string, quote:string) {
         /^(?:but |yet |however,? )?(?:the )?[\p{L} -]+ (?:slips|breaks free|comes loose)(?: free| away| loose| out of [\p{L} ’'-]+)?[.!]$/iu.test(line) &&
         subjectMatch(intent,line))) return true;
   if (!thwarted(quote)) return false;
+  // A successful examination can explicitly leave treatment outstanding.
+  // Keep the negative clause for any request that also asks for treatment.
+  const exam=intent.trim().match(/^(?:examine|check|inspect) ([\p{L} ’'-]+?) for ([\p{L} ’'-]+)[.!]?$/iu);
+  if(exam && !interpret(exam[1]).clarify && !/\band\b/i.test(exam[1]) &&
+      /\b(?:wounds?|injuries|bleeding)\b/i.test(exam[2]) &&
+      !/\b(?:treat|stop|heal|apply|administer|stabili[sz]e|give|then|if|unless)\b/i.test(exam[2])) {
+    const finding=quote.replace(/, but (?:examining|checking|inspecting) (?:them|the wounds) has not stopped ([\p{L} ’'-]+) from (?:dying|bleeding)\.$/iu,
+      (line,name:string)=>name===exam[1]?".":line);
+    if(finding!==quote && finding.includes(` ${exam[1]} `) && /\bfinds (?:treatable |bleeding )?(?:wounds?|injuries)\./i.test(finding) &&
+        !thwarted(finding) && !nonEvent(finding)) return false;
+  }
   // A finding attached to the caught object describes its exterior. Keep
   // every other setback, including a stuck target or a failed inspection.
   if(/^catch and (?:inspect|examine) /i.test(intent)) {

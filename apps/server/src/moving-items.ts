@@ -10,6 +10,17 @@ type Request=
 
 const normalize=(s:string)=>s.trim().replace(/[.!]$/,"").replace(/’/g,"'").toLowerCase();
 
+// A plural interception needs the plan's group check. Never treat a
+// successful individual roll as evidence for the whole moving supply.
+export function groupInspection(area:Area|undefined,text:string) {
+  const items=area?.movingItems;
+  if(!items) return;
+  const {direction,plural}=items;
+  const match=normalize(text).match(/^catch and (inspect|examine) the (.+)$/);
+  if(match && [plural,`${plural} sliding ${direction}`,`${direction}-sliding ${plural}`,`sliding ${plural}`].includes(match[2]))
+    return {task:`Catch the ${plural}`,target:`the ${match[2]}`,verb:match[1]};
+}
+
 // The adjudicator and custody writer must agree on the entire result,
 // including whether the hero actually opened the object.
 export function caughtItemQuote(items:Supply,hero:string,request:Extract<Request,{kind:"catch"}>) {

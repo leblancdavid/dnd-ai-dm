@@ -1,22 +1,24 @@
 import type { CampaignPlan, Character, NarrativeMemory, RequestDecisionInput, SkillCheckRound } from "@dnd/shared";
-import { accessChallenge, authoredCheck, compoundInspection, fasteningTarget, firstAidPatient, heroStatus, investigationChallenge, recordedOutcomes, rescueDecision } from "./story-benefits";
+import { accessChallenge, authoredCheck, compoundInspection, fasteningTarget, firstAidPatient, heroStatus, inspectedGroupResult, investigationChallenge, recordedOutcomes, rescueDecision } from "./story-benefits";
 import { localContacts, preparedObservation } from "./story-director";
-import { command, fasteningPassage, interpret, matchesAction, words } from "./story-intent";
+import { aidRequest, command, fasteningPassage, interpret, matchesAction, words } from "./story-intent";
 import { checkStoryUpdate, uncoveredActions, type StoryUpdate } from "./story-memory";
 import { characterNarrationName } from "./story-narration";
-import { caughtItemQuote, movingRequest, openingQuestionsOnly } from "./moving-items";
+import { caughtItemQuote, groupInspection, movingRequest, openingQuestionsOnly } from "./moving-items";
 import { clauses, equipmentOffer, namedTool, openingHandoff, permissionFor } from "./story-operations";
 import { puzzleQuestion, socketDecision, writtenClue } from "./story-puzzles";
 import { informationRound, proofFor, type InspectionProof } from "./story-round";
 import { blockedStations, preparedPassageGrant, travelObstacle, travelParty } from "./story-route";
 import { currentOption, preparedAppeal } from "./story-options";
-import { checkDisposition, controlSnapshot, copyWithdrawalPattern, deferredRetry, journeyOffer, journeyOptions, openAction, pendingDecision, preparedRelease, proposedTripText, superseded, unverifiedEnding, withdrawIntent } from "./story-state";
+import { checkDisposition, controlSnapshot, copyWithdrawalPattern, decisionKey, deferredRetry, journeyOffer, journeyOptions, openAction, pendingDecision, preparedRelease, proposedTripText, superseded, unverifiedEnding, withdrawIntent } from "./story-state";
 
 type Action=SkillCheckRound["actions"][number] & {characterId:string};
 type LocalRound={
   plan:CampaignPlan; area:CampaignPlan["areas"][number]; memory?:NarrativeMemory;
   party:Character[]; actions:Action[]; results:SkillCheckRound["results"];
   settled:Set<number>; puzzleScene:boolean; battleWon:boolean;
+  victoryMenu?:Pick<RequestDecisionInput,"question"|"suggestions"|"suggestionChecks">;
+  previousDecisionKey?:string;
 };
 type Proposal=
   | {kind:"check"; check:NonNullable<Action["plannedCheck"]> & {characterId:string}}
@@ -103,7 +105,7 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
       new Set(results.map(r=>r.playerId)).size!==results.length ||
       !openingQuestionsOnly(area,memory,new Set(actions.map(a=>a.actionId)),witnesses) ||
       actions.some(a=>!a.actionId || a.operation || a.plannedCheck!==undefined || a.suggestionIndex!==undefined ||
-        authoredCheck(plan,area.id,a.text) || !memory.actions?.some(r=>r.actionId===a.actionId &&
+         authoredCheck(plan,area.id,a.text) && !groupInspection(area,a.text) || !memory.actions?.some(r=>r.actionId===a.actionId &&
           r.playerId===a.playerId && r.intent===a.text && r.location===area.name &&
           (r.status==="pending" || r.status==="awaiting-roll") && !r.conflict && !r.evidence &&
           !r.steps?.some(s=>s.done) && r.witnesses?.length===witnesses.length && witnesses.every(id=>r.witnesses!.includes(id)) &&
@@ -112,10 +114,12 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
   if(![singular,plural,direction].every(s=>/^[\p{L}-]+$/u.test(s)) ||
       memory.world?.some(f=>words(f.subject).some(w=>w===singular || w===plural)) ||
       [items.outside,items.inside,items.arrival,items.motion,items.concealed].some(s=>s && superseded(memory,s))) return;
-  const parsed=actions.map(a=>movingRequest(items,area.name,a.text));
+  const parsed=actions.map(a=>groupInspection(area,a.text) ? {kind:"group" as const} : movingRequest(items,area.name,a.text));
+  const group=parsed.findIndex(p=>p?.kind==="group");
+  if(group!==-1 && parsed.some((p,i)=>i!==group && p?.kind!=="follow")) return;
   // Two people reaching for the nearest object may mean the same one.
   if(parsed.filter(p=>p?.kind==="catch" && p.target.startsWith("the ")).length>1) return;
-  if(parsed.some(p=>!p) || results.some(r=>r.skill!==check.skill || r.success===undefined || r.challengeId!==null ||
+  if(parsed.some(p=>!p) || group===-1 && results.some(r=>r.skill!==check.skill || r.success===undefined || r.challengeId!==null ||
       !actions.some((a,i)=>a.playerId===r.playerId && parsed[i]?.kind==="catch"))) return;
   const motionReaders=parsed.filter(p=>p && "motion" in p && p.motion);
   const sharedExterior=parsed.length===2 && parsed.every(p=>p?.kind==="observe") && motionReaders.length===1;
@@ -126,6 +130,16 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
   const outcomes:NonNullable<StoryUpdate["outcomes"]>=[];
   for(const [action,a] of actions.entries()) {
     const hero=names[action],request=parsed[action]!;
+    if(request.kind==="group") {
+      const task=authoredCheck(plan,area.id,a.text);
+      if(!task || task.check.skill!==check.skill || !task.commands?.some(c=>command(c)===`catch ${plural}`) ||
+          memory.benefits?.some(b=>b.consequence===task.success) || superseded(memory,task.success)) return;
+      if(!results.length) return {kind:"check",check:{...task.check,characterId:a.characterId}};
+      const quote=inspectedGroupResult(plan,area.id,a,results[0],hero);
+      if(!quote || results.length!==1) return;
+      outcomes.push({action,status:results[0].success?"success":"failure",quote});
+      continue;
+    }
     if(request.kind!=="catch") {
       const quote=request.kind==="follow" ?
         `${hero} follows the ${request.trail?`${direction} trail of sliding ${plural}`:`sliding ${plural} ${direction}`}${request.visual?" by sight":""} to ${destination}${request.inspection ? ` and inspects ${request.inspection}` : ""}. ${request.motion?motion(action):items.arrival}` :
@@ -387,21 +401,29 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
 
   // The engine has already applied the roll. Never infer a recovery from
   // a Medicine result alone, or let narration restore hit points.
-  if(solo && battleWon && memory?.finale && !danger && !conflict && results.length===1 &&
+  if(solo && battleWon && (memory?.finale || turn.victoryMenu) && !danger && !conflict && results.length===1 &&
       results[0].playerId===solo.playerId && results[0].skill==="medicine" && results[0].challengeId===null) {
     const patient=firstAidPatient(party,solo,witnesses);
     const {success}=results[0];
     if(patient && typeof success==="boolean" && heroStatus(patient)===(success?"stable":"dying")) {
       const name=characterNarrationName(patient,party);
-      const quote=success ? `${names[0]} stabilizes ${name} with first aid. ${name} is breathing steadily but still unconscious.` :
+      const choice=aidRequest(solo.text)?.choice;
+      if(choice && (!turn.victoryMenu || !turn.victoryMenu.suggestions.some(s=>
+          ` ${command(choice)} `.startsWith(` ${command(s).split(" ").slice(1).join(" ")} `)))) return;
+      const care=success ? `${names[0]} stabilizes ${name} with first aid. ${name} is breathing steadily but still unconscious.` :
         `${names[0]} tries to stabilize ${name} with first aid, but ${name} is still dying.`;
+      const quote=choice ? `${care} ${names[0]} chooses ${choice}.` : care;
       const story:StoryUpdate={outcomes:[{action:0,status:success?"success":"failure",quote}]};
-      const rescue=rescueDecision(party,witnesses);
+      const urgent=rescueDecision(party,witnesses);
+      const resume=urgent ?? turn.victoryMenu;
+      let question=resume?.question ?? "What do you do for your companions now?";
+      if(decisionKey(question)===turn.previousDecisionKey)
+        question=urgent ? `${name} still needs help. Who tries first aid next, or do you call for help?` :
+          `${name} is stable. Which option do you act on now?`;
       if(valid(quote,story) && !checkDisposition(round,story.outcomes!,names))
         return {kind:"decision",text:quote,prompt:{playerId:null,story,
-          question:rescue?.question ?? "What do you do for your companions now?",
-          suggestions:rescue?.suggestions ?? ["Check on the party","Review the outcome"],
-          suggestionChecks:rescue?.suggestionChecks ?? [null,null]}};
+          question,suggestions:resume?.suggestions ?? ["Check on the party","Review the outcome"],
+          suggestionChecks:resume?.suggestionChecks ?? [null,null]}};
     }
   }
   if(area.movingItems && !puzzleScene && !danger && !conflict && !battleWon) {

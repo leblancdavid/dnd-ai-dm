@@ -100,5 +100,5 @@ export function applyRoundEffects(next: NarrativeMemory, turn: RoundEffects) {
     if (turn.allowPreparation && finaleHere(storyProgression(plan,next,settledPuzzles(next,progress),view.areaId,turn.battleWon),view.areaId))
       savePreparation(plan, next, view.areaId, view.witnesses, round, actors, outcomes);
   }
-  branchEffects(plan, next, view, round, outcomes);
+  branchEffects(plan, next, view, round, outcomes,undefined,actors);
 }

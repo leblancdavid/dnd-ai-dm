@@ -424,8 +424,10 @@ export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, sta
     .map(h=>characterNarrationName(h,party));
   const names=fallen.length>1 ? `${fallen.slice(0,-1).join(", ")} and ${fallen.at(-1)}` : fallen[0];
   const remembrance=names ? `There is a quiet moment for ${names}, who died and will be missed.` : "";
+  const recovering=party.filter(h=>h.playerId && witnesses.includes(h.playerId) && heroStatus(h)==="stable")
+    .map(h=>`${characterNarrationName(h,party)} is breathing steadily and still needs care.`);
   return {index:stages.length-1,route:finale.route,evidence:objective.result,
-    epilogue:remembrance ? `${remembrance}\n\n${epilogue}` : epilogue};
+    epilogue:[remembrance,recovering.join(" "),epilogue].filter(Boolean).join("\n\n")};
 }
 
 function wordsIn(text:string,name:string) {

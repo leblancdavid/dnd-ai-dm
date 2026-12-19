@@ -5,7 +5,7 @@ import { benefitError, challengeId, heroStatus } from "./story-benefits";
 import { passageCheckId, passageId } from "./story-passage";
 import { checkStoryUpdate, puzzlePromptError, uncoveredActions, type StoryUpdate, type viewpoint } from "./story-memory";
 import { characterNarrationName, storyNarration } from "./story-narration";
-import { inspectionKey } from "./story-intent";
+import { command, inspectionKey } from "./story-intent";
 import { preparedMove, resumeOperation } from "./story-puzzles";
 import { inspectionOffer, inspectionProof } from "./story-round";
 import { unavailableCover } from "./story-roster";
@@ -107,8 +107,25 @@ export function storyAdjudication(turn: Turn) {
   // must expose missing physical receipts rather than silently adding them.
   function assess(text: string, update: StoryUpdate) {
     const mismatch = disposition(update);
-    const error = mismatch ?? checkStoryUpdate(update, text, plan, memory, view, resolved, party, intents, seats, proof);
+    const error = mismatch ?? medicalError(text) ?? checkStoryUpdate(update, text, plan, memory, view, resolved, party, intents, seats, proof);
     return {mismatch, error};
+  }
+  // A diagnosis or an attempted rescue cannot change anyone's vital signs.
+  // Both adapters pass the actual party after applying the recorded roll.
+  function medicalError(text:string) {
+    if(plan?.length!=="one-off" || !victory) return;
+    const report=` ${command(text.replace(/“[^”]*”|"[^"]*"/g,""))} `;
+    for(const h of party) {
+      if(!h.playerId || !view.witnesses.includes(h.playerId) || h.hp!==0) continue;
+      const name=command(characterNarrationName(h,party));
+      const status=heroStatus(h);
+      const claims=(phrases:string[])=>phrases.some(s=>report.includes(` ${name} ${s} `));
+      if(status==="dying" && (claims(["is stable","is now stable","is no longer dying","is breathing steadily","has been stabilized"]) ||
+          report.includes(` stabilizes ${name} `)))
+        return `${h.name} is still dying. Describe the attempt only. A standing hero can request “Stabilize ${h.name}” for a DC 10 Medicine check.`;
+      if(status==="stable" && claims(["is dying","is still dying","remains dying","is no longer stable"]))
+        return `${h.name} is stable at zero hit points. Keep the hero unconscious and do not repeat the stabilization check.`;
+    }
   }
   function missing(text: string, update?: StoryUpdate) {
     return uncoveredActions(actions, party, text, update, memory, proof);
@@ -125,6 +142,8 @@ export function storyAdjudication(turn: Turn) {
     const {story}=bound;
     const {error}=assess(draft.text,story ?? {});
     if (error) return {ok:false as const,error};
+    const contradiction=medicalError(input.question);
+    if(contradiction) return {ok:false as const,error:contradiction};
     const outcomes=story?.outcomes ?? draft.prior?.outcomes;
     const pending=actions.some((action,index)=>!alreadyDone(action) && action.plannedCheck &&
       !round?.results.some(r=>r.playerId===action.playerId) &&

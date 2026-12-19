@@ -201,6 +201,20 @@ before narrating first aid after a finale. Stable heroes stay at zero hit
 points. Giving first aid moves no possessions; giving a first aid kit
 requires a transfer. See `chatgpt.integration.test.ts` for roll staging
 and `prepared-adventure.test.ts` for both outcomes.
+`aidRequest` also recognizes immediate treatment, pressure on a named
+hero's wounds and first aid with an explicit stabilization purpose. Choosing
+an option alongside treatment can express a preference; the actual control
+still needs its own action. `storyAdjudication` rejects explicit recovery
+claims that contradict a dying character sheet and vice versa. After a
+failed roll, the next prompt must allow another attempt. A successful
+diagnosis alone does not treat the patient. The prepared coda acknowledges
+stable heroes who still need care.
+
+`groupInspection` binds a plural catch followed by inspection to an
+existing group challenge. `inspectedGroupResult` requires the corresponding
+challenge ID and consequence. An individual catch or an unrelated roll
+cannot trigger the group branch. A group rescue grants no individual
+custody. Test both outcomes with the parcels and bottles regression.
 
 `jointCleanup` is an optional two-person task for sealing a container
 and clearing debris. Author equivalent commands in the same order, with
