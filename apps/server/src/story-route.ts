@@ -347,6 +347,10 @@ export function nextBattle(plan:CampaignPlan,memory:NarrativeMemory|undefined,se
 // A station may be visible and safe to preview before its input exists.
 // Require explicit creation and transformation of the same local object.
 export function missingStationInput(plan:CampaignPlan,index:number,settled:Set<number>) {
+  return stationDependency(plan,index,settled)?.input;
+}
+
+export function stationDependency(plan:CampaignPlan,index:number,settled:Set<number>) {
   if (plan.length!=="one-off" || settled.has(index)) return;
   const target=plan.preparation?.puzzles[index];
   const result=target?.mechanics?.proof?.result ?? "";
@@ -363,7 +367,8 @@ export function missingStationInput(plan:CampaignPlan,index:number,settled:Set<n
     return p && p.areaId===target.areaId && effect && !qualified(effect) && creates.test(effect) &&
       (p.mechanics?.moves ?? []).filter(m=>m.effect==="bypass").every(m=>!qualified(m.response) && creates.test(m.response));
   });
-  if (sources.length===1 && !settled.has(sources[0].index)) return input.toLowerCase();
+  if (sources.length===1 && !settled.has(sources[0].index))
+    return {input:input.toLowerCase(),source:sources[0].index};
 }
 
 // Co-located stations can have distinct prerequisites. A battle gates the

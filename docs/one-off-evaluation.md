@@ -1029,8 +1029,47 @@ host fix as a repair. Automated roster review cannot establish these results.
 
 For a live diagnostic from `apps/server` with a configured provider, set
 `STORY_ADVENTURE=christmas-star`, `STORY_LEVEL=3`, `STORY_PARTY_SIZES=2`,
-`STORY_PARTIES=mixed` and run
+`STORY_PARTIES=mixed`, `STORY_PLAYER_TURNS=100` and run
 `node --import tsx src/story-simulation-cli.ts --matrix --grade --seats --playable --restart`.
 Keep complete output including failed children. Frozen inputs now carry
 `storyLanguage`; older inputs retain the default unless `STORY_LANGUAGE` is set.
+
+### Matched repetitions
+
+Set `STORY_MANIFEST_OUTPUT` to a new JSON file for each matrix run. The parent
+writes the scheduled IDs and settings before starting any children. Keep a
+separate JSONL log for each manifest. For a comparison, freeze the same plan
+inputs, order, model settings, flags, profiles, seats and seeds on both clean
+revisions. From `apps/server` run
+`node --import tsx src/story-comparison-cli.ts a.json a.jsonl b.json b.jsonl`.
+The command reports paired transitions for verified endings, clean endings
+and serious reviews. Unknown pairs remain in the scheduled count. A missing
+summary is a failed attempt with no review; an unstarted child is unknown.
+The comparison requires distinct run IDs and identical ordered conditions.
+It cannot compare changed authored content with a different plan hash.
+Report individual revisions separately for release checks.
+
+Consistency now includes medians and population standard deviations within
+and between repeated plans. Each repeated plan has equal weight. Singletons
+still contribute to the ordinary session statistics. Mixed profiles, parties
+or revisions can contribute to within-plan variation; hold them fixed to
+estimate repeatability. `suggestionOutcomes` records selected submissions,
+including failed checks and withdrawals, and cannot establish whether every
+unselected suggestion was executable.
+
+### Initial family pilot evidence
+
+On `c703d12`, five mixed-input profiles with two level-3 heroes, mixed party,
+Standard, combat seed 42: 5/5 clean victories, 53/53 valid turns, 57/65
+fulfilled submissions, zero critical continuity errors, 5/5 unaided puzzle
+solves, no serious reviews. Narration 4.0, pacing 3.8, payoff 4.6, median
+26 ms and p95 9,749 ms. All five battles were pressured; none were close.
+The repeated seed limits combat conclusions. Three games revisited pre-fight
+requests after victory. The rail was described but lacked a mechanical
+benefit on this revision. Rehearse again with the new cover rule.
+
+Round 39 (`58c1e28`, previous ten generated inputs) yielded seven verified
+game endings, five clean endings, 266/326 fulfilled submissions and five
+critical continuity findings. Three children exited nonzero. Different
+adventures and party mixes preclude a paired comparison with the family pilot.
 

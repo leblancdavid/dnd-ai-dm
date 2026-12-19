@@ -222,7 +222,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
         dmName: dmName.trim() || undefined,
         length,
         oneOffHours: length === "one-off" ? oneOffHours : undefined,
-          storyLanguage:prepared?.language ?? storyLanguage,
+        storyLanguage:prepared?.language ?? storyLanguage,
         playerExperience,
         decisionLeaderLimit: decisionLeaderLimit === "" ? "all" : Number(decisionLeaderLimit),
         partyRange,

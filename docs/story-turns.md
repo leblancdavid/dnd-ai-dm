@@ -52,6 +52,22 @@ The simulator chooses an exit for the table; it cannot measure human agreement.
 witness's unconditional account. Keep gated evidence in `requires`. Verify with
 `prepared-adventure.test.ts` and the Christmas party API test.
 
+`story-round.ts` can combine a recorded physical check and an independent
+reading or public reply when `parallelObservations` explicitly names that
+command. Each seat still needs its own receipt. Identical public questions
+share one spoken answer. A second topic, dispatch, stale branch or missing
+roll needs independent adjudication. Suggestions drop just-used leads.
+
+At a local finale, `requiredBattle.warning` can present an authored warning
+using the actual roster count. `solveCover` opts into the existing starting
+zone half-cover rule. `rememberScene` records a benefit only on a final
+advance matching the proof. Preview, bypass and incomplete audiences cannot
+grant it to the table. Spending it at combat start survives save and reload.
+For linked stations, `stationDependency` identifies a unique earlier producer.
+An early pull leaves the selection unchanged and offers all three spring
+keys only when every press would bind to that producer. See the casting
+regression in `story-key-bank.test.ts`.
+
 When a replay fails, describe the missing capability without proper names,
 locations or quoted commands. For example, “a group can travel with a
 guide after a witnessed preparation and explicit agreement” applies to

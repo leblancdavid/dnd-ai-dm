@@ -3,14 +3,15 @@ import test from "node:test";
 import { CampaignPlaySchema, NewCampaignSchema, PREPARED_ADVENTURES, encounterMonsters, type SkillCheckRound } from "@dnd/shared";
 import { benchmarkParty, BENCHMARK_PARTY } from "../src/combat-benchmark-party";
 import { localProposal } from "../src/story-local";
-import { rosterView, unavailableCover } from "../src/story-roster";
+import { battleWarning, rosterView, unavailableCover } from "../src/story-roster";
+import { availableCover } from "../src/story-benefits";
 import { storyAdjudication } from "../src/story-adjudication";
 import { assessTurn, commitTurn } from "../src/story-replay";
 import { reviewCampaignEncounters } from "../src/campaign-encounter-review";
 import { campaignLobby } from "../src/campaign-lobby";
 import { agreedTravel } from "../src/story-journey";
 import { preparedObservation } from "../src/story-director";
-import { checkStoryUpdate } from "../src/story-memory";
+import { checkStoryUpdate, rememberScene } from "../src/story-memory";
 import { loadAdventure } from "../src/prepared-adventure";
 import { generateScenario } from "../src/scenario";
 import { achieved, applyFollowUps, branchEffects } from "../src/story-director";
@@ -58,6 +59,81 @@ test("every Christmas observation alias gives an admissible public receipt at it
     if(obs.publicReply) {
       assert.equal(preparedObservation(plan,area.id,memory,intent,"Ada","a",[]),undefined);
       assert.equal(preparedObservation(plan,plan.openingAreaId,memory,intent,"Ada","a",witnesses),undefined);
+    }
+  }
+});
+
+test("the Christmas rail needs a shared solve and never survives the bypass",async()=>{
+  const {plan}=await generateScenario(christmas);
+  const witnesses=["a","b"],memory=emptyMemory();
+  const index=plan.mainStory.climax!.encounterIndex;
+  const roster=()=>rosterView(plan,index,2,memory,witnesses);
+  memory.mechanisms=[{index:0,witnesses,progress:"The stair opens.",outcome:"bypassed"}];
+  assert.doesNotMatch(roster().setup,/provides cover/);
+  assert.ok(unavailableCover(plan,"tower",memory,witnesses,"Take cover behind the guard rail"));
+  memory.mechanisms[0].outcome="solved";
+  assert.match(roster().setup,/provides cover/);
+  assert.doesNotMatch(roster().approach!.leverage,/no cover/);
+  assert.equal(battleWarning(plan,"shop",0,2),undefined);
+  assert.match(battleWarning(plan,"tower",0,2)!.warning,/3 tin guards/);
+  assert.match(battleWarning(plan,"tower",0,8)!.warning,/2 tin guards/);
+  const view={areaId:"tower",location:"Star Tower",witnesses};
+  let saved=emptyMemory();
+  for(const intent of plan.preparation!.puzzles[0].mechanics!.steps!) {
+    assert.equal(availableCover(saved,"tower",witnesses),undefined);
+    const puzzle=preparedMove(plan,"tower",intent,new Set(),saved.mechanisms)!;
+    saved=rememberScene(saved,view,puzzle.quote,{puzzle},[],plan);
+  }
+  const restored=CampaignPlaySchema.shape.narrative.parse(saved)!;
+  assert.equal(availableCover(restored,"tower",["a","b","new"]),undefined);
+  availableCover(restored,"tower",witnesses)!.spent=true;
+  assert.equal(availableCover(restored,"tower",witnesses),undefined);
+  const price=bypassDecision(plan.preparation!.puzzles[0],"Break the singing clock","Ada")!;
+  const puzzle=preparedMove(plan,"tower",price.suggestions[0],new Set())!;
+  const broken=rememberScene(emptyMemory(),view,puzzle.quote,{puzzle},[],plan);
+  assert.equal(availableCover(broken,"tower",witnesses),undefined);
+});
+
+test("a parcel roll and a public lead keep separate results and the correct branch",async()=>{
+  const {plan}=await generateScenario(christmas);
+  const area=plan.areas[0],party=benchmarkParty(2,3,BENCHMARK_PARTY);
+  const task=plan.mainStory.milestones[0].skillChallenges![0];
+  const view={location:area.name,areaId:area.id,witnesses:party.map(h=>h.playerId!)};
+  for(const success of [true,false]) for(const o of area.observations!) {
+    const memory=emptyMemory();
+    const actions=["Catch the parcels",o.commands![0]].map((text,i)=>({playerId:party[i].playerId!,
+      characterId:party[i].id,actionId:`action-${i}`,text,plannedCheck:i===0?task.check:null,suggestionIndex:i+1}));
+    const results=[{playerId:actions[0].playerId,skill:task.check.skill,success,challengeId:"check:0:0",summary:"Recorded check"}];
+    const compile=()=>localProposal({plan,area,memory,party,actions,results,settled:new Set(),battleWon:false,puzzleScene:false});
+    const proposal=compile();
+    assert.ok(proposal?.kind==="decision",o.commands![0]);
+    const outcomes=proposal.prompt.story.outcomes!;
+    assert.deepEqual(outcomes.map(o=>o.status),[success?"success":"failure","resolved"]);
+    assert.ok(proposal.text.includes(o.finding));
+    results[0].playerId=actions[1].playerId;
+    assert.equal(compile()?.kind,"check"); // the first seat still owes its own roll
+    results[0].playerId=actions[0].playerId;
+    branchEffects(plan,memory,view,{actions,results,party:true},outcomes);
+    assert.equal(memory.branchResults?.[0].outcome,success?"success":"failure");
+    assert.equal(compile(),undefined);
+  }
+});
+
+test("simultaneous public questions have one answer; already read leads leave the menu",async()=>{
+  const {plan}=await generateScenario(christmas);
+  const party=benchmarkParty(2,3,BENCHMARK_PARTY);
+  for(const area of plan.areas.slice(0,2)){
+    const [ask,inspect]=area.observations!;
+    for(const other of [ask,inspect]){
+      const actions=[ask,other].map((o,i)=>({playerId:party[i].playerId!,characterId:party[i].id,
+        actionId:`action-${i}`,text:o.commands![0]}));
+      const proposal=localProposal({plan,area,party,actions,memory:emptyMemory(),results:[],
+        puzzleScene:false,battleWon:false,settled:new Set()});
+      assert.ok(proposal?.kind==="decision",area.name);
+      assert.equal(proposal.text.split(ask.finding).length,2);
+      assert.equal(proposal.prompt.story.outcomes?.length,2);
+      assert.ok(!proposal.prompt.suggestions.some(s=>actions.some(a=>a.text===s)));
+      assert.ok(proposal.prompt.suggestions.some(s=>s.startsWith("Travel to ")));
     }
   }
 });

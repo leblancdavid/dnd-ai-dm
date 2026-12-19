@@ -263,7 +263,7 @@ export function recordedOutcomes(plan:CampaignPlan,area:string,round:Pick<SkillC
       interpret(request).verb==="compare" && investigationChallenge(plan,area,submission.text)===task;
     if (!boundInspection && interpret(submission.text).clarify) return;
     if (!boundInspection && !assisting(plan,area,request,task) && (!task.commands?.some(c=>command(c)===command(request)) ||
-        !/^(?:steady|brace|hold|sort|organize|search|examine|study|trace|inspect|secure|lift|ease|disarm|check|investigate) [\p{L} -]+[.!]?$/iu.test(request))) return;
+        !/^(?:catch|steady|brace|hold|sort|organize|search|examine|study|trace|inspect|secure|lift|ease|disarm|check|investigate) [\p{L} -]+[.!]?$/iu.test(request))) return;
     const {success,consequence}=earned[0];
     const [verb,...rest]=request.replace(/[.!]$/,"").split(/\s+/);
     const base=verb.toLowerCase();

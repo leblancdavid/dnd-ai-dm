@@ -2,7 +2,24 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {randomUUID} from "node:crypto";
 import { storyReport } from "../src/story-report";
+import {compareScheduled,scheduledResults} from "../src/story-comparison";
 import { journalHash } from "../src/story-restart";
+
+test("paired comparisons keep unstarted and failed children and reject changed settings",()=>{
+  const trial={runId:randomUUID(),planHash:"a".repeat(64),profile:"curious",composition:"mixed",
+    seed:"42",partySize:2,level:3,hours:1,difficulty:"standard",inputMode:"mixed",decisionLimit:100,
+    mode:"chatgpt",model:"fixture",flags:["--grade"]};
+  const failed=JSON.stringify({matrixRun:{...trial,status:1,dirty:false,revision:"b".repeat(40)}});
+  const baseline=scheduledResults([trial],failed);
+  const other={...trial,runId:randomUUID()};
+  const paired=compareScheduled(baseline,scheduledResults([other],""));
+  assert.equal(paired.scheduled,1);
+  assert.equal(paired.verified.unknown,1);
+  assert.deepEqual(paired.pairs[0].left?.reasons,["missing-summary"]);
+  assert.throws(()=>compareScheduled(baseline,baseline),/Unmatched/);
+  assert.throws(()=>compareScheduled(baseline,scheduledResults([{...other,seed:"53"}],"")),/Unmatched/);
+  assert.throws(()=>scheduledResults([{...trial,inputMode:"custom"}],failed),/mismatched/);
+});
 
 function adventure(durations:number[],unresolved:number) {
   return [
@@ -64,6 +81,12 @@ test("one poor session remains visible even with a passing average and a short r
   assert.equal(report.checks.consistency,true);
   assert.equal(storyReport([bad,bad,...Array(8).fill(good)]).checks.consistency,false);
   assert.equal(c.quality.narration.mean,4.6);
+  assert.equal(c.quality.narration.median,5);
+  assert.equal(c.quality.narration.variance.withinPlanSD,null);
+  const repeated=[good,bad,good,good].map((log,i)=>log.replace('"scenario":',`"planHash":"${i<2?"a":"b"}","scenario":`));
+  const variation=storyReport(repeated).metrics.consistency.quality.narration.variance;
+  assert.equal(variation.betweenPlanSD,1);
+  assert.equal(variation.withinPlanSD,Math.SQRT2);
   assert.ok(Math.abs(c.quality.narration.populationSD!-1.2)<1e-9);
   assert.equal(c.quality.narration.p10,1);
   assert.equal(c.quality.narration.metRate,.9);

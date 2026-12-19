@@ -265,13 +265,20 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
   for (const [action,a] of actions.entries()) {
     const roll=results.find(r=>r.playerId===a.playerId);
     const task=authoredCheck(plan,areaId,a.text);
+    // A physical task can run beside explicitly independent public leads.
+    // Never infer independence from a successful roll or a different noun.
+    const parallel=roll && task?.commands?.some(c=>normalize(c)===normalize(a.text)) &&
+      actions.every(other=>other===a || task.parallelObservations?.some(c=>normalize(c)===normalize(other.text)) &&
+        area.observations?.some(o=>!o.requires && (o.publicIntroduction || o.publicReply ||
+          ["read","inspect"].includes(o.kind ?? "inspect")) && o.commands?.some(c=>normalize(c)===normalize(other.text))));
     if (accessChallenge(plan,areaId,a.text) ||
-        plan.preparation?.branches?.some(b=>matchesAction(a.text,b.commands) || matchesAction(a.text,b.dispatch?.commands ?? [])) ||
+        plan.preparation?.branches?.some(b=>matchesAction(a.text,b.commands) && (!parallel || b.dispatch || b.areaId!==areaId ||
+          memory.branchResults?.some(r=>r.subject===b.subject)) || matchesAction(a.text,b.dispatch?.commands ?? [])) ||
         plan.mainStory.climax?.routes?.some(r=>r.objective && objectiveCommand(a.text,r.objective))) return;
     if (roll) {
       // Do not split a shared task into independent successes. All-rolled
       // rounds use recordedOutcomes' compatibility and ordering checks.
-      if (results.length!==1 || !task || task!==investigationChallenge(plan,areaId,a.text) ||
+      if (results.length!==1 || !task || !parallel && task!==investigationChallenge(plan,areaId,a.text) ||
           !roll.challengeId || roll.challengeId!==challengeId(plan,areaId,a.text,task.check) ||
           a.plannedCheck && (a.plannedCheck.dc!==task.check.dc || a.plannedCheck.skill!==task.check.skill)) return;
       const compiled=recordedOutcomes(plan,areaId,{actions:[a],results:[roll]},[names[action]]);
@@ -305,7 +312,23 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
   // The story update can carry one callback. Secondary discoveries are
   // recovered from exact authored citations by rememberScene.
   const replies=decisions.filter(d=>d.callback);
-  if (replies.length>1) return;
+  if (replies.length>1) {
+    // One shared question earns one spoken reply and a receipt per asker.
+    // Different topics or a second witness still need separate adjudication.
+    const first=replies[0];
+    if (replies.length!==actions.length || !first.prompt || !first.fact ||
+        !area.observations?.some(o=>(o.publicReply || o.publicIntroduction) && o.finding===first.fact) ||
+        !actions.every(a=>normalize(a.text)===normalize(actions[0].text)) ||
+        !replies.every(r=>r.callback?.npc===first.callback?.npc && r.fact===first.fact)) return;
+    const topic=actions[0].text.trim().replace(/^(?:I )?ask /i,"").replace(/[.!]$/,"");
+    const text=`${names.join(" and ")} ask ${topic}. ${first.fact}`;
+    if(text.length>400) return;
+    const together=actions.map((_,i)=>i);
+    const outcomes=together.map(action=>({action,together,status:"resolved" as const,quote:text}));
+    const {question,suggestions}=first.prompt;
+    const story:StoryUpdate={outcomes,fact:first.fact,callback:first.callback};
+    return {text,prompt:{playerId:null,question,suggestions,suggestionChecks:suggestions.map(()=>null),story}};
+  }
   const facts=decisions.flatMap(d=>d.fact ? [d.fact] : []);
   if (new Set(facts).size!==facts.length) {
     if (!results.length && !replies.length) return pairedObservations(plan,areaId,memory,actions,names,audience);
@@ -322,7 +345,18 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
   const outcomes=decisions.map(d=>d.outcome);
   if (checkDisposition(round,outcomes,names)) return;
   const story:StoryUpdate={outcomes,...(primary.fact && {fact:primary.fact}),...(primary.callback && {callback:primary.callback})};
-  const {question,suggestions}=primary.prompt;
+  let {question,suggestions}=primary.prompt;
+  // An answer to one hero can be another hero's proposed next step.
+  // Suppress the spent lead and its aliases after a simultaneous discovery.
+  const spent=new Set(actions.map(a=>normalize(a.text)));
+  for(const o of area.observations ?? []) if(facts.includes(o.finding))
+    for(const label of o.commands ?? []) spent.add(normalize(label));
+  if(suggestions.some(s=>spent.has(normalize(s)))) {
+    suggestions=[...new Set([primary,...decisions].flatMap(d=>d.prompt?.suggestions ?? []))]
+      .filter(s=>!spent.has(normalize(s))).slice(0,4);
+    if (!suggestions.length) return;
+    question=`What do you do next at ${area.name}?`;
+  }
   return {text:outcomes.map(o=>o.quote).join("\n\n"),
     prompt:{playerId:null,question,suggestions,suggestionChecks:suggestions.map(()=>null),story}};
 }

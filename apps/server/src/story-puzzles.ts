@@ -2,7 +2,7 @@ import type { CampaignPlan, NarrativeMemory, SkillCheckRound } from "@dnd/shared
 import type { StoryUpdate } from "./story-memory";
 import { controlSnapshot, decisionKey, deferredRetry, keyOf } from "./story-state";
 import { accessInspection } from "./story-operations";
-import { missingStationInput } from "./story-route";
+import { missingStationInput, stationDependency } from "./story-route";
 import { command, directRequest, inspectionKey, interpret, words, nonEvent, thwarted, objectiveCommand, surveyRequest } from "./story-intent";
 
 type Puzzle = NonNullable<CampaignPlan["preparation"]>["puzzles"][number];
@@ -356,6 +356,9 @@ function operation(intent: string, puzzle: Puzzle) {
       intent=intent.replace(/^((?:take|follow) the (?:left|middle|right) (?:path|trail)) towards? the release[.!]?$/i,"$1");
   }
   if (puzzle.mechanics?.socketBoard) {
+    // A terminal count is unambiguous. "Once the lamp lights" is a
+    // condition and must still reach the normal clarification guard.
+    intent=intent.replace(/^(pull (?:the )?(?:[\p{L}-]+ )?handle) once[.!]?$/iu,"$1");
     // Reading the automatic light between two unconditional commands is
     // already covered by the placement response. Keep the explicit pull.
     if (puzzle.mechanics.socketBoard.reset==="free" && /\bglass strip\b/i.test(puzzle.mechanics.orientation ?? "")) {
@@ -482,6 +485,8 @@ function controlNames(puzzle:Puzzle) {
   if (puzzle.mechanics?.socketBoard) {
     const device=title.split(" ").at(-1)!;
     if (["selector","board","panel","console","mechanism","station"].includes(device)) names.add(device);
+    // A short device name needs independent support in the public setup.
+    if (/^\p{L}{4,}$/u.test(device) && ` ${command(puzzle.setup)} `.includes(` ${device} `)) names.add(device);
     if (title.endsWith(" peg")) names.add(title.slice(0,-4)+" board");
   }
   return names;
@@ -628,7 +633,7 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
     (!restated[4] || restated[4]===selectorTerms(puzzle).destination) &&
     /\bselector\b/i.test(`${puzzle.setup} ${puzzle.mechanics?.orientation}`);
   if (label==="pull handle" && puzzle.mechanics?.socketBoard?.commit==="handle" &&
-      /^pull handle (?:to commit(?: (?:current|selected|active) (?:setting|selection|socket|position))?|with peg in (?:its )?current (?:socket|position))$/.test(command(request)))
+      /^pull handle (?:to commit peg s (?:current )?(?:selection|setting)|to commit(?: (?:current|selected|active) (?:setting|selection|socket|position))?|with peg in (?:its )?current (?:socket|position))$/.test(command(request)))
     return !!socketPreview(puzzle,setting);
   if (label === "pull handle" && (puzzle.mechanics?.socketBoard || /\bchannel\b/i.test(puzzle.mechanics?.orientation ?? ""))) {
     const commitSetting = command(request).match(/^pull handle to commit (left|middle|right) (?:setting|socket)$/);
@@ -1299,13 +1304,23 @@ export function inputDecision(plan:CampaignPlan,area:string,request:string,actor
       missingStationInput(plan,i,settled))) return;
   const event=candidateMove(plan,area,request,unavailable,mechanisms);
   if (!event || !needsStationInput(plan.preparation.puzzles[event.index],event)) return;
-  const input=missingStationInput(plan,event.index,settled);
-  if (!input || request.length>250) return;
+  const dependency=stationDependency(plan,event.index,settled);
+  if (!dependency || request.length>250) return;
+  const {input,source}=dependency;
   const action=request.trim().replace(/[.!]$/,"");
   const pause=/^pull (?:the )?handle$/i.test(action) ? `${actor} cannot pull the handle yet.` :
     `${actor} pauses. The request “${action}” is blocked.`;
   const quote=`${pause} There is no ${input} to work on. The settings stay as they were.`;
   if (quote.length>400) return;
+  const producer=plan.preparation.puzzles[source];
+  const device=mechanisms?.find(m=>m.index===source);
+  if (!unavailable.has(source) && !device?.locked && producer.mechanics?.keyBank &&
+      !lockedKeys(producer,device?.setting)) {
+    const suggestions=sides.map(side=>`Press the ${side} key`);
+    if (suggestions.every(label=>candidateMove(plan,area,label,unavailable,mechanisms)?.index===source))
+      return {quote,question:`The spring keys make the ${input}. Which key do you choose? A wrong press locks the keys. You can also reread the clues.`,
+        suggestions};
+  }
   return {quote,question:`How do you want to make the ${input} first?`,
     suggestions:["Examine the other station","Look around"]};
 }

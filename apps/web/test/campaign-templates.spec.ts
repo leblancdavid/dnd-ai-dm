@@ -9,18 +9,19 @@ test("every built-in story brief fits the campaign creation API", () => {
   }
 });
 
-test("a prepared one-off opens a fresh table at the selected level without sending the private plan",async({page})=>{
+for(const [id,language,level,max] of [["remembered-glass","adult",4,4],["christmas-star","children",5,8]] as const)
+test(`${id} opens a fresh table at the selected level without sending the private plan`,async({page})=>{
   await page.goto(`http://127.0.0.1:${process.env.LOREKEEPER_TEST_PORT}/#/dm/new`);
-  await page.getByLabel("Scenario template").selectOption("remembered-glass");
+  await page.getByLabel("Scenario template").selectOption(id);
   await page.getByText(/^Character levels ·/).click();
   await expect(page.getByLabel("Target session duration")).toHaveCount(0);
-  await page.getByLabel("Character level").selectOption("4");
+  await page.getByLabel("Character level").selectOption(String(level));
   await page.getByLabel("Minimum players").fill("3");
   await expect(page.getByLabel("Player experience")).toHaveValue("beginner");
   const creating=page.waitForRequest(req=>new URL(req.url()).pathname==="/api/campaigns" && req.method()==="POST");
   await page.getByRole("button",{name:"Load adventure"}).click();
   const payload=(await creating).postDataJSON();
-  expect(payload).toMatchObject({preparedAdventure:"remembered-glass",levelRange:{min:4,max:4},partyRange:{min:3,max:4},playerExperience:"beginner"});
+  expect(payload).toMatchObject({preparedAdventure:id,storyLanguage:language,levelRange:{min:level,max:level},partyRange:{min:3,max},playerExperience:"beginner"});
   expect(payload).not.toHaveProperty("premise");
   expect(payload).not.toHaveProperty("blueprint");
   await expect(page.getByRole("heading",{name:"Waiting room"})).toBeVisible();

@@ -75,6 +75,7 @@ const skillChallenges = z.array(z.object({
     failureState:z.enum(["broken","stuck"]),
   }).optional().describe("Careful access to a container with a freely readable written puzzle source. Both results leave the clue readable; the roll determines damage or an extra benefit. Name both objects exactly."),
   commands: z.array(detail).min(1).max(5).optional().describe("Explicit player actions that attempt this particular check, without conditions."),
+  parallelObservations:z.array(key).min(1).max(8).optional().describe("Exact public observation commands unaffected by either result of this task."),
   coverAt: key.optional().describe("Area ID where success grants a sheltered approach for one encounter. Omit unless explicitly earned."),
   areaId: key.optional().describe("Where the check occurs, which may differ from the milestone area."),
   trigger: detail.describe("The situation and hero's approach that make this check relevant."),
@@ -101,6 +102,11 @@ const climax = z.object({
   requiredBattle: z.object({
     identities:z.array(key).min(1).max(8).optional().describe("Names or short labels of actual opposing participants, not obstacles or bystanders."),
     afterPuzzle: z.number().int().nonnegative().optional().describe("Zero-based puzzle index only if the fight requires its solution or accepted bypass."),
+    solveCover:z.literal(true).optional().describe("A verified solution at this site grants half cover in the party's starting zone for the next fight."),
+    warning:z.object({
+      text:z.string().trim().min(10).max(320),question:z.string().trim().min(5).max(200),
+      confront:key,inspect:key,
+    }).optional().describe("Public encounter introduction after the local prerequisite. Use {count} for the active enemy count."),
     opposition: detail.describe("The established hostile force that must be defeated in battle to achieve the main objective, and why it will not stand down."),
     leverage: detail.describe("How earlier choices can change the fight's starting conditions, allies, or risks."),
     escalation: detail.describe("What the same foe does if the heroes delay, bypass its position, or abandon the objective."),

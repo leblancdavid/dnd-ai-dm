@@ -323,7 +323,7 @@ const qualityTargets = {
 type QualityKey=keyof typeof qualityTargets;
 const qualityKeys=Object.keys(qualityTargets) as QualityKey[];
 type Session={
-  attempt:number; runId?:string; profile:string; composition:string; combatSeed:number;
+  attempt:number; runId?:string; planHash?:string; profile:string; composition:string; combatSeed:number;
   scores:Partial<Record<QualityKey,number>>;
   fulfillment:number|null; suggestionFulfillment:number|null; medianMs:number|null;
 };
@@ -336,7 +336,23 @@ function sessionConsistency(sessions:Session[],attempts:number) {
     const n=values.length;
     const mean=n ? values.reduce((sum,x)=>sum+x,0)/n : null;
     const met=values.filter(meets).length;
-    return {measured:n,missing:attempts-n,mean,min:values[0] ?? null,max:values.at(-1) ?? null,
+    const groups=new Map<string,number[]>();
+    raw.forEach((v,i)=>{
+      const id=sessions[i].planHash;
+      if(!id || v==null) return;
+      if(!groups.has(id)) groups.set(id,[]);
+      groups.get(id)!.push(v);
+    });
+    const repeated=[...groups.values()].filter(g=>g.length>=2);
+    const means=repeated.map(g=>g.reduce((a,b)=>a+b,0)/g.length);
+    const center=means.reduce((a,b)=>a+b,0)/means.length;
+    // Equal plan weight, then equal weight per session within each plan.
+    const variance={repeatedPlans:means.length,sessions:repeated.flat().length,
+      withinPlanSD:means.length ? Math.sqrt(repeated.reduce((sum,g,i)=>
+        sum+g.reduce((a,b)=>a+(b-means[i])**2,0)/g.length,0)/means.length) : null,
+      betweenPlanSD:means.length>1 ? Math.sqrt(means.reduce((sum,v)=>sum+(v-center)**2,0)/means.length) : null};
+    return {measured:n,missing:attempts-n,mean,median:n ? (values[Math.floor((n-1)/2)]+values[Math.floor(n/2)])/2 : null,
+      min:values[0] ?? null,max:values.at(-1) ?? null,variance,
       populationSD:mean===null ? null : Math.sqrt(values.reduce((sum,x)=>sum+(x-mean)**2,0)/n),
       p10:n>=10 ? values[Math.ceil(n*.1)-1] : null,
       p90:n>=10 ? values[Math.ceil(n*.9)-1] : null,
@@ -379,6 +395,8 @@ function goalCounts(raw:unknown,ids:string[]) {
 
 export function storyReport(logs:string[]) {
   const diagnostics:{runId?:string;planHash?:string;termination:string;gameVerified:boolean;
+    clean?:boolean;severe?:boolean;decisions?:number;decisionLimitReached?:boolean;
+    scores?:Session["scores"];fulfillment?:number|null;
     reasons:string[];firstInvalidOrdinal?:number;failedChecks:number;withdrawals:number;retries:number;
     finalGoals?:Record<string,number>}[]=[];
   const games=new Set<string>();
@@ -401,6 +419,7 @@ export function storyReport(logs:string[]) {
   let submissions=0, fulfilled=0, refused=0, rejected=0, omitted=0;
   const bucket=()=>({submissions:0,fulfilled:0,rejected:0,refused:0});
   const byChoiceSource={suggestion:bucket(),custom:bucket(),"no-options":bucket(),unknown:bucket()};
+  const suggestionOutcomes:Record<string,number>={};
   let solo=0, invalidSolo=0, invalidSimultaneous=0, cleanEndings=0, adventures=0;
   for (const log of logs) {
     const initial = runs.length;
@@ -477,6 +496,7 @@ export function storyReport(logs:string[]) {
           group.submissions++;
           if (group===byChoiceSource.suggestion) {
             suggestions++;
+            suggestionOutcomes[status]=(suggestionOutcomes[status] ?? 0)+1;
             if (status==="resolved" || status==="success") deliveredSuggestions++;
           }
           if (status==="resolved" || status==="success") group.fulfilled++;
@@ -586,7 +606,7 @@ export function storyReport(logs:string[]) {
           retries:ids.length-new Set(ids).size,finalGoals:goalCounts(row.goals,ids)};
         diagnostics.push(diagnosis);
         const size=Array.from(observed.values()).reduce((sum,n)=>sum+n,0);
-        sessions.push({attempt:adventures,runId:typeof row.runId==="string" ? row.runId : undefined,
+        sessions.push({attempt:adventures,planHash:run.planHash,runId:typeof row.runId==="string" ? row.runId : undefined,
           profile:run.profile,composition:run.composition,combatSeed:run.combatSeed,
           scores:Object.fromEntries(qualityKeys.flatMap(k=>audit?.[k]===undefined ? [] : [[k,audit[k]]])),
           fulfillment:size ? ((observed.get("resolved") ?? 0)+(observed.get("success") ?? 0))/size : null,
@@ -598,12 +618,19 @@ export function storyReport(logs:string[]) {
           group.push(audit);
           endingReviews.set(run.termination,group);
         }
-        if (unique && !malformedRun && turns===run.turns && !row.gradingError &&
+        const session=sessions.at(-1)!;
+        diagnosis.scores=session.scores;
+        diagnosis.fulfillment=session.fulfillment;
+        diagnosis.decisions=run.playerDecisions;
+        if(Number.isInteger(row.decisionLimit)) diagnosis.decisionLimitReached=!run.reachedEnding && run.playerDecisions>=row.decisionLimit;
+        if(audit) diagnosis.severe=qualityKeys.some(k=>(session.scores[k] ?? 5)<=2);
+        diagnosis.clean=!!(unique && !malformedRun && turns===run.turns && !row.gradingError &&
             run.reachedEnding && !run.performance.openActions && !row.failures && audit &&
             !observed.has("rejected") && !observed.has("omitted") && !Object.values(run.counts).some(Boolean) &&
             audit.criticalContinuityErrors?.length===0 &&
             audit.unsupportedFacts?.length===0 && audit.unpaidPromises?.length===0 && audit.spoilers?.length===0 &&
-            ["completed","defeat","failed","partial","abandoned"].includes(run.termination)) cleanEndings++;
+            ["completed","defeat","failed","partial","abandoned"].includes(run.termination));
+        if(diagnosis.clean) cleanEndings++;
         configurations.add(JSON.stringify([run.planHash ?? run.scenario,run.profile,run.composition,run.combatSeed,run.partySize,run.difficulty]));
         runs.push(run);
         if (turns !== run.turns || row.gradingError || row.failures>0 ||
@@ -666,7 +693,7 @@ export function storyReport(logs:string[]) {
     verifiedGameEndings:diagnostics.filter(d=>d.gameVerified).length,
     affectedSessions:diagnostics.filter(d=>d.reasons.length).length,
     consistency:sessionConsistency(sessions,adventures),
-    byChoiceSource,
+    byChoiceSource,suggestionOutcomes,
     distinctPlans:plans.size,revisions:revisions.size,badSources,matrixRuns,missingSnapshots,missingActions,missingEvidence,
     simultaneous,privateTurns,reconnections,timingErrors,actionErrors,budgetErrors,
     submissions,fulfilled,refused,rejected,omitted,cleanEndings,cleanEndingRate:ratio(cleanEndings,adventures),

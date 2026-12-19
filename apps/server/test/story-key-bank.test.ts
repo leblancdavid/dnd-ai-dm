@@ -1381,6 +1381,16 @@ test("socket selections survive reload and a wrong demonstration cannot borrow t
   const blockedInput=()=>inputDecision(linked,"inn",pull,"Ada",new Set(),new Set(),memory.mechanisms);
   const stop=blockedInput()!;
   assert.match(stop.quote,/no casting/);
+  assert.deepEqual(stop.suggestions,["Press the left key","Press the middle key","Press the right key"]);
+  linked.preparation!.puzzles[0].title="The Foundry Finisher";
+  linked.preparation!.puzzles[0].setup+=" The finisher has one handle.";
+  for(const request of ["Pull the handle to commit the peg’s selection.","Pull the finisher handle once.",
+      "Pull the finisher handle to commit the peg’s current selection."]) {
+    assert.match(inputDecision(linked,"inn",request,"Ada",new Set(),new Set(),memory.mechanisms)!.quote,/no casting/);
+    assert.equal(preparedMove(linked,"inn",request,new Set([1]),memory.mechanisms)?.kind,"solved");
+  }
+  for(const request of ["Pull the unknown handle once","Pull the handle twice","Pull the handle once if safe"])
+    assert.equal(preparedMove(linked,"inn",request,new Set([1]),memory.mechanisms),undefined);
   assert.equal(preparedMove(linked,"inn",pull,new Set(),memory.mechanisms),undefined);
   assert.equal(preparedMove(linked,"inn",pull,new Set([1]),memory.mechanisms)?.kind,"solved");
   assert.ok(preparedMove(linked,"inn","Lift the peg",new Set(),memory.mechanisms));

@@ -1285,6 +1285,19 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
         completedSteps: event.reset ? 0 : done + (event.steps?.length ?? 0),
         cost: event.cost, outcome: event.kind === "progress" || event.kind === "test" ? undefined : event.kind },
         ...next.mechanisms?.filter(({ index }) => index !== event.index) ?? []];
+      // Only a committed, authored final advance grants this benefit. Keep
+      // the receipt with the mechanism so reload cannot refresh spent cover.
+      const climax=plan?.mainStory.climax;
+      const battle=climax?.requiredBattle;
+      const id=`puzzle-cover:${event.index}`;
+      if (plan?.length==="one-off" && climax && battle?.solveCover && battle.afterPuzzle===event.index &&
+          view.areaId && apparatus?.areaId===view.areaId && plan.encounters[climax.encounterIndex]?.areaId===view.areaId &&
+          event.kind==="solved" && finalMove?.effect==="advance" && !prior?.outcome &&
+          finalMove.response===apparatus.mechanics?.proof?.result && event.quote.includes(finalMove.response) &&
+          view.witnesses.length && !next.benefits?.some(b=>b.id===id)) {
+        next.benefits=[...next.benefits ?? [],{id,areaId:view.areaId,consequence:finalMove.response,
+          witnesses:[...view.witnesses],cover:true,spent:false}];
+      }
       record.progress = event.kind === "test" ? event.reset ? undefined : previous?.progress : event.quote;
     } else record.progress = previous?.progress;
     if (event.kind === "solved" || event.kind === "bypassed") record.outcome = event.kind;

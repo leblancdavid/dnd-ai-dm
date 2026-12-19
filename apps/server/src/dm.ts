@@ -57,7 +57,7 @@ import { bypassDecision, comparisonQuestion, inspectControls, inspectPreview, ke
 import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, sharedServing, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
 import { climaxArea, heardPuzzleFacts, localContacts, preparedObservation, puzzleLead, questionLead, requestedServing, witnessedReplies } from "./story-director";
 import { deferredOutcomes, interruptedExchange, sharedRequest, unansweredRound } from "./story-round";
-import { rosterView } from "./story-roster";
+import { battleWarning, rosterView } from "./story-roster";
 import { unavailableStations } from "./story-route";
 import { inputDecision } from "./story-puzzles";
 
@@ -739,6 +739,17 @@ export async function runDmTurn(args: SkillActions & {
       const observation = preparedObservation(args.plan, args.progress.currentAreaId, args.memory, solo.text,
         characterNarrationName(hero, context.party), solo.actionId, context.party.flatMap(h => h.playerId ? [h.playerId] : []));
       if (observation) {
+        const battle=args.plan.mainStory.climax?.requiredBattle;
+        if (local && step?.phase==="final-battle" && step.areaId===local.id && battle?.warning &&
+            battle.afterPuzzle!==undefined && command(solo.text)===command(battle.warning.inspect) &&
+            args.memory?.mechanisms?.some(m=>m.index===battle.afterPuzzle && m.outcome &&
+              context.party.every(h=>!h.playerId || m.witnesses?.includes(h.playerId)))) {
+          // A clue that was useful on arrival must not send the party back
+          // to controls that have already opened the approach.
+          observation.prompt.question="Do you face the opposition now or step back to prepare?";
+          observation.prompt.suggestions=[battle.warning.confront,"Step back to prepare"];
+          observation.prompt.suggestionChecks=[null,null];
+        }
         onEvent({ type: "text", value: observation.text });
         const result = await ask.execute(observation.prompt);
         if (result.ok || !args.resetDraft?.()) return { text: observation.text, toolEvents: [], promptRejected: !result.ok };
@@ -768,9 +779,13 @@ export async function runDmTurn(args: SkillActions & {
           socketPreview(puzzle,boundMove.action) && !args.memory?.mechanisms?.some(m=>m.index===test.index) &&
           !history.some(m=>m.role==="assistant" && !m.privateTo && m.content.includes(mechanic.orientation!)) &&
           !superseded(args.memory,mechanic.orientation);
-        const narration=orient ? `${mechanic.orientation}\n\n${passage}` : passage;
-        onEvent({type:"text",value:narration});
         const solved = test.kind === "solved" || test.kind==="bypassed";
+        const warning=solved && args.plan && local && !args.scene && args.battleWon===false &&
+          step?.phase==="final-puzzle" && step.puzzle===test.index &&
+          storyProgression(args.plan,args.memory,new Set([...settled,test.index]),local.id).phase==="final-battle"
+          ? battleWarning(args.plan,local.id,test.index,context.party.filter(h=>h.playerId).length) : undefined;
+        const narration=orient ? `${mechanic.orientation}\n\n${passage}` : warning ? `${passage}\n\n${warning.warning}` : passage;
+        onEvent({type:"text",value:narration});
         const onward = solved && args.plan && local && args.battleWon === false &&
           (revealedExit(args.plan,local.id,test.index,test.quote,settled,args.memory) ||
             step?.phase==="final-puzzle" && step.puzzle===test.index &&
@@ -794,7 +809,7 @@ export async function runDmTurn(args: SkillActions & {
         const choice=!next && !notice && !lock && !solved && (socket || lifted) &&
           args.plan?.preparation?.puzzles.filter(p=>p.areaId===local?.id).length===1
           ? socketDecision(puzzle,lifted ? undefined : boundMove.action) : undefined;
-        const result = await ask.execute({playerId:null,question:backup ? backup.question : onward ?
+        const result = await ask.execute({playerId:null,question:warning ? warning.question : backup ? backup.question : onward ?
           `Do you take the route to ${onward.name} or stay here to prepare?` :
           remaining ? remaining.question :
           test.kind==="bypassed" ? `How do you proceed after using the backup at ${puzzle.title}?` :
@@ -807,7 +822,7 @@ export async function runDmTurn(args: SkillActions & {
           selector ? "Do you pull the signal lever or change the selection first?" :
           test.reset ? "Which setting do you want to try next?" :
           "How does that result compare with the clues?",
-          suggestions:backup ? backup.suggestions : onward ? [`Travel to ${onward.name}`,"Look around"] :
+          suggestions:warning ? warning.suggestions : backup ? backup.suggestions : onward ? [`Travel to ${onward.name}`,"Look around"] :
             remaining ? remaining.suggestions :
             solved ? ["Look around","Discuss the next step"] :
             music ? ["Compare the clues","Ask for a hint"] :
