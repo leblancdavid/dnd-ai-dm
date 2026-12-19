@@ -409,6 +409,16 @@ steps let `resumeOperation` reuse an untouched deferred request with the
 same owner and witnesses. See the shared object and comparison regressions
 in `story-state.test.ts`.
 
+### Route inspections
+
+Seeing a route and safely taking it are separate events. When a successful
+Perception or Investigation citation includes a second sentence about a
+possible nearby hazard, `inspectionCitation` can isolate the named hero's
+complete observation of the route and destination. The full draft still
+needs validation. The citation grants no movement, safety or cover.
+See the lighthouse case in `story-state.test.ts` for mismatched targets,
+retractions and uncertainty.
+
 ### Failed fastening attempts
 
 `recordedOutcomes` can preserve a failed custom Athletics check such as

@@ -91,6 +91,40 @@ Long encounters contribute disproportionately to the pooled turn count.
 Compare the fight counts alongside it. These diagnostics leave encounter
 selection, player tactics, mechanical outcomes and historical scores intact.
 
+## Matched repeat on `f3f1615`
+
+Same plans and protocol as `9523da9`. All eight sessions are included.
+
+| Metric | Prepared `e737df10` | Generated `a1d1e6d4` |
+| --- | ---: | ---: |
+| Valid turns | 47/47 | 51/52 |
+| Actions fulfilled / suggestions fulfilled | 61/64 · 44/44 | 74/76 · 54/55 |
+| Session mean / population SD (percentage points) | 95.4% / 4.7 | 97.5% / 4.3 |
+| Session range | 89–100% | 90–100% |
+| Unresolved routine | 0/37 | 0/50 |
+| Narration / coherence / pacing | 4 / 5 / 3.75 | 4 / 5 / 3.75 |
+| Agency / intent / payoff | 4.75 / 4.75 / 4.5 | 4.5 / 4.75 / 3.5 |
+| Severe sessions / clean endings | 0/4 · 4/4 | 1/4 · 3/4 |
+| Median / p95 response (ms) | 30 / 7219 | 3818 / 7283 |
+
+Pooled fulfillment rose from 142/160 to 135/140. Median and p95 fell
+from 3749/12123 ms to 3517/7283 ms. Local or single-request turns rose
+from 89.5% to 93.9%. One deferral and no abandoned outcomes remained.
+The exact new two-test inspection did not recur. Different player actions
+and provider responses prevent attributing these changes to one fix.
+
+All six wins took 2–4 rounds and were rated pressured; none was close.
+The 31-round defeat accounted for all 30 unavailable hero turns out of
+74 observed. The cleric could act on 2/27 turns and the wizard on 8/13.
+The independent reviewer gave that defeat 4/5 for payoff.
+
+One generated session stopped after a successful Perception check.
+The first rejection cited a world update; the next treated a nearby
+hazard as a setback. Offline, calling `inspectionCitation` on the first
+paragraph and supplying a follow-up question preserved the original roll
+and committed the route finding while keeping the full warning audible.
+The missing original decision and subsequent play remain unverified.
+
 ## Matched repeat on `9523da9`
 
 Same plans and protocol as `086e66d`, including the interrupted generated

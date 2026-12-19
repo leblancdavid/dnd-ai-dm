@@ -225,6 +225,19 @@ test("a successful appeal can secure a concession while the threat remains",()=>
     assert.equal(appealCitation(intent,bad,"Iris"),undefined);
 });
 
+test("a route inspection can succeed while a nearby hazard remains",()=>{
+  const request="Inspect the path to the lighthouse.";
+  const finding="Iris finds that the path to the lighthouse winds past the tide pools.";
+  const warning="A strong gust could send stones tumbling down.";
+  const passage=`${finding} ${warning}`;
+  assert.equal(inspectionCitation(request,passage,"Iris"),finding);
+  assert.equal(inspectionCitation(request,passage,"Ben"),undefined);
+  assert.equal(inspectionCitation(request.replace("lighthouse","wharf"),passage,"Iris"),undefined);
+  for (const bad of [passage.replace("winds","might wind"),passage.replace("A strong","But a strong"),
+      passage.replace("stones","Iris"),passage.replace("stones","the path"),`${passage} Iris was mistaken.`])
+    assert.equal(inspectionCitation(request,bad,"Iris"),undefined,bad);
+});
+
 test("a successful inspection can rule out a proposed repair without performing it",()=>{
   const intent="Examine the damaged pipe for a possible repair.";
   const finding="Ada examines the damaged pipe and finds that a quick repair cannot restore water to both farms.";

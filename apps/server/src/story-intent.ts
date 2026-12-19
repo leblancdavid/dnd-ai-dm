@@ -382,10 +382,20 @@ export function appealCitation(intent:string,quote:string,actor:string) {
   return first;
 }
 
-/** Keep an inspection's complete first sentence when the only other
- * sentence is a companion describing their own concern. */
+/** Cite a complete observation separately from a warning or a companion's
+ * concern. The surrounding narration still goes through full validation. */
 export function inspectionCitation(intent:string,quote:string,actor:string) {
   const [first,...tail]=quote.split(/(?<=[.!?])\s+/);
+  // A route can be visible even when using it would be dangerous. Require
+  // the whole requested route, including the destination, in the finding.
+  const route=intent.trim().match(/^(?:inspect|examine|study|check) (the (?:approach|path|route|trail|passage) to the [\p{L}-]+(?: [\p{L}-]+){0,2})[.!]?$/iu);
+  const lead=route && `${actor} finds that ${route[1]} `;
+  if (lead && actor && first.startsWith(lead) &&
+      /^(?:runs|leads|winds|passes|climbs|descends) (?:along|across|under|over|past|through|behind|beside|between|up|down) [\p{L} ,’'-]+[.!]$/u.test(first.slice(lead.length)) &&
+      !interpret(intent).clarify && !checkSetback(intent,first) && inspectionResult(intent,first) &&
+      tail.length===1 && /\b(?:could|might) (?:bring|send|cause|knock|drop|dislodge|trigger)\b/i.test(tail[0]) &&
+      !subjectMatch(intent,tail[0]) && !actorMention(tail[0],actor) && !nonEvent(quote) &&
+      !/["“”]|\b(?:but|yet|however|wrong|mistaken|actually|instead|incorrect|false|fails?|failed|imagined|uncertain|unless|if|not|never|cannot|illusion|retracts?|misread|deceived)\b/i.test(quote)) return first;
   if (actor && first.startsWith(`${actor} `) && capabilityFinding(intent,first) &&
       !nonEvent(quote) && !tail.some(line=>actorMention(line,actor) && thwarted(line) ||
         /\b(?:wrong|mistaken|actually|instead|incorrect|false|fails?|failed|imagined|uncertain)\b/i.test(line) ||
