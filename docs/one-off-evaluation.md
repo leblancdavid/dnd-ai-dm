@@ -1097,6 +1097,16 @@ cover were 6.2%, 23.9% and 38.1% respectively. The level-2 support duo won
 80% on Standard with cover, so increasing every roster risks hurting small
 parties. Preserve per-table output alongside aggregate results.
 
+A separate check on four level-3 heroes with earned cover used average
+tactics, 200 trials per composition per difficulty and seed 10919.
+With fighter, cleric, rogue and wizard, Standard produced 32% close fights
+and no observed deaths. Alternating fighters and rogues won 99% on Standard
+but suffered a death in 11% of battles (Story 1.5%, Challenging 16%).
+The other two compositions alternated fighters and wizards or clerics and
+wizards. Across these four groups, party victory alone concealed the
+different risks to individual heroes. This comparison changes several
+classes at once and cannot isolate the effect of healing.
+
 On `c703d12`, five mixed-input profiles with two level-3 heroes, mixed party,
 Standard, combat seed 42: 5/5 clean victories, 53/53 valid turns, 57/65
 fulfilled submissions, zero critical continuity errors, 5/5 unaided puzzle
@@ -1128,6 +1138,15 @@ The matched custom retry on `e3a939f` failed earlier, on a compound catch
 and inspection alongside another inspection. The original control request
 passed against its captured state after the fix. The second failure motivated
 the checked catch regression in `story-replay.test.ts`.
+
+Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
+18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
+previous pass. Ten concern saved state (step wording or grouping, opposition,
+release, passage, transport and escort records). Six concern validation of
+station evidence, a control move, a final choice, a peg setting, a local
+person and a transfer. Keep the original captures and the failing exit code.
+Compare the paths and messages as well as the count: an equal total can
+hide a new failure if an older difference disappears.
 
 Round 39 (`58c1e28`, previous ten generated inputs) yielded seven verified
 game endings, five clean endings, 266/326 fulfilled submissions and five

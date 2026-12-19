@@ -9,7 +9,11 @@ different mix of heroes. Use a fresh campaign each time.
    Leave the optional flavor blank and choose **Load adventure**. Check the
    player range. Invite players at `#/play` with the join code.
 2. Check **Campaign difficulty** before starting. Use Standard for the first
-   rehearsal. Story is the gentler setting. Heroes can still fall in combat.
+   rehearsal with a balanced group. Include someone who can heal a fallen
+   friend, such as a cleric with Healing Word. Choose Story for a gentler
+   game, especially for a group without healing. Heroes can still die in
+   combat, even if the party wins. Check that everyone is comfortable with
+   that possibility before starting.
 3. Start the clock with the opening narration. Give each person a chance to
    describe an idea before the group acts. Suggestions and custom actions
    are both available. To travel, choose the same destination or follow
