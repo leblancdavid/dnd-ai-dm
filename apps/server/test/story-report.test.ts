@@ -367,10 +367,18 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
   assert.equal(actions.participation.reduce((n,p)=>n+p.decisions,0),failedListener.find(r=>r.performance).playerDecisions);
   assert.equal(actions.history.length,2);
   assert.equal(actions.history.find(g=>g.id==="1")?.final,"resolved");
+  assert.equal(actions.closing?.laterDecisions,0);
   assert.equal(actions.history.flatMap(g=>g.attempts).length,diagnosticTrial.metrics.submissions);
   assert.equal(diagnosticTrial.checks.puzzles,false);
   failedListener.find(r=>r.finale).finale.proof.actionId="unearned";
   assert.equal(reportTrial().metrics.verifiedGameEndings,0);
+  assert.equal(reportTrial().metrics.diagnostics[0].actions?.closing,undefined);
+  const early=failedListener.find(r=>r.submissions);
+  early.earnedFinaleId=early.submissions[0].id;
+  const stalled=reportTrial().metrics;
+  assert.equal(stalled.verifiedGameEndings,0);
+  assert.equal(stalled.diagnostics[0].actions?.closing?.laterDecisions,
+    failedListener.filter(r=>r.player && r.ordinal>early.ordinal).length);
   assert.equal(storyReport([logs[0],logs[0]]).metrics.cleanEndings,1);
   const interrupted=logs[3].split("\n");
   const failedChild=JSON.parse(interrupted.at(-1)!);

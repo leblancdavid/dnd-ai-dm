@@ -49,6 +49,7 @@ const trace=z.array(z.object({runId:z.uuid(),planHash:z.string().regex(/^[a-f0-9
   requests:count.optional(),validatedMs:count.nullable().optional(),checks:z.array(z.object({seat:line,skill:line,success:z.boolean(),challenge:line.nullish()})).optional(),
   freeze:z.object({index:count,heard,hinted:z.boolean(),seats:z.array(z.object({seat:line,heard}))}).optional(),
   committed:count.optional(),settledStation:count.optional(),index:count.optional(),fight:line.optional(),
+  earnedFinaleId:line.optional(),
   finale:z.object({route:count,proof:z.object({actionId:line,playerId:line,quote:line})}).optional(),
   travel:edge.extend({carried:z.array(line).optional()}).optional(),passage:edge.extend({encounter:count,station:count.optional(),grant:z.object({actionId:line,playerId:line,quote:line,witnesses:heard}).optional()}).optional(),
   turn:count.optional(),seatId:line.optional(),player:z.object({action:line,kind:line,destination:z.string().nullish()}).optional(),
@@ -385,8 +386,11 @@ function sessionActions(events:z.infer<typeof trace>,raw:unknown) {
   if(!seats?.length) return;
   const participation=seats.map(seat=>({seat,decisions:0,submissions:0,firstDecision:null as number|null}));
   const goals=new Map<string,{id:string;seat:string;attempts:{ordinal:number;status:string}[]}>();
+  let closing:{actionId:string;ordinal:number;laterDecisions:number}|undefined;
+  const endingId=events.find(e=>e.finale)?.finale?.proof.actionId;
   for(const e of events) {
     if(e.player) {
+      if(closing) closing.laterDecisions++;
       const owner=participation.find(p=>p.seat===e.seatId);
       if(!owner) return;
       owner.decisions++;
@@ -400,6 +404,10 @@ function sessionActions(events:z.infer<typeof trace>,raw:unknown) {
       if(goal.seat!==s.seat) return;
       const receipts=e.outcomes?.filter(o=>o.action===i);
       const status=e.validatedMs===null ? "rejected" : receipts?.length===1 ? receipts[0].status : "unknown";
+      // Failed sessions may never emit the closing checkpoint. Keep this
+      // timing diagnostic independent of verification of the actual ending.
+      if((e.earnedFinaleId ?? endingId)===s.id && (status==="success" || status==="resolved"))
+        closing??={actionId:s.id,ordinal:e.ordinal,laterDecisions:0};
       goal.attempts.push({ordinal:e.ordinal,status});
       goals.set(s.id,goal);
     }
@@ -414,7 +422,7 @@ function sessionActions(events:z.infer<typeof trace>,raw:unknown) {
     counts[key]=(counts[key] ?? 0)+1;
     return {...goal,final:key,fulfilledBy:g?.fulfilledBy};
   });
-  return {participation,history,finalGoals:usable ? counts : undefined};
+  return {participation,history,closing,finalGoals:usable ? counts : undefined};
 }
 
 export function storyReport(logs:string[]) {

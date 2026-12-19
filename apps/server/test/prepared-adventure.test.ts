@@ -18,7 +18,7 @@ import { achieved, applyFollowUps, branchEffects } from "../src/story-director";
 import { objectivePassage } from "../src/story-intent";
 import { pendingBattlePuzzle } from "../src/story-progression";
 import { bypassDecision, locksBoard, preparedMove, preparedPassage, socketDecision, solvedMoves } from "../src/story-puzzles";
-import { emptyMemory, endingError, preparedEnding, trackActions, victoryDecision } from "../src/story-state";
+import { blockAfterDeath, emptyMemory, endingError, preparedEnding, recoveryDecision, trackActions, victoryDecision, withdrawIntent } from "../src/story-state";
 
 const [entry]=PREPARED_ADVENTURES;
 const christmas=NewCampaignSchema.parse({preparedAdventure:"christmas-star",storyLanguage:"children",
@@ -555,6 +555,19 @@ test(`${input.preparedAdventure}: both paid and solved paths require battle and 
       assert.match(ending(lost),/Dax, who died/);
       assert.equal(ending({...lost,hp:4}),closing!.epilogue);
       assert.equal(ending({...lost,playerId:"elsewhere"}),closing!.epilogue);
+      const pending=structuredClone(play);
+      const survivor={...benchmarkParty(1,3,BENCHMARK_PARTY)[0],playerId:"a",name:"Ada"};
+      const party=[survivor,lost];
+      const finish=()=>preparedEnding(pending,progress,["climax"],true,view.witnesses,party);
+      for(const playerId of view.witnesses) pending.narrative!.actions!.push({
+        actionId:`search-${playerId}`,playerId,intent:"Search the shelves",location:"Toy Shop",
+        status:"deferred",witnesses:view.witnesses});
+      assert.equal(blockAfterDeath(pending,party,"victory"),true);
+      assert.equal(finish(),undefined);
+      const prompt=recoveryDecision(pending.narrative!,view.witnesses,["a"],true)!;
+      assert.equal(prompt.playerId,"a");
+      assert.equal(withdrawIntent(pending.narrative!,"a",prompt.suggestions[0],view.witnesses),"search-a");
+      assert.match(finish()!.epilogue,/Dax, who died/);
       const task=plan.mainStory.milestones[0].skillChallenges![0];
       for(const status of ["success","failure"] as const){
         memory.branchResults=[{subject:"parcels",outcome:status}];

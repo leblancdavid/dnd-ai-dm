@@ -173,7 +173,8 @@ if (matrix) {
     if (result.status===75) process.exit(75);
     if (result.status !== 0) failed++;
   }
-  console.log(JSON.stringify({profiles:Object.keys(profiles).length,seeds,compositions,sizes,settings:plans.length,failed}));
+  console.log(JSON.stringify({profiles:new Set(schedule.map(s=>s.personality)).size,scheduled:schedule.length,
+    seeds,compositions,sizes,settings:plans.length,failed}));
   process.exit(failed ? 1 : 0);
 }
 const scenario = generated?.scenario ?? mockScenario({ length: "one-off", oneOffHours: 1, partyRange });
@@ -1117,6 +1118,8 @@ for await (const beat of playtest()) {
     seats:scene.playerIds.map(seat=>({seat,heard:heardBy(seat)}))}});
   emit({ beat: beat.title, live, requests, firstProviderTextMs: requests ? first : null,committed:commitment?.index,
     proposedRedirect:redirect,
+    earnedFinaleId:accepted && actions.some(a=>a.actionId===memory.finale?.proof?.actionId)
+      ? memory.finale?.proof?.actionId : undefined,
     settledStation:accepted && (update.puzzle?.kind==="solved" || update.puzzle?.kind==="bypassed") ? update.puzzle.index : undefined,
     passage:memory.passages?.find(p=>p.grant && actions.some(a=>a.actionId===p.grant!.actionId)),
     startedMs,finishedMs,requestTimes,privateTo,hintIndex:update.puzzle?.hint ? update.puzzle.index : undefined,

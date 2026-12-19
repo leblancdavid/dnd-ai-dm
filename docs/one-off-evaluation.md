@@ -1139,6 +1139,24 @@ and inspection alongside another inspection. The original control request
 passed against its captured state after the fix. The second failure motivated
 the checked catch regression in `story-replay.test.ts`.
 
+On `89cde7f`, three four-seat mixed-input trials (level 3, Standard,
+mixed party, seed 42, cautious/curious/disruptive) finished cleanly.
+The separate model audit judged 34/34 submissions correct and 32/32
+selected suggestions executable. Three repeats of impatient custom input
+(level 4, Challenging, martial, seed 53) produced only one clean ending
+and 87/129 correct submissions. Both failed games had earned the ending
+but a dead hero still owned unfinished work. Replaying the surviving
+players' last withdrawals with `26597a9` allowed both endings. Keep the
+original failures in the results.
+
+`diagnostics[].actions.closing` records the first accepted finale action ID,
+its event ordinal and the number of later player decisions. Inspect a long
+delay for unresolved work or a repeated prompt. Players can legitimately
+choose to continue. This diagnostic never grants ending credit. Older logs
+can supply the action ID from a recorded ending; an interrupted legacy log
+may have no marker. The matrix footer counts distinct scheduled profiles
+and gives the total number of scheduled games separately.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,
