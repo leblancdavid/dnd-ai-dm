@@ -19973,11 +19973,11 @@ it("waits for the host and delivers the opening and resume to connected players"
     assert.equal((await api("POST", "/api/table/characters", {
       token, body: {
         name: `Marsh Hero ${index}`, className: "ranger", ancestry: "Elf", backstory: "A secret past.",
-        ...(index === 0 && { gender: "female", profile: { appearance: "  A green cloak hangs from her shoulders  ", background: "She grew up on a ferry." } }),
+        ...(index === 0 && { gender: "female", profile: { portrait: "hood", appearance: "  A green cloak hangs from her shoulders  ", background: "She grew up on a ferry." } }),
       },
     })).status, 200);
   }
-  const profile = { appearance: "A green cloak hangs from her shoulders", background: "She grew up on a ferry." };
+  const profile = { portrait: "hood", appearance: "A green cloak hangs from her shoulders", background: "She grew up on a ferry." };
   const hero = (await table(playerTokens[1])).characters.find(({ name }) => name === "Marsh Hero 0");
   assert.deepEqual(hero?.profile, profile);
   assert.equal(hero?.gender, "female");

@@ -82,6 +82,13 @@ function LootRow({ entry, characters, canAssign, disabled, onAssign, onSettled }
 
   return (
     <li className="party-loot-entry">
+      <svg className="loot-coins" viewBox="0 0 48 40" aria-hidden="true">
+        <path d="M3 19v13c0 8 28 8 28 0V19" fill="#855427" stroke="#e3bd77"/>
+        <path d="M3 24c0 8 28 8 28 0M3 28c0 8 28 8 28 0" fill="none" stroke="#e3bd77"/>
+        <ellipse cx="17" cy="19" rx="14" ry="6" fill="#f4cf85"/>
+        <circle cx="31" cy="15" r="13" fill="#a67938" stroke="#f4cf85" strokeWidth="3"/>
+        <path d="M31 6l6 9-6 9-6-9Z" fill="#f4cf85"/>
+      </svg>
       <p><strong>{treasureValue(entry.silverValue)}</strong> · {entry.recipient ? `Assigned to ${entry.recipient}` : "Unclaimed"}</p>
       <time className="muted small" dateTime={entry.createdAt}>{new Date(entry.createdAt).toLocaleString()}</time>
       {canAssign && <form className="party-loot-actions" onSubmit={(event) => {

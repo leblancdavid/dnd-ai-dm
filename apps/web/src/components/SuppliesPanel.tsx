@@ -131,8 +131,8 @@ export default function SuppliesPanel({ character, party, marketOpen, rest, prog
         const options = equipment.items.filter((item) => item !== "shield" && isGearWeapon(item) === (slot === "weapon"));
         if (!options.length) return null;
         return (
-          <label className="field" key={slot}>
-            <span>{slot === "weapon" ? "Equipped weapon" : "Equipped armor"}</span>
+          <label className="field gear-slot" key={slot}>
+             <span><ActionIcon kind={slot === "weapon" ? "slashing" : "shield"} />{slot === "weapon" ? "Equipped weapon" : "Equipped armor"}</span>
             <select value={equipment[slot] ?? ""} disabled={disabled || character.hp === 0} onChange={(event) =>
               onUse({ kind: "equip", revision, slot, item: event.target.value ? GearKeySchema.parse(event.target.value) : null })
             }>
@@ -263,3 +263,4 @@ export default function SuppliesPanel({ character, party, marketOpen, rest, prog
     </details>
   );
 }
+import ActionIcon from "./ActionIcon";

@@ -163,13 +163,13 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
       </section>}
       <div className="journal-overview">
         <section className="journal-overview-card">
-          <h3>Where we left off</h3>
+          <h3 id="journal-Chronicle" tabIndex={-1}>Where we left off</h3>
           {current && <p><FieldMark kind="place" /><strong>Current location:</strong> {current}</p>}
           {now > 0 && <p className="muted small">Recorded time: {now} min ({progress.elapsedMinutes} min travel)</p>}
           {recap ? <SessionRecap recap={recap} /> : <p className="muted small">A recap appears here after the host pauses a session.</p>}
         </section>
         <section className="journal-overview-card">
-          <h3>Active quests</h3>
+          <h3 id="journal-Quests" tabIndex={-1}>Active quests</h3>
           {activeQuests.length ? questList(activeQuests) : <p className="muted small">No active quests.</p>}
         </section>
         <section className="journal-overview-card">
@@ -376,7 +376,7 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
         </form>
       )}
       {progress.areas.length > 0 && (
-        <details>
+        <details id="journal-Locations" tabIndex={-1}>
           <summary>Discovered map ({progress.areas.length})</summary>
           <ul>
             {progress.areas.map((area) => <li key={area.id}><FieldMark kind="place" />{area.name}{area.id === progress.currentAreaId ? " (here)" : ""}</li>)}

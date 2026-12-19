@@ -93,6 +93,15 @@ export function narrationSupported(): boolean {
 }
 
 let audioContext: AudioContext | undefined;
+let speed = 1;
+let paused = false;
+let updateRate: (() => void) | undefined;
+
+export function setNarrationTempo(rate: number, pause: boolean) {
+  speed = rate;
+  paused = pause;
+  updateRate?.();
+}
 let activePlayback: { controller: AbortController; reset: () => void } | undefined;
 const pendingNarration: Array<{ start: () => void; cancel?: () => void }> = [];
 const bufferedClips = 4;
@@ -103,7 +112,8 @@ export async function prepareNarration(): Promise<AudioContext> {
   return audioContext;
 }
 
-function playClip(context: AudioContext, buffer: AudioBuffer, signal: AbortSignal, onStart: (elapsed: () => number) => void): Promise<void> {
+function playClip(context: AudioContext, buffer: AudioBuffer, signal: AbortSignal,
+  onStart: (elapsed: () => number, rate: number, offset: number) => void): Promise<void> {
   signal.throwIfAborted();
   return new Promise((resolve) => {
     const source = context.createBufferSource();
@@ -111,14 +121,26 @@ function playClip(context: AudioContext, buffer: AudioBuffer, signal: AbortSigna
     source.connect(context.destination);
     const stop = () => source.stop();
     source.onended = () => {
+      if (updateRate === changeRate) updateRate = undefined;
       source.disconnect();
       signal.removeEventListener("abort", stop);
       resolve();
     };
-    const startedAt = context.currentTime;
+    let startedAt = context.currentTime;
+    let offset = 0;
+    let rate = 0;
+    const elapsed = () => Math.min(buffer.duration * 1000, offset + (context.currentTime - startedAt) * 1000 * rate);
+    function changeRate() {
+      offset = elapsed();
+      startedAt = context.currentTime;
+      rate = paused ? 0 : speed;
+      source.playbackRate.value = rate;
+      onStart(elapsed, rate, offset);
+    }
+    updateRate = changeRate;
+    changeRate();
     source.start(startedAt);
     signal.addEventListener("abort", stop, { once: true });
-    onStart(() => (context.currentTime - startedAt) * 1000);
   });
 }
 
@@ -131,7 +153,7 @@ export function playNarration(
     onPreparing: (preparing: boolean) => void;
     onWaitingForAudio?: (waiting: boolean) => void;
     onError: (message: string) => void;
-    onPart?: (source: NarrationSource, durationMs: number, elapsedMs: () => number) => void;
+    onPart?: (source: NarrationSource, durationMs: number, elapsedMs: () => number, rate: number, offsetMs: number) => void;
     onSettled?: () => void;
     continuation?: Promise<NarrationSource[]>;
   },
@@ -172,7 +194,7 @@ export function playNarration(
             const next = parts[index + bufferedClips];
             if (next) bufferClip(next);
             options.onPreparing(false);
-            await playClip(context, clip, signal, (elapsedMs) => options.onPart?.(source, clip.duration * 1000, elapsedMs));
+            await playClip(context, clip, signal, (elapsedMs, rate, offset) => options.onPart?.(source, clip.duration * 1000, elapsedMs, rate, offset));
           }
         };
       };
@@ -214,6 +236,8 @@ export function playNarration(
 }
 
 export function stopNarration(): void {
+  paused = false;
+  updateRate = undefined;
   const playback = activePlayback;
   activePlayback = undefined;
   for (const { cancel } of pendingNarration.splice(0)) cancel?.();

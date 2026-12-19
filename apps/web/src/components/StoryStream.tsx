@@ -7,6 +7,8 @@ import RichText, { highlightedText } from "./RichText";
 import RollResults from "./RollResults";
 import SceneIllustration, { IllustratePassage } from "./SceneIllustration";
 import ToolChip from "./ToolChip";
+import { Portrait } from "./CombatantToken";
+import { StoryName } from "./StoryDetails";
 
 export interface DraftTurn {
   publicTable?: boolean;
@@ -52,6 +54,7 @@ function StoryWaiting({ label }: { label: string }) {
 }
 
 const narrationLetters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const sentences = new Intl.Segmenter(undefined, { granularity: "sentence" });
 
 function NarratedPassage({ parts, clip, onReveal, highlight, previewFirst }: {
   previewFirst?: boolean;
@@ -64,7 +67,7 @@ function NarratedPassage({ parts, clip, onReveal, highlight, previewFirst }: {
   const preview = previewFirst && (!clip || clip.part === 0) && !!parts[0];
   const [sample, setSample] = useState<{ clip: TimedClip; elapsed: number }>();
   useEffect(() => {
-    if (!clip || preview) return;
+    if (!clip || clip.rate === 0) return;
     const samplePlayback = () => {
       const elapsed = clip.elapsedMs();
       setSample({ clip, elapsed });
@@ -76,8 +79,8 @@ function NarratedPassage({ parts, clip, onReveal, highlight, previewFirst }: {
   }, [clip, preview]);
 
   const elapsed = clip ? (sample?.clip === clip ? sample.elapsed : clip.elapsedMs()) : 0;
-  const activeText = clip && !preview ? parts[clip.part] : undefined;
-  const { groups, letterCount } = useMemo(() => {
+  const activeText = clip ? parts[clip.part] : undefined;
+  const { groups, letterCount, starts } = useMemo(() => {
     const text = activeText ?? "";
     let letterCount = 0;
     const groups = (highlight?.(text) ?? [{ text, index: 0 }]).map(({ text, index, kind }) => {
@@ -86,14 +89,19 @@ function NarratedPassage({ parts, clip, onReveal, highlight, previewFirst }: {
       letterCount += letters.length;
       return { index, kind, letters, start };
     });
-    return { groups, letterCount };
+    const starts = Array.from(sentences.segment(text), ({ index }) => index);
+    return { groups, letterCount, starts };
   }, [activeText, highlight]);
   // Spread letters across the clip so the reveal keeps moving between words.
   // Finish a little early so the last letters have time to fade in.
   const typingMs = clip ? Math.max(1, clip.durationMs - Math.min(240, clip.durationMs * 0.1)) : Infinity;
-  const revealed = Math.min(letterCount, 1 + Math.floor(elapsed * letterCount / typingMs));
+  const revealed = preview ? letterCount : Math.min(letterCount, 1 + Math.floor(elapsed * letterCount / typingMs));
+  // The narrator supplies clip durations, not word timestamps.
+  const cursor = clip && activeText ? elapsed / clip.durationMs * activeText.length : 0;
+  const sentence = starts.filter(start => start <= cursor).at(-1) ?? 0;
+  const end = starts.find(start => start > cursor) ?? Infinity;
   const waiting = !clip || elapsed >= clip.durationMs;
-  const completed = preview ? [parts[0]] : clip ? parts.slice(0, clip.part) : [];
+  const completed = clip ? parts.slice(0, clip.part) : preview ? [parts[0]] : [];
   useLayoutEffect(() => {
     if (passage.current) onReveal?.(passage.current);
   }, [onReveal, clip?.part, completed.length, revealed, waiting]);
@@ -101,16 +109,21 @@ function NarratedPassage({ parts, clip, onReveal, highlight, previewFirst }: {
   return (
     <div ref={passage}>
       <div className="rich-text">
-        {completed.map((text, part) => <p key={part}>{highlightedText(text, highlight)}</p>)}
+        {completed.map((text, part) => <p className={preview ? "spoken-now" : "spoken-before"} key={part}>{highlightedText(text, highlight)}</p>)}
         {revealed > 0 && (
-          <p key={clip?.part}>
-            {groups.filter(({ start }) => start < revealed).map(({ index, kind, letters, start }) => (
-              <span key={index} className={kind ? `story-mention-${kind}` : undefined}>
-                {letters.slice(0, revealed - start).map((letter, index) => letter.trim()
-                  ? <span key={index} className="narration-letter">{letter}</span>
-                  : letter)}
-              </span>
-            ))}
+          <p key={clip?.part} className="spoken-now" data-paused={clip?.rate === 0 || undefined} data-speed={clip?.rate}>
+            {groups.filter(({ start }) => start < revealed).map(({ index, kind, letters, start }) => {
+              let pos = index;
+              const visible = letters.slice(0, revealed - start).map((letter, i) => {
+                const active = pos >= sentence && pos < end;
+                pos += letter.length;
+                return letter.trim() ? <span key={i} data-spoken={active || undefined}
+                  className={preview ? "preview-letter" : "narration-letter"}>{letter}</span> : letter;
+              });
+              return kind && revealed >= start + letters.length
+                ? <StoryName key={index} kind={kind}>{visible}</StoryName>
+                : <span key={index} className={kind ? `story-mention-${kind}` : undefined}>{visible}</span>;
+            })}
           </p>
         )}
       </div>
@@ -216,7 +229,7 @@ export default function StoryStream({
           const combatTurn = message.combatTurn;
           const highlight = highlights?.(combatTurn?.enemyNames);
           const continuesTurn = combatTurn && visibleMessages[index - 1]?.combatTurn?.id === combatTurn.id;
-          const narrating = narration.length > 0 && (queued.has(message.id) || sharedMessageId === message.id);
+          const narrating = narration.length > 0 && (queued.has(message.id) || sharedMessageId === message.id || part?.messageId === message.id);
           const illustrated = showImages && message.hasSceneImage && message.id !== pinnedImageId;
           const showRules = !latestOnly && combatTurn && !combatTurn.announcement && !narrationOnly && message.content &&
             (message.toolEvents.length > 0 || (narration.length > 0 && narration.join(" ") !== message.content));
@@ -226,6 +239,7 @@ export default function StoryStream({
               data-message-id={message.id}>
               {combatTurn ? !continuesTurn && (
                   <header className="message-meta">
+                  <Portrait name={combatTurn.actor} enemy={combatTurn.enemyNames?.includes(combatTurn.actor)} />
                   <span className="message-author">Round {combatTurn.round} · {combatTurn.actor}</span>
                   <time>{formatClock(message.createdAt)}</time>
                 </header>
@@ -279,6 +293,7 @@ export default function StoryStream({
         return (
           <article key={message.id} className={`message message-user${mine ? " message-mine" : ""}`} data-message-id={message.id}>
             <header className="message-meta">
+              <Portrait name={message.authorName || "Player"} />
               <span className="message-author">
                 {mine ? "You" : authorLabel?.(message) ?? message.authorName ?? "Player"}
               </span>

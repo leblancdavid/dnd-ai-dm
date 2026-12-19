@@ -1,5 +1,6 @@
 import type { Character, Player } from "@dnd/shared";
 import { CharacterProfileDetails } from "./CharacterProfile";
+import { Portrait } from "./CombatantToken";
 
 interface Props {
   characters: Character[];
@@ -72,7 +73,7 @@ export default function PartyPanel({
             }${owner?.id === myPlayerId ? " party-mine" : ""}`}
           >
             <div className="party-line">
-              <strong>{characterLabel?.(character) ?? character.name}</strong>
+              <strong><Portrait name={character.name} hero={character} /> {characterLabel?.(character) ?? character.name}</strong>
               <span className="party-hp">
                 {character.hp}/{character.maxHp}
               </span>

@@ -168,6 +168,7 @@ export interface CombatTargetPreview {
   zoneIds: string[];
   kind: "creature" | "area" | "move";
   targetIds?: string[];
+  areaIds?: string[];
   selectedId?: string;
   firstTarget?: boolean;
   planning?: boolean;
@@ -468,8 +469,12 @@ export default function CombatActionsPanel({
      ? dancingLightsBlocker(combat, actor, [origin.id, ...additionalLightZones], undefined, metamagic === "distant") : undefined;
   const companions = actor && areaSpell ? spellTeleportCompanions(combat, actor, areaSpell) : [];
   const companion = companions.find(({ id }) => id === companionId);
-  const areaTargets = useMemo(() => originId && areaSpell ? spellAreaTargets(combat, originId, areaSpell, slotLevel) : [],
-    [areaSpell, combat, originId, slotLevel]);
+  const areaTargets = useMemo(() => {
+    if (!originId || !areaSpell) return [];
+    // Multi-zone walls and overlapping bursts use each selected center once.
+    const centers = areaSpell.areaShape ? [originId, ...groupSelections] : [originId];
+    return [...new Set(centers.flatMap(id => spellAreaTargets(combat, id, areaSpell, slotLevel)))];
+  }, [areaSpell, combat, originId, slotLevel, groupSelections]);
   const sculptLimit = areaSpell && slotLevel ? sculptSpellLimit(character, areaSpell, slotLevel) : 0;
   const sculptCandidates = sculptLimit && actor && areaSpell && origin && slotLevel
     ? sculptSpellTargets(combat, actor, areaSpell, origin.id, slotLevel, placement) : [];
@@ -739,7 +744,9 @@ export default function CombatActionsPanel({
          .map(({ zoneId, moveCost }) => [zoneId, moveCost]));
        onTargetPreview({ combat: liveCombat, kind: "move", zoneIds: [...moveCosts.keys()], moveCosts, planning, selectedId, choose: setDestination });
     } else if (usesTargetForm && areaSpell) {
-       onTargetPreview({ combat: liveCombat, kind: "area", zoneIds: origins.map(({ id }) => id), planning, selectedId, choose: chooseTarget });
+       onTargetPreview({ combat: liveCombat, kind: "area", zoneIds: origins.map(({ id }) => id),
+         areaIds: areaTargets.filter(candidate => actor && (actor.id === candidate.id || canLocateCombatant(combat, actor, candidate)))
+           .map(candidate => candidate.id), planning, selectedId, choose: chooseTarget });
     } else if (usesTargetForm) {
       const eligible = targetOptions.filter(({ inRange }) => inRange).map(({ candidate }) => candidate);
       onTargetPreview({
@@ -751,7 +758,7 @@ export default function CombatActionsPanel({
     } else {
       onTargetPreview(null);
     }
-   }, [areaSpell, category, chooseGroupTarget, chooseTarget, destinations, groupedTarget,
+   }, [actor, areaTargets, combat, areaSpell, category, chooseGroupTarget, chooseTarget, destinations, groupedTarget,
      incapacitatingCondition, liveCombat, onTargetPreview, origins, planning, rageThroughSurprise, selectedId, setupDisabled, targetOptions, usesTargetForm]);
   const actionDescription = shove ? "Replace one attack to knock an enemy within 5 feet prone or push it 5 feet away if there’s room."
     : grapple ? "Replace one attack to grab an enemy within 5 feet with a free hand. Its speed becomes 0 until it breaks free or you let go."
@@ -809,9 +816,7 @@ export default function CombatActionsPanel({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!usesTargetForm || disabled || planIssue || spellBlocker || !budget.ok || noSlot || handsBlocked ||
-        missingConfirmation || carefulIncomplete || heightenedIncomplete || (spell && actor?.rage) ||
-       (spell && needsControlChoice(spell.key) && controlCast?.kind !== spell.key)) return;
+    if (!usesTargetForm || disabled || actionHint) return;
     if (groupSpell) {
       if (groupReady) onAction({
              kind: "multi-spell", turnId: turn.id, spell: groupSpell.key, targetIds: groupTargets, slotLevel, zoneId: origin?.id, metamagic, heightenedTargetId,
@@ -1025,6 +1030,18 @@ export default function CombatActionsPanel({
     </label>}
   </>;
 
+  const actionHint = planIssue || spellBlocker || (!budget.ok && budget.error) ||
+    (spell && needsControlChoice(spell.key) && controlCast?.kind !== spell.key && "Choose the spell effect.") ||
+    (noSlot && (slots.length ? "Choose a spell slot." : "No slots left. Try a cantrip or a weapon.")) ||
+    (spell && actor?.rage && "You can’t cast while raging.") ||
+    (handsBlocked && (ammo?.error || "You need a free hand.")) ||
+    (groupSpell && !groupReady && "Assign each hit to a target.") ||
+    (placementIncomplete && "Finish placing the effect.") || lightsError ||
+    (placingIllusion && !illusionDescription.trim() && "Describe the illusion.") ||
+    (missingConfirmation && "Confirm your choices above.") ||
+    ((carefulIncomplete || heightenedIncomplete) && "Finish choosing metamagic targets.") ||
+    (!groupSpell && !target && !origin && (areaSpell ? "Choose the area of effect." :
+      !hasTargetInRange && zone ? "Move closer or choose a ranged action." : "Select a target in range."));
   return (
      <form className="combat-actions combat-turn-panel" data-focused={focused || undefined}
        onSubmit={submit} aria-label={planning ? "Turn plan" : "Combat actions"}>
@@ -2336,10 +2353,7 @@ export default function CombatActionsPanel({
           aria-controls="table-encounter" onClick={(event) => onViewEncounter(event.currentTarget)}>Map</button>}
          {!planning && usesTargetForm && (
           <button className="primary-button" type="submit" aria-describedby={dice ? dicePreviewId : undefined}
-              disabled={disabled || Boolean(planIssue || spellBlocker) || !budget.ok ||
-                (groupSpell ? !groupReady : !target && !origin) || placementIncomplete || Boolean(lightsError) ||
-                  (placingIllusion && !illusionDescription.trim()) || noSlot || handsBlocked || missingConfirmation ||
-                  carefulIncomplete || heightenedIncomplete || Boolean(spell && actor?.rage)}>
+              disabled={disabled || Boolean(actionHint)}>
             {(dice?.includes("d20") || shove || grapple) && <DieIcon sides={20} className="roll-die-icon" />}
             {stabilize ? "Roll Medicine check" : shove ? "Roll shove" : grapple ? "Roll grapple" : help ? "Help"
               : darts ? `Cast & roll ${groupCount} darts`
@@ -2355,6 +2369,9 @@ export default function CombatActionsPanel({
           End turn
          </button>}
          {planIssue && <p className="combat-action-error small" role="status">{planIssue}</p>}
+         {!planning && usesTargetForm && !planIssue && actionHint && actionHint !== spellBlocker &&
+           budget.ok && actionHint !== lightsError && actionHint !== ammo?.error &&
+           <p className="action-hint small">{actionHint}</p>}
         {actionErrorNotice}
       </footer>
     </form>

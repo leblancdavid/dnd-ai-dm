@@ -23,8 +23,12 @@ export default function RuleHelp({ name, description, detail, descriptionId }: {
 export function SpellHelp({ spell }: { spell: Spell }) {
   const level = spell.level === 0 ? "Cantrip" : `Level ${spell.level}`;
   const concentration = spell.concentration && !spell.duration.toLowerCase().includes("concentration") ? " · Concentration" : "";
+  const purpose = spell.resolution === "heal" ? "Restore hit points." : spell.resolution === "ward"
+    ? "Protect a target." : spell.damageType ? `Deals ${spell.damageType} damage.` : "";
+  const basics = [purpose, spell.level === 0 && "Costs no spell slot.",
+    spell.concentration && "You can keep only one concentration spell going at a time."].filter(Boolean).join(" ");
   return (
     <RuleHelp name={spell.name} description={spell.description}
-      detail={`${level} · ${spell.school} · ${spell.castingTime}${spell.ritual ? " (ritual)" : ""} · Range: ${spell.range} · Duration: ${spell.duration}${concentration}`} />
+      detail={`${basics} ${level} · ${spell.school} · ${spell.castingTime}${spell.ritual ? " (ritual)" : ""} · Range: ${spell.range} · Duration: ${spell.duration}${concentration}`} />
   );
 }

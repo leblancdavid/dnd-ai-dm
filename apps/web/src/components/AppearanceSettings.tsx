@@ -1,4 +1,5 @@
 import ThemeSelect from "./ThemeSelect";
+import { EffectsSettings } from "./TableEffects";
 import TypographySelect from "./TypographySelect";
 
 export default function AppearanceSettings({ canStream }: { canStream: boolean }) {
@@ -9,6 +10,7 @@ export default function AppearanceSettings({ canStream }: { canStream: boolean }
       <TypographySelect preference="headingFont" />
       <TypographySelect preference="fontSize" />
       {canStream && <TypographySelect preference="streamFontSize" />}
+      <EffectsSettings />
       <p className="muted small">These settings are saved in this browser.</p>
       <div className="font-preview">
         <p className="eyebrow">Font preview</p>

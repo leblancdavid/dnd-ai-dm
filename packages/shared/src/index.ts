@@ -544,10 +544,12 @@ export function characterSupplies(character: Pick<Character, "supplies">): Chara
 export const MAX_CHARACTER_PROFILE_LENGTH = 300;
 const profileText = z.string().trim().max(MAX_CHARACTER_PROFILE_LENGTH).optional();
 export const CharacterProfileSchema = z.object({
+  portrait: z.enum(["helm", "hood", "crown", "hat"]).optional(),
   appearance: profileText,
   background: profileText,
-}).transform(({ appearance, background }) =>
-  appearance || background ? { ...(appearance && { appearance }), ...(background && { background }) } : undefined);
+}).transform(({ appearance, background, portrait }) =>
+  appearance || background || portrait ? { ...(appearance && { appearance }), ...(background && { background }),
+    ...(portrait && { portrait }) } : undefined);
 export type CharacterProfile = NonNullable<z.output<typeof CharacterProfileSchema>>;
 
 export const CharacterGenderSchema = z.enum(["male", "female"]);

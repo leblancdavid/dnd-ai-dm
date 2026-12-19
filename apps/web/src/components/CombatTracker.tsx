@@ -2,7 +2,7 @@ import { combatantReadiness, type Combatant, type CombatState, type EndConcentra
 import { BESTIARY, combatArmorClass, combatConditions, formatMonsterSaves, hasInitiative, isDying, isMonsterKey, partySide, pendingCombatReaction, pendingCombatTravel } from "@dnd/rules-engine";
 import CombatantToken from "./CombatantToken";
 import { combatEnemyLabels } from "./CombatEnemyOptions";
-import { combatEffectLabels } from "./CombatPartyStatus";
+import { combatEffectLabels, HitPointChange } from "./CombatPartyStatus";
 
 interface Props {
   combat: CombatState;
@@ -61,6 +61,7 @@ export default function CombatTracker({
           return (
             <li key={combatant.id} aria-current={(!traveling && index === 0) || undefined}>
               <CombatantToken combatant={combatant} />
+              {(isDm || combatant.kind === "pc") && <HitPointChange hp={combatant.hp} />}
               <span className="side-label" data-enemy={!partySide(combatant) || undefined}>{partySide(combatant) ? mine ? "You" : "Ally" : "Enemy"}</span>
               <strong>{labels.get(combatant.id) ?? characterLabel?.(combatant) ?? combatant.name}</strong>
               {status && <span className="turn-tag">{status}</span>}

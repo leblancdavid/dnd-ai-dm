@@ -343,6 +343,39 @@ device, `npm start` serves the built app at `http://127.0.0.1:8787`.
 7. Sessions are remembered per browser tab, so one device can hold both a host
    and a player session without overwriting either.
 
+### Following the adventure
+
+On a phone, players can use the bottom bar to switch between Story, History,
+Character, Journal and Settings. Story switches to crossed swords during combat.
+Open **Character → What can I do?** for a quick guide, or pin actions to reach
+them in combat. Select a highlighted name in a passage to inspect it. The
+**Where are we?** card in Journal shows the location, current lead and turn.
+
+During character creation, choose a portrait or leave the default matched
+to your class. Tap the portraits beside the turn banner to see who’s online
+and whose answer is pending. New players can open **Guide me through a turn**
+beside a decision, and **Why am I rolling?** in a skill check.
+
+The **Journal** links to quests, discovered locations, the session chronicle
+and party treasure. **People** collects named encounters from journal notes.
+The **Bestiary** remembers enemies from public combat logs. During combat,
+it also shows active vulnerabilities visible to you. The map marks reachable
+destinations and which visible creatures are inside the selected spell area.
+Health rings represent broad injury categories. Choose **List view** for a
+text description of the same battlefield.
+
+Under **Settings → Appearance → Effects & sound**, choose dice and button
+sounds, background music or wind. All three start off. The browser creates
+these sounds locally after interaction; effects volume is independent of
+the narrator. **Reduce visual effects** skips dice tumbling and decorative
+motion. Preferences are saved in this browser.
+
+For a shared display, turn on **Stream mode** on the host, then select
+**TV mode** for larger text and controls that fade away. Move the pointer
+or press a key to bring controls back. Names on this screen open
+only the displayed passage and its label. Use the individual devices for
+character information and journal entries.
+
 ### Local narrator
 
 Open **Settings → Narrator** at the table to choose and preview a Kokoro voice,
@@ -354,6 +387,14 @@ Read aloud covers public story prose and dialogue, plus a short recap after
 pauses of 30 minutes or more. Private scenes, announcements and rules logs
 stay in the written feed. The host’s spoken reminder uses facts shared by
 the current party.
+
+Use **Read** for a distraction-free view. During playback, pause or resume
+with the controls beside the speaker. Change speed in the reading view, or
+choose **Replay** after narration ends to hear the latest public passage.
+Sentence highlighting follows the approximate position in each audio clip.
+Optional sound effects and ambience automatically get quieter during narration.
+When the DM narrates for the table, players follow the host’s playback on
+their devices. Pausing narration does not pause the game or its timers.
 
 ## Architecture
 

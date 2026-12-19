@@ -312,6 +312,7 @@ import {
   getRecapHistory,
   wonStoryClimax,
   getStoryPage,
+  publicEnemyNames,
   getPlayerById,
   getPlayerBySeatCode,
   getPlayerByToken,
@@ -2984,6 +2985,12 @@ app.get("/api/table", async (request, reply) => {
   return buildState(auth.player);
 });
 
+app.get("/api/table/story/bestiary", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  return publicEnemyNames(auth.campaign.id);
+});
+
 app.get("/api/table/story/history", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
@@ -3187,7 +3194,9 @@ app.post("/api/table/narration/clip", async (request, reply) => {
     messageId: z.string().min(1).max(128),
     part: z.number().int().nonnegative(),
     durationMs: z.number().positive().max(120_000),
-  }).parse(request.body);
+    offsetMs: z.number().min(0).max(120_000).optional(),
+    rate: z.union([z.literal(0), z.number().min(.75).max(1.5)]).optional(),
+  }).refine(value => (value.offsetMs ?? 0) <= value.durationMs).parse(request.body);
   const { id } = auth.campaign;
   const playback = sharedNarration.get(id);
   const draft = narrationDrafts.get(id);
@@ -4167,7 +4176,8 @@ app.get("/api/table/events", async (request, reply) => {
   }
   const playback = savedPlayback?.clip ?? activeDraft?.clip;
   if (client.role === "player" && playback) {
-    const event: TableEvent = { type: "narration-clip", clip: playback.clip, elapsedMs: Date.now() - playback.startedAt };
+    const event: TableEvent = { type: "narration-clip", clip: playback.clip,
+      elapsedMs: (Date.now() - playback.startedAt) * (playback.clip.rate ?? 1) };
     raw.write(`data: ${JSON.stringify(event)}\n\n`);
   }
   broadcast(campaignId, {

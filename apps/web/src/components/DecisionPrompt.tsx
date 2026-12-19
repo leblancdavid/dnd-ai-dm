@@ -3,6 +3,8 @@ import type { AnswerDecisionInput, Character, PlayerDecisionView } from "@dnd/sh
 import CharacterActionMenu from "./CharacterActionMenu";
 import Composer from "./Composer";
 import DecisionCountdown from "./DecisionCountdown";
+import { characterWeapon } from "@dnd/rules-engine";
+import { SKILL_LABELS } from "@dnd/shared";
 
 interface Props {
   decision: PlayerDecisionView;
@@ -14,6 +16,7 @@ interface Props {
 
 export default function DecisionPrompt({ decision, character, hidden, secondsLeft, onAnswer }: Props) {
   const [sending, setSending] = useState(false);
+  const [step, setStep] = useState(0);
   const [draft, setDraft] = useState<{ text: string; version: number }>();
   const [error, setError] = useState<string | null>(null);
   const canAnswer = !hidden && secondsLeft !== 0;
@@ -46,6 +49,16 @@ export default function DecisionPrompt({ decision, character, hidden, secondsLef
       {secondsLeft != null && (
         <p className="decision-timer"><DecisionCountdown seconds={secondsLeft} paused={Boolean(decision.timer && "remainingMs" in decision.timer)} /></p>
       )}
+      {character && <details className="turn-guide">
+        <summary>Guide me through a turn</summary>
+        <p>{step + 1} of 3 · {step === 0 ? "Read the question. Decide what your hero wants to accomplish."
+          : step === 1 ? `Try a trained skill (${character.skills.map(skill => SKILL_LABELS[skill]).join(", ") || "check your sheet"}) or describe how you use your ${characterWeapon(character).name}.`
+          : "A suggested answer sends immediately. For your own idea, write it below and submit. Wait for the narrator to ask for a roll."}</p>
+        <button type="button" className="chip" onClick={event => {
+          if (step === 2) event.currentTarget.closest("details")!.open = false;
+          setStep((step + 1) % 3);
+        }}>{step === 2 ? "Got it" : "Next tip"}</button>
+      </details>}
       {decision.suggestions.length > 0 && <div className="decision-options">
         {decision.suggestions.map((suggestion, index) => (
           <button key={index} type="button" className="ghost-button" disabled={sending || !canAnswer}

@@ -57,6 +57,7 @@ test("campaign experience sets the combat view without restricting a fighter's a
   await expect(more).toBeVisible();
   const foes = actions.getByRole("button", { name: /Target Ogre.*enemy/i });
   await expect(foes).toHaveCount(2);
+  await expect(foes.first().locator(".portrait")).toBeVisible();
   await expect(foes.first()).toHaveAttribute("aria-pressed", "true");
   await foes.last().click();
   await expect(foes.last()).toHaveAttribute("aria-pressed", "true");
@@ -218,6 +219,11 @@ test("story emphasis survives a restore and appears in Story, History, and Strea
   const sentence = `Ada Vale and Ada pass through Adam's gate, where ${npc.name} holds the Silver Key beside a Goblin.`;
   const restored = await json<SessionResponse>(await request.post("/api/campaigns/import", {
     data: { ...backup, messages: [{
+      id: "private-fight", campaignId: host.state.campaign.id, role: "assistant",
+      authorId: null, authorName: "Dungeon Master", content: "A private fight.", privateTo: [player.state.me.id],
+      combatTurn: { id: "private-encounter", actor: "Ada Vale", round: 1, enemyNames: ["Secret foe"] },
+      toolEvents: [], createdAt: new Date().toISOString(),
+    }, {
       id: "highlighted-passage", campaignId: host.state.campaign.id, role: "assistant",
       authorId: null, authorName: "Dungeon Master", content: sentence, narration: [sentence],
       combatTurn: { id: "old-encounter", actor: "Ada Vale", round: 1, enemyNames: ["Goblin"] },
@@ -236,11 +242,33 @@ test("story emphasis survives a restore and appears in Story, History, and Strea
   }
   await expectHighlights();
   const storySize = await passage.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+  await passage.locator(".story-mention-hero").first().click();
+  const profile = page.getByRole("dialog", { name: "Ada Vale" });
+  await expect(profile).toContainText("fighter");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Read", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Reading view" })).toContainText(sentence);
+  await page.keyboard.press("Escape");
+  await page.getByRole("tab", { name: "Journal" }).click();
+  const chapters = page.getByRole("navigation", { name: "Journal chapters" });
+  await chapters.getByText(/^People ·/).click();
+  await expect(chapters).toContainText(`You meet ${npc.name}.`);
+  await chapters.getByText(/^Bestiary ·/).click();
+  await expect(chapters.getByText("Goblin", { exact: true })).toBeVisible();
+  await expect(chapters).not.toContainText("Secret foe");
+  expect(await json(await request.get("/api/table/story/bestiary", {
+    headers: { authorization: `Bearer ${restored.token}` },
+  }))).toEqual(["Goblin"]);
   await page.getByRole("tab", { name: "History" }).click();
   await expectHighlights();
   await page.getByRole("button", { name: "Stream mode", exact: true }).click();
   await expectHighlights();
+  await page.getByRole("button", { name: "TV mode" }).click();
+  await expect(page.locator(".table-page-stream")).toHaveAttribute("data-tv", "true");
   expect(await passage.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThan(storySize);
+  await passage.locator(".story-mention-hero").first().click();
+  await expect(profile).toContainText("Adventurer");
+  await expect(profile).not.toContainText("fighter");
 });
 
 test("story accordions explain saved checks and notes in table language", async ({ page, request }) => {
@@ -394,6 +422,7 @@ test.describe("phone layout", () => {
     }));
     const reviewTurn = page.getByRole("button", { name: "Review your turn" });
     await expect(reviewTurn).toHaveCSS("min-height", "44px");
+    await expect(page.getByRole("tablist")).toHaveCSS("position", "fixed");
     await page.getByRole("heading", { name: "Ability scores" }).scrollIntoViewIfNeeded();
     await expect(reviewTurn).toBeInViewport();
     await fitsPhone();
@@ -894,6 +923,10 @@ test("app and stream text sizes are independent and the selected font applies ac
   await page.getByLabel("App font").selectOption("uncial");
   await page.getByLabel("App text size").selectOption("115");
   await page.getByLabel("Stream text size").selectOption("130");
+  await page.getByLabel("Reduce visual effects").check();
+  await expect(page.locator("html")).toHaveAttribute("data-quiet", "");
+  await expect(page.getByLabel("Ambient music")).not.toBeChecked();
+  await page.getByLabel("Dice and button sounds").check();
   await expect(page.locator("html")).toHaveCSS("font-size", "18.4px");
   await expect(page.getByRole("tab", { name: "Settings" })).toHaveCSS("font-family", /^"Uncial Antiqua"/);
 
@@ -906,6 +939,7 @@ test("app and stream text sizes are independent and the selected font applies ac
 
   await page.reload();
   await expect(page.getByLabel("Stream text size")).toHaveValue("150");
+  await expect(page.locator("html")).toHaveAttribute("data-quiet", "");
   await page.getByRole("button", { name: "Exit stream mode" }).click();
   await expect(page.locator("html")).toHaveCSS("font-size", "18.4px");
 
@@ -953,6 +987,15 @@ test("follows opening audio and resolves suggested and custom answers together",
   const opening = page.getByRole("region", { name: "What do you do first?" });
   const privacy = opening.getByRole("button", { name: "Send action privately to the DM" });
   await expect(privacy).toHaveCount(0);
+  await opening.getByText("Guide me through a turn").click();
+  await opening.getByRole("button", { name: "Next tip" }).click();
+  await expect(opening.getByText(/Try a trained skill/)).toContainText("Longsword");
+  await opening.getByRole("button", { name: "Next tip" }).click();
+  await opening.getByRole("button", { name: "Got it" }).click();
+  const replay = page.getByRole("button", { name: "Replay", exact: true });
+  await replay.click();
+  await expect(page.locator(".spoken-now [data-spoken]").first()).toBeVisible();
+  await expect(replay).toBeVisible({ timeout: 10000 });
   await opening.getByRole("button", { name: "Choose my own action" }).click();
   await expect(opening.getByRole("button", { name: "Submit answer" })).toBeVisible();
   const suggestion = "Ask Mara about the town";
@@ -968,6 +1011,11 @@ test("follows opening audio and resolves suggested and custom answers together",
   await expect(page.getByRole("button", { name: "Browse transcript history" })).toBeHidden();
   await expect(page.locator(".turn-banner")).toContainText("Answer submitted");
   await expect(page.locator(".turn-banner")).toContainText("Waiting for Lookout to respond. No action needed from you.");
+  await page.getByRole("button", { name: "Who’s at the table?" }).click();
+  const availability = page.getByRole("list", { name: "Player availability" });
+  await expect(availability.getByRole("listitem").filter({ hasText: "Scout" })).toContainText("Answered");
+  await expect(availability.getByRole("listitem").filter({ hasText: "Lookout" })).toContainText("Choosing");
+  await page.keyboard.press("Escape");
   const waiting = await json<TableState>(await request.get("/api/table", { headers: lookoutHeaders }));
   const decision = waiting.play.session.decision!;
   expect(decision.waitingPlayerIds).toEqual([lookout.state.me.id]);
@@ -1694,6 +1742,13 @@ test("a cleric caught in their own Flame Strike can reload before saving without
     for (const actor of combat.combatants) actor.zoneId = actor.id === hero.id ? "near" : "far";
     combat.combatants[combat.turnIndex].inspiration = { sides: 8, expiresRound: combat.round + 90 };
   }, 225000, "ogre", false, "flame_strike");
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  await actions.getByRole("button", { name: "Spells", exact: true }).click();
+  await actions.getByRole("combobox", { name: "Spell", exact: true }).selectOption("flame_strike");
+  const battlefield = page.getByRole("group", { name: "Encounter map" });
+  await battlefield.getByRole("button", { name: /Near.*Aim spell here/ }).click();
+  await expect(battlefield.locator("[data-zone=near]")).toContainText("In spell area");
+  await expect(battlefield.locator("[data-zone=far]")).not.toContainText("In spell area");
   const before = (await state()).combat!;
   const token = await page.evaluate(() => sessionStorage.getItem("lorekeeper.current.v1"));
   await json(await request.post("/api/table/combat/actions", {
@@ -2611,6 +2666,8 @@ test("an exploration check opens a roll dialog and uses the character sheet modi
   await page.getByRole("button", { name: "Review skill check" }).click();
   await expect(roll).toBeVisible();
   await expect(roll.getByText(`d20 ${modifier}`)).toBeVisible();
+  await roll.getByText("Why am I rolling?").click();
+  await expect(roll.getByText(/Meeting or beating/)).toBeVisible();
   await page.reload();
   await roll.getByRole("button", { name: "Roll Athletics" }).click();
   await expect(roll).toBeHidden();
@@ -2776,6 +2833,15 @@ test("a local table reveals prose with DM audio and waits for it before showing 
     await answer.click();
   }
   expect(await firstTurnRequest.promise).toBe(true);
+  const pauseSent = dm.waitForResponse(r => r.url().endsWith("/api/table/narration/clip") && r.request().postDataJSON().rate === 0);
+  await dm.getByRole("button", { name: "Pause narration" }).click();
+  expect((await pauseSent).status()).toBe(204);
+  await expect(dm.getByRole("button", { name: "Resume narration" })).toBeVisible();
+  const follower = players[0].viewer.locator(".spoken-now");
+  await expect(follower).toHaveAttribute("data-paused", "true");
+  await dm.getByLabel("Narration speed").selectOption("1.25");
+  await dm.getByRole("button", { name: "Resume narration" }).click();
+  await expect(follower).toHaveAttribute("data-speed", "1.25");
   await Promise.all(players.map(async ({ viewer }) => {
     await expect(viewer.getByText(/^(?:Scout|Lookout)’s plan:(?: \S+){0,6}$/)).toBeVisible();
     const letters = viewer.locator(".narration-letter");
@@ -2917,6 +2983,9 @@ test("only the DM can restart the story and return connected players to the lobb
   const currentTable = await json<TableState>(await request.get("/api/table", { headers: hostHeaders }));
   const scene = page.getByRole("group", { name: "Current scene" });
   await expect(scene).toContainText(currentTable.play.progress.areas.find(({ id }) => id === currentTable.play.progress.currentAreaId)!.name);
+  await scene.getByRole("button", { name: /Location/ }).click();
+  await expect(page.getByRole("dialog", { name: "Where are we?" })).toContainText("Find the ferryman");
+  await page.getByRole("button", { name: "Back to the table" }).click();
   await scene.getByRole("button", { name: /Pinned lead.*Find the ferryman/ }).click();
   await expect(page.getByRole("heading", { name: "Pinned lead" })).toBeFocused();
   await expect(page.locator(".journal-pinned")).toContainText("Find the ferryman");
@@ -2925,11 +2994,12 @@ test("only the DM can restart the story and return connected players to the lobb
   await dm.getByRole("tab", { name: "Host" }).click();
   await page.getByRole("tab", { name: "Story", exact: true }).click();
   const restart = dm.getByRole("button", { name: "Restart story" });
-  dm.once("dialog", (dialog) => dialog.dismiss());
   await restart.click();
+  const confirmRestart = dm.getByRole("dialog", { name: "Restart story" });
+  await confirmRestart.getByRole("button", { name: "Cancel" }).click();
   await expect(restart).toBeVisible();
-  dm.once("dialog", (dialog) => dialog.accept());
   await restart.click();
+  await confirmRestart.getByRole("button", { name: "Restart story" }).click();
   await expect(feed.getByText("Opening scene", { exact: true })).toBeHidden();
   const reset = await json<TableState>(await request.get("/api/table", { headers }));
   expect(reset.play.session.status).toBe("lobby");

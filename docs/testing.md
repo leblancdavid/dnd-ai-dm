@@ -27,6 +27,9 @@ Playwright trace when the browser test fails.
 
 Build the web client before running Playwright. Rebuilding while the suite
 is running can remove files the test server is serving and cause a 404.
+Run one Playwright command at a time. Separate commands start competing
+servers on the same `data/playwright.db`, which can cause `database is locked`.
+Workers within one command share one server.
 `character-builder.spec.ts` checks the beginner defaults and saved theme.
 `appearance.spec.ts` checks the Christmas Tree and Santa choices and the
 picker alignment. Browsers with CSS `base-select` center menus over their
@@ -43,6 +46,53 @@ the engine's `partySide` for labels and automatic enemy selection: friendly
 summons can also be monsters. Show only readiness for monsters on the
 player roster and use `canLocateCombatant` before listing enemies. The
 roster selects a target; only the confirmation button submits the action.
+`EncounterLayoutPanel` uses the same preview, including the visible subset
+of `spellAreaTargets`. Map rings use `combatantReadiness` even on the host.
+Check both the zone list and map after choosing an area spell or moving.
+
+`StoryDetails` on the shared display must have no `table` prop. Stream
+mode runs in the host browser, where the full host state is available.
+The story emphasis test opens the same hero in Story and Stream and verifies
+that class information is absent in Stream. Never use campaign plans or
+future encounters to fill in name cards. Dialogue portraits require an
+explicit highlighted speaker; general narration does not identify speakers.
+The Stream portrait provider receives only the fields needed to render the
+art. Keep the name dialog independent of this provider.
+
+`AdventureBook` combines current visible foes with the public names in the
+campaign's combat logs. `publicEnemyNames` in `db.ts` excludes private
+messages even for the DM. The story emphasis test imports a private fight
+and a public one, then checks the bestiary endpoint and journal together.
+The optional portrait lives in `CharacterProfileSchema`. The quick build
+test checks selection, and the server's Marsh Hero profile test covers
+SQLite, export/import and the text read aloud at session start.
+
+### Shared narrator timing
+
+`voice.ts` measures elapsed audio on the original clip timeline. A rate
+change saves the position before updating the audio source. Rate zero
+pauses the clip. `TableView` sends changes in order; a reconnecting phone
+adds the server's rate-adjusted elapsed time to the last offset. Avoid
+applying the rate twice. `StoryStream` estimates sentence boundaries from
+clip duration and text length; the voice provider supplies no word timings.
+Changing Web Audio playback rate can also change voice pitch.
+
+The local-table test in `live-character.spec.ts` uses silent WAV clips
+to check that the DM's pause and speed reach a second browser, that player
+devices stay silent and that prompts wait for narration. For a manual
+check, refresh a player during a pause, then resume from the DM browser.
+Use **Pause session** for long breaks. The server's shared narration safety
+timeout still releases the table if playback never finishes.
+
+### Phone and effects checks
+
+The phone test exercises the bottom bar and map at 320 × 568. Keep the
+bar outside scrolling story content and reserve its height in the workspace.
+The text-size test checks that reduced effects persist across a reload.
+For a listening check, enable the sounds separately, change volume, switch
+tabs and leave the table. `TableEffects` suspends background audio when
+hidden and closes its audio context on unmount. A natural die face is a
+visual cue only; the outcome still comes from the rules engine.
 
 ### SQLite startup during story tests
 

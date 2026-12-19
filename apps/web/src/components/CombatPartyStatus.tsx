@@ -1,8 +1,25 @@
 import { combatantReadiness, type Combatant, type CombatState } from "@dnd/shared";
 import { combatEnemyLabels } from "./CombatEnemyOptions";
 import ActionIcon from "./ActionIcon";
+import CombatantToken from "./CombatantToken";
+import { useEffect, useRef, useState } from "react";
 import { SPELLS, canLocateCombatant, combatConditions, hasAuraOfCourage, hasConcentrationWard, hasMindlessRage, healingBlocked, isCombatTarget, isSilenced, lifeAtZero, partySide, wildShapeStats } from "@dnd/rules-engine";
 import { lifeLabel } from "../format";
+
+export function HitPointChange({ hp }: { hp: number }) {
+  const previous = useRef(hp);
+  const [change, setChange] = useState(0);
+  useEffect(() => {
+    if (previous.current === hp) return;
+    setChange(hp - previous.current);
+    previous.current = hp;
+    const timer = window.setTimeout(() => setChange(0), 1500);
+    return () => window.clearTimeout(timer);
+  }, [hp]);
+  return change ? <span key={hp} aria-hidden="true" className="hp-change" data-heal={change > 0}>
+    {change > 0 ? "+" : ""}{change} HP
+  </span> : null;
+}
 
 export function combatEffectLabels(combat: CombatState, actor: Combatant): string[] {
   const conditions = combatConditions(actor, combat);
@@ -76,7 +93,7 @@ export default function CombatPartyStatus({ combat, hero, targeting, characterLa
     const distance = option?.distance;
     const health = actor.kind === "pc" ? `${actor.hp}/${actor.maxHp} HP` : combatantReadiness(actor);
     const content = <>
-      <strong>{name}{actor.id === hero.id && " (you)"}</strong>
+      <strong><CombatantToken combatant={actor} />{name}{actor.id === hero.id && " (you)"}</strong>
       <span key={health} className="battle-health">{health}</span>
       {actor.kind === "pc" && <span className="hp-track" aria-hidden="true">
         <span style={{ width: `${Math.min(100, 100 * actor.hp / Math.max(1, actor.maxHp))}%` }} />
@@ -102,6 +119,7 @@ export default function CombatPartyStatus({ combat, hero, targeting, characterLa
           const effects = actor.kind === "pc" ? combatEffectLabels(combat, actor) : combatConditions(actor, combat);
           return (
             <li key={actor.id}>
+              {actor.kind === "pc" && <HitPointChange hp={actor.hp} />}
               {vitals(actor)}
               {effects.length > 0 && <div className="combat-party-effects small">
                 {effects.map((effect) => <span key={effect}>{effect}</span>)}

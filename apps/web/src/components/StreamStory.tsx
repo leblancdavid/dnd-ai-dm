@@ -3,6 +3,7 @@ import { combatantReadiness, playerToolEvent, type ChatMessage, type Combatant, 
 import { combatConditions } from "@dnd/rules-engine";
 import type { StoryHighlights } from "../story-highlights";
 import { InitiativeHeading } from "./CombatTracker";
+import CombatantToken from "./CombatantToken";
 import StoryStream, { type DraftTurn, type StoryPlayback } from "./StoryStream";
 
 interface Props {
@@ -55,6 +56,7 @@ export default function StreamStory({ messages, combat, characterLabel, token, p
                 const status = [combatantReadiness(fighter), position, ...combatConditions(fighter)].filter(Boolean).join(" · ");
                 return (
                   <li key={fighter.id} className={`combatant${current ? " current" : ""}`} aria-current={current || undefined}>
+                    <CombatantToken combatant={fighter} />
                     <div className="combatant-main">
                       <div className="combatant-line"><strong>{characterLabel(fighter)}</strong></div>
                       <div className="combatant-meta">{status}</div>

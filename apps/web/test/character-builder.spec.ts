@@ -159,6 +159,7 @@ test("quick build saves a higher-level caster without manual choices", async ({ 
   await page.getByRole("combobox", { name: "Ancestry", exact: true }).selectOption("half_elf");
   await expect(name).not.toHaveValue(humanName);
   const halfElfName = await name.inputValue();
+  await page.getByRole("button", { name: "Portrait: crown" }).click();
   await page.getByRole("button", { name: /^Cast spells/ }).click();
   await expect(page.getByRole("region", { name: "Starting hero" })).toContainText("Cantrip");
   const level = page.getByLabel("Starting level", { exact: true });
@@ -183,7 +184,7 @@ test("quick build saves a higher-level caster without manual choices", async ({ 
     abilities: { int: 18 },
     supplies: { healingPotions: 1, equipment: { weapon: "quarterstaff", armor: null } },
     backstory: expect.stringMatching(/\S/),
-    profile: { appearance: expect.stringMatching(/\S/), background: expect.stringMatching(/\S/) },
+    profile: { portrait: "crown", appearance: expect.stringMatching(/\S/), background: expect.stringMatching(/\S/) },
   });
   expect(character.hp).toBe(character.maxHp);
   expect(new Set(character.skills).size).toBe(4);

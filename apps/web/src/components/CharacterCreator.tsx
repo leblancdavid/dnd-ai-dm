@@ -50,6 +50,7 @@ import {
 } from "@dnd/rules-engine";
 import { api } from "../api";
 import { characterProfileAppearance, characterProfileBackground, randomCharacterBackstory, randomCharacterProfile } from "../character-profiles";
+import { Portrait } from "./CombatantToken";
 import { mod, signed } from "../format";
 import { CharacterProfileDetails, CharacterProfileFields } from "./CharacterProfile";
 import { CharacterGenderField } from "./CharacterGenderField";
@@ -231,7 +232,7 @@ export default function CharacterCreator({ token, playerName, entryLevel, beginn
   const rollProfile = () => {
     if (submitting) return;
     setProfileVariants(randomCharacterProfile(profileAncestry, profile, gender));
-    setProfileDraft({});
+    setProfileDraft({ portrait: profile.portrait });
   };
 
   const changeMode = (nextQuick: boolean) => {
@@ -367,6 +368,13 @@ export default function CharacterCreator({ token, playerName, entryLevel, beginn
               <input value={customAncestry} onChange={(event) => setCustomAncestry(event.target.value)} maxLength={60} required />
             </label>
           )}
+          <div className="portrait-picker" role="group" aria-label="Hero portrait">
+            {(["helm", "hood", "crown", "hat"] as const).map(style =>
+              <button key={style} type="button" aria-label={`Portrait: ${style}`} aria-pressed={profile.portrait === style}
+                onClick={() => updateProfile({ ...profile, portrait: profile.portrait === style ? undefined : style })}>
+                <Portrait name={displayName} hero={{ ancestry, className, profile: { portrait: style } }} />
+              </button>)}
+          </div>
           <div className={quick ? "creator-name" : undefined}>
             <label className="field">
               <span>Name</span>
