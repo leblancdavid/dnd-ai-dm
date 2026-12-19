@@ -8,6 +8,7 @@ import {
 import { timeAgo } from "../format";
 import Brand from "./Brand";
 import ThemeSelect from "./ThemeSelect";
+import PlayerTutorial from "./PlayerTutorial";
 
 interface Props {
   onJoined: (session: StoredSession) => void;
@@ -146,6 +147,7 @@ export default function JoinGame({ onJoined, onBack }: Props) {
           >
             {joining ? "Joining…" : "Join the table"}
           </button>
+          <PlayerTutorial compact />
         </form>
 
         {sessions.length > 0 && <section className="form-card resume-card">

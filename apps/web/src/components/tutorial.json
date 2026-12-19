@@ -1,0 +1,77 @@
+[
+  {
+    "title": "Your first adventure",
+    "start": 0,
+    "text": "Welcome to Lorekeeper. Imagine a bell ringing beneath a river. The ferrymen have stopped working. Someone in the inn knows why. What would you do? That question is the heart of this game. Let’s play through a few moments together, from joining your friends to facing your first monster."
+  },
+  {
+    "title": "Take a seat",
+    "start": 19.2,
+    "text": "Open the link from your host on your own device. If the table code is already filled in, just enter the name your friends know you by. Choose Join the table. You’ll give your hero a separate name in a moment. If everyone’s watching a shared screen, keep your phone handy. That’s where you’ll make your choices."
+  },
+  {
+    "title": "Meet your hero",
+    "start": 40,
+    "text": "In the waiting room, choose Set up character. Quick build lets you start with a simple question. What sounds fun to play? For this adventure, let’s be a fighter who can stand between danger and a friend. Choose your gender and ancestry, pick a portrait if you like, and give your hero a name. We’ll call ours Ada. Finish by choosing Create character."
+  },
+  {
+    "title": "Know your strengths",
+    "start": 63.6,
+    "text": "This is Ada’s character sheet. Think of it as a reference you can visit whenever you want. Hit points tell you how much punishment Ada can take. Armor class tells you how hard she is to hit. Open What can I do for ideas. The game remembers the numbers and adds them to your rolls."
+  },
+  {
+    "title": "Gather the party",
+    "start": 83.6,
+    "text": "Back in the waiting room, look for your friends. When you’re ready to begin, tap Ready. Once everyone is ready, a short countdown begins. Your host can also start the session. If you’re listening together, let the host’s screen do the talking so you hear one voice."
+  },
+  {
+    "title": "Listen for clues",
+    "start": 101.6,
+    "text": "The Dungeon Master describes what Ada can see and hear. Look for three things. Where are we? Who’s here? And what just changed? Here at the inn, we meet Mara and hear about trouble in the marsh. You can open Read to focus on the story. Exit reading when you’re ready to act."
+  },
+  {
+    "title": "Make a choice",
+    "start": 120.8,
+    "text": "The Story tab is home base. Look at the banner above the question to see who’s choosing. Ada could ask Mara about the town, or talk to the ferrymen. If one of the suggestions captures what you want to do, tap it once. That sends your answer. Take a moment to read the options before you choose."
+  },
+  {
+    "title": "Try your own idea",
+    "start": 141,
+    "text": "You can also choose your own action. Tell the Dungeon Master what you’re trying to achieve. For example, I ask the ferrymen when they last heard the bell, and watch their faces. One clear idea is enough. You can change the wording until you submit your answer. Then give the other players a chance to respond."
+  },
+  {
+    "title": "When to roll",
+    "start": 162.2,
+    "text": "Suppose Ada tries to swim across a rushing river. There’s a chance the current could sweep her away. The Dungeon Master asks for an Athletics check. Open Why am I rolling to see how this works. Tap Roll Athletics. The game rolls a twenty sided die and adds Ada’s modifier."
+  },
+  {
+    "title": "Read the result",
+    "start": 182.6,
+    "text": "The number on the die is just the start. Look for the total. If it meets or beats the difficulty, the check succeeds. With advantage, you keep the higher of two rolls. With disadvantage, you keep the lower one. A failed check can change the situation. Listen for what happened before deciding what to try next."
+  },
+  {
+    "title": "Find your bearings",
+    "start": 204.2,
+    "text": "Lost the thread? Open Journal. Where are we brings up the current scene. Check Quests for your objectives, or Locations for places you’ve discovered. People and the Bestiary fill in as you play. If you want the exact words someone used earlier, open History to search the transcript."
+  },
+  {
+    "title": "Your first fight",
+    "start": 224,
+    "text": "Now imagine two ogres blocking the road. Combat happens in rounds. Initiative decides who goes first. If the game asks you to roll, follow the prompt. On your turn, check the party and enemy lists. Here we have two ogres. Tap the one you mean, and check its number beside the attack button."
+  },
+  {
+    "title": "Look around",
+    "start": 244.4,
+    "text": "Some fights have a map. Jump to the encounter to see where everyone stands. Lines show how far apart the areas are. A barricade can provide cover. If a target is out of reach, you could move closer or choose a ranged attack. You can switch to a list if you prefer."
+  },
+  {
+    "title": "Take your turn",
+    "start": 263.4,
+    "text": "Back in Story, check your action and target, then choose Roll attack. If you hit, follow any prompt to roll damage. You can also defend, move, or use an ability. More actions opens the full list. When you’ve finished, choose End turn. Keep an eye out for reactions while others act."
+  },
+  {
+    "title": "What will you do?",
+    "start": 283.4,
+    "text": "That’s the rhythm of an adventure. Listen to the scene, decide what your hero tries, and discover what happens. If you’re unsure, ask your friends, or open the turn guide beside a decision. Now the bell is ringing again. Will you speak to Mara, follow the river, or try something nobody else has thought of?"
+  }
+]

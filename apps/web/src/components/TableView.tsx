@@ -100,6 +100,7 @@ import StoryStream, { type DraftTurn, type StoryPlayback, type TimedClip } from 
 import StreamStory from "./StreamStory";
 import { SceneCard, StoryDetails } from "./StoryDetails";
 import { AdventureBook, PartyStrip } from "./AdventureBook";
+import PlayerTutorial from "./PlayerTutorial";
 import { JournalMark, LoadingTip, StageCue, useStreamControls } from "./TablePresentation";
 import { useTableEffects } from "./TableEffects";
 import "./table-presentation.css";
@@ -1451,6 +1452,7 @@ export default function TableView({ session, onLeave }: Props) {
           {busy || resolving ? "Please wait…" : "Start session"}
         </button>
       )}
+      {inLobby && <PlayerTutorial compact />}
     </section>
   );
 
@@ -1459,6 +1461,7 @@ export default function TableView({ session, onLeave }: Props) {
       <header className="panel-head">
         <h2>{myCharacter ? "Ready to play" : "Set up your character"}</h2>
       </header>
+      <PlayerTutorial compact />
       <p>
         {myCharacter ? "The session starts in 10 seconds once everyone is ready. The DM can also start it at any time."
           : "Set up your character before marking yourself ready."}
@@ -2172,6 +2175,7 @@ export default function TableView({ session, onLeave }: Props) {
 
         <section id="view-Settings" role="tabpanel" aria-labelledby="tab-Settings" hidden={tab !== "Settings"} className="table-panels">
           <AppearanceSettings canStream={isDm} />
+          {!inLobby && <PlayerTutorial narration={Boolean(speaking || narrating || preparingNarration)} />}
           {!isDm && syncControl && <section className="panel">
             <header className="panel-head"><h2>Narration</h2></header>
             {syncControl}

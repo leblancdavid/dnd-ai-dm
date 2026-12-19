@@ -30,6 +30,41 @@ is running can remove files the test server is serving and cause a 404.
 Run one Playwright command at a time. Separate commands start competing
 servers on the same `data/playwright.db`, which can cause `database is locked`.
 Workers within one command share one server.
+
+#### Player tutorial
+
+The tutorial is a local static video. `PlayerTutorial` mounts its media
+only after the viewer opens it. The waiting-room player unmounts when the
+host starts play. The `optional player tutorial` test in
+`apps/web/test/character-builder.spec.ts` checks phone playback, captions,
+seeking, the transcript fallback and returning to play. On a physical phone,
+also check fullscreen captions and that the first game narration is audible.
+
+To refresh the tutorial after changing the interface, run these commands
+from the repository root with Chromium installed and FFmpeg with libx264
+and AAC on the path:
+
+```sh
+npm run build -w apps/web
+node scripts/tutorial/capture.mjs
+node scripts/tutorial/narrate.mjs
+node scripts/tutorial/render.mjs
+npm run build -w apps/web
+npx playwright test -g "optional player tutorial"
+```
+
+`capture.mjs` uses the built app with a fresh mock campaign and disposable
+database. Never substitute a real table or account. Review the screenshots
+in `data/tutorial` for clipped controls and changes to the example story.
+`chapters.mjs` holds the script. Each line is a spoken caption. `narrate.mjs`
+uses the local Kokoro worker and George voice; the first run may download
+the model. Delete the cached WAVs in `data/tutorial` if changing the voice.
+`render.mjs` uses the clip lengths for the chapter index, captions and slides,
+and adjusts the tempo without shifting pitch. Keep the generated MP4 and VTT
+in `apps/web/public/tutorial` together with `apps/web/src/components/tutorial.json`.
+
+#### Themes and table controls
+
 `character-builder.spec.ts` checks the beginner defaults and saved theme.
 `appearance.spec.ts` checks the Christmas Tree and Santa choices and the
 picker alignment. Browsers with CSS `base-select` center menus over their

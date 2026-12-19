@@ -345,6 +345,14 @@ device, `npm start` serves the built app at `http://127.0.0.1:8787`.
 
 ### Following the adventure
 
+New to the game? Choose **How to play** on the join screen or in the waiting
+room. The [five-minute video](apps/web/public/tutorial/adventure.mp4) follows
+Ada through character creation, a story choice, a skill check, the journal
+and combat. It has English narration, captions, chapter selection and a
+transcript. The host can play it for everyone in the waiting room in Stream
+mode. Starting the session closes it. Reopen it from **Settings** during play.
+Watching is optional and does not mark anyone ready or pause the game.
+
 On a phone, players can use the bottom bar to switch between Story, History,
 Character, Journal and Settings. Story switches to crossed swords during combat.
 Open **Character → What can I do?** for a quick guide, or pin actions to reach
@@ -701,6 +709,8 @@ Auth is a bearer token (or `?token=` for SSE, which cannot set headers).
 
 - [Gameplay and campaign plan](docs/gameplay-and-campaign-plan.md) — rules
   coverage, campaign lengths and generation, session continuity, and player actions.
+- [Future play experience](docs/gameplay-and-campaign-plan.md#future-play-experience) — pacing,
+  narration, campaign memories, exploration and demo readiness.
 - [Campaign preparation and replay](docs/campaign-generation.md) — puzzle audits,
   story continuity, recovery, and scripted or live narration evaluation.
 - Optional Postgres persistence.
