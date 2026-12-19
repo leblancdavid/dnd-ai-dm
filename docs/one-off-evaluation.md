@@ -91,6 +91,72 @@ Long encounters contribute disproportionately to the pooled turn count.
 Compare the fight counts alongside it. These diagnostics leave encounter
 selection, player tactics, mechanical outcomes and historical scores intact.
 
+## Ten-adventure diagnostic on `b0db760` (Round 37)
+
+Compared with Round 27 (`1237fc9`), all ten full plan hashes, levels,
+durations, profiles, party sizes, compositions, difficulties and seeds
+matched in order. Both batches include two unsuccessful children. Use
+the frozen `80c4c28` inputs in ascending order in two separate `--matrix
+--coverage --grade --seats --playable --restart` invocations. Set
+`STORY_PLAN_INPUTS` to semicolon-separated paths for 010–014 (`mixed`
+party, seed 42), then 020–024 (`casters`, seed 53). Use two seats,
+Standard, 100 decisions, mixed input and no private actions. Each group
+cycles impatient, cautious, curious, disruptive and cooperative once.
+This samples one session per generated plan, levels 2–4 and 1–4 hours.
+It cannot establish repeatability per plan or compare authored and
+generated adventures. The choices and DM responses vary between runs.
+
+| Metric | Round 27 | Round 37 |
+| --- | ---: | ---: |
+| Valid turns | 265/267 | 272/273 |
+| Fulfilled submissions | 230/301 | 255/312 |
+| Session mean / population SD (percentage points) | 74.7% / 10.3 | 82.6% / 10.1 |
+| Session p10 / p90 | 50.0% / 85.7% | 61.9% / 89.5% |
+| Sessions at ≥80% fulfillment | 4/10 | 6/10 |
+| Unresolved routine / outstanding actions | 5/146 · 9 | 2/177 · 1 |
+| Victories / defeats / other | 7 / 1 / 2 | 7 / 1 / 2 |
+| Clean endings / sessions with any score ≤2 | 3 / 9 | 3 / 4 |
+| Critical continuity errors / unsupported facts / unpaid promises | 4 / 2 / 2 | 4 / 3 / 2 |
+| Narration / coherence / pacing | 3.1 / 3.1 / 1.9 | 3.6 / 3.7 / 2.8 |
+| Agency / intent / fairness / participation | 3 / 2.5 / 3.3 / 4 | 3.5 / 3.2 / 3.5 / 4.2 |
+| Payoff mean / sessions at ≥4 | 2.7 / 3 | 2.8 / 2 |
+| Unaided solves | 17/19 | 17/21 |
+| Median / p95 response (ms) | 4318 / 8911 | 4063 / 8977 |
+
+Round 37 fulfilled 176/209 suggestions, 40/51 custom submissions and
+39/52 without options. All ten reviews and summaries were present.
+The report flagged four missing snapshots, one missing action, ten
+missing evidence items and one unsubstantiated solve. Keep these gaps
+and the two unsuccessful children in the result.
+
+| Plan | Fulfilled | Outcome | Payoff / 5 | Evidence to review |
+| --- | ---: | --- | ---: | --- |
+| 010 | 24/34 | Clean victory | 4 | Clean ending despite below-target fulfillment |
+| 011 | 68/82 | Decision limit | 1 | Repeated oar search and contradictory ferry and operator locations |
+| 012 | 16/18 | Victory | 3 | Freeing the tortoise leaves the promised return unconfirmed |
+| 013 | 14/16 | Invalid turn | 1 | Pedestal input ended without a valid next question |
+| 014 | 13/21 | Victory | 3 | Warning credits cover guidance from an unconsulted NPC |
+| 020 | 17/19 | Clean defeat | 5 | Ending follows the unresolved danger and both deaths |
+| 021 | 23/29 | Victory | 3 | Reviewer disputed credit for repeating known instructions |
+| 022 | 23/29 | Victory | 3 | Travel stayed blocked after permission and a physical opening |
+| 023 | 43/50 | Victory | 2 | Repeated interviews; promised procession left unconfirmed |
+| 024 | 14/14 | Clean victory | 3 | Full fulfillment with modest payoff |
+
+For regression work, start with 022: the worker moved a crate, repeated
+permission and left the gap open, but travel still forced a fight. Check
+the actual travel gate against the terms and scope of permission. On 011
+the narration located the operator at the landing, then denied contact
+there for lack of a recorded arrival. Track the ferry separately from the
+skiff and its missing oars. Neither case warrants automatic passage when
+permission, transport or safety is genuinely unresolved.
+
+Of 11 fights, three ended in first-round wins and none was rated close.
+The 30-round defeat accounted for all 31 unavailable turns out of 95
+observed across the batch. Only 7/38 turns allowed an action in that
+fight. Its high payoff reflects credible consequences; it does not
+establish good participation. The other long fight allowed all 25
+observed actions over 13 rounds. Keep victory and participation separate.
+
 ## Matched repeat on `f3f1615`
 
 Same plans and protocol as `9523da9`. All eight sessions are included.
