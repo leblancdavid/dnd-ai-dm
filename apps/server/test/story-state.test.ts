@@ -1737,6 +1737,11 @@ test("a private speech citation cannot move a local witness or publish their rep
     assert.equal(checkStoryUpdate({},'Mara replies, “Of course.”',plan,seen,view,[]),null);
   }
   const gone=rememberScene(memory,view,leaves,{npcs:[{npc:0,facet:"location",quote:leaves}]},[],plan);
+  assert.match(checkStoryUpdate({},"Mara has no recorded arrival here.",plan,memory,view,[])!,/already here/);
+  assert.match(checkStoryUpdate({},`Ben cannot ask: Mara has no recorded arrival at ${view.location}.`,plan,memory,view,[])!,/already here/);
+  assert.equal(checkStoryUpdate({},'Ben says, “Mara is not here.”',plan,memory,view,[]),null);
+  assert.equal(checkStoryUpdate({},"Mara is absent at Riverfront.",plan,memory,view,[]),null);
+  assert.equal(checkStoryUpdate({},"Mara has no recorded arrival here.",plan,gone,view,[]),null);
   assert.match(checkStoryUpdate({},'Mara says, “Good morning.”',plan,gone,view,[])!,/arrival/);
   for (const line of [
     'Ben asks the woman for help. Mara grips the handle. “The workers left at dawn.”',
@@ -3199,6 +3204,31 @@ test("earlier answers and terms respect the audience at reunion",()=>{
   assert.deepEqual(recalledAnswers(memory,"Inn",["a","b"],"Tell Ben about missing cargo"),[]);
   assert.equal(witnessedTerms(memory,["a"])?.exchanges.length,1);
   assert.equal(witnessedTerms(memory,["a","b"]),undefined);
+});
+
+test("an explicit crossing records its endpoint without transporting a resident or assuming a return",()=>{
+  const {plan,play,memory,progress}=fixture();
+  plan.areas[1]={...plan.areas[1],id:"island",name:"Island Landing"};
+  const edge={from:"inn",to:"island",description:"A raft crossing takes five minutes."};
+  plan.routes=[edge];
+  plan.preparation!.developments=[];
+  const before=structuredClone(progress);
+  progress.currentAreaId="island";
+  progress.travelledPaths=[{from:"inn",to:"island"}];
+  const witnesses=["a","b"];
+  plan.routes.push({...edge,description:"A bridge spans the river."});
+  assert.deepEqual(witnessTravel(play,before,witnesses),[]);
+  plan.routes.pop();
+  const arrival="The raft carrying the party reaches Island Landing.";
+  assert.deepEqual(witnessTravel(play,before,witnesses),[arrival]);
+  const saved=CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(memory)))!;
+  assert.equal(saved.world?.[0].quote,arrival);
+  assert.deepEqual(saved.world?.[0].witnesses,witnesses);
+  assert.equal(npcPresence(plan,saved,0).areaId,"inn");
+  const island=structuredClone(progress);
+  progress.currentAreaId="inn";
+  witnessTravel(play,island,witnesses);
+  assert.deepEqual(memory.world?.[0].history,[arrival]);
 });
 
 test("only an explicit joint departure on the travelled leg moves a witness and establishes contact after reload",()=>{

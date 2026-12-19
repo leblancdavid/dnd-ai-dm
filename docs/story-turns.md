@@ -293,6 +293,36 @@ purpose from an immediate second act. Permission to pass so the party can
 help a crew leaves the rescue outstanding. The check must match the defenders
 and destination. Test `a request for access` through the saved travel gate.
 
+“Speak to the scout about the lost child and request passage to the shrine”
+is one appeal. `story-passage.ts` binds the Persuasion check to that
+action and exit. For a narrated grant, `story-route.ts` and `story-report.ts`
+require that binding and matching evidence of permission. The scout test
+in `story-key-bank.test.ts` checks that a conditional invitation, unrelated
+speaker or missing binding leaves the gate closed. An old unbound roll
+does not retroactively open a route.
+
+`stationRequest` accepts a position and key at a control panel named in
+the room description only for a single local key bank. Count all devices
+before filtering out settled ones. The panel regression covers a locked
+bank, a second station and the distinction between testing and pressing.
+
+`witnessTravel` records the last observed endpoint of a party crossing
+when one route explicitly specifies a vehicle crossing and duration.
+Companion journeys retain their own arrival records. A crossing alone
+cannot establish the operator's location, a mooring, a return trip or a
+rescue. The raft case in `story-state.test.ts` checks reload and reversal.
+An available resident at their starting location needs no arrival event.
+`story-memory.ts` rejects narration denying their presence while allowing
+quoted testimony and respecting witnessed departures.
+
+For battle narration, `battleApproach` uses public progress for a named
+solved station when it can identify that station uniquely. The final
+prerequisite alone says nothing about an earlier device. Conditional
+NPC guidance in the plan cannot establish a conversation. Check the
+lookout and private bypass cases in `prepared-adventure.test.ts`.
+Victory narration should revisit the opening stakes and acknowledge
+unfinished work without converting an open road into a completed journey.
+
 When a station is solved, `remainingControls` in `story-progression.ts`
 recomputes the next prerequisite with that station settled. If it is the
 only available device in the same room, `dm.ts` can offer inspection before

@@ -62,6 +62,10 @@ export function warningAppeal(text:string) {
 // The purpose of passage is not a second action by the speaker.
 export function passageRequest(text:string) {
   if (/[?;"“”,]|[.!]\s*\S|\b(?:if|unless|not|only|then|or|before|after|until|instead|without)\b/i.test(text)) return;
+  // The subject of the appeal is not an additional undertaking or payment.
+  const spoken=text.trim().match(/^speak to the (\p{L}+) about the ((?:[\p{L}-]+ ){0,2}[\p{L}-]+) and request passage to the (\p{L}+)[.!]?$/iu);
+  if (spoken && !/\b(?:and|pay|promise|offer|give|trade|threaten|agree)\b/i.test(spoken[2]))
+    return {role:spoken[1].toLowerCase(),place:spoken[3].toLowerCase()};
   const request=command(text).match(/^(?:ask|persuade) (\p{L}+?)s? to let (?:us|party) (?:pass|through) to (investigate )?(\p{L}+)( so (?:they|we) can investigate(?: (?!and )\p{L}+){1,3})?( and (?:help|rescue) (?:stranded )?(?:crew|crews|workers|families))?$/u);
   if (!request || request[5] && !request[2] && !request[4]) return;
   return {role:request[1],place:request[3]};

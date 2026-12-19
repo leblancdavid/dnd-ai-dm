@@ -222,7 +222,8 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
           if (r.travel || r.privateTo || !r.beat || from!==map.encounters[index] || j<0 || !same(grant.witnesses,start.seats) ||
               roll?.skill!=="persuasion" || !roll.success ||
               !r.outcomes?.some(o=>o.action===j && o.quote===grant.quote && o.status==="success")) return;
-          const role=passageGrant(r.submissions![j].text,grant.quote,destination.name);
+          const role=passageGrant(r.submissions![j].text,grant.quote,destination.name,
+            roll.challenge===`passage:${index}:${grant.actionId}`);
           if (!role) return;
           if (roll.challenge?.startsWith("passage:") &&
               (roll.challenge!==`passage:${index}:${grant.actionId}` ||

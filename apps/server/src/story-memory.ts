@@ -672,15 +672,23 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
           /\b(?:must|needs? to|has to) be (?:secured|attached|installed|repaired|connected|replaced|removed|unlocked|restored|fixed|opened)\b[^.!?]*\bbefore\b/i.test(line) &&
           !memory?.world?.some(f=>f.quote===line && view.witnesses.every(id=>f.witnesses.includes(id)))))
       return "Do not add an unrecorded prerequisite to the final choice. State the established obstacle or explain the available approaches.";
+    const narration=spoken.replace(/“[^”]*”|"[^"]*"/g," ").split(/(?<=[.!?:])\s+/);
     for (const index of plan.npcs.keys()) {
       const presence=npcPresence(plan,memory,index);
       const locations=update.npcs?.filter(n=>n.npc===index && n.facet==="location") ?? [];
       if (locations.length>1) return "Record one location per person for this scene.";
-      if (presence.areaId===view.areaId && presence.available && !locations.length) continue;
       const names=npcNames(plan,index);
       const movement=locations.length && locationEvidence(locations[0].quote,names,spoken);
       if (movement==="unrelated") return "Cite the named person whose location changed, or omit the location note.";
-      if (presence.areaId===view.areaId && presence.available) continue;
+      if (presence.areaId===view.areaId && presence.available) {
+        // A starting resident needs no arrival event. A third party's
+        // statement about them is testimony, not a change of location.
+        if (movement!=="departure" && presence.witnessedBy(view.witnesses) &&
+            narration.some(line=>!nonEvent(line) && !line.includes("?") && names.some(name=>
+              new RegExp(`^(?:.* because )?${name} (?:has no recorded arrival|has not arrived|is not here|is absent)(?: here| at ${command(view.location)})?$`,"u").test(command(line)))))
+          return "That person is already here. Answer the local request without inventing a new arrival.";
+        continue;
+      }
       const actsHere = dialogueHere(spoken,names) || spoken.split(/(?<=[.!?])\s+/).some(s=>names.some(name=>
         new RegExp(`(?:^| )${name} (?:says|answers|replies|nods|smiles|whispers|murmurs|asks|speaks|calls out|hands|takes|steps forward|points)\\b`).test(command(s.replace(/“[^”]*”|"[^"]*"/g," "))) &&
         !/\b(?:letter|note|recording|message|through|from|across|over the)\b/i.test(s)));
@@ -689,7 +697,7 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
       if ((actsHere || movement) && movement!=="arrival" &&
           !plan.preparation?.developments?.some((d,i)=>d.npc===index && d.areaId===view.areaId &&
             (update.developments?.some(e=>e.index===i) || memory?.developments?.some(e=>e.index===i && e.shown)) && locationEvidence(d.change,names)==="arrival"))
-        return "That speaker has no recorded arrival here. Use a local witness, or establish and record a plausible arrival before dialogue.";
+        return `NPC ${index} has no recorded arrival here. Use a local witness, or establish and record a plausible arrival before dialogue.`;
     }
   }
   if (plan) for (const {role} of openingContacts(plan,memory,view,intents.join(" "))) {

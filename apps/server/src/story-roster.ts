@@ -30,8 +30,21 @@ export function battleApproach(plan:CampaignPlan,index:number,memory:NarrativeMe
   const receipt=memory?.mechanisms?.find(m=>m.index===battle.afterPuzzle && m.outcome &&
     audience.length && audience.every(id=>m.witnesses?.includes(id)));
   const outcome=receipt?.outcome;
-  const leverage=battle.leverage.split(/(?<=[.!?])\s+/).filter(s=>
-    (!/^solving\b/i.test(s) || outcome==="solved") && (!/^bypassing\b/i.test(s) || outcome==="bypassed")).join(" ");
+  // A named station may precede the final prerequisite. Use its actual
+  // public result instead of supplying both hypothetical outcomes.
+  const leverage=battle.leverage.split(/(?<=[.!?])\s+/).flatMap(s=>{
+    const named=s.match(/^A solved ([\p{L} -]+ station) (?:gives|grants|provides)\b/iu);
+    if (named) {
+      const matches=plan.preparation?.puzzles.flatMap((p,i)=>
+        p.title.replace(/^the /i,"").toLowerCase()===named[1].toLowerCase() ? [i] : []);
+      const result=matches?.length===1 && memory?.mechanisms?.find(m=>m.index===matches[0] && m.outcome &&
+        audience.length && audience.every(id=>m.witnesses?.includes(id)));
+      return result && result.progress ? [result.progress] : [];
+    }
+    // A possible source of advice isn't evidence the party consulted them.
+    if (/^[\p{L} -]+['’]s (?:advice|guidance|directions|warning)\b/iu.test(s)) return [];
+    return (!/^solving\b/i.test(s) || outcome==="solved") && (!/^bypassing\b/i.test(s) || outcome==="bypassed") ? [s] : [];
+  }).join(" ");
   return {outcome,progress:receipt?.progress,leverage};
 }
 

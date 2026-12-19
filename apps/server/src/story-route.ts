@@ -94,9 +94,17 @@ export function encounterPassage(plan:CampaignPlan,memory:NarrativeMemory|undefi
     plan.routes.some(r=>r.from===p.from && r.to===p.to || r.to===p.from && r.from===p.to));
 }
 
-export function passageGrant(intent:string,quote:string,destination:string) {
+export function passageGrant(intent:string,quote:string,destination:string,bound=false) {
+  if (!bound && /^speak to /i.test(intent.trim())) return;
   const plain=intent.trim().match(/^(?:ask|persuade) (?:the )?(\p{L}+)s (?:for passage|to let (?:the party|us) (?:pass|through))[.!]?$/iu);
   const directed=directedAppeal(intent,destination) ?? openingRequest(intent)?.slice(0,-1) ?? plain?.[1];
+  if (directed && /^speak to /i.test(intent.trim())) {
+    const opening=quote.match(/^([\p{L} ’'-]+) speaks to the (\p{L}+) about the ([\p{L} -]+) and asks for passage to the (\p{L}+)\. The (\p{L}+) (?:shifts|moves|rolls|pulls) (?:a|the) (?:crate|wagon|cart|barricade|gate|barrier) aside(?:, its [\p{L} -]+)?\. [“"](?:All right\. )?You can go through to the (\p{L}+)\.[”"]$/iu);
+    if (opening && opening[2].toLowerCase()===directed && opening[5].toLowerCase()===directed &&
+        opening[4].toLowerCase()===opening[6].toLowerCase() &&
+        intent.trim().replace(/[.!]$/,"").toLowerCase()===`speak to the ${directed} about the ${opening[3]} and request passage to the ${opening[4]}`.toLowerCase() &&
+        !qualified(quote) && !/\b(?:but|until|only|instead|blocked|locked|pretends?|imagines?)\b/i.test(quote)) return directed;
+  }
   if (directed && new RegExp(`^[\\p{L} ’'-]+ (?:asks|appeals to) the ${directed}s for passage\\. The ${directed}s agree to let the party through[.!]$`,"iu").test(quote))
     return directed;
   const warning=warningAppeal(intent);
@@ -188,7 +196,7 @@ export function recordPassage(plan:CampaignPlan,memory:NarrativeMemory,area:stri
       (memory.passages??=[]).push({...edge,grant:{actionId,playerId,quote:action.evidence,witnesses:[...witnesses]}});
       return;
     }
-    const role=passageGrant(text,action.evidence,dest.name);
+    const role=passageGrant(text,action.evidence,dest.name,rolls[0].challengeId===passageId(index,actionId));
     if (rolls[0].challengeId?.startsWith("passage:") &&
         (rolls[0].challengeId!==passageId(index,actionId) || passageTerms(plan,index)?.defenders!==`${role?.toLowerCase()}s`)) continue;
     if (guard.prep?.passage) {

@@ -1139,6 +1139,15 @@ function earlyGong(puzzle:Puzzle,index:number) {
 export function stationRequest(plan:CampaignPlan,index:number,text:string) {
   const puzzles=plan.preparation?.puzzles;
   const area=puzzles?.[index]?.areaId;
+  // A spoken location may qualify a key, but never disambiguates two
+  // devices or changes a test into a press.
+  const located=text.trim().match(/^((?:press|test) the (?:left|middle|right) key) (?:at|on) the (?:control )?(pedestal|panel|console|instrument|board)[.!]?$/i);
+  if (located) {
+    const site=plan.areas.find(a=>a.id===area);
+    if (site && puzzles?.[index]?.mechanics?.keyBank && puzzles.filter(p=>p.areaId===area).length===1 &&
+        new RegExp(`\\bcontrol ${located[2]}\\b`,"i").test(site.description)) return located[1];
+    return;
+  }
   // A bare position can identify a key only when there is one device in
   // the room. Resolve before filtering out completed or unavailable devices.
   const short=text.trim().match(/^(press|test) (?:the )?(left|middle|right)[.!]?$/i);

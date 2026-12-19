@@ -170,6 +170,13 @@ test("a bypass starts a confrontation without advertising the solve benefit",asy
   plan.encounters[index].setup="The stone parapet offers cover only if the lock is solved.";
   assert.ok(unavailableCover(plan,area.id,memory,witnesses,"The parapet provides good cover."));
   assert.ok(!unavailableCover(plan,area.id,memory,witnesses,"The oak tree offers cover."));
+  plan.mainStory.climax!.requiredBattle!.leverage="A solved lookout station gives cover; its bypass exposes the path. Rina’s directions identify cover.";
+  plan.preparation!.puzzles.push({...plan.preparation!.puzzles[0],title:"The Lookout Station"});
+  assert.equal(roster().approach!.leverage,"");
+  memory.mechanisms.push({index:1,completedSteps:0,outcome:"bypassed",witnesses,progress:"The screen falls."});
+  assert.equal(roster().approach!.leverage,"The screen falls.");
+  memory.mechanisms[1].witnesses=witnesses.slice(0,1);
+  assert.equal(roster().approach!.leverage,"");
 });
 
 test("a free reset and new preview remain one reversible operation, with no implied commitment",async()=>{

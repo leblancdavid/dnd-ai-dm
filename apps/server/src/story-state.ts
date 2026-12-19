@@ -355,7 +355,7 @@ export function liveVictory(play:CampaignPlay,progress:CampaignProgress,stages:(
 }
 
 export function victoryInstruction(index:number,route:number,evidence:string) {
-  return `Close the story with record_story_checkpoint, index ${index}, resolved, questStatus completed, route ${route}. Begin the outcome with this exact sentence and cite it as text: ${evidence} Use only public evidence. Keep each action with its actor. Release does not imply transport or reunion. Give a separate personal epilogue and quote it as epilogue.`;
+  return `Close the story with record_story_checkpoint, index ${index}, resolved, questStatus completed, route ${route}. Begin the outcome with this exact sentence and cite it as text: ${evidence} Use only public evidence. Keep each action with its actor. If people were waiting in the opening, say what they can do now and what still needs doing. Release does not imply transport or reunion. An open route does not prove a journey. Give a separate personal epilogue and quote it as epilogue.`;
 }
 
 /** Only a public one-shot with a saved proof and a speakable prepared coda
@@ -644,6 +644,17 @@ export function witnessTravel(play:CampaignPlay,before:CampaignProgress,witnesse
   const settled=settledPuzzles(memory,before);
   const lines:string[]=[];
   const trip=pendingJourney(plan,memory,from,witnesses);
+  // Record the last observed endpoint of an explicit crossing. This says
+  // nothing about ownership, passengers, mooring or a future return trip.
+  const edges=plan.routes.filter(r=>r.from===from && r.to===to || r.to===from && r.from===to);
+  const crossing=edges.length===1 && edges[0].description.match(/^A (?:two-way )?(ferry|boat|raft|barge|canoe|gondola) crossing takes (?:about )?(?:\d+|[\p{L}-]+) minutes?[.!]?$/iu);
+  const destination=plan.areas.find(a=>a.id===to);
+  if (crossing && destination && !trip) {
+    const vehicle=crossing[1].toLowerCase();
+    const quote=`The ${vehicle} carrying the party reaches ${destination.name}.`;
+    currentFact(memory,`last party crossing by ${vehicle}`,quote,witnesses);
+    lines.push(quote);
+  }
   for (const a of memory.actions ?? []) delete a.nextJourney;
   if (trip?.to===to) {
     const npc=trip.npc;

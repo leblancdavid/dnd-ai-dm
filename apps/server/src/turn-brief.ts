@@ -437,7 +437,7 @@ export function publicPayoff(plan:CampaignPlan,areaId:string,memory:NarrativeMem
     releases:work.flatMap(a=>a.release ? [{location:a.location,evidence:a.evidence,limit:"Release alone does not establish transport or arrival."}] : []),
     completedStations:witnessedStations(plan,memory,seats,party),
     inspections:publicInspections(memory,seats),
-    attribution:"Connect the final decision to one earlier contribution by a different hero when witnessed. Credit a station operation only to its recorded operator. Reading clues is separate. Preserve what inspections established, even if the motive or wider cause is unknown.",
+    attribution:"Connect the final decision to one earlier contribution by a different hero when witnessed. Credit a station operation only to its recorded operator. Reading clues is separate. Preserve what inspections established, even if the motive or wider cause is unknown. Repeating instructions earns no extra advantage.",
     route:finale.route,result:objective.result,consequence:route.consequence,decision:proof.quote,
     ...endingAccounts(plan,memory,seats),
     costs:memory.mechanisms?.flatMap(m=>m.cost && shared(m.witnesses) ? [m.cost] : []),

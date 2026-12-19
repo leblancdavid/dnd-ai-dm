@@ -27,6 +27,23 @@ const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third
   bypass:"Use the spare tank",cost:"The last tank of clean water empties."};
 const positions = ["left","middle","right"];
 
+test("a local control panel qualifies one key bank without bypassing lockout or ambiguous stations",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
+  plan.preparation!.puzzles=[compileKeyBank(seed)];
+  plan.areas.find(a=>a.id==="inn")!.description="A control panel stands beside the pump.";
+  const text="Press the left key at the panel.";
+  const move=(request:string)=>preparedMove(plan,"inn",request,new Set());
+  assert.ok(move(text));
+  assert.deepEqual(move(text),move("Press the left key."));
+  assert.deepEqual(move(text.replace("Press","Test")),move("Test the left key."));
+  assert.equal(preparedMove(plan,"inn",text,new Set(),[{index:0,locked:true}]),undefined);
+  for (const bad of [text.replace("panel","console"),text.replace("left ",""),text.replace("."," if safe.")])
+    assert.equal(move(bad),undefined);
+  plan.preparation!.puzzles.push(compileKeyBank({...seed,title:"Another pump"}));
+  assert.equal(preparedMove(plan,"inn",text,new Set([1])),undefined);
+});
+
 test("numbered instruments use the full local route for selection and evidence",()=>{
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
   const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
@@ -497,6 +514,36 @@ test("a persuasion retry separates the concession from an unrelated refusal",()=
   const concession="Ada’s appeal wins the crew more time.";
   assert.match(check(`${concession} The captain says, “I won’t let you open the gate.”`)!,/specific concession/);
   assert.equal(check(concession),null);
+});
+
+test("a conversation about a problem can earn access only on the checked edge",()=>{
+  const {plan,index,from,to,witnesses,settled}=guardedRoute();
+  plan.areas[1].name="Mountain Shrine";
+  plan.encounters[index].alternatives="Persuade the scouts to open the gate, or force a passage. The scouts are guarding access.";
+  plan.encounters[index].prep!.trigger="The scouts refuse passage if the heroes attack.";
+  assert.equal(travelObstacle(plan,from,to,emptyMemory(),settled)?.kind,"guard");
+  const text="Speak to the scout about the lost child and request passage to the shrine.";
+  const action={actionId:"ask",playerId:"a",text};
+  const check={skill:"persuasion" as const,dc:15,reason:"Convince the scouts to allow passage."};
+  const challengeId=actionCheckId(plan,from,action,check);
+  assert.equal(challengeId,`passage:${index}:ask`);
+  assert.deepEqual(clauses(text),[text]);
+  for (const other of [text.replace("shrine","summit"),text.replace("scout","priest"),text.replace("lost child","child and pay")])
+    assert.equal(actionCheckId(plan,from,{...action,text:other},check),null);
+  const grant="Ada speaks to the scout about the lost child and asks for passage to the shrine. The scout moves a cart aside. “You can go through to the shrine.”";
+  const crossing=(quote:string,id:string|null=challengeId)=>{
+    const memory=emptyMemory();
+    const round={party:true,actions:[action],results:[{playerId:"a",skill:check.skill,challengeId:id,success:true,summary:"Recorded"}]};
+    trackActions(memory,plan.areas[0].name,round,[{action:0,status:"success",quote}],undefined,false,false,witnesses,["Ada"]);
+    recordPassage(plan,memory,from,round,witnesses,settled);
+    assert.equal(memory.defeatedEncounters,undefined);
+    return travelObstacle(plan,from,to,memory,settled);
+  };
+  assert.equal(crossing(grant),undefined);
+  assert.equal(crossing(grant,null)?.kind,"guard");
+  for (const line of [grant.replace("scout moves","priest moves"),grant.replace("shrine.”","summit.”"),
+      grant.replace("shrine.”","shrine if you pay.”"),grant.replace("The scout moves a cart aside. ","")])
+    assert.equal(crossing(line)?.kind,"guard");
 });
 
 test("a request for access binds one destination without completing the party's future rescue",()=>{
