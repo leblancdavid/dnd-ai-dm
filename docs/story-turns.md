@@ -116,6 +116,16 @@ of clues following the named catch. `caughtObjectFinding` only relaxes
 the repeated verb requirement. The ordinary inspection evidence and roll
 checks still apply. An adjective alone does not answer the search.
 
+An opening area can opt into `movingItems` for a supply of separate,
+freely openable objects. `movingItemRound` handles the first public round
+only. A player can follow the group, inspect it, or catch one object to
+inspect or open. Request a separate Sleight of Hand check per catcher.
+Only an actual successful opening reveals the contents. A missed object
+slips out of reach. Keep the group rescue and its later payoff separate.
+Earlier actions, particular contested objects, other operations and
+unsupported checks need normal adjudication. The prepared adventure
+regression covers every pair of die outcomes with parcels and bottles.
+
 An inspection of an object and a detail at its edge can use one finding
 when the authored command and both subject aliases match at the same site.
 See the marble basin regression in `prepared-adventure.test.ts`.

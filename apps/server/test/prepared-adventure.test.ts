@@ -47,6 +47,55 @@ test("a public route needs a unique adjacent destination and consent on this leg
   assert.equal(play.progress!.currentAreaId,from);
 });
 
+test("distinct moving objects get separate checks without awarding the whole rescue",async()=>{
+  const generated=await generateScenario(christmas);
+  const {plan}=generated,area=plan.areas[0];
+  const party=benchmarkParty(2,3,BENCHMARK_PARTY),witnesses=party.map(h=>h.playerId!);
+  const progress=campaignLobby(christmas,generated).play.progress!;
+  const view={areaId:area.id,location:area.name,witnesses};
+  for(const [singular,plural,direction] of [["parcel","parcels","uphill"],["bottle","bottles","downstream"]]) {
+    if(singular==="bottle") area.movingItems={...area.movingItems!,singular,plural,direction,destination:"the mill",
+      outside:"A blue mark shows the miller's seal.",inside:"Inside is a rolled scrap of paper.",
+      arrival:"The mill wheel is churning the water."};
+    const batch=(texts:string[])=>{
+      const memory=emptyMemory();
+      const actions=party.map((h,i)=>({actionId:`act-${i}`,playerId:h.playerId!,characterId:h.id,text:texts[i]}));
+      const round:SkillCheckRound={actions,party:true,results:[]};
+      trackActions(memory,area.name,round,undefined,undefined,false,false,witnesses,party.map(h=>h.name));
+      const propose=()=>localProposal({plan,area,memory,party,actions,results:round.results,settled:new Set(),battleWon:false,puzzleScene:false});
+      return {propose,round,memory};
+    };
+    const first=`Catch and open a ${singular} from the stack sliding ${direction}.`;
+    const second=`Catch and inspect one of the ${plural} sliding ${direction}.`;
+    for(const left of [true,false]) for(const right of [true,false]) {
+      const {propose,round,memory}=batch([first,second]);
+      for(const [i,success] of [left,right].entries()) {
+        const request=propose();
+        assert.ok(request?.kind==="check");
+        assert.equal(request.check.characterId,party[i].id);
+        round.results.push({playerId:witnesses[i],skill:"sleightOfHand",success,challengeId:null,summary:`Roll ${i}`});
+      }
+      const proposal=propose();
+      assert.ok(proposal?.kind==="decision",`${singular} ${left} ${right}`);
+      assert.equal(proposal.text.includes(area.movingItems!.inside),left);
+      assert.equal(proposal.text.includes(area.movingItems!.outside),right);
+      const turn={plan,progress,memory,party,view,round,stages:[],victory:false,privateTurn:false,
+        text:proposal.text,update:proposal.prompt.story,question:proposal.prompt.question};
+      const verdict=assessTurn(turn);
+      assert.ok(verdict.accepted,JSON.stringify(verdict));
+      const saved=commitTurn(turn,true);
+      assert.equal(saved.branchResults?.length ?? 0,0);
+      assert.equal(saved.actions?.filter(a=>a.check).length,2);
+    }
+    assert.equal(batch([`Follow the ${direction}-moving ${plural} and inspect their destination.`,
+      `Inspect the ${plural} sliding ${direction} for a cause or clue.`]).propose()?.kind,"decision");
+    assert.equal(batch([first,`Catch and open the same ${singular}.`]).propose(),undefined);
+    const stale=batch([first,second]);
+    stale.memory.actions!.push({...stale.memory.actions![0],actionId:"prior",status:"resolved"});
+    assert.equal(stale.propose(),undefined);
+  }
+});
+
 test("a detail at an object's edge needs a matching public inspection of both subjects",async()=>{
   const {plan}=await generateScenario(brief);
   const area=plan.areas[0];

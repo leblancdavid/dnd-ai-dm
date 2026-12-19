@@ -221,6 +221,12 @@ export const CampaignBlueprintSchema = z.object({
     name: detail,
     description: detail,
     arrivals: z.object({ first: detail, peaceful: detail, urgent: detail, setback: detail, changed: detail }).optional(),
+    movingItems:z.object({
+      singular:key,plural:key,direction:key,destination:key,
+      outside:z.string().min(10).max(140),inside:z.string().min(10).max(140),arrival:z.string().min(10).max(140),
+      check:PlannedSkillCheckSchema,
+      question:z.string().min(8).max(160),suggestions:z.array(key).length(2),
+    }).optional().describe("First public turn only. Enough separate, freely openable moving objects for each hero. One catch never rescues the whole group."),
     observations: z.array(z.object({
       kind: z.enum(["inspect","read","ask","collect","test"]).optional(),
       publicIntroduction:z.literal(true).optional().describe("Only an opening witness's unconditional public answer."),

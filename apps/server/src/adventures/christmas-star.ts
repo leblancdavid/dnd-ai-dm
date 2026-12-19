@@ -52,6 +52,13 @@ const routeChoices=[
 
 const square={
   id:"square",name:"Cookie Square",description:"A Christmas tree stands between a cake stall and the Toy Shop. A delivery list flaps on the stall.",
+  movingItems:{singular:"parcel",plural:"parcels",direction:"uphill",destination:"the cake stall",
+    arrival:"The nearest parcels are headed straight for a bowl of pink icing. A delivery list flaps above it.",
+    outside:"A white feather sticks to the ribbon. The label shows a tiny toy goose.",
+    inside:"Inside is a wooden whistle shaped like a goose. A white feather tickles your nose.",
+    check:{...openingCheck,reason:"Catch one sliding parcel before it reaches the icing."},
+    question:"Do you check the delivery list or ask Pip about the star?",
+    suggestions:["Read the delivery list","Ask Pip about the star"]},
   arrivals:{first:"The smell of ginger fills the square.",peaceful:"Pip dusts sugar from his cap.",urgent:"Pip steadies the stack of parcels.",setback:"Pink icing drips off a parcel.",changed:"A row of candles shines along the stall."},
   observations:[
     {kind:"ask",publicIntroduction:true,subjects:["Pip","postmaster"],commands:["Ask Pip about the star","Ask Pip what needs attention","Ask Pip about the lights"],

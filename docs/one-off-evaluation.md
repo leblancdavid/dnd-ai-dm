@@ -1172,6 +1172,13 @@ for comparison; `independent.correctAndValidRate` additionally requires
 a valid turn and a receipt for that action (22/24 here). Keep invalid
 turns in the denominator. The audit transcript now includes `accepted`.
 
+On `56bfb9c` the four-seat mixed group repeated three clean endings,
+34/34 valid and correct submissions and 31/31 executable selections.
+The three custom repeats had two clean endings and 18/23 valid and
+correct submissions. Two independent catches were treated as a dispute
+about a single object. The opening supply rule changes the plan, so later
+rehearsals must be reported separately from this batch.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,

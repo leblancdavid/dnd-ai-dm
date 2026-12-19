@@ -9,7 +9,7 @@ import { puzzleQuestion, socketDecision, writtenClue } from "./story-puzzles";
 import { informationRound, proofFor, type InspectionProof } from "./story-round";
 import { blockedStations, preparedPassageGrant, travelObstacle, travelParty } from "./story-route";
 import { currentOption, preparedAppeal } from "./story-options";
-import { copyWithdrawalPattern, deferredRetry, journeyOffer, journeyOptions, openAction, pendingDecision, preparedRelease, proposedTripText, superseded, withdrawIntent } from "./story-state";
+import { checkDisposition, copyWithdrawalPattern, deferredRetry, journeyOffer, journeyOptions, openAction, pendingDecision, preparedRelease, proposedTripText, superseded, withdrawIntent } from "./story-state";
 
 type Action=SkillCheckRound["actions"][number] & {characterId:string};
 type LocalRound={
@@ -20,6 +20,59 @@ type LocalRound={
 type Proposal=
   | {kind:"check"; check:NonNullable<Action["plannedCheck"]> & {characterId:string}}
   | {kind:"decision"; text:string; prompt:RequestDecisionInput & {story:StoryUpdate}};
+
+// Independent objects in the opening scene. The authored permission expires
+// after this round; a later visit cannot replenish them or repeat the catch.
+function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:string[],witnesses:string[]):Proposal|undefined {
+  const items=area.movingItems;
+  if(!items || area.id!==plan.openingAreaId || !memory || memory.finale || items.check.skill!=="sleightOfHand" ||
+      memory.branchResults?.length || memory.custody?.length || memory.mechanisms?.length ||
+      new Set(actions.map(a=>a.playerId)).size!==actions.length ||
+      new Set(actions.map(a=>a.actionId)).size!==actions.length ||
+      new Set(results.map(r=>r.playerId)).size!==results.length ||
+      memory.actions?.length!==actions.length ||
+      actions.some(a=>!a.actionId || a.operation || a.plannedCheck!==undefined || a.suggestionIndex!==undefined ||
+        authoredCheck(plan,area.id,a.text) || !memory.actions?.some(r=>r.actionId===a.actionId &&
+          r.playerId===a.playerId && r.intent===a.text && r.location===area.name &&
+          (r.status==="pending" || r.status==="awaiting-roll") && !r.conflict && !r.evidence &&
+          !r.steps?.some(s=>s.done) && r.witnesses?.length===witnesses.length && witnesses.every(id=>r.witnesses!.includes(id)) &&
+          (!r.check || results.some(result=>result.playerId===a.playerId && result.summary.slice(0,400)===r.check))))) return;
+  const {singular,plural,direction,destination,check}=items;
+  if(![singular,plural,direction].every(s=>/^[\p{L}-]+$/u.test(s)) ||
+      memory.world?.some(f=>words(f.subject).some(w=>w===singular || w===plural)) ||
+      [items.outside,items.inside,items.arrival].some(s=>superseded(memory,s))) return;
+  const targets=[`${plural}`,`${plural} sliding ${direction}`,`${direction}-moving ${plural}`,`${direction}-sliding ${plural}`,`sliding ${plural}`];
+  const one=[singular,`${direction}-sliding ${singular}`,`${direction}-moving ${singular}`,
+    `sliding ${singular}`,`${singular} from the stack sliding ${direction}`]
+    .map(label=>`${/^[aeiou]/i.test(label)?"an":"a"} ${label}`).concat(targets.map(s=>`one of the ${s}`));
+  const parsed=actions.map(a=>{
+    const text=a.text.trim().replace(/[.!]$/,"").toLowerCase();
+    const catchOne=text.match(/^catch and (open|inspect|examine) (.+?)(?: for clues)?$/);
+    if(catchOne && one.includes(catchOne[2])) return {verb:catchOne[1],target:catchOne[2]};
+    if(targets.some(s=>text===`follow the ${s} and inspect their destination`)) return {verb:"follow"};
+    if(targets.some(s=>[""," for clues"," for a cause or clue"].some(end=>text===`inspect the ${s}${end}`))) return {verb:"observe"};
+  });
+  if(parsed.some(p=>!p) || results.some(r=>r.skill!==check.skill || r.success===undefined || r.challengeId!==null ||
+      !actions.some((a,i)=>a.playerId===r.playerId && parsed[i]?.target))) return;
+  const outcomes:NonNullable<StoryUpdate["outcomes"]>=[];
+  for(const [action,a] of actions.entries()) {
+    const hero=names[action],{verb,target}=parsed[action]!;
+    if(!target) {
+      const lead=verb==="follow" ? `${hero} follows the ${plural} ${direction} and inspects their destination at ${destination}.` :
+        `${hero} inspects the ${plural} sliding ${direction}.`;
+      outcomes.push({action,status:"resolved",quote:`${lead} ${verb==="follow"?items.arrival:items.outside}`});
+      continue;
+    }
+    const roll=results.find(r=>r.playerId===a.playerId);
+    if(!roll) return {kind:"check",check:{...check,characterId:a.characterId}};
+    const quote=roll.success ? `${hero} catches one ${singular}. ${hero} ${verb}s ${target.replace(/^an? /,"the ")}. ${verb==="open"?items.inside:items.outside}` :
+      `${hero} cannot catch ${target}. It slips past, out of reach.`;
+    outcomes.push({action,status:roll.success?"success":"failure",quote});
+  }
+  if(outcomes.some(o=>o.quote.length>400) || checkDisposition({actions,results,party:true},outcomes,names)) return;
+  return {kind:"decision",text:outcomes.map(o=>o.quote).join("\n\n"),prompt:{playerId:null,question:items.question,
+    suggestions:items.suggestions,suggestionChecks:[null,null],story:{outcomes}}};
+}
 
 // A table may divide the visible documents between several readers.
 // Require the complete set of freely readable sources at one fresh station.
@@ -219,6 +272,10 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
   const shared=(text:string,question:string,suggestions:string[],outcomes:StoryUpdate["outcomes"]):Proposal=>
     ({kind:"decision",text,prompt:{playerId:null,question,suggestions,suggestionChecks:suggestions.map(()=>null),story:{outcomes}}});
 
+  if(area.movingItems && !puzzleScene && !danger && !conflict && !battleWon) {
+    const batch=movingItemRound(turn,names,witnesses);
+    if(batch && (batch.kind==="check" || valid(batch.text,batch.prompt.story))) return batch;
+  }
   if(!solo && puzzleScene && !danger && !conflict && !battleWon && !results.length) {
     const batch=sharedReadings(turn,names,witnesses);
     if(batch && valid(batch.text,batch.prompt.story)) return {kind:"decision",...batch};
