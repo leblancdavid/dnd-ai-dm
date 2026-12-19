@@ -440,6 +440,15 @@ export function checkSetback(intent:string, quote:string) {
         /^(?:but |yet |however,? )?(?:the )?[\p{L} -]+ (?:slips|breaks free|comes loose)(?: free| away| loose| out of [\p{L} ’'-]+)?[.!]$/iu.test(line) &&
         subjectMatch(intent,line))) return true;
   if (!thwarted(quote)) return false;
+  // A finding attached to the caught object describes its exterior. Keep
+  // every other setback, including a stuck target or a failed inspection.
+  if(/^catch and (?:inspect|examine) /i.test(intent)) {
+    const [caught,detail,...remaining]=quote.split(/(?<=[.!?])\s+/);
+    const actor=caught.match(/^([\p{L} ’'-]+) catches /u)?.[1];
+    const finding=detail?.match(/^([\p{L} ’'-]+) (?:sees|finds|notices) (?:a|an) ([\p{L} -]+) stuck to its [\p{L} -]+[.!]$/iu);
+    if(actor && finding?.[1]===actor && subjectMatch(intent,caught) && !subjectMatch(intent,finding[2]) &&
+        !thwarted([caught,detail.replace(/ stuck to its /i," attached to its "),...remaining].join(" "))) return false;
+  }
   if (helpExchange(intent,quote)) return false;
   const [approach,impact,...rest]=quote.split(/(?<=[.!?])\s+/);
   const actor=approach.match(/^([\p{L} ’'-]+) approaches /u)?.[1];

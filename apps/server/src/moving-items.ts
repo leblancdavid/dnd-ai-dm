@@ -37,7 +37,7 @@ export function movingRequest(items:Supply,location:string,input:string):Request
     .map(label=>`${/^[aeiou]/i.test(label)?"an":"a"} ${label}`).concat(group.map(s=>`one of the ${s}`),`the nearest sliding ${singular}`);
   const topics=items.topics?.map(normalize).filter(s=>/^[\p{L} '-]+$/u.test(s) &&
     !/\b(?:and|or|if|then|unless|without|before|after)\b/i.test(s)) ?? [];
-  const purposes=[""," for clues"," for a cause or clue"," for what is moving them",
+  const purposes=[""," for clues"," for a clue"," for a cause or clue"," for what is moving them",
     ...topics.flatMap(topic=>[` for a clue to ${topic}`,` for a visible connection to ${topic}`,
        ` for a source of ${topic}`,` for the cause of ${topic}`,` to investigate ${topic}`])];
   const catchOne=text.match(/^catch and (open|inspect|examine) (.+)$/);
@@ -55,9 +55,11 @@ export function movingRequest(items:Supply,location:string,input:string):Request
     const here=normalize(location);
     const local=["across","through","in"].map(prep=>` ${prep} ${here}`).find(s=>follow[1].endsWith(s));
     const route=local ? follow[1].slice(0,-local.length) : follow[1];
-    const trail=route.match(/^(.+?) trail of (.+?) and (?:inspect|examine) where it leads$/);
-    if(trail && trail[1]===direction && group.includes(trail[2]))
-      return {kind:"follow",trail:true,inspection:"where it leads"};
+    const trail=route.match(/^(.+?) trail of (.+?)(?: and (?:inspect|examine) (where it leads)| towards? (.+))?$/);
+    // A guessed destination is not an exit. Report where the trail
+    // actually goes, and only recognize authored subjects of inquiry.
+    if(trail && trail[1]===direction && group.includes(trail[2]) && (!trail[4] || topics.includes(trail[4])))
+      return {kind:"follow",trail:true,inspection:trail[3]};
     for(const label of group) {
       if(!route.startsWith(label)) continue;
       const suffix=route.slice(label.length);
@@ -68,6 +70,8 @@ export function movingRequest(items:Supply,location:string,input:string):Request
       const inspect=tail.match(/^ and (?:inspect|examine) (their (?:destination|path|route)|where they lead)$/);
       if(inspect) return {kind:"follow",visual,inspection:inspect[1]};
       if(visual) continue;
+      if(/^ and (?:inspect|examine) them for (?:a clue|clues)$/.test(tail))
+        return {kind:"follow",inspection:"them for clues",motion:!!items.motion};
       const motion=tail.match(/^ and (?:inspect|examine) (what is (?:moving|pulling|pushing) them)$/);
       if(motion && items.motion) return {kind:"follow",inspection:motion[1],motion:true};
       if(source && tail===" to their source") return {kind:"source"};
@@ -78,13 +82,13 @@ export function movingRequest(items:Supply,location:string,input:string):Request
   if(inspect) for(const label of [...group,`nearest ${singular} sliding ${direction}`,`nearest ${direction}-moving ${singular}`,`nearest ${direction}-sliding ${singular}`]) {
     if(!inspect[1].startsWith(label)) continue;
     const tail=inspect[1].slice(label.length);
-    if(/^ for (?:a clue|clues) to what is (?:moving|pulling|pushing) (?:it|them)$/.test(tail) && items.motion)
+    if(/^ for (?:a clue|clues) (?:to|about) what is (?:moving|pulling|pushing) (?:it|them)$/.test(tail) && items.motion)
       return {kind:"observe",motion:true};
     if(purposes.includes(tail)) return {kind:"observe",motion:!!tail && !!items.motion};
     const route=tail.match(/^ for their (source|destination)( and (?:any )?(?:unusual )?contents)?$/);
     if(route && (route[1]!=="source" || source) && (!route[2] || items.concealed))
       return {kind:"observe",source:route[1]==="source",destination:route[1]==="destination",contents:!!route[2]};
-    if(/^ for (?:a (?:visible )?clue to their destination|a trail or clue)$/.test(tail))
+    if(/^ for (?:a (?:visible )?clue to their destination|a trail or clue|their destination and any (?:visible )?clues?)$/.test(tail))
       return {kind:"observe",destination:true};
     if(source && /^ for (?:their source and any (?:visible )?clues?|a visible source or clue)$/.test(tail))
       return {kind:"observe",source:true};

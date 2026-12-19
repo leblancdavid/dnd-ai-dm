@@ -427,7 +427,7 @@ function sessionActions(events:z.infer<typeof trace>,raw:unknown) {
 
 export function storyReport(logs:string[]) {
   const diagnostics:{runId?:string;planHash?:string;termination:string;gameVerified:boolean;
-    clean?:boolean;severe?:boolean;decisions?:number;decisionLimitReached?:boolean;
+    clean?:boolean;severe?:boolean;decisions?:number;decisionLimitReached?:boolean;gradingStage?:string;
     scores?:Session["scores"];fulfillment?:number|null;
     reasons:string[];firstInvalidOrdinal?:number;failedChecks:number;withdrawals:number;retries:number;
     actions?:ReturnType<typeof sessionActions>;finalGoals?:Record<string,number>}[]=[];
@@ -650,7 +650,8 @@ export function storyReport(logs:string[]) {
         if (malformedRun || turns!==run.turns) reasons.add("inconsistent-actions");
         if (run.performance.openActions) reasons.add("open-actions");
         if (observed.has("rejected") || observed.has("omitted")) reasons.add("invalid-action");
-        if (!audit || row.gradingError) reasons.add("missing-review");
+        if (!audit) reasons.add("missing-review");
+        if (audit && row.gradingError) reasons.add("postgame-audit");
         if (audit?.criticalContinuityErrors?.length) reasons.add("continuity");
         if (audit?.unsupportedFacts?.length) reasons.add("unsupported-fact");
         if (audit?.unpaidPromises?.length) reasons.add("forgotten-promise");
@@ -659,6 +660,8 @@ export function storyReport(logs:string[]) {
         const ids=events?.flatMap(e=>e.submissions?.map(s=>s.id) ?? []) ?? [];
         const actions=events && sessionActions(events,row.goals);
         diagnosis={runId:row.runId,planHash:run.planHash,termination:run.termination,
+          ...(row.gradingError && ["story_review","heard_review","seat_review","spoken_operation","deduction_audit"].includes(row.gradingStage)
+            ? {gradingStage:row.gradingStage} : {}),
           gameVerified:!!game && !["unverified-game","duplicate","inconsistent-actions"].some(r=>reasons.has(r)),
           reasons:[...reasons],firstInvalidOrdinal:events && !verified ? cursor.ordinal : undefined,
           failedChecks:observed.get("failure") ?? 0,withdrawals:observed.get("abandoned") ?? 0,

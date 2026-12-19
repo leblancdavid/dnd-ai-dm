@@ -237,7 +237,7 @@ export const CampaignBlueprintSchema = z.object({
     }).optional().describe("Two compatible requests to contain a spill and clear debris using freely available materials."),
     observations: z.array(z.object({
       kind: z.enum(["inspect","read","ask","collect","test"]).optional(),
-      steadyToRead:z.object({hazard:key}).optional().describe("A flapping public notice that two readers can steady in place without taking it."),
+      steadyToRead:z.object({hazard:key,above:z.array(key).max(4).optional()}).optional().describe("A flapping public notice that two readers can steady in place without taking it."),
       publicIntroduction:z.literal(true).optional().describe("Only an opening witness's unconditional public answer."),
       publicReply:z.literal(true).optional().describe("An unconditional local witness account, without terms or state changes."),
       onArrival:z.literal(true).optional().describe("Offer the first public command when the party first enters."),

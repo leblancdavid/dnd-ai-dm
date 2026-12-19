@@ -223,15 +223,16 @@ function exteriorTest(area:Area,request:string) {
 
 // A reversible test may explicitly pair lifting a surface with looking
 // underneath. Keep the submitted wording in the receipt for both steps.
-// No lasting change to the surface, possession or access is implied.
+// Only a reader who asks to steady the notice handles it. No transfer.
 function jointReading(area:Area,requests:string[]) {
-  if(requests.length!==2) return;
+  if(requests.length!==2 || !requests.some(text=>text.startsWith("grab "))) return;
   const matches=area.observations?.filter(o=>{
     if(o.kind!=="read" || !o.steadyToRead || o.requires) return false;
     const subject=normalize(o.subjects[0]),hazard=normalize(o.steadyToRead.hazard);
     if(![subject,hazard].every(s=>/^[\p{L} -]+$/u.test(s) && !interpret(s).clarify)) return false;
-    const labels=[subject,`flapping ${subject}`];
+    const labels=[subject,`flapping ${subject}`].flatMap(s=>[s,...(o.steadyToRead!.above ?? []).map(place=>`${s} above the ${normalize(place)}`)]);
     return requests.every(text=>labels.some(label=>[""," aloud"].some(aloud=>
+      text===`read the ${label}${aloud}` ||
       ["",` before it falls into the ${hazard}`].some(deadline=>
         text===`grab the ${label} and read it${aloud}${deadline}` ||
         text===`grab and read the ${label}${aloud}${deadline}`))));
@@ -282,8 +283,11 @@ function sharedInspection(plan:CampaignPlan,area:Area,memory:NarrativeMemory,
   const actors=together ? `${names.slice(0,-1).join(", ")} and ${names.at(-1)}` : names[0];
   const suffix=together ? "" : "s";
   const look=parts ? ` and ${parts[3]}${suffix} ${parts[4]}` : "";
+  const holders=names.filter((_,i)=>requests[i].startsWith("grab "));
+  const steady=notice && holders.length ?
+    `${holders.join(" and ")} ${holders.length===1?"steadies":"steady"} the flapping ${subjects[0]} in place, clear of the ${notice.steadyToRead!.hazard}. ` : "";
   const text=notice ?
-    `${actors} steady the flapping ${subjects[0]} in place, clear of the ${notice.steadyToRead!.hazard}, and read it${requests.some(s=>s.includes(" aloud"))?" aloud":""}. ${finding}` :
+    `${steady}${actors} read the ${subjects[0]}${requests.some(s=>s.includes(" aloud"))?" aloud":""}. ${finding}` :
     `${actors} ${surface[1]}${suffix} ${surface[2]}${look}. ${finding}`;
   if (text.length>400) return;
   const outcomes=actions.map((_,action)=>({action,status:"resolved" as const,quote:text,...(together && {together})}));

@@ -119,6 +119,12 @@ test("distinct moving objects get separate checks without awarding the whole res
     assert.equal(batch([`Follow the ${direction}-moving ${plural} and inspect their destination.`,
       `Inspect the ${plural} sliding ${direction} for a cause or clue.`]).propose()?.kind,"decision");
     const topic=area.movingItems!.topics![0];
+    const guess=`Follow the ${direction} trail of ${plural} toward ${topic}.`;
+    const pursuitCheck=batch([guess,second]);
+    pursuitCheck.round.results.push({playerId:witnesses[1],skill:"sleightOfHand",success:true,summary:"Caught one.",challengeId:null});
+    const actual=pursuitCheck.propose();
+    assert.ok(actual?.kind==="decision" && actual.text.includes(area.movingItems!.destination));
+    assert.equal(batch([guess.replace(topic,"a distant city"),second]).propose(),undefined);
     const sight=`Follow the ${direction}-moving ${plural} with my eyes`;
     const connection=`Examine the ${plural} sliding ${direction} for their source and any connection to ${topic}.`;
     for(const suffix of [" and inspect their destination."," to identify where they lead."]) {
@@ -240,6 +246,32 @@ test("a detail at an object's edge needs a matching public inspection of both su
   assert.equal(inspect(`${request} and turn the valve`),undefined);
   observation.subjects.pop();
   assert.equal(inspect(request),undefined);
+});
+
+test("a shared inspection can describe a cleanup without performing it or restoring old facts",async()=>{
+  const {plan}=await generateScenario(christmas),area=plan.areas[1];
+  const party=benchmarkParty(2,3,BENCHMARK_PARTY),witnesses=party.map(h=>h.playerId!);
+  for(const [first,second,debris] of [["torn sack","blue tube","feathers"],["broken crate","drain","splinters"]]) {
+    const texts=[`Inspect the ${first} and ${second} for ${debris} and a way to clear them`,
+      `Inspect the ${first} and ${second} for loose ${debris}`];
+    const base=area.observations![1];
+    const finding=`The ${first} holds loose ${debris}. A brush rests beside the ${second}.`;
+    area.observations=[...[first,second].map(s=>({...base,subjects:[s],commands:[`Inspect the ${s}`]})),
+      {...base,onArrival:undefined,subjects:[`${first} and ${second}`],commands:texts,finding}];
+    const memory=emptyMemory();
+    const actions=party.map((h,i)=>({actionId:`act-${i}`,playerId:h.playerId!,characterId:h.id,text:texts[i]}));
+    trackActions(memory,area.name,{actions,party:true,results:[]},undefined,undefined,false,false,witnesses,party.map(h=>h.name));
+    const propose=()=>localProposal({actions,results:[],area,memory,party,plan,settled:new Set(),battleWon:false,puzzleScene:false});
+    const p=propose();
+    assert.ok(p?.kind==="decision");
+    assert.equal(p.text.split(finding).length,2);
+    assert.equal(p.prompt.story.world,undefined);
+    area.observations[1].requires="A key.";
+    assert.equal(propose(),undefined);
+    delete area.observations[1].requires;
+    memory.world=[{subject:second,quote:"It is empty.",witnesses,history:[],version:1}];
+    assert.equal(propose(),undefined);
+  }
 });
 
 test("every Christmas observation alias gives an admissible public receipt at its own site",async()=>{
@@ -409,6 +441,18 @@ test("two readers can steady a public notice without transferring it",async()=>{
     assert.equal(saved.actions?.filter(a=>a.status==="resolved").length,2);
     assert.equal(saved.custody?.length ?? 0,0);
     assert.equal(assessTurn({...turn,text:turn.text+" Ada pockets it."}).accepted,false);
+    const landmark=`${hazard} bowl`;
+    source.steadyToRead.above=[landmark];
+    actions[0].text=`Grab the flapping ${subject} above the ${landmark} and read it aloud.`;
+    actions[1].text=`Read the ${subject} above the ${landmark}.`;
+    const fresh=emptyMemory();
+    trackActions(fresh,area.name,round,undefined,undefined,false,false,witnesses,party.map(h=>h.name));
+    const pair=localProposal({actions,results:[],area,memory:fresh,party,plan,settled:new Set(),battleWon:false,puzzleScene:false});
+    assert.ok(pair?.kind==="decision");
+    assert.ok(pair.text.startsWith(`${party[0].name} steadies`));
+    assert.ok(pair.text.includes(`${party[0].name} and ${party[1].name} read`));
+    delete source.steadyToRead.above;
+    assert.equal(localProposal({actions,results:[],area,memory:fresh,party,plan,settled:new Set(),battleWon:false,puzzleScene:false}),undefined);
   }
 });
 
@@ -656,6 +700,10 @@ test("a safe light test and a clue reading leave the socket deduction to the pla
   const move=(text:string)=>preparedMove(plan,area.id,text,new Set());
   const preview=move("Place the peg in the left socket to test its light.");
   assert.equal(preview?.kind,"test");
+  const right=move("Place the peg in the right socket to test it.");
+  assert.equal(right?.kind,"progress");
+  assert.equal(right?.moves?.length,1);
+  assert.equal(move("Place the peg in the right socket to test it if safe."),undefined);
   assert.deepEqual(preview,move("Place the peg in the left socket"));
   assert.equal(move("Place the peg in the left socket to test its light if safe."),undefined);
   const intent="Inspect the songbook and tag for the bells socket clue.";

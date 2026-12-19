@@ -49,11 +49,23 @@ export function observationSubject(plan:CampaignPlan,memory:NarrativeMemory|unde
 // the adjacent landmark. Only merge labels bound to the same public fact.
 export function publicInspection(area:CampaignPlan["areas"][number],text:string) {
   const request=text.trim().replace(/[.!]$/,"").toLowerCase();
-  const match=request.match(/^(?:inspect|examine) the ([\p{L} -]+?)(?: and its contents| beside the [\p{L} -]+)?(?: for clues)?$/u);
+  // A joint survey is read-only. Require independent public access to
+  // each object and an exact authored question about the combination.
+  const pair=request.match(/^(?:inspect|examine) the ([\p{L} -]+?) and ([\p{L} -]+?) for ([\p{L} -]+?)(?: and a way to clear them)?$/u);
+  if(pair && pair.slice(1).every(s=>!interpret(s).clarify && !/\b(?:and|or|then|if|unless|without)\b/.test(s)) &&
+      pair.slice(1,3).every(s=>area.observations?.some(o=>o.kind==="inspect" && o.onArrival && !o.requires &&
+        o.subjects[0].toLowerCase()===s))) {
+    const matches=area.observations?.filter(o=>o.kind==="inspect" && !o.requires &&
+      o.subjects[0].toLowerCase()===`${pair[1]} and ${pair[2]}` && o.commands?.some(c=>c.toLowerCase()===request));
+    if(matches?.length===1) return matches[0];
+  }
+  const match=request.match(/^(?:inspect|examine) the ([\p{L} -]+?)(?: and its contents| beside the [\p{L} -]+)?(?: for clues(?: about [\p{L} -]+)?)?$/u);
   if(!match || interpret(match[1]).clarify || interpret(request.replace(" and its contents","")).clarify) return;
   const choices=area.observations?.filter(o=>o.kind==="inspect" && o.onArrival && !o.requires &&
     o.subjects[0].toLowerCase()===match[1] &&
-    o.commands?.some(c=>c.toLowerCase()===request || c.toLowerCase()===request.replace(/ for clues$/,"")));
+    o.commands?.some(c=>c.toLowerCase()===request || c.toLowerCase()===request.replace(/ for clues$/,"") ||
+      c.toLowerCase()===request.replace(/ beside the [\p{L} -]+?(?= for clues about )/u,"") &&
+      o.commands?.some(base=>base.toLowerCase()===request.split(" for clues about ")[0])));
   if(choices?.length===1) return choices[0];
 }
 
@@ -66,6 +78,8 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
   const survey=surveyRequest(intent);
   const area = plan.areas.find(a => a.id === areaId);
   const explicit=area && publicInspection(area,intent);
+  if(explicit?.subjects[0].includes(" and ") && explicit.subjects[0].split(" and ").some(s=>
+      memory?.world?.some(f=>command(f.subject)===command(s)) || memory?.custody?.some(c=>command(c.item)===command(s)))) return;
   // A thing and a detail on it may be one authored inspection. Require
   // both exact subject aliases on the same observation, including the
   // referent of "its". Never drop a second operation or a condition.

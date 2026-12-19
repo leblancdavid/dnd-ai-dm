@@ -151,8 +151,9 @@ to the same unconditional arrival observation. Keep each reader's receipt
 and say the finding once. See the basket and sack tests in
 `prepared-adventure.test.ts`.
 
-For a loose public notice, `steadyToRead` authorizes two simultaneous
-readers to steady it in place. Both must ask to grab and read that notice.
+For a loose public notice, `steadyToRead` allows two simultaneous readers.
+At least one must ask to grab and read that notice. Name only those who
+asked to steady it as handlers. `above` lists valid landmark descriptions.
 `informationRound` checks the authored hazard, access and custody before
 issuing the joint receipt. The validator regenerates that receipt; changed
 narration, taking the notice away or another hazard require adjudication.
@@ -165,6 +166,10 @@ objects. It records separate witnessed `world` facts for the container
 and the channel. Reusing the container as a plug for the channel is a
 different plan. Never credit it as both operations. See the shop and mill
 cases in `prepared-adventure.test.ts`.
+An inspection of both objects can explain how to clean up without changing
+either object. `publicInspection` requires a matching combined command and
+two independently visible subjects. A change to either subject invalidates
+the combined observation. See the crate and drain regression.
 
 For a three-way socket board with two written clues, leave the elimination
 to the players. `story-memory.ts` checks narration and prompts for explicit

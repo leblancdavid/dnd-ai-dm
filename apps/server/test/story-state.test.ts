@@ -44,6 +44,17 @@ test("the simulation distinguishes a prerequisite from a premature victory",()=>
   assert.equal(prematureEndingClaim("The heroes win. "+gate),true);
 });
 
+test("an attached detail does not undo a checked catch",()=>{
+  for(const [item,detail] of [["parcel","white feather stuck to its ribbon"],["bottle","leaf stuck to its cork"]]) {
+    const intent=`Catch and inspect a sliding ${item}.`;
+    const quote=`Ben catches one sliding ${item}. Ben sees a ${detail}.`;
+    assert.equal(checkSetback(intent,quote),false);
+    assert.equal(checkSetback(intent,quote.replace("catches","cannot catch")),true);
+    assert.equal(checkSetback(intent,quote+` The ${item} slips away.`),true);
+    assert.equal(checkSetback(intent,quote.replace(detail,`${item} stuck to its stand`)),true);
+  }
+});
+
 test("a prevented risk does not reverse an earned fastening or imply possession",()=>{
   const intent="Secure the cracked baffle from the side before approaching.";
   const text="Ben secures the cracked baffle from the side, steadying the loose glass above the furnace. The glass settles with a faint creak and no longer threatens to shed fragments if the furnace platform is struck.";

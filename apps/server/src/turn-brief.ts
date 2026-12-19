@@ -544,7 +544,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   // a partial noun match as authority to resolve the player's action.
   const findings = area?.observations?.flatMap(o => {
     if (o.requires || o.kind && !["inspect","read"].includes(o.kind) || superseded(memory,o.finding)) return [];
-    if(memory?.world?.some(f=>o.subjects.some(s=>command(s)===command(f.subject)))) return [];
+    if(memory?.world?.some(f=>o.subjects.some(s=>command(s).split(" and ").includes(command(f.subject))))) return [];
     return actions.some(a => /^(read|look|inspect|examine|study|check|search)$/.test(interpret(directRequest(a.text)).verb) &&
       o.subjects.some(s => ` ${command(a.text)} `.includes(` ${command(s)} `))) ? [o.finding] : [];
   });

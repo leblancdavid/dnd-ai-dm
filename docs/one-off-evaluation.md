@@ -1260,6 +1260,22 @@ normal adjudication. No dice were synthesized. An accepted draft still
 needs independent review; this diagnostic does not measure live success
 or change historical grades. Use `story-replay-cli.ts` for frozen verdicts.
 
+Batch 16 (`ab5c7e8`) used the same five profiles, four level-3 mixed
+heroes, Standard and seed 42 for both family modes. Mixed input reached
+five verified endings with 58/58 correct and valid submissions and 53/53
+executable selections. Only four were clean: a grading error after the
+transcript review prevented the listener assessment. Custom input had
+four verified and clean endings, 52/63 correct and valid, and three severe
+sessions. A reversible placement “to test it” stalled. The three level-4
+martial stress repeats had two clean endings and 19/27 correct and valid;
+a visible detail stuck to a ribbon was mistaken for a failed catch.
+
+For subsequent errors, inspect `diagnostics[].gradingStage`. The simulator
+records the phase without logging provider messages. `missing-review`
+means there was no transcript review. `postgame-audit` includes failures
+after that review. Keep the failed exit and the original clean-ending gate
+in either case. Old logs may have no stage.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,

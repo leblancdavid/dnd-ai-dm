@@ -356,6 +356,13 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
   freeze.seats[0].heard=freeze.seats[1].heard;
   assert.equal(storyReport([diagnostic()]).metrics.cleanEndings,0);
   assert.equal(storyReport(logs).metrics.cleanEndings,100);
+  const failedGrade=logs[0].split("\n").map(s=>JSON.parse(s));
+  Object.assign(failedGrade.find(r=>r.performance),{gradingError:"Error",gradingStage:"heard_review"});
+  const graded=storyReport([failedGrade.map(r=>JSON.stringify(r)).join("\n")]).metrics;
+  assert.equal(graded.cleanEndings,0);
+  assert.equal(graded.verifiedGameEndings,1);
+  assert.equal(graded.diagnostics[0].gradingStage,"heard_review");
+  assert.deepEqual(graded.diagnostics[0].reasons,["postgame-audit"]);
   const failedListener=logs[0].split("\n").map(s=>JSON.parse(s));
   const trial=failedListener.find(r=>r.playable).playable;
   trial.solved=false;
