@@ -72,6 +72,7 @@ test("direct first aid stages one Medicine roll and only its success stabilizes 
   const scenario=mockScenario(brief);
   const plan=CampaignPlanSchema.parse({...scenario.blueprint,...brief,ruleset:RULESET});
   const [medic,ally]=benchmarkParty(2,3,["fighter","rogue"]);
+  medic.name="Dax";
   const patient={...ally,name:"Ada",hp:0,life:{status:"dying" as const,successes:1,failures:2}};
   const party=[medic,patient];
   const players=party.map(({playerId,campaignId,name,id,createdAt})=>
@@ -101,6 +102,8 @@ test("direct first aid stages one Medicine roll and only its success stabilizes 
   const requests=["Stabilize Ada with first aid.","Give Ada first aid.","Give first aid to Ada.",
     "Administer first aid to stabilize Ada.", "Stabilize Ada immediately.", "Tend to Ada and stabilize her.",
     "Stabilize Ada with immediate first aid.", "Stabilize Ada and administer first aid.",
+    "Dax administers first aid to Ada.", "Dax completes first aid for Ada.", "Complete first aid on Ada.",
+    "Make the first-aid check for Ada.", "Roll the first-aid check for Ada.",
     "Apply pressure to Ada’s wounds.", "Give Ada immediate first aid to stabilize her breathing.",
     "Stabilize Ada and choose the river path."];
   for(const text of requests) {
@@ -111,7 +114,8 @@ test("direct first aid stages one Medicine roll and only its success stabilizes 
   assert.deepEqual(checks.map(c=>[c.skill,c.dc]),Array(requests.length+1).fill(["medicine",10]));
   for(const text of ["Give Ada the first aid kit.","Stabilize Ada if safe.","Stabilize Ada and take her sword.",
       "Stabilize Ada and choose the river path if safe.","Ask the guard to stabilize Ada.",
-      "Examine Ada for wounds.","Apply pressure to the gate."])
+      "Cora administers first aid to Ada.","Dax administers first aid to Ada if safe.",
+      "Dax administers first aid to Ada and Ben.", "Examine Ada for wounds.","Apply pressure to the gate."])
     assert.equal(stabilizationTarget(party,{...action,text}),undefined);
   assert.equal(recordedStabilization(target,checks[0],false),undefined);
   assert.equal(recordedStabilization(target,{skill:"perception",dc:10},true),undefined);

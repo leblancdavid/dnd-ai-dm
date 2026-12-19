@@ -32,6 +32,9 @@ export function questionLead(plan:CampaignPlan,memory:NarrativeMemory|undefined,
 // A nearby person's name locates it; it does not authorize a conversation.
 export function observationSubject(plan:CampaignPlan,memory:NarrativeMemory|undefined,view:View,intent:string) {
   const subject=inspectionKey(intent)?.subject;
+  const area=plan.length==="one-off" && plan.areas.find(a=>a.id===view.areaId);
+  const qualifiedLead=area && visibleObservation(area,intent);
+  if(qualifiedLead) return command(qualifiedLead.subjects[0]);
   if (!subject || plan.length!=="one-off") return subject;
   const qualified=subject.match(/^([\p{L} -]+?) on ([\p{L} -]+?)(?: beside ([\p{L} -]+))?$/u);
   if (!qualified || /[?;"“”]|\b(?:and|or|then|while|before|after|without|if|unless)\b/i.test(intent)) return subject;
@@ -47,9 +50,28 @@ export function observationSubject(plan:CampaignPlan,memory:NarrativeMemory|unde
   return item;
 }
 
+function visibleObservation(area:CampaignPlan["areas"][number],text:string) {
+  const request=text.trim().replace(/[.!]$/,"").toLowerCase();
+  // Only a visible, unconditional observation supports a hands-off look.
+  // A place suffix may identify this room, never a remote discovery.
+  const visual=request.match(/^(?:look (?:closely )?at|inspect|examine) the ([\p{L} -]+) without touching it$/u);
+  const reading=request.match(/^read the ([\p{L} -]+?) in the ([\p{L} -]+)$/u);
+  const place=command(area.name);
+  if(visual || reading && (reading[2]===place || reading[2]===area.id && place.endsWith(` ${reading[2]}`))) {
+    const subject=(visual ?? reading)![1];
+    if(interpret(subject).clarify) return;
+    const candidates=area.observations?.filter(o=>o.subjects.some(s=>s.toLowerCase()===subject));
+    const [only]=candidates ?? [];
+    if(candidates?.length===1 && only.onArrival && !only.requires && only.kind===(visual?"inspect":"read") &&
+        only.commands?.some(c=>command(c)===`${only.kind} ${subject}`)) return only;
+  }
+}
+
 // An authored inspection may explicitly cover visible contents or name
 // the adjacent landmark. Only merge labels bound to the same public fact.
 export function publicInspection(area:CampaignPlan["areas"][number],text:string) {
+  const visible=visibleObservation(area,text);
+  if(visible) return visible;
   const request=text.trim().replace(/[.!]$/,"").toLowerCase();
   // A joint survey is read-only. Require independent public access to
   // each object and an exact authored question about the combination.
@@ -124,7 +146,8 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
       [pair[1],`${pair[2]} at the ${pair[3]} of the ${pair[1]}`].every(label=>
         o.subjects.some(s=>command(s)===command(label))));
   if (!lift && !survey && !explicit && interpret(intent).clarify && (!detail || detail.length!==1)) return;
-  const subject = command(intent).match(/^(?:inspect|examine|study|look at|check|read|recall|remember|revisit|test|collect|take|ask) (.+)$/)?.[1];
+  const subject = command(intent).match(/^(?:inspect|examine|study|look at|check|read|recall|remember|revisit|test|collect|take|ask) (.+)$/)?.[1] ??
+    (explicit && command(explicit.subjects[0]));
   const recallResult=plan.length==="one-off" && /^(?:inspect|examine|check|look at) result$/.test(command(intent));
   if (!area || memory?.scenes.some(s => s.location === area.name && s.danger) ||
       memory?.actions?.some(a => a.actionId !== actionId && a.location === area.name && openAction(a) &&
@@ -282,7 +305,7 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
       memory?.world?.some(f => f !== prerequisite && subjects.some(alias => command(`${f.subject} ${f.quote}`).includes(command(alias))))) return;
   const action = recall ? "recalls the" : { inspect: "examines the", collect: "takes the", test: "tests the",
     read:verb==="read" ? "reads the" : "examines the", ask: "asks" }[kind];
-  const label=explicit || detail || subjectHere && subjectHere!==subject ? intent.trim().replace(/^(?:I )?(?:read|inspect|examine|study|look at|check) (?:the )?/i,"").replace(/[.!]$/,"") :
+  const label=explicit || detail || subjectHere && subjectHere!==subject ? intent.trim().replace(/^(?:I )?(?:read|inspect|examine|study|look (?:closely )?at|check) (?:the )?/i,"").replace(/[.!]$/,"") :
     kind==="read" ? subjects.find(s=>command(s)===subject && /\bthe\b/i.test(s))?.replace(/^the /i,"") ?? subject : subject;
   const lead = speaker ? `${actor} asks ${intent.trim().replace(/^(?:I )?ask /i,"").replace(/[.!]$/,"")}.` :
     `${actor} ${action} ${label}.`;

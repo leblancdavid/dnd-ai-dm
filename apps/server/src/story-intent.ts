@@ -7,14 +7,22 @@ export const command = (value: string) => words(value).filter(w => !/^(i|we|the|
 
 /** Direct treatment only. A request for someone else's help, diagnosis,
  * or a conditional plan never identifies a patient for a mechanical roll. */
-export function aidRequest(text:string) {
-  const request=text.trim().replace(/^(?:I )?(?:try (?:again )?to )?/i,"").replace(/[.!]$/,"")
-    .replace(/^(?:immediately|quickly) /i,"").replace(/ (?:immediately|right away|at once|again)$/i,"");
+export function aidRequest(text:string,actor?:string) {
+  let line=text.trim();
+  // A third-person declaration can only describe the submitting character.
+  if(actor && line.slice(0,actor.length+1).toLowerCase()===`${actor.toLowerCase()} `) {
+    const declaration=line.slice(actor.length+1).match(/^(administer|give|provide|complete|stabili[sz]e|make|roll)s (.+)$/i);
+    if(!declaration) return;
+    line=`${declaration[1]} ${declaration[2]}`;
+  }
+  const request=line.replace(/^(?:I )?(?:try (?:again )?to )?/i,"").replace(/[.!]$/,"")
+    .replace(/^(?:immediately|quickly) /i,"").replace(/ (?:now|quickly|immediately|right away|at once|again)$/i,"");
   if(/[?;,"“”!.]|\b(?:if|unless|before|after|without|or|instead|then|not)\b/i.test(request)) return;
   const choice=request.match(/^stabili[sz]e ([\p{L} ’'-]+?) and choose (the [\p{L} ’'-]+)$/iu);
   if(choice && !/\band\b/i.test(choice[1]+choice[2])) return {name:choice[1],choice:choice[2]};
   const name=request.match(/^stabili[sz]e ([\p{L} ’'-]+?)(?: (?:with|and (?:administer|give|apply|provide)) (?:immediate |urgent )?first aid)?$/iu)?.[1] ??
-    request.match(/^(?:give|administer|apply|provide) (?:immediate )?first aid to (?:stabili[sz]e )?([\p{L} ’'-]+)$/iu)?.[1] ??
+    request.match(/^(?:give|administer|apply|provide|complete) (?:the )?(?:immediate )?first[ -]aid (?:to|for|on) (?:stabili[sz]e )?([\p{L} ’'-]+)$/iu)?.[1] ??
+    request.match(/^(?:make|roll) (?:the |a )?first[ -]aid check for ([\p{L} ’'-]+)$/iu)?.[1] ??
     request.match(/^give ([\p{L} ’'-]+?) (?:immediate )?first aid(?: to stabili[sz]e (?:him|her|them|(?:his|her|their) breathing))?$/iu)?.[1] ??
     request.match(/^tend to ([\p{L} ’'-]+) and stabili[sz]e (?:him|her|them)$/iu)?.[1] ??
     request.match(/^apply (?:firm )?pressure to ([\p{L} ’'-]+)['’]s (?:bleeding )?wounds?$/iu)?.[1];

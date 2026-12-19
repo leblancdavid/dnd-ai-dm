@@ -220,6 +220,19 @@ the patient first; stable passengers still need explicit carrying consent.
 Zero-minute moves remain possible. See the whole-party travel regression
 in `story-state.test.ts`.
 
+First-person and third-person declarations use the submitting character's
+ID and player ID. “Dax administers first aid to Ben” binds only for Dax.
+An unknown single name in a direct rescue attempt can be blocked with a
+fresh choice of present patients. No roll or item transfer follows from a
+missing target. See `chatgpt.integration.test.ts` and the post-victory
+first-aid test in `prepared-adventure.test.ts`.
+
+`visibleObservation` in `story-director.ts` binds a hands-off look or a
+room-qualified reading only to a unique unconditional arrival observation
+with a matching command. Secondary discoveries use the same subject lookup
+as the proposal. Test both seat orders and check the saved facts; a valid
+paragraph alone does not establish that both leads survived.
+
 An objective can name a public `resource` consumed by its operation.
 `objectiveCommand` accepts “Open the sluice to spend the stored water”
 only when the command and resource match the same route. The resource

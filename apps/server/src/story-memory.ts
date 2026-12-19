@@ -1208,8 +1208,9 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
     for (const outcome of update.outcomes) {
       const action=actions[outcome.action];
       if (outcome.status!=="resolved" || !action || !view.witnesses.includes(action.playerId) ||
-          interpret(action.text).clarify || !passage.join(" ").includes(outcome.quote)) continue;
+          !passage.join(" ").includes(outcome.quote)) continue;
       const subject=observationSubject(plan,memory,view,action.text);
+      if(!subject) continue;
       const findings=plan.areas.find(a=>a.id===view.areaId)?.observations?.filter(o=>
         (o.kind==="read" || (o.kind ?? "inspect")==="inspect") && !o.requires && !superseded(memory,o.finding) &&
         o.subjects.some(s=>command(s)===subject) && outcome.quote.endsWith(`. ${o.finding}`));

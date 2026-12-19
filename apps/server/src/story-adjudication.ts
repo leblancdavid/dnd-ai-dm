@@ -205,11 +205,11 @@ export function storyAdjudication(turn: Turn) {
   function operationCheck(action:SkillCheckRound["actions"][number] & {characterId?:string},check:{skill?:string;dc:number;reason:string}) {
     if (stale) return "The scene changed. Ask for a fresh choice before rolling.";
     if(plan?.length==="one-off") {
-      const care=aidRequest(action.text);
-      if(care && action.characterId && stabilizationTarget(party,{...action,characterId:action.characterId},view.witnesses)) {
+      const medic=party.find(h=>h.id===action.characterId && h.playerId===action.playerId);
+      if(medic && stabilizationTarget(party,{...action,characterId:medic.id},view.witnesses)) {
         if(check.skill!=="medicine" || check.dc!==10) return "Stabilization requires DC 10 Medicine.";
-      } else if(check.skill==="medicine" && (care ||
-          /\b(?:stabili[sz]\w*|first aid|apply pressure)\b/i.test(check.reason))) {
+      } else if(check.skill==="medicine" && (aidRequest(action.text,medic?.name) ||
+          /\b(?:stabili[sz]\w*|first[ -]aid|apply pressure)\b/i.test(check.reason))) {
         return "No unique dying patient for direct first aid. Check the party's condition and ask for “Stabilize <name>” before rolling. Keep other requests pending.";
       }
     }

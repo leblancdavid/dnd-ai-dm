@@ -131,6 +131,12 @@ test("first aid after victory reflects the actual patient's condition and moves 
       const actions=[{actionId:"aid",characterId:party[0].id,playerId:witnesses[0],text:"Stabilize Ben with first aid."}];
       const results=[{playerId:witnesses[0],skill:"medicine" as const,success,challengeId:null,summary:"Medicine check"}];
       const propose=()=>localProposal({party,plan,memory,area,actions,results,settled:new Set([0]),battleWon:true,puzzleScene:false});
+      const missing=localProposal({party,plan,memory,area,actions:[{...actions[0],text:"Stabilize Mira."}],
+        results:[],settled:new Set([0]),battleWon:true,puzzleScene:false});
+      assert.ok(missing?.kind==="decision");
+      assert.equal(missing.prompt.story.outcomes?.[0].status,"blocked");
+      assert.equal(missing.prompt.suggestions[0],"Stabilize Ben");
+      assert.equal(missing.prompt.suggestionChecks?.[0]?.dc,10);
       if(success) assert.equal(propose(),undefined);
       party[1]=recordedStabilization(stabilizationTarget(party,actions[0]),{skill:"medicine",dc:10},success) ?? party[1];
       const p=propose();
@@ -155,6 +161,42 @@ test("first aid after victory reflects the actual patient's condition and moves 
         assert.ok(assessTurn({...turn,text:quote,update:{outcomes:[{action:0,status:"success",quote}]}}).accepted);
       }
     }
+  }
+});
+
+test("a hands-off look and a local reading retain both discoveries in either seat order",async()=>{
+  const generated=await generateScenario(christmas);
+  const {plan}=generated,area=plan.areas[1],progress=campaignLobby(christmas,generated).play.progress!;
+  const party=benchmarkParty(2,3,BENCHMARK_PARTY),witnesses=party.map(h=>h.playerId!);
+  for(const [place,object,book] of [["shop","blue tube","toy manual"],["mill","brass wheel","grain ledger"]]) {
+    if(place==="mill") {
+      area.id=place;
+      area.name="Old Mill";
+      area.observations=[
+        {kind:"inspect",onArrival:true,subjects:[object],commands:[`Inspect the ${object}`],
+          finding:"The brass wheel has a label that reads: Mill race.",question:"Where next?",suggestions:["Read the grain ledger","Look around"]},
+        {kind:"read",onArrival:true,subjects:[book],commands:[`Read the ${book}`],
+          finding:"The grain ledger shows two sacks are missing.",question:"Where next?",suggestions:["Inspect the brass wheel","Look around"]}];
+    }
+    progress.currentAreaId=area.id;
+    const view={areaId:area.id,location:area.name,witnesses};
+    const requests=[`Look closely at the ${object} without touching it`,`Read the ${book} in the ${place}.`];
+    for(const order of [requests,[...requests].reverse()]) {
+      const memory=emptyMemory();
+      const actions=party.map((h,i)=>({playerId:witnesses[i],characterId:h.id,actionId:`act-${i}`,text:order[i]}));
+      const round:SkillCheckRound={actions,party:true,results:[]};
+      trackActions(memory,area.name,round,undefined,undefined,false,false,witnesses,party.map(h=>h.name));
+      const p=localProposal({plan,area,memory,party,actions,results:[],settled:new Set(),battleWon:false,puzzleScene:false});
+      assert.ok(p?.kind==="decision",order.join("; "));
+      const turn={plan,progress,memory,party,view,round,stages:[],victory:false,privateTurn:false,
+        text:p.text,update:p.prompt.story,question:p.prompt.question};
+      assert.ok(assessTurn(turn).accepted);
+      const saved=commitTurn(turn,true);
+      for(const subject of [object,book])
+        assert.ok(saved.scenes[0].facts?.includes(area.observations!.find(o=>o.subjects[0]===subject)!.finding));
+    }
+    for(const text of [`Read the ${book} in the castle.`,`${requests[0]} and pull it.`])
+      assert.equal(preparedObservation(plan,area.id,emptyMemory(),text,"Ada"),undefined);
   }
 });
 

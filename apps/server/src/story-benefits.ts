@@ -316,10 +316,10 @@ export function heroStatus(hero:Character) {
 // A generic Medicine roll (diagnosis, poison, etc.) is not first aid.
 // Resolve only a direct request naming one other hero in the same scene.
 export function firstAidPatient(party:Character[],action:SkillCheckRound["actions"][number] & {characterId:string},audience?:string[]) {
-  const name=aidRequest(action.text)?.name;
-  if (!name) return;
   const present=party.filter(h=>h.playerId && (!audience || audience.includes(h.playerId)));
   const medic=present.find(h=>h.id===action.characterId && h.playerId===action.playerId);
+  const name=aidRequest(action.text,medic?.name)?.name;
+  if (!name) return;
   const targets=present.filter(h=>h.name.toLowerCase()===name.toLowerCase());
   if (medic && heroStatus(medic)==="standing" && targets.length===1 && targets[0].id!==medic.id) return targets[0];
 }

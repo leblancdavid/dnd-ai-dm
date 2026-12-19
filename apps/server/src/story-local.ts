@@ -403,6 +403,22 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
   const shared=(text:string,question:string,suggestions:string[],outcomes:StoryUpdate["outcomes"]):Proposal=>
     ({kind:"decision",text,prompt:{playerId:null,question,suggestions,suggestionChecks:suggestions.map(()=>null),story:{outcomes}}});
 
+  // A stale or ambiguous treatment cannot become a generic Medicine roll.
+  // Close only this attempt and offer the actual patients still needing care.
+  if(solo && battleWon && !danger && !conflict && !results.length && !solo.operation &&
+      !memory?.actions?.some(a=>a.actionId===solo.actionId && (a.check || a.evidence || !openAction(a)))) {
+    const request=aidRequest(solo.text,party.find(h=>h.id===solo.characterId)?.name);
+    const urgent=rescueDecision(party,witnesses);
+    const target=request && firstAidPatient(party,solo,witnesses);
+    if(request && !request.choice && urgent && (!target || heroStatus(target)!=="dying") &&
+        /^[\p{L}][\p{L}'’-]{0,69}$/u.test(request.name)) {
+      const quote=`${names[0]} cannot stabilize ${request.name}. No single dying companion here matches that name.`;
+      const story:StoryUpdate={outcomes:[{action:0,status:"blocked",quote}]};
+      if(valid(quote,story) && !checkDisposition(round,story.outcomes!,names))
+        return {kind:"decision",text:quote,prompt:{...urgent,story,playerId:solo.playerId,responders:undefined,
+          question:`${names[0]}, which dying companion do you want to help?`}};
+    }
+  }
   // The engine has already applied the roll. Never infer a recovery from
   // a Medicine result alone, or let narration restore hit points.
   if(solo && battleWon && (memory?.finale || turn.victoryMenu) && !danger && !conflict && results.length===1 &&
@@ -411,7 +427,7 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
     const {success}=results[0];
     if(patient && typeof success==="boolean" && heroStatus(patient)===(success?"stable":"dying")) {
       const name=characterNarrationName(patient,party);
-      const choice=aidRequest(solo.text)?.choice;
+      const choice=aidRequest(solo.text,party.find(h=>h.id===solo.characterId)?.name)?.choice;
       if(choice && (!turn.victoryMenu || !turn.victoryMenu.suggestions.some(s=>
           ` ${command(choice)} `.startsWith(` ${command(s).split(" ").slice(1).join(" ")} `)))) return;
       const care=success ? `${names[0]} stabilizes ${name} with first aid. ${name} is breathing steadily but still unconscious.` :

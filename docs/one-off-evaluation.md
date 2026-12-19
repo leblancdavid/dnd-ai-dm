@@ -1397,6 +1397,15 @@ a paragraph break. Version 5 checks quotes against the same joined
 status and saved evidence comparisons. Leave version 4 results unchanged.
 Do not compare these schedules as paired runs across versions.
 
+Batch 25 (`b9da82e`, version 5, same table and seed) finished 5/5 mixed
+games clean, 54/56 correct and valid and 52/52 selected suggestions
+executable. Both audit objections wanted the narrator to supply the
+deduction. Preserve the grades and the no-spoiler rule. Custom finished
+7/10 clean, 103/173 correct and valid. All three incomplete games were
+severe. Two began repeating first aid in third person. The third retained
+an unresolved hands-off inspection after a differently worded retry.
+Keep the original failures and every repeated submission in the totals.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,
