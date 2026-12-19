@@ -171,6 +171,8 @@ function emit(event:object) {
   console.log(JSON.stringify(autonomous ? {runId,planHash,ordinal:ordinal++,...event} : event));
 }
 if (autonomous) emit({start:{inputMode,difficulty,scenario:scenario.title,seats:players.map(p=>p.id),heroes:party.map(h=>h.name),hours:plan.oneOffHours,level:playedLevel,
+  evaluation:{version:2,mode:env.dmMode,configuredModel:env.model,
+    playerOverride:process.env.STORY_PLAYER_MODEL ?? null,graderOverride:process.env.STORY_GRADER_MODEL ?? null},
   encounters:[...earlierBattles(plan),plan.mainStory.climax!.encounterIndex],
   map:{opening:plan.openingAreaId,areas:plan.areas.map(({id,name})=>({id,name})),routes:plan.routes.map(({from,to})=>({from,to})),
     encounters:plan.encounters.map(e=>e.areaId),passageTerms:earlierBattles(plan).flatMap(i=>passageTerms(plan,i) ?? []),
@@ -1326,6 +1328,7 @@ emit({ turns: sequence, endingBranches: autonomous ? 0 : 4, failures, gradingErr
   ...(autonomous && { inputMode, profile, composition, partySize, combatSeed, difficulty, scenario: scenario.title,level:playedLevel,
     planHash,
     playerDecisions, decisionsByKind, blockedFights, reachedEnding, ending, battleWon,
+    goals:memory.actions?.map(a=>({id:a.actionId,status:a.status,open:openAction(a),fulfilledBy:a.fulfilledBy})),
     targetMinutes:plan.oneOffHours && plan.oneOffHours*60,
     withinBudget:plan.oneOffHours && reachedEnding && elapsedSessionMs <= plan.oneOffHours*3600000,
     termination: reachedEnding ? defeat ? "defeat" : ending : ending ? "checkpoint-rejected" :

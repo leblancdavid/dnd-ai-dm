@@ -68,7 +68,8 @@ const trace=z.array(z.object({runId:z.uuid(),planHash:z.string().regex(/^[a-f0-9
 
 // Older logs remain useful for diagnostics. Certification requires the events
 // themselves, in order, even when every counter in the summary agrees.
-function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof summary>) {
+function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof summary>,
+  scope:"release"|"game"="release", cursor?:{ordinal:number}) {
   const start=data?.[0]?.start;
   if (!data || !start || start.scenario!==run.scenario || start.profile!==run.profile ||
       start.composition!==run.composition || start.combatSeed!==run.combatSeed || start.difficulty!==run.difficulty ||
@@ -101,6 +102,7 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
   const submitted=new Map<string,string>();
   const acting=new Set<string>();
   for (const [i,r] of data.entries()) {
+    if (cursor) cursor.ordinal=i;
     if (r.ordinal!==i || r.runId!==data[0].runId || r.planHash!==run.planHash || i && r.start ||
         r.termination && i!==data.length-1 || ended && (r.beat || r.player || r.battle)) return;
     if (r.speech) {
@@ -286,6 +288,9 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
       if (!ended || !stopped || reviewed) return;
       reviewed=true;
     }
+    // Post-game experiments cannot establish or invalidate a witnessed ending.
+    // Still check their event envelopes and the entire original release trace.
+    if (scope==="game") continue;
     if (r.seat && (!reviewed || r.index===undefined ||
         !same(snapshots.get(r.index)?.seats.find(s=>s.seat===r.seat)?.heard,r.heard))) return;
     if (r.playable) {
@@ -301,7 +306,8 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
       trials.add(f.index);
     }
   }
-  if (trials.size===snapshots.size && decisions===run.playerDecisions && run.reachedEnding && ended && reviewed)
+  if ((scope==="game" || trials.size===snapshots.size && reviewed) &&
+      decisions===run.playerDecisions && run.reachedEnding && ended && stopped)
     return {id:data[0].runId,revision:start.revision};
 }
 
@@ -355,7 +361,27 @@ function sessionConsistency(sessions:Session[],attempts:number) {
 
 /** Aggregate raw samples, never averages of per-adventure percentages or medians.
  * Matrix children write their own summary before the parent writes matrixRun. */
+// An action ID survives an untouched retry. Preserve unresolved and missing
+// receipts; identical wording by itself never merges two separate decisions.
+function goalCounts(raw:unknown,ids:string[]) {
+  const rows=z.array(z.object({id:line,status:line,open:z.boolean()})).safeParse(raw);
+  if (!rows.success || !ids.length) return;
+  const map=new Map(rows.data.map(g=>[g.id,g]));
+  if (map.size!==rows.data.length) return;
+  const counts:Record<string,number>={};
+  for (const id of new Set(ids)) {
+    const g=map.get(id);
+    const key=!g ? "unknown" : g.open ? "open" : g.status;
+    counts[key]=(counts[key] ?? 0)+1;
+  }
+  return counts;
+}
+
 export function storyReport(logs:string[]) {
+  const diagnostics:{runId?:string;planHash?:string;termination:string;gameVerified:boolean;
+    reasons:string[];firstInvalidOrdinal?:number;failedChecks:number;withdrawals:number;retries:number;
+    finalGoals?:Record<string,number>}[]=[];
+  const games=new Set<string>();
   const sessions:Session[]=[];
   const runs:z.infer<typeof summary>[] = [];
   const reviews:z.infer<typeof review>[] = [];
@@ -385,6 +411,7 @@ export function storyReport(logs:string[]) {
     const trials = new Set<number>();
     const rows:unknown[]=[];
     let verified:ReturnType<typeof verifiedTrace>;
+    let diagnosis:typeof diagnostics[number]|undefined;
     const lines=log.replace(/^\uFEFF/,"").trimEnd().split(/\r?\n/);
     for (const [lineIndex,line] of lines.entries()) {
       if (!line.startsWith("{")) continue;
@@ -398,6 +425,7 @@ export function storyReport(logs:string[]) {
       // A child can die before writing its summary. Count the attempt once,
       // including legacy logs that begin with a turn instead of a start row.
       if (row.start || !started && (row.beat || row.termination)) {
+        diagnosis=undefined;
         adventures++;
         started=true;
         finished=false;
@@ -487,7 +515,8 @@ export function storyReport(logs:string[]) {
       } else if (row.termination) {
         const run = summary.parse(row);
         const events=trace.safeParse(rows).data;
-        verified=verifiedTrace(events,run);
+        const cursor={ordinal:0};
+        verified=verifiedTrace(events,run,"release",cursor);
         if (run.termination==="defeat" && row.battleWon!==false) verified=undefined;
         if (events?.[0]?.start) {
           const start=events[0].start;
@@ -533,6 +562,29 @@ export function storyReport(logs:string[]) {
             p.refused<0 || !Number.isFinite(p.fulfillmentRate) || p.fulfillmentRate<0 ||
             p.fulfillmentRate+p.refused/p.submissions>1.000001) { missingActions++; malformedRun=true; }
         const audit=reviewed ? reviews.at(-1) : undefined;
+        const game=verified ?? verifiedTrace(events,run,"game");
+        const reasons=new Set<string>();
+        if (!run.reachedEnding) reasons.add("unfinished");
+        if (!game || run.termination==="defeat" && row.battleWon!==false ||
+            run.termination==="completed" && row.battleWon!==true) reasons.add("unverified-game");
+        if (game && games.has(game.id)) reasons.add("duplicate");
+        if (game) games.add(game.id);
+        if (malformedRun || turns!==run.turns) reasons.add("inconsistent-actions");
+        if (run.performance.openActions) reasons.add("open-actions");
+        if (observed.has("rejected") || observed.has("omitted")) reasons.add("invalid-action");
+        if (!audit || row.gradingError) reasons.add("missing-review");
+        if (audit?.criticalContinuityErrors?.length) reasons.add("continuity");
+        if (audit?.unsupportedFacts?.length) reasons.add("unsupported-fact");
+        if (audit?.unpaidPromises?.length) reasons.add("forgotten-promise");
+        if (audit?.spoilers?.length) reasons.add("spoiler");
+        if (game && !verified && events?.some(e=>e.playable || e.seat)) reasons.add("postgame-audit");
+        const ids=events?.flatMap(e=>e.submissions?.map(s=>s.id) ?? []) ?? [];
+        diagnosis={runId:row.runId,planHash:run.planHash,termination:run.termination,
+          gameVerified:!!game && !["unverified-game","duplicate","inconsistent-actions"].some(r=>reasons.has(r)),
+          reasons:[...reasons],firstInvalidOrdinal:events && !verified ? cursor.ordinal : undefined,
+          failedChecks:observed.get("failure") ?? 0,withdrawals:observed.get("abandoned") ?? 0,
+          retries:ids.length-new Set(ids).size,finalGoals:goalCounts(row.goals,ids)};
+        diagnostics.push(diagnosis);
         const size=Array.from(observed.values()).reduce((sum,n)=>sum+n,0);
         sessions.push({attempt:adventures,runId:typeof row.runId==="string" ? row.runId : undefined,
           profile:run.profile,composition:run.composition,combatSeed:run.combatSeed,
@@ -569,6 +621,9 @@ export function storyReport(logs:string[]) {
         trials.clear();
       } else if (row.reconnected) reconnections++;
       else if (row.matrixRun) {
+        if (!finished || !diagnosis) diagnostics.push({runId:row.matrixRun.runId,planHash:row.matrixRun.planHash,
+          termination:"interrupted",gameVerified:false,reasons:["missing-summary"],withdrawals:0,failedChecks:0,retries:0});
+        else if (row.matrixRun.status!==0) diagnosis.reasons.push("child-exit");
         if (!finished) {
           incomplete++;
           if (!started && row.matrixRun.runId) adventures++;
@@ -607,6 +662,9 @@ export function storyReport(logs:string[]) {
   const violations = runs.reduce((sum,r)=>sum+Object.values(r.counts).reduce((a,b)=>a+b,0),0);
   const lowSeats = seats.filter(s=>s.assessment.clarity<4 || (s.assessment.solvability ?? 0)<4).length;
   const metrics = {
+    diagnostics,
+    verifiedGameEndings:diagnostics.filter(d=>d.gameVerified).length,
+    affectedSessions:diagnostics.filter(d=>d.reasons.length).length,
     consistency:sessionConsistency(sessions,adventures),
     byChoiceSource,
     distinctPlans:plans.size,revisions:revisions.size,badSources,matrixRuns,missingSnapshots,missingActions,missingEvidence,

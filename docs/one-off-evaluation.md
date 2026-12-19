@@ -5,6 +5,25 @@ boundaries and how to turn a live failure into a regression test.
 
 ## Difficulty and close victories
 
+`metrics.verifiedGameEndings` checks game receipts independently of the
+post-game listener experiment. It counts verified conclusions including
+defeats, even when subsequent reviews flag problems. Keep `cleanEndings`
+and all release gates unchanged. A failed listener still prevents release.
+In Round 38 the split yields 7 verified game endings and 4 clean endings.
+`metrics.diagnostics` identifies the first event where verification
+stopped (a compound check may involve several events), individual issues
+and repeated action IDs. One child can fail multiple checks. `affectedSessions`
+counts rows with recorded diagnostic reasons once. Inspect incomplete
+logs separately. Neither completion measure proves human satisfaction.
+
+New synthetic summaries include `goals` from the final saved action ledger.
+`finalGoals` groups by stable submission ID; a missing receipt is unknown,
+an open action remains open, and explicit withdrawals and failed checks
+stay distinct. Different IDs are never merged by wording. A rejected
+turn can leave an earlier valid receipt intact. This measures disposition,
+not whether the adjudication was fair. The full matrix test in
+`story-report.test.ts` covers a failed independent listener and forged proof.
+
 Compare `metrics.byDifficulty[].victoryShareOfDecided` with `victoryTarget`
 over representative parties and independent seeds. The initial adventure
 victory ranges are Story 95–100%, Standard 80–90%, Challenging 65–80%.
