@@ -1139,11 +1139,29 @@ function earlyGong(puzzle:Puzzle,index:number) {
   });
 }
 
+function handleRequest(puzzle:Puzzle,text:string) {
+  // A player may name the device while operating its handle. Only use
+  // a name the station itself supplies; keep any stated peg position so
+  // the transition still checks it against the witnessed setting.
+  const pull=text.trim().match(/^pull (?:the )?(?:([\p{L}-]+(?: [\p{L}-]+){0,3})['’]s )?handle(?: firmly)?( with the peg in the (?:left|middle|right) socket)?[.!]?$/iu);
+  const mechanism=puzzle.mechanics;
+  if(pull && mechanism?.socketBoard?.commit==="handle" &&
+      mechanism.moves?.some(m=>m.at===1 && command(m.action)==="pull handle")) {
+    if(pull[1] && !mechanism.moves.some(m=>m.effect==="bypass" &&
+        m.action.toLowerCase()===`break the ${pull[1].toLowerCase()}`)) return;
+    return `Pull the handle${pull[2] ?? ""}`;
+  }
+}
+
 // Number the complete local route, never just the remaining controls.
 // A qualifier identifies a station; it cannot supply a missing choice.
 export function stationRequest(plan:CampaignPlan,index:number,text:string) {
   const puzzles=plan.preparation?.puzzles;
   const area=puzzles?.[index]?.areaId;
+  if(puzzles?.[index] && puzzles.filter(p=>p.areaId===area).length===1) {
+    const pull=handleRequest(puzzles[index],text);
+    if(pull) return pull;
+  }
   // A spoken location may qualify a key, but never disambiguates two
   // devices or changes a test into a press.
   const located=text.trim().match(/^((?:press|test) the (?:left|middle|right) key) (?:at|on) the (?:control )?(pedestal|panel|console|instrument|board)[.!]?$/i);
@@ -1331,7 +1349,7 @@ export function isControlRequest(plan:CampaignPlan|null, area:string|null|undefi
   return plan?.preparation?.puzzles.some(p => p.areaId === area && requestsControl(p,text));
 }
 export function requestsControl(p:Puzzle,text:string) {
-  return !!(keySweep(p,text) || unnamedControl(p,text) || missingSetting(p,text) || p.mechanics?.moves?.some(m => {
+  return !!(handleRequest(p,text) || keySweep(p,text) || unnamedControl(p,text) || missingSetting(p,text) || p.mechanics?.moves?.some(m => {
       const request = command(namedControl(operation(text,p),p));
       const label = command(m.action);
       if (m.effect === "bypass") return bypassRequest(request,label) || request===label || request.startsWith(`${label} `);

@@ -110,6 +110,17 @@ access was lost. Automatic recovery of a successful catch requires the
 next sentence to connect that hero and the inspected object. An unrelated
 finding or another person's inspection cannot stand in for it.
 
+An inspection of an object and a detail at its edge can use one finding
+when the authored command and both subject aliases match at the same site.
+See the marble basin regression in `prepared-adventure.test.ts`.
+
+For a single socket board, `stationRequest` accepts a possessive handle
+name matching the device in its authored break command. “Firmly” changes
+no setting. A restated position must still match the saved peg. Keep
+`requestsControl` in sync: otherwise a generic resolved receipt can say
+the stair opened while the stored board still awaits a pull. The socket
+tests require the physical move on both prepared adventures.
+
 On a fresh puzzle, `story-local.ts` can resolve simultaneous readings of
 all the freely available written sources. It records the spoken clues
 together, keeps a separate receipt for each reader and can include one

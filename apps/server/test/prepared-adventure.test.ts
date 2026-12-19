@@ -17,7 +17,7 @@ import { generateScenario } from "../src/scenario";
 import { achieved, applyFollowUps, branchEffects } from "../src/story-director";
 import { objectivePassage } from "../src/story-intent";
 import { pendingBattlePuzzle } from "../src/story-progression";
-import { bypassDecision, locksBoard, preparedMove, preparedPassage, socketDecision, solvedMoves } from "../src/story-puzzles";
+import { bypassDecision, locksBoard, preparedMove, preparedPassage, requestsControl, socketDecision, solvedMoves } from "../src/story-puzzles";
 import { blockAfterDeath, emptyMemory, endingError, preparedEnding, recoveryDecision, trackActions, victoryDecision, withdrawIntent } from "../src/story-state";
 
 const [entry]=PREPARED_ADVENTURES;
@@ -45,6 +45,21 @@ test("a public route needs a unique adjacent destination and consent on this leg
   plan.areas.push({...site,id:"duplicate"});
   assert.equal(agreedTravel(play,party,seats,actions),undefined);
   assert.equal(play.progress!.currentAreaId,from);
+});
+
+test("a detail at an object's edge needs a matching public inspection of both subjects",async()=>{
+  const {plan}=await generateScenario(brief);
+  const area=plan.areas[0];
+  const request="Inspect the marble basin and the cracks at its rim";
+  const observation={kind:"inspect" as const,subjects:["marble basin","cracks at the rim of the marble basin"],
+    commands:[request],finding:"Water seeps through cracks at the rim of the marble basin.",
+    question:"Do you follow the water or check the floor?",suggestions:["Check the floor","Follow the water"]};
+  area.observations=[observation];
+  const inspect=(text:string)=>preparedObservation(plan,area.id,emptyMemory(),text,"Ada","a",["a"]);
+  assert.ok(inspect(request));
+  assert.equal(inspect(`${request} and turn the valve`),undefined);
+  observation.subjects.pop();
+  assert.equal(inspect(request),undefined);
 });
 
 test("every Christmas observation alias gives an admissible public receipt at its own site",async()=>{
@@ -505,6 +520,27 @@ test(`${input.preparedAdventure}: every socket resets; a wrong commitment locks 
     const state={index:0,setting,completedSteps:move.steps?.length ?? 0};
     assert.ok(preparedMove(plan,area,"Lift the peg",new Set(),[state])?.reset);
     const result=preparedMove(plan,area,"Pull the handle",new Set(),[state])!;
+    const device=damage.slice("Break the ".length);
+    const named=`Pull the ${device}'s handle`;
+    assert.ok(requestsControl(p,named));
+    if(i===answer) {
+      const party=benchmarkParty(2,3,BENCHMARK_PARTY),witnesses=party.map(h=>h.playerId!);
+      const memory=emptyMemory();
+      memory.mechanisms=[{...state,witnesses,progress:"The peg rests in the socket."}];
+      const view={areaId:area,location:plan.areas.find(a=>a.id===area)!.name,witnesses};
+      const quote=preparedPassage(p,result,party[0].name)!;
+      const outcomes=[{action:0,status:"resolved" as const,quote}];
+      const check=(recorded:boolean)=>checkStoryUpdate({outcomes,puzzle:recorded?result:undefined},
+        quote,plan,memory,view,[],party,[`${named} firmly.`],[witnesses[0]]);
+      assert.match(check(false)!,/requires a recorded move/);
+      assert.equal(check(true),null);
+    }
+    assert.equal(preparedMove(plan,area,named,new Set(),[{...state,locked:true}]),undefined);
+    for(const request of [`${named}.`,`${named.replace("'","’")} firmly.`,"Pull the handle firmly."])
+      assert.deepEqual(preparedMove(plan,area,request,new Set(),[state]),result);
+    for(const request of ["Pull the stranger's handle.",`${named} if the light is green.`,
+        `${named} with Ada.`,`${named} firmly with the peg in the ${i===0?"right":"left"} socket.`])
+      assert.equal(preparedMove(plan,area,request,new Set(),[state]),undefined);
     assert.equal(result.kind,i===answer?"solved":"test");
     assert.equal(locksBoard(p,result),i!==answer);
     if(i===answer) continue;

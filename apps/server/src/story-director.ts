@@ -52,9 +52,18 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
   if (/[?;"“”]|[.!]\s*\S/.test(intent)) return;
   const lift = command(intent).match(/^(?:carefully )?lift ((?:\p{L}+ ){0,2}(\p{L}+))(?: (?:and |to )(?:inspect|look|check) (behind|under|beneath|underneath)(?: it)?)?$/u);
   const survey=surveyRequest(intent);
-  if (!lift && !survey && interpret(intent).clarify) return;
-  const subject = command(intent).match(/^(?:inspect|examine|study|look at|check|read|recall|remember|revisit|test|collect|take|ask) (.+)$/)?.[1];
   const area = plan.areas.find(a => a.id === areaId);
+  // A thing and a detail on it may be one authored inspection. Require
+  // both exact subject aliases on the same observation, including the
+  // referent of "its". Never drop a second operation or a condition.
+  const pair=intent.match(/^(?:inspect|examine) the ([\p{L} -]+) and the ([\p{L} -]+) at its ([\p{L}-]+)[.!]?$/iu);
+  const detail=pair && pair.slice(1).every(s=>!interpret(s).clarify) &&
+    area?.observations?.filter(o=>o.kind==="inspect" && !o.requires &&
+      o.commands?.some(c=>command(c)===command(intent)) &&
+      [pair[1],`${pair[2]} at the ${pair[3]} of the ${pair[1]}`].every(label=>
+        o.subjects.some(s=>command(s)===command(label))));
+  if (!lift && !survey && interpret(intent).clarify && (!detail || detail.length!==1)) return;
+  const subject = command(intent).match(/^(?:inspect|examine|study|look at|check|read|recall|remember|revisit|test|collect|take|ask) (.+)$/)?.[1];
   const recallResult=plan.length==="one-off" && /^(?:inspect|examine|check|look at) result$/.test(command(intent));
   if (!area || memory?.scenes.some(s => s.location === area.name && s.danger) ||
       memory?.actions?.some(a => a.actionId !== actionId && a.location === area.name && openAction(a) &&
@@ -142,7 +151,7 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
     if (recall) return ["inspect","read","ask"].includes(kind) && known.some(e => e.quote === o.finding) &&
       o.subjects.some(alias => command(alias) === subject);
     if (kind === "inspect" || kind === "read") return (/^(inspect|examine|study|look|check)$/.test(verb) || kind === verb) &&
-      (o.subjects.some(alias => command(alias) === (subjectHere ?? subject)) || matches(intent,o.commands ?? []));
+      (detail && detail.includes(o) || o.subjects.some(alias => command(alias) === (subjectHere ?? subject)) || matches(intent,o.commands ?? []));
     if (kind==="ask" && help && o.publicIntroduction && !o.requires && memory?.openingCommunity &&
         shared(memory.openingCommunity) && command(memory.openingCommunity.name)===help[2] &&
         command(o.subjects[0])===help[1] && o.commands?.some(c=>command(c)===`ask ${help[1]} what needs attention`)) return true;
@@ -212,7 +221,7 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
       memory?.world?.some(f => f !== prerequisite && subjects.some(alias => command(`${f.subject} ${f.quote}`).includes(command(alias))))) return;
   const action = recall ? "recalls the" : { inspect: "examines the", collect: "takes the", test: "tests the",
     read:verb==="read" ? "reads the" : "examines the", ask: "asks" }[kind];
-  const label=subjectHere && subjectHere!==subject ? intent.trim().replace(/^(?:I )?(?:read|inspect|examine|study|look at|check) (?:the )?/i,"").replace(/[.!]$/,"") :
+  const label=detail || subjectHere && subjectHere!==subject ? intent.trim().replace(/^(?:I )?(?:read|inspect|examine|study|look at|check) (?:the )?/i,"").replace(/[.!]$/,"") :
     kind==="read" ? subjects.find(s=>command(s)===subject && /\bthe\b/i.test(s))?.replace(/^the /i,"") ?? subject : subject;
   const lead = speaker ? `${actor} asks ${intent.trim().replace(/^(?:I )?ask /i,"").replace(/[.!]$/,"")}.` :
     `${actor} ${action} ${label}.`;

@@ -1157,6 +1157,14 @@ can supply the action ID from a recorded ending; an interrupted legacy log
 may have no marker. The matrix footer counts distinct scheduled profiles
 and gives the total number of scheduled games separately.
 
+The three custom repeats on `26597a9` all reached an ending but only one
+verified cleanly. The model audit judged 66/103 submissions correct. One
+game deferred an inspection twice; another spent 83 decisions on a game
+where a named handle was repeatedly deferred and one unrecorded pull
+incorrectly opened the stair in narration. The stricter control validator
+rejects that previously accepted turn (one difference in 356 Christmas
+captures). This is separate from the unchanged 16 historical differences.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,
