@@ -11,7 +11,7 @@ import { preparedPassage } from "../src/story-puzzles";
 import { recallScene, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "../src/story-memory";
 import { assessTurn, commitTurn, verifyReplay, type ReplayCase, type ReplayTurn } from "../src/story-replay";
 import { storyReport } from "../src/story-report";
-import { informationRound, inspectionProof, interruptedExchange, unansweredRound } from "../src/story-round";
+import { informationRound, inspectionProof, interruptedExchange, sharedRequest, unansweredRound } from "../src/story-round";
 import { challengeId, recordedOutcomes } from "../src/story-benefits";
 import { checkDisposition, clarificationDecision, emptyMemory, endingError, openAction, pendingDecision, recoveryDecision, trackActions, withdrawIntent } from "../src/story-state";
 
@@ -554,6 +554,55 @@ test("shared menus split unsupported lifts before display and preserve checked o
   assert.ok(personal.ok && personal.input.suggestions[0]===label);
   const conditional=turn.decision({...prompt,suggestions:[label+" Only if the ranger agrees."]},draft);
   assert.ok(conditional.ok && conditional.input.suggestions[0].endsWith("agrees."));
+});
+
+test("shared narration tolerates apostrophe typography but preserves separate checks and targets",()=>{
+  const actions=[{playerId:"a",text:"Lift the boat’s loose hatch."},{playerId:"b",text:"Lift the boat's loose hatch"}];
+  assert.ok(sharedRequest(actions,[]));
+  assert.equal(sharedRequest(actions,[{playerId:"a",summary:"Failed",success:false}]),false);
+  assert.equal(sharedRequest([actions[0],actions[0]],[]),false);
+  for (const text of ["Lift the boat's loose hatch?","Lift the boat's aft hatch","Lift the boat's loose hatch if safe"])
+    assert.equal(sharedRequest([actions[0],{playerId:"b",text}],[]),false);
+});
+
+test("two heroes inspect an exterior and lift its part once, with independent authored evidence",()=>{
+  const t=snapshot("opening").before;
+  const {plan,view,party}=t;
+  const area=plan.areas.find(a=>a.id===view.areaId)!;
+  const first="Examine the fishing boat";
+  const text=`${first} and lift its loose hatch.`;
+  const boat={kind:"test" as const,commands:[first],subjects:["fishing boat"],
+    finding:"Salt crusts the gunwale.",question:"Where do you look?",suggestions:["Inspect the oars"]};
+  const hatch={...boat,commands:["Lift the fishing boat’s loose hatch"],subjects:["fishing boat’s loose hatch"],
+    finding:"A coil of wet rope appears below.",suggestions:[first,"Examine the rope"]};
+  area.observations=[boat,hatch];
+  const actions=party.map((h,i)=>({actionId:`boat-${i}`,text,playerId:h.playerId!,characterId:h.id}));
+  const round:SkillCheckRound={actions,party:true,results:[]};
+  const memory=emptyMemory();
+  submitStoryRound(plan,memory,view,party,round);
+  const attempt=()=>localProposal({area,plan,party,memory,actions,results:[],settled:new Set(),battleWon:false,puzzleScene:false});
+  const proposal=attempt();
+  assert.ok(proposal?.kind==="decision");
+  assert.equal(proposal.text,`Ada and Ben examine the fishing boat and lift its loose hatch. ${boat.finding} ${hatch.finding}`);
+  assert.deepEqual(proposal.prompt.suggestions,["Examine the rope"]);
+  const turn={...t,memory,round,text:proposal.text,update:proposal.prompt.story,question:proposal.prompt.question};
+  assert.ok(assessTurn(turn).accepted);
+  const forged=structuredClone(turn);
+  forged.text=proposal.text.replace("lift its loose hatch","leave its loose hatch shut");
+  for (const o of forged.update.outcomes!) o.quote=forged.text;
+  assert.equal(assessTurn(forged).accepted,false);
+  const after=commitTurn(turn,true);
+  assert.deepEqual(after.actions?.map(a=>a.status),["resolved","resolved"]);
+  assert.equal(after.custody?.length ?? 0,0);
+  area.observations=[boat,{...hatch,requires:"The skipper agrees."}];
+  assert.equal(attempt(),undefined);
+  area.observations=[boat,{...hatch,commands:["Lift the fishing boat’s loose hatch and inspect the rope"]}];
+  assert.equal(attempt(),undefined);
+  area.observations=[boat,hatch,{...hatch}];
+  assert.equal(attempt(),undefined);
+  area.observations=[boat,hatch];
+  memory.world=[{subject:"hatch",quote:"The hatch is sealed.",witnesses:view.witnesses,history:[]}];
+  assert.equal(attempt(),undefined);
 });
 
 test("joint inspection needs an exact, available and unopposed reversible test",()=>{

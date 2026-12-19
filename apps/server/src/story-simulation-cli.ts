@@ -30,7 +30,7 @@ import { simulateBattle } from "./combat-simulation";
 import { closingTurn, pendingRelease, releaseDecision, unfinishedReminder } from "./story-state";
 import { blockedStations, earlierBattles, localStation, moveCargo, travelObstacle, summonedAfter, travelParty } from "./story-route";
 import { passageTerms } from "./story-passage";
-import { encounterLayout, isMonsterKey } from "@dnd/rules-engine";
+import { canTakeCombatAction, combatConditions, encounterLayout, isMonsterKey } from "@dnd/rules-engine";
 import { adjacentExits, arrivalBrief, confrontationGuidance, roundBrief, routeFocus } from "./turn-brief";
 import { followThrough, objectiveCommand, prematureEndingClaim, repeatedState } from "./story-intent";
 import { authoredCheck, availableCover, heroStatus, preparedBenefits, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
@@ -577,7 +577,7 @@ async function* playtest(): AsyncGenerator<Beat> {
         layout.zones.find(z => z.id === layout.partyStart)!.halfCover = true;
         cover.spent = true;
       }
-      const turns: {hero:string; round:number; changes:string[]}[] = [];
+      const turns: {hero:string; round:number; changes:string[];canAct:boolean;conditions?:readonly string[]}[] = [];
       const exchanges:string[] = [];
       const transitions:{actor:string;target:string;before:number;after:number;reaction:boolean}[]=[];
       let lastState:CombatState | undefined;
@@ -587,7 +587,8 @@ async function* playtest(): AsyncGenerator<Beat> {
             const prior = before.combatants.find(p => p.id === c.id);
             return prior && c.hp !== prior.hp ? [`${c.name}: ${prior.hp} → ${c.hp}`] : [];
           });
-          turns.push({hero:actor.name,round:before.round,changes});
+          const canAct=canTakeCombatAction(actor);
+          turns.push({hero:actor.name,round:before.round,changes,canAct,...(!canAct && {conditions:combatConditions(actor)})});
         },
         observeExchange(actor,before,after,reaction) {
           for (const c of after.combatants) {
@@ -605,7 +606,8 @@ async function* playtest(): AsyncGenerator<Beat> {
       }, "smart", combatSeed);
       const contributions = party.map(h => {
         const own = turns.filter(t => t.hero === h.name);
-        return {hero:h.name,turns:own.length,hp:h.hp,maxHp:h.maxHp,condition:heroStatus(h),
+        return {hero:h.name,turns:own.length,actionOpportunities:own.filter(t=>t.canAct).length,
+          hp:h.hp,maxHp:h.maxHp,condition:heroStatus(h),
           observedChangesDuringTurns:own.filter(t => t.changes.length).slice(-3)};
       });
       const challenge = lastState && combatChallenge(plan,play.progress!,{...lastState,storyClimax:early===undefined ? true : undefined,storyEncounter:early},battle.outcome);
@@ -626,7 +628,7 @@ async function* playtest(): AsyncGenerator<Beat> {
       transcript.push({ hero:party[seat].name, fight: player.action, area: area.name, encounter: encounterIndex,
         tactic:player.tactic,reason:player.evidence,cover:cover ? cover.consequence : undefined,combatSeed,...evidence,
         outcome: battle.outcome, rounds: battle.rounds, knockdowns:battle.knockdowns, deaths:battle.deaths,
-        combatControl:"Simulated party policy; individual combat choices are not player submissions." });
+        combatControl:"Simulated party policy; individual combat choices are not player submissions. Only canAct turns allowed an action. No HP change alone does not mean a turn was wasted." });
       emit({ battle: battle.outcome, difficulty, rating:battle.rating, encounterIndex, rounds: battle.rounds,combatSeed,seatId:players[seat].id,fight:player.action,...evidence });
       if (battle.outcome !== "victory") {
         combatTimeout = battle.outcome === "timeout";

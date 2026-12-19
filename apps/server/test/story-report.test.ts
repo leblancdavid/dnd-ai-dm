@@ -17,6 +17,20 @@ function adventure(durations:number[],unresolved:number) {
   ].map(row=>JSON.stringify(row)).join("\n");
 }
 
+test("combat participation distinguishes lost actions from misses and unmeasured old logs",()=>{
+  const run=JSON.parse(adventure([100],0).split("\n").at(-1)!);
+  const session=(flags:(boolean|undefined)[])=>[
+    {difficulty:"standard",battle:"victory",rating:"pressured",rounds:flags.length,
+      turns:flags.map((canAct,i)=>({hero:"Ada",round:i+1,changes:[],canAct}))},
+    {...run,difficulty:"standard"},
+  ].map(row=>JSON.stringify(row)).join("\n");
+  const [summary]=storyReport([session([true,false,true]),session([undefined]),session([false,undefined])]).metrics.byDifficulty;
+  assert.equal(summary.ratedFights,3);
+  assert.equal(summary.observedHeroTurns,3);
+  assert.equal(summary.unableToAct,1);
+  assert.equal(summary.unableToActShare,1/3);
+});
+
 test("difficulty targets separate adventure outcomes from close battle wins",()=>{
   const session=(difficulty:string,termination:string,rating:string,battle:string)=>{
     const run=JSON.parse(adventure([100],0).split("\n").at(-1)!);

@@ -808,6 +808,11 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
           !checkSetback(intent,entry.quote) && !/\b(?:slips|comes loose|breaks free|mistaken|instead)\b/i.test(entry.quote)) &&
           hero.hp>0 && !hero.supplies?.contactMadness && view.witnesses.includes(playerId)) continue;
     }
+    // An exact jointly authored inspection already proved both operations.
+    // Its sensory details need not repeat the object's name in each sentence.
+    if (hero && !puzzle && parts.length===2 && entry.status==="resolved" && entry.together &&
+        /^(?:examine|inspect) .+ and lift its /i.test(intent) && entry.quote===spoken.trim() &&
+        proof?.(entry,intent,playerId)) continue;
     if (parts.length > 1 && !puzzle) {
       if (hero && parts.length===2 && /^ask\b/i.test(command(parts[0])) &&
           /\bwhile (?:catching|steadying|holding|bracing)\b/i.test(intent) && entry.status!=="partial" &&

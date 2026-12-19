@@ -55,8 +55,8 @@ const trace=z.array(z.object({runId:z.uuid(),planHash:z.string().regex(/^[a-f0-9
   outcomes:z.array(z.object({action:count,quote:line,status:line})).optional(),
   battle:line.optional(),difficulty:CampaignDifficultySchema.optional(),encounterIndex:count.optional(),rounds:count.optional(),combatSeed:count.optional(),
   exchanges:heard.optional(),transitions:z.array(z.object({actor:line,target:line,before:count,after:count,reaction:z.boolean()})).optional(),
-  turns:z.union([count,z.array(z.object({hero:line,round:count,changes:z.array(line)}))]).optional(),
-  contributions:z.array(z.object({hero:line,turns:count,hp:count})).optional(),
+  turns:z.union([count,z.array(z.object({hero:line,round:count,changes:z.array(line),canAct:z.boolean().optional()}))]).optional(),
+  contributions:z.array(z.object({hero:line,turns:count,hp:count,actionOpportunities:count.optional()})).optional(),
   ending:line.optional(),reachedEnding:z.boolean().optional(),quest:line.optional(),
   host:line.optional(),concession:line.optional(),
   checkpoint:z.object({stage:line,evidence:line,route:count.optional(),partial:z.boolean().optional()}).optional(),
@@ -246,7 +246,9 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
       const turns=r.turns;
       if (expectedBattle.length || !Array.isArray(turns) || !turns.length || !r.transitions?.length || !r.exchanges ||
           turns.some((t,j)=>t.round<(turns[j-1]?.round ?? 1) || t.round>r.rounds!) ||
-          r.contributions?.some(c=>turns.filter(t=>t.hero===c.hero).length!==c.turns) ||
+          r.contributions?.some(c=>turns.filter(t=>t.hero===c.hero).length!==c.turns ||
+            (c.actionOpportunities!==undefined || turns.some(t=>t.canAct!==undefined)) &&
+            (turns.some(t=>t.canAct===undefined) || c.actionOpportunities!==turns.filter(t=>t.hero===c.hero && t.canAct).length)) ||
           r.transitions.some(t=>(t.before>0)===(t.after>0))) return;
       expectedBattle=r.transitions.map(t=>`${t.reaction ? "As the reaction resolves" : `During ${t.actor}’s turn`}, ${t.target} ${t.after ? "regains consciousness" : "falls"}.`);
       if (!same(r.exchanges,expectedBattle)) return;
@@ -357,7 +359,7 @@ export function storyReport(logs:string[]) {
   const runs:z.infer<typeof summary>[] = [];
   const reviews:z.infer<typeof review>[] = [];
   const endingReviews=new Map<string,z.infer<typeof review>[]>();
-  const battles:{difficulty:string;rating:string;won:boolean;firstRoundWin:boolean}[]=[];
+  const battles:{difficulty:string;rating:string;won:boolean;firstRoundWin:boolean;observed:number;unable:number}[]=[];
   const samples:z.infer<typeof beat>[] = [];
   const seats:z.infer<typeof listener>[] = [];
   let incomplete = 0, missingReviews = 0, missingListeners = 0, failedTrials = 0;
@@ -400,9 +402,13 @@ export function storyReport(logs:string[]) {
         finished=false;
       }
       if (!row.matrixRun && !row.profiles) rows.push(row);
-      if (row.battle && ["easy","pressured","close","deadly","unresolved"].includes(row.rating))
+      if (row.battle && ["easy","pressured","close","deadly","unresolved"].includes(row.rating)) {
+        const turns:{canAct?:boolean}[]=Array.isArray(row.turns) ? row.turns : [];
+        const measured=turns.every(t=>typeof t?.canAct==="boolean");
         battles.push({difficulty:row.difficulty ?? "unrecorded",rating:row.rating,won:row.battle==="victory",
+          observed:measured ? turns.length : 0,unable:measured ? turns.filter(t=>!t.canAct).length : 0,
           firstRoundWin:row.battle==="victory" && row.rounds===1});
+      }
       if (row.beat) {
         const sample=beat.parse(row);
         const size=Array.isArray(row.submissions) ? row.submissions.length : 0;
@@ -617,6 +623,8 @@ export function storyReport(logs:string[]) {
       const defeats=group.filter(r=>r.reachedEnding && r.termination==="defeat").length;
       const victories=group.filter(r=>r.reachedEnding && r.termination==="completed").length;
       const fights=battles.filter(b=>b.difficulty===difficulty);
+      const observedHeroTurns=fights.reduce((sum,f)=>sum+f.observed,0);
+      const unableToAct=fights.reduce((sum,f)=>sum+f.unable,0);
       const wins=fights.filter(f=>f.won);
       const closeWins=wins.filter(f=>f.rating==="close").length;
       const victoryTarget=difficulty==="unrecorded" ? null : victoryTargets[difficulty];
@@ -626,6 +634,7 @@ export function storyReport(logs:string[]) {
         ratedBattleWins:wins.length,closeWins,closeShareOfWins:ratio(closeWins,wins.length),
         winsWithDeaths:wins.filter(f=>f.rating==="deadly").length,
         ratedFights:fights.length,firstRoundWins:fights.filter(f=>f.firstRoundWin).length,
+        observedHeroTurns,unableToAct,unableToActShare:ratio(unableToAct,observedHeroTurns),
         ratings:Object.fromEntries(["easy","pressured","close","deadly","unresolved"].map(key=>[key,fights.filter(f=>f.rating===key).length])),
         otherOrIncomplete:group.length-victories-defeats,defeatShareOfDecided:ratio(defeats,victories+defeats)}] : [];
     }),

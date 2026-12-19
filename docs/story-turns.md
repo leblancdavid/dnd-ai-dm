@@ -278,6 +278,16 @@ raising a flap can reveal a trail without establishing where it goes.
 See the tent test in `story-replay.test.ts` and the two submission orders
 in `prepared-adventure.test.ts`.
 
+When heroes submit the same “Examine the fishing boat and lift its loose
+hatch” request, `exteriorTest` requires separate unambiguous tests for
+examining the boat and lifting the boat's hatch. The shared paragraph
+contains both findings in order. `inspectionProof` verifies that paragraph
+against each submission before both heroes receive credit. A locked hatch,
+an outstanding check or a missing standalone lift leaves adjudication to
+the DM. `sharedRequest` also guides narration when apostrophe typography
+differs, without combining independent rolls. See the fishing boat and
+shared narration cases in `story-replay.test.ts`.
+
 For a directed passage request, `passageRequest` distinguishes the stated
 purpose from an immediate second act. Permission to pass so the party can
 help a crew leaves the rescue outstanding. The check must match the defenders

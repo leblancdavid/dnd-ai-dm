@@ -53,6 +53,44 @@ the strongest pairs untouched and increased the caster pair's death rate
 (battles with any death) from 14% to 27%. Keep the shipped roster pending
 a candidate with better pacing and safety across parties.
 
+### Combat participation
+
+The 31-round caster defeat in the matched pilot reproduced at seed 42
+with conservation and no mechanical cover. Venom left the cleric
+unconscious by round 3 and both heroes unconscious by round 9. Only
+10 of 40 observed hero turns allowed an action. The engine continued
+resolving the encounter, including death saves.
+
+`story-simulation-cli.ts` records `canTakeCombatAction` at the start of
+each `observeTurn` callback, along with conditions on unavailable turns.
+`actionOpportunities` counts available turns per hero. Death saves and
+skipped surprise turns have separate engine paths. Misses and turns
+without HP changes can still be opportunities. `story-report.ts` reports
+`unableToActShare` by difficulty, excluding battles without complete
+turn flags. See the combat participation case in `story-report.test.ts`.
+
+For each row run `simulateBattle` with `benchmarkParty(2,4,classes)`,
+Standard, close quarters, one monster entry per opponent, smart policy
+and seeds 0–99. Commit sets `spendResourcesEarly`; conserve leaves it off.
+The pilot uses three homunculi. The shipped roster starts with a flying
+sword followed by two homunculi. The last column counts fights where
+more than half of observed hero turns allowed no action.
+
+| Roster | Party | Policy | Wins | Over 10 rounds | Unavailable turns / observed | Majority unavailable |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Pilot | Cleric/Wizard | Conserve | 79 | 34 | 1292/2185 | 29 |
+| Pilot | Cleric/Wizard | Commit | 94 | 8 | 441/973 | 7 |
+| Shipped | Cleric/Wizard | Conserve | 87 | 29 | 175/1398 | 3 |
+| Shipped | Cleric/Wizard | Commit | 97 | 7 | 41/838 | 2 |
+| Pilot | Fighter/Wizard | Conserve | 100 | 0 | 57/561 | 0 |
+| Pilot | Fighter/Wizard | Commit | 100 | 0 | 27/412 | 0 |
+| Shipped | Fighter/Wizard | Conserve | 100 | 3 | 42/785 | 0 |
+| Shipped | Fighter/Wizard | Commit | 100 | 2 | 16/572 | 0 |
+
+Long encounters contribute disproportionately to the pooled turn count.
+Compare the fight counts alongside it. These diagnostics leave encounter
+selection, player tactics, mechanical outcomes and historical scores intact.
+
 ## Matched repeat on `9523da9`
 
 Same plans and protocol as `086e66d`, including the interrupted generated
@@ -83,6 +121,14 @@ rejection. Offline, the direct failure receipt preserved the roll and
 named the attempted object in the next inspection. This also addressed
 the other session's vague “Examine the result” suggestion. Both receipts
 validated and committed as failures; neither session was regraded.
+
+Follow-up replay: four identical paired submissions across rounds 29–35
+asked to examine the rack, optionally lifting its loose cover. Three had
+enough authored evidence to resolve locally. The other had branch changes
+and no matching standalone lift. The two eligible Round 35 turns took
+4,540 and 5,563 ms live. Generating, validating and committing the three
+local proposals took 7–60 ms each in one offline pass. This excludes the
+network, speech and client; remeasure end-to-end latency in fresh sessions.
 
 ## Matched repeat on `086e66d`
 

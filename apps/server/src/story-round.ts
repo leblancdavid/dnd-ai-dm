@@ -100,6 +100,15 @@ export function proofFor(batch:ReturnType<typeof informationRound>,round:SkillCh
 
 type Area=CampaignPlan["areas"][number];
 const normalize=(s:string)=>s.trim().replace(/[.!]$/,"").replace(/’/g,"'").toLowerCase();
+
+// This changes narration guidance only. Each seat still needs a validated
+// receipt, and independent checks must retain their individual results.
+export function sharedRequest(actions:SkillCheckRound["actions"],results:SkillCheckRound["results"]) {
+  if (actions.length!==2 || results.length || actions.some(a=>a.plannedCheck || a.operation) ||
+      actions[0].playerId===actions[1].playerId) return false;
+  const [first,second]=actions.map(a=>a.text.trim().replace(/’/g,"'").replace(/[.!]$/,""));
+  return first===second && /^(?:ask|help|assist|inspect|examine|read|study|lift|raise)\b/i.test(first);
+}
 function inspectionParts(text:string) {
   const parts=normalize(text).match(/^(lift|raise) (the [\p{L} '-]+) (?:and|to) (inspect|examine|check) ([\p{L} '-]+)$/u);
   if (parts && !interpret(parts[2]).clarify && !interpret(parts[4]).clarify) return parts;
@@ -141,6 +150,34 @@ export function inspectionOffer(plan:CampaignPlan,area:Area,label:string) {
   return first;
 }
 
+// "Examine X and lift its Y" requires independent prepared tests for
+// both actions. Never borrow the result of a deeper search beneath Y.
+function exteriorTest(area:Area,request:string) {
+  const match=request.match(/^(examine|inspect) the ([\p{L}-]+(?: [\p{L}-]+){0,3})(?: and lift its ([\p{L}-]+(?: [\p{L}-]+){0,2}))?$/u);
+  if (!match) return;
+  const [,verb,object,lid]=match;
+  const first=`${verb} the ${object}`;
+  const options=area.observations?.filter(o=>o.subjects.some(s=>normalize(s)===object) ||
+    o.commands?.some(c=>normalize(c)===first));
+  if (options?.length!==1 || options[0].kind!=="test" || options[0].requires ||
+      !options[0].subjects.some(s=>normalize(s)===object) || !options[0].commands?.some(c=>normalize(c)===first) ||
+      interpret(first).clarify) return;
+  const test=options[0];
+  if (!lid) return {test,steps:[first]};
+  const part=`${object}'s ${lid}`;
+  const lift=`lift the ${part}`;
+  const lifts=area.observations?.filter(o=>o.commands?.some(c=>normalize(c)===lift));
+  if (lifts?.length!==1 || lifts[0]===test || lifts[0].kind!=="test" || lifts[0].requires ||
+      !lifts[0].subjects.some(s=>normalize(s)===part) || interpret(lift).clarify ||
+      area.observations?.some(o=>o.commands?.some(c=>normalize(c)===request))) return;
+  const [second]=lifts;
+  const finding=`${test.finding} ${second.finding}`;
+  const suggestions=second.suggestions.filter(s=>normalize(s)!==first);
+  return {steps:[first,`lift its ${lid}`,lift,`lift the ${lid}`],
+    test:{...second,subjects:[...test.subjects,...second.subjects],finding,
+      suggestions:suggestions.length ? suggestions : ["Discuss the next step"]}};
+}
+
 // A reversible test may explicitly pair lifting a surface with looking
 // underneath. Keep the submitted wording in the receipt for both steps.
 // No lasting change to the surface, possession or access is implied.
@@ -152,17 +189,18 @@ function sharedInspection(plan:CampaignPlan,area:Area,memory:NarrativeMemory,
   // Lifting alone may reveal a feature. Only an explicit standalone test
   // authorizes that finding; never borrow the result of a deeper search.
   const lift=!parts && request.match(/^(lift|raise) (the [\p{L} '-]+)$/u);
-  const surface=parts ?? lift;
+  const exterior=actions.length>1 && !parts && !lift ? exteriorTest(area,request) : undefined;
+  const surface=parts ?? lift ?? (exterior && request.match(/^(examine|inspect) (.+)$/u));
   if (!surface ||
       round.results.length || actions.some(a=>a.plannedCheck || a.operation || normalize(a.text)!==request) ||
       memory.scenes.some(s=>s.location===area.name && s.danger) ||
       memory.developments?.some(d=>plan.preparation?.developments?.[d.index]?.areaId===area.id && !d.shown)) return;
-  const options=area.observations?.filter(o=>o.commands && (parts ? sameInspection(area,parts,o.commands) :
+  const options=exterior ? [exterior.test] : area.observations?.filter(o=>o.commands && (parts ? sameInspection(area,parts,o.commands) :
     !interpret(request).clarify && o.commands.some(c=>normalize(c)===request) &&
     o.subjects.some(s=>command(s)===command(surface[2]))));
   if (options?.length!==1 || options[0].kind!=="test" || options[0].requires) return;
   const {subjects,finding,question,suggestions}=options[0];
-  const steps=parts ? [`${parts[1]} ${parts[2]}`,`${parts[3]} ${parts[4]}`] : [request];
+  const steps=exterior?.steps ?? (parts ? [`${parts[1]} ${parts[2]}`,`${parts[3]} ${parts[4]}`] : [request]);
   const relevant=(s:string)=>subjects.some(label=>words(command(label)).some(w=>words(command(s)).includes(w)));
   // An unrelated partial look stays on its owner's ledger. Never work
   // around an outstanding roll, a physical change or the same subject.
@@ -171,12 +209,13 @@ function sharedInspection(plan:CampaignPlan,area:Area,memory:NarrativeMemory,
        !/^(inspect|examine|study|read)$/.test(interpret(a.intent).verb) || relevant(a.intent)))) return;
   if (!relevant(surface[2]) || memory.world?.some(f=>relevant(f.subject)) || memory.custody?.some(c=>relevant(c.item)) ||
       superseded(memory,finding) || unverifiedEnding([finding,question,...suggestions].join(" ")) ||
-      memory.ledger?.some(e=>e.areaId===area.id && (e.kind==="branch" || e.kind==="combat")) ||
+      memory.ledger?.some(e=>e.areaId===area.id && (e.kind==="branch" || e.kind==="combat" ||
+        exterior && e.kind==="discovery" && (finding.includes(e.quote) || e.quote.includes(finding)))) ||
       [request,...steps].some(text=>authoredCheck(plan,area.id,text) || accessChallenge(plan,area.id,text) ||
         investigationChallenge(plan,area.id,text) || plan.mainStory.climax?.routes?.some(r=>r.objective && objectiveCommand(text,r.objective))) ||
       // The final look can share a subject with a standalone branch. It
       // earns only this observation; never perform a branch to gain access.
-      [request,steps[0]].some(text=>plan.preparation?.branches?.some(b=>
+      [request,...(exterior ? steps : [steps[0]])].some(text=>plan.preparation?.branches?.some(b=>
         matchesAction(text,b.commands) || matchesAction(text,b.dispatch?.commands ?? [])))) return;
   const together=actions.length>1 ? actions.map((_,i)=>i) : undefined;
   const actors=together ? `${names.slice(0,-1).join(", ")} and ${names.at(-1)}` : names[0];
