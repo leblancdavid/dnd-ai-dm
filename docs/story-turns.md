@@ -97,6 +97,13 @@ an explicitly unresolved second inspection, `interruptedExchange` can keep
 the complete first result and ask the other owner to continue or withdraw.
 Neither a successful die alone nor an unspoken second step suffices.
 
+On a fresh puzzle, `story-local.ts` can resolve simultaneous readings of
+all the freely available written sources. It records the spoken clues
+together, keeps a separate receipt for each reader and can include one
+independent public arrival reading. A missing source, blocked station or
+additional operation needs normal adjudication. Reading never selects or
+commits a setting. The shared puzzle reading test exercises 2, 3 and 8 seats.
+
 When a replay fails, describe the missing capability without proper names,
 locations or quoted commands. For example, “a group can travel with a
 guide after a witnessed preparation and explicit agreement” applies to

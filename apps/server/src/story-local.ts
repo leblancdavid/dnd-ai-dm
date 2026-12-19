@@ -1,13 +1,13 @@
 import type { CampaignPlan, Character, NarrativeMemory, RequestDecisionInput, SkillCheckRound } from "@dnd/shared";
-import { authoredCheck, compoundInspection, fasteningTarget, heroStatus, investigationChallenge, recordedOutcomes } from "./story-benefits";
-import { localContacts } from "./story-director";
-import { fasteningPassage, interpret, matchesAction } from "./story-intent";
+import { accessChallenge, authoredCheck, compoundInspection, fasteningTarget, heroStatus, investigationChallenge, recordedOutcomes } from "./story-benefits";
+import { localContacts, preparedObservation } from "./story-director";
+import { command, fasteningPassage, interpret, matchesAction, words } from "./story-intent";
 import { checkStoryUpdate, uncoveredActions, type StoryUpdate } from "./story-memory";
 import { characterNarrationName } from "./story-narration";
 import { clauses, equipmentOffer, namedTool, permissionFor } from "./story-operations";
-import { socketDecision } from "./story-puzzles";
+import { puzzleQuestion, socketDecision, writtenClue } from "./story-puzzles";
 import { informationRound, proofFor, type InspectionProof } from "./story-round";
-import { preparedPassageGrant, travelObstacle, travelParty } from "./story-route";
+import { blockedStations, preparedPassageGrant, travelObstacle, travelParty } from "./story-route";
 import { currentOption, preparedAppeal } from "./story-options";
 import { copyWithdrawalPattern, deferredRetry, journeyOffer, journeyOptions, openAction, pendingDecision, preparedRelease, proposedTripText, superseded, withdrawIntent } from "./story-state";
 
@@ -20,6 +20,65 @@ type LocalRound={
 type Proposal=
   | {kind:"check"; check:NonNullable<Action["plannedCheck"]> & {characterId:string}}
   | {kind:"decision"; text:string; prompt:RequestDecisionInput & {story:StoryUpdate}};
+
+// A table may divide the visible documents between several readers.
+// Require the complete set of freely readable sources at one fresh station.
+// Never include an unrequested source or turn a reading into a setting.
+function sharedReadings({plan,area,actions,memory,settled}:LocalRound,names:string[],witnesses:string[]) {
+  const sites=plan.preparation?.puzzles.flatMap((p,index)=>p.areaId===area.id ? [{p,index}] : []);
+  if(!memory || sites?.length!==1 || memory.finale || memory.mechanisms?.some(m=>m.index===sites[0].index) ||
+      new Set(names.map(command)).size!==actions.length || new Set(actions.map(a=>a.playerId)).size!==actions.length ||
+      new Set(actions.map(a=>a.actionId)).size!==actions.length ||
+      actions.some(a=>!a.actionId || a.operation || a.plannedCheck || !/^read the [\p{L} -]+[.!]?$/iu.test(a.text) ||
+        authoredCheck(plan,area.id,a.text) || accessChallenge(plan,area.id,a.text) ||
+        plan.preparation?.branches?.some(b=>matchesAction(a.text,b.commands)))) return;
+  const {p,index}=sites[0],sources=p.writtenSources;
+  const question=puzzleQuestion(p);
+  if(!question || !sources?.length || settled.has(index) || blockedStations(plan,memory,settled).has(index) ||
+      memory.puzzles.some(m=>m.index===index && m.clues.length)) return;
+  const prior=memory.actions?.filter(r=>!actions.some(a=>a.actionId===r.actionId && a.playerId===r.playerId &&
+    a.text===r.intent && r.location===area.name && r.status==="pending" && !r.check && !r.evidence &&
+    !r.pendingCommand && !r.steps?.length && r.witnesses?.length===witnesses.length && witnesses.every(id=>r.witnesses!.includes(id))));
+  if(prior?.some(r=>actions.some(a=>r.actionId===a.actionId) || r.location===area.name && openAction(r))) return;
+  const snapshot={...memory,actions:prior};
+  const remaining=new Set(sources.map(command));
+  const paragraphs:string[]=[],clues:string[]=[];
+  const outcomes:NonNullable<StoryUpdate["outcomes"]>=[];
+  let fact:string|undefined;
+  for(const [i,a] of actions.entries()) {
+    const together=actions.flatMap((other,j)=>command(other.text)===command(a.text) ? [j] : []);
+    if(together[0]!==i) continue;
+    const target=command(a.text).slice("read ".length);
+    const clue=writtenClue(p,a.text,names[i]);
+    let quote:string;
+    if(clue && !clue.second && clue.target===target && remaining.delete(target)) {
+      if(superseded(memory,clue.finding) || memory.world?.some(f=>words(target).some(w=>words(f.subject).includes(w)) ||
+          ` ${command(clue.finding)} `.includes(` ${command(f.subject)} `))) return;
+      quote=clue.quote;
+    } else {
+      if(clue || fact || !area.observations?.some(o=>o.onArrival && o.kind==="read" && !o.requires &&
+          o.commands?.some(c=>command(c)===command(a.text)))) return;
+      const observation=preparedObservation(plan,area.id,snapshot,a.text,names[i],undefined,witnesses);
+      if(!observation || !("fact" in observation.prompt.story) || !observation.prompt.story.fact) return;
+      fact=observation.prompt.story.fact;
+      quote=observation.text;
+    }
+    if(together.length>1) {
+      const prefix=`${names[i]} reads `;
+      if(!quote.startsWith(prefix)) return;
+      const group=together.map(j=>names[j]);
+      quote=`${group.slice(0,-1).join(", ")} and ${group.at(-1)} read ${quote.slice(prefix.length)}`;
+    }
+    if(quote.length>400) return;
+    (clue ? clues : paragraphs).push(quote);
+    for(const action of together) outcomes.push({action,status:"resolved",quote,...(together.length>1 && {together})});
+  }
+  const quote=clues.join(" ");
+  if(remaining.size || !quote || quote.length>400) return;
+  const story:StoryUpdate={outcomes:outcomes.sort((a,b)=>a.action-b.action),fact,puzzle:{index,kind:"clue",quote}};
+  return {text:[...paragraphs,...clues].join("\n\n"),prompt:{playerId:null,question,story,
+    suggestions:["Compare the clues","Examine the controls"],suggestionChecks:[null,null]}};
+}
 
 // The DM owns the NPC's decision. Only the server selects the requested
 // companion and leg, writes the receipt and offers travel as a separate act.
@@ -160,6 +219,10 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
   const shared=(text:string,question:string,suggestions:string[],outcomes:StoryUpdate["outcomes"]):Proposal=>
     ({kind:"decision",text,prompt:{playerId:null,question,suggestions,suggestionChecks:suggestions.map(()=>null),story:{outcomes}}});
 
+  if(!solo && puzzleScene && !danger && !conflict && !battleWon && !results.length) {
+    const batch=sharedReadings(turn,names,witnesses);
+    if(batch && valid(batch.text,batch.prompt.story)) return {kind:"decision",...batch};
+  }
   if (solo && memory && !solo.plannedCheck && !results.length) {
     if (!danger && !conflict && !solo.operation && solo.actionId && !authoredCheck(plan,area.id,solo.text)) {
       const tool=namedTool(memory,party,solo.text);
