@@ -197,6 +197,15 @@ function incidentalSetback(line:string) {
     /^(?:a few |several )?(?:moments|minutes) (?:pass|are lost)$/i.test(event);
 }
 
+// The approach describes where the attempt was made. It neither spends
+// equipment nor establishes that the location provides mechanical cover.
+export function fasteningTarget(text:string) {
+  const match=text.trim().match(/^(?:secure|steady|brace) (the [\p{L} -]+?)[.!]?$/iu);
+  if (!match || /\b(?:to|for|by|with|using|at|in|on|against|under|over|and|or|then|unless|before|after|until|not|without|instead|while|if|when)\b/i.test(text)) return;
+  const target=match[1].replace(/ from (?:the (?:side|left|right)|(?:behind|beside) the [\p{L}-]+(?: [\p{L}-]+){0,2})$/iu,"");
+  if (!/\bfrom\b/i.test(target)) return target;
+}
+
 /** Compile a complete check round before narration. This path has no mutable
  * tools: the recorded roll, authored consequence and acting seat travel together. */
 export function recordedOutcomes(plan:CampaignPlan,area:string,round:Pick<SkillCheckRound,"actions"|"results">,names:string[]) {
@@ -210,8 +219,7 @@ export function recordedOutcomes(plan:CampaignPlan,area:string,round:Pick<SkillC
       roll.playerId===action.playerId && roll.success===false && roll.challengeId===null &&
       roll.skill==="athletics" && (action.plannedCheck?.skill===roll.skill ||
         action.plannedCheck===undefined && action.suggestionIndex===undefined && !action.operation &&
-        /^(?:secure|steady|brace) the [\p{L} -]+[.!]?$/iu.test(action.text) &&
-        !/\b(?:to|for|by|with|from|using|at|in|on|against|under|over)\b/i.test(action.text)) &&
+         fasteningTarget(action.text)) &&
       !authoredCheck(plan,area,action.text) && !interpret(action.text).condition &&
       !/\b(?:and|or|then|unless|before|after|until|not|without|instead|while)\b/i.test(action.text)) {
     const attempt=action.text.trim().match(/^(clear|brace|lift|steady|secure|repair|shift|raise|lower) ((?:the |a |an )[\p{L} ’'-]+)[.!]?$/iu);

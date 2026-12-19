@@ -1,5 +1,5 @@
 import type { CampaignPlan, Character, NarrativeMemory, RequestDecisionInput, SkillCheckRound } from "@dnd/shared";
-import { authoredCheck, compoundInspection, heroStatus, investigationChallenge, recordedOutcomes } from "./story-benefits";
+import { authoredCheck, compoundInspection, fasteningTarget, heroStatus, investigationChallenge, recordedOutcomes } from "./story-benefits";
 import { localContacts } from "./story-director";
 import { fasteningPassage, interpret, matchesAction } from "./story-intent";
 import { checkStoryUpdate, uncoveredActions, type StoryUpdate } from "./story-memory";
@@ -294,7 +294,8 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
       actions.some(a=>interpret(a.text).verb==="help" && (danger || localContacts(plan,memory,view,a.text).length!==1))) return;
   const text=compiled.outcomes.filter(o=>!o.together || o.together[0]===o.action).map(o=>o.quote).join("\n\n");
   const cover=compiled.effects.some(e=>e.cover);
+  const target=solo && !compiled.effects.length && fasteningTarget(solo.text);
   return shared(text,cover ? "Do you use the sheltered approach or keep exploring here?" :
     `What do you do next at ${area.name} in light of that result?`,
-    [cover ? "Examine the sheltered approach" : "Examine the result","Discuss the next step"],compiled.outcomes);
+    [cover ? "Examine the sheltered approach" : target && target.length<=152 ? `Examine ${target}` : "Examine the result","Discuss the next step"],compiled.outcomes);
 }

@@ -305,6 +305,17 @@ test("a failed custom fastening records only the failed attempt",()=>{
   assert.equal(compile({...action,plannedCheck:null}),undefined);
   assert.equal(compile({...action,text:"Secure the mast and take the rope."}),undefined);
   assert.equal(compile({...action,text:"Secure the mast using the last rope."}),undefined);
+  const text="Brace the cracked mast from behind the raised deck.";
+  const area=t.plan.areas.find(a=>a.id===t.view.areaId)!;
+  const actions=[{...action,text,characterId:t.party[0].id}];
+  const proposal=localProposal({plan:t.plan,area,party:t.party,memory:emptyMemory(),actions,results:[roll],
+    settled:new Set(),battleWon:false,puzzleScene:false});
+  assert.ok(proposal?.kind==="decision");
+  assert.equal(proposal.text,"Ada cannot brace the cracked mast from behind the raised deck.");
+  assert.equal(proposal.prompt.suggestions[0],"Examine the cracked mast");
+  assert.equal(proposal.prompt.story.outcomes?.[0].status,"failure");
+  for (const extra of [" using rope"," and retrieve it"," if safe"," from the rigging"])
+    assert.equal(compile({...action,text:text.slice(0,-1)+extra}),undefined);
 });
 
 test("a narrated failed check leaves a simultaneous unanswered question with its speaker",()=>{

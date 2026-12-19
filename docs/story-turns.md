@@ -399,6 +399,15 @@ steps let `resumeOperation` reuse an untouched deferred request with the
 same owner and witnesses. See the shared object and comparison regressions
 in `story-state.test.ts`.
 
+### Failed fastening attempts
+
+`recordedOutcomes` can preserve a failed custom Athletics check such as
+“Brace the cracked mast from behind the raised deck.” `fasteningTarget`
+separates the object from the approach for the next inspection suggestion.
+The failure establishes neither cover nor damage. A conditional request,
+a second step or spending a tool still requires separate adjudication.
+See the failed custom fastening test in `story-replay.test.ts`.
+
 ### Borrowing equipment
 
 For a shared one-off, “Use Ben’s shortbow to hook the line” can prompt

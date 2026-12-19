@@ -53,6 +53,37 @@ the strongest pairs untouched and increased the caster pair's death rate
 (battles with any death) from 14% to 27%. Keep the shipped roster pending
 a candidate with better pacing and safety across parties.
 
+## Matched repeat on `9523da9`
+
+Same plans and protocol as `086e66d`, including the interrupted generated
+session in the denominators. No player attempted an equipment loan. Only
+the offline replay exercised that change.
+
+| Metric | Prepared `e737df10` | Generated `a1d1e6d4` |
+| --- | ---: | ---: |
+| Valid turns | 55/55 | 58/59 |
+| Actions fulfilled / suggestions fulfilled | 66/74 · 51/55 | 76/86 · 57/64 |
+| Session mean / population SD (percentage points) | 88.7% / 4.2 | 88.2% / 2.7 |
+| Session range | 83–95% | 85–92% |
+| Unresolved routine | 1/42 | 0/49 |
+| Narration / coherence / pacing | 4 / 5 / 4 | 3.75 / 4.5 / 3.25 |
+| Agency / intent / payoff | 4.75 / 4.5 / 4.75 | 4.5 / 4 / 3.75 |
+| Severe sessions / clean endings | 0/4 · 4/4 | 1/4 · 3/4 |
+| Median / p95 response (ms) | 25 / 10831 | 4537 / 14451 |
+
+Five victories and two defeats ended cleanly. Both defeats lasted 31
+rounds. Five deferred outcomes and two withdrawals remained. These eight
+sessions cover one pair of related plans; they cannot establish a general
+advantage for either source.
+
+The interrupted session recorded a failed Athletics check, a rejected
+decision citing a transfer, then failure prose with no accepted decision.
+The saved passage alone does not establish which wording triggered that
+rejection. Offline, the direct failure receipt preserved the roll and
+named the attempted object in the next inspection. This also addressed
+the other session's vague “Examine the result” suggestion. Both receipts
+validated and committed as failures; neither session was regraded.
+
 ## Matched repeat on `086e66d`
 
 Same two plans and protocol as `7116210`. Retain both nonzero exits.
