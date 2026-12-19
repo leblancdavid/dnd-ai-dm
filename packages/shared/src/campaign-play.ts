@@ -181,6 +181,7 @@ const preparation = z.object({
   branches: z.array(z.object({
     areaId: key, subject: key, commands: z.array(key).min(1).max(6),
     immediateHelp:z.literal(true).optional().describe("The local witness immediately attempts the requested catch. Only the negotiation result applies."),
+    warning:z.object({command:key,result:z.string().trim().min(8).max(120)}).optional().describe("Optional simultaneous public warning by the same helper."),
     requestAreas: z.array(key).max(8).optional(),
     dispatch: z.object({ commands: z.array(key).min(1).max(6), result: detail }).optional(),
     success: detail, failure: detail, delay: detail, negotiation: detail, detour: detail,
@@ -230,8 +231,9 @@ export const CampaignBlueprintSchema = z.object({
       outside:z.string().min(10).max(140),inside:z.string().min(10).max(140),arrival:z.string().min(10).max(140),
       check:PlannedSkillCheckSchema,
       question:z.string().min(8).max(160),suggestions:z.array(key).length(2),
-    }).optional().describe("First public turn only. Enough separate, freely openable moving objects for each hero. One catch never rescues the whole group."),
+    }).optional().describe("First physical round. Enough separate, freely openable moving objects for each hero. One catch never rescues the whole group."),
     jointCleanup:z.object({
+      clearFirst:z.object({clear:key,seal:key}).optional().describe("Shared clearing followed by one hero sealing the spill. Use imperative phrases without punctuation."),
       commands:z.array(z.string().trim().min(5).max(160)).min(1).max(8),
       changes:z.array(z.object({subject:key,result:z.string().trim().min(10).max(150)})).length(2),
       question:z.string().trim().min(8).max(160),

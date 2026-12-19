@@ -57,18 +57,32 @@ function requestCatch({plan,area,memory,actions,results}:LocalRound,names:string
       memory.relationships?.some(r=>r.npc===branch.npc && ["broken","grievance","promise"].includes(r.facet)) ||
       superseded(memory,branch.negotiation) || unverifiedEnding(branch.negotiation)) return;
   const view={areaId:area.id,location:area.name,witnesses};
-  let request="";
-  for(const a of actions) {
+  let request="",warning=-1;
+  for(const [i,a] of actions.entries()) {
     const text=a.text.trim().replace(/[.!]$/,"");
-    const match=text.match(/^ask ([\p{L} ’'-]+) to catch the (.+)$/iu);
-    if(!match ||
-        !branch.commands.some(c=>c.toLowerCase()===text.toLowerCase()) ||
-        ![items.plural,`${items.plural} sliding toward ${items.destination}`].includes(match[2].toLowerCase()) ||
+    const match=text.match(/^ask ([\p{L} ’'-]+) to (catch|safely stop|warn people away from) the (.+)$/iu);
+    if(!match || ![items.plural,`${items.plural} sliding toward ${items.destination}`].includes(match[3].toLowerCase()) ||
         authoredCheck(plan,area.id,text) || accessChallenge(plan,area.id,text) || investigationChallenge(plan,area.id,text)) return;
     const contacts=localContacts(plan,memory,view,match[1]);
     if(contacts.length!==1 || contacts[0].index!==branch.npc || !contacts[0].names.includes(command(match[1])) ||
         !contacts[0].names.some(n=>command(branch.negotiation).startsWith(n+" "))) return;
-    if(text.length>request.length) request=text.slice(4);
+    if(match[2].toLowerCase()==="warn people away from") {
+      if(warning!==-1 || !branch.warning || branch.warning.command.toLowerCase()!==text.toLowerCase() ||
+          !contacts[0].names.some(n=>command(branch.warning!.result).startsWith(n+" ")) ||
+          superseded(memory,branch.warning.result) || unverifiedEnding(branch.warning.result)) return;
+      warning=i;
+    } else {
+      if(!branch.commands.some(c=>c.toLowerCase()===text.toLowerCase())) return;
+      if(text.length-4>request.length) request=text.slice(4);
+    }
+  }
+  if(!request) return;
+  if(warning!==-1 && branch.warning) {
+    const outcomes=actions.map((a,action)=>({action,status:"resolved" as const,
+      quote:`${names[action]} asks ${a.text.trim().replace(/[.!]$/,"").slice(4)}. ${action===warning?branch.warning!.result:branch.negotiation}`}));
+    if(outcomes.some(o=>o.quote.length>400)) return;
+    return {kind:"decision",text:[outcomes[warning],outcomes[1-warning]].map(o=>o.quote).join("\n\n"),
+      prompt:{playerId:null,question:items.question,suggestions:items.suggestions,suggestionChecks:[null,null],story:{outcomes}}};
   }
   const text=`${names.join(" and ")} ${names.length===1?"asks":"ask"} ${request}. ${branch.negotiation}`;
   if(text.length>400) return;
@@ -133,7 +147,7 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
     suggestions:items.suggestions,suggestionChecks:[null,null],story:{outcomes}}};
 }
 
-// Both players choose the same two operations in the same order. Distinct
+// Both players share at least one explicitly authored operation. Distinct
 // physical receipts keep later inspections from restoring the old scene.
 function jointCleanup({plan,area,memory,actions,results}:LocalRound,names:string[],witnesses:string[]) {
   const task=area.jointCleanup;
@@ -142,17 +156,30 @@ function jointCleanup({plan,area,memory,actions,results}:LocalRound,names:string
       plan.preparation?.puzzles.some(p=>p.areaId===area.id) ||
       memory.developments?.some(d=>!d.shown && plan.preparation?.developments?.[d.index]?.areaId===area.id)) return;
   const normalize=(s:string)=>s.trim().replace(/[.!]$/,"").toLowerCase();
+  const split=task.clearFirst;
+  const requests=actions.map(a=>normalize(a.text));
+  const finisher=split ? requests.indexOf(normalize(`${split.clear} and ${split.seal}`)) : -1;
+  const separate=split && finisher!==-1 && requests[1-finisher]===normalize(split.clear) &&
+    /^brush the [\p{L} -]+ away from the [\p{L} -]+$/u.test(normalize(split.clear)) &&
+    /^seal the [\p{L} -]+ with the [\p{L} -]+$/u.test(normalize(split.seal)) &&
+    normalize(split.clear).endsWith(` from the ${normalize(task.changes[1].subject)}`) &&
+    normalize(split.seal).startsWith(`seal the ${normalize(task.changes[0].subject)} with the `) &&
+    !/\b(?:and|or|then|if|unless|without|before|after|not)\b/i.test(`${split.clear} ${split.seal}`);
   for(const a of actions) {
-    if(!task.commands.some(c=>normalize(c)===normalize(a.text)) ||
+    if(!separate && (!task.commands.some(c=>normalize(c)===normalize(a.text)) ||
         !/^(?:seal|plug) the [\p{L} -]+ and clear [\p{L} -]+ from the [\p{L} -]+$/u.test(normalize(a.text)) ||
-        interpret(a.text).condition || interpret(a.text).excluded) return;
-    if([a.text,...clauses(a.text)].some(t=>authoredCheck(plan,area.id,t) || accessChallenge(plan,area.id,t) ||
+        interpret(a.text).condition || interpret(a.text).excluded)) return;
+    const parts=separate ? [split.clear,split.seal] : clauses(a.text);
+    if([a.text,...parts].some(t=>authoredCheck(plan,area.id,t) || accessChallenge(plan,area.id,t) ||
         investigationChallenge(plan,area.id,t) || plan.preparation?.branches?.some(b=>matchesAction(t,b.commands)))) return;
   }
   const touched=new Set(task.changes.flatMap(c=>[...words(c.subject),...words(c.result).filter(w=>w.length>3)]));
   const changed=(s:string)=>words(s).some(w=>touched.has(w));
   if(memory.world?.some(f=>changed(f.subject)) || memory.custody?.some(c=>changed(c.item))) return;
-  const world=task.changes.map(({subject,result},i)=>({subject,quote:`${i?"They":names.join(" and ")} ${result}`}));
+  const world=separate ? [
+    {subject:task.changes[1].subject,quote:`${names.join(" and ")} ${normalize(split.clear)}.`},
+    {subject:task.changes[0].subject,quote:`${names[finisher]} ${normalize(split.seal).replace(/^seal /,"seals ")}.`},
+  ] : task.changes.map(({subject,result},i)=>({subject,quote:`${i?"They":names.join(" and ")} ${result}`}));
   const text=world.map(c=>c.quote).join(" ");
   if(text.length>400 || superseded(memory,text) || unverifiedEnding([text,task.question,...task.suggestions].join(" "))) return;
   const outcomes=actions.map((_,action)=>({action,status:"resolved" as const,quote:text,together:[0,1]}));

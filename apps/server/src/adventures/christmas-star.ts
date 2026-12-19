@@ -82,6 +82,7 @@ const square={
 const shop={
   id:"shop",name:"Toy Shop",description:"Nell stands on a stool below a blue tube. A torn sack rests beside a toy goose. A paper trail leads to Star Tower.",
   jointCleanup:{
+    clearFirst:{clear:"Brush the loose feather away from the blue tube",seal:"seal the torn sack with the paper twist"},
     commands:["Seal the torn feather sack and clear loose feathers from the blue tube",
       "Seal the torn sack and clear loose feathers from the blue tube",
       "Plug the torn sack and clear loose feathers from the blue tube"],
@@ -205,7 +206,10 @@ const scenario={
       invitations:[{areaId:"square",aptitudes:["sleightOfHand"],opportunity:"Catch the parcels.",dilemma:"Help Pip or chase the light.",payoff:"Pip has less wrapping to do."},
         {areaId:"tower",aptitudes:["investigation","perception"],opportunity:"Read different sources aloud.",dilemma:"Save the clock or break it.",payoff:"A raised rail offers cover."}],
       branches:[{areaId:"square",affects:"square",npc:0,subject:"parcels",commands:["Catch the parcels","Ask Pip to catch the parcels",
-        "Ask Pip to catch the parcels sliding toward the cake stall"],minutes:10,immediateHelp:true,
+        "Ask Pip to catch the parcels sliding toward the cake stall",
+        "Ask Pip to safely stop the parcels sliding toward the cake stall"],minutes:10,immediateHelp:true,
+        warning:{command:"Ask Pip to warn people away from the parcels sliding toward the cake stall",
+          result:"Pip calls, “Watch your toes! Make room for the mail!”"},
         publicCoda:{success:"Pip hangs a scrap of the bright, dry wrapping paper on the Christmas tree like a little flag.",
           failure:"Pip ties a pink bow round the last sticky parcel and licks the icing off his thumb."},
         success:"Pip puts away the dry parcels.",failure:"Pip starts wrapping sticky parcels again.",delay:"The icing sets on the paper.",

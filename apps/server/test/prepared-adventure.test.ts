@@ -97,6 +97,17 @@ test("the opening brief separates visible movement from unopened contents",async
   memory.actions![0].evidence="The parcels have stopped.";
   assert.ok(!brief("Look for the parcels.").includes(items.motion!));
   memory.actions=[];
+  const open="Open the parcel labeled with a toy goose.";
+  memory.actions.push({actionId:"look",playerId:witnesses[1],intent:"Inspect the sliding parcels.",
+    status:"resolved",location:area.name,witnesses,evidence:"Ben inspects the parcels. A toy goose is on the label."});
+  assert.ok(brief(open).includes(items.inside));
+  assert.ok(!brief(open).includes(items.motion!));
+  assert.ok(!brief("Inspect the parcel labeled with a toy goose.").includes(items.inside));
+  assert.ok(!brief("Open the parcel labeled with a fox.").includes(items.inside));
+  assert.ok(!brief("Open the caught parcel.").includes(items.inside));
+  memory.actions[0].witnesses=witnesses.slice(1);
+  assert.ok(!brief(open).includes(items.inside));
+  memory.actions=[];
   progress.currentAreaId=plan.areas[1].id;
   assert.ok(!brief("Catch and open a parcel.").includes(items.inside));
 });
@@ -460,9 +471,9 @@ test("an opening witness can answer custom questions and attempt a requested cat
       Object.assign(branch,{subject:plural,commands:["Ask Jo to catch the bottles","Ask Jo to catch the bottles sliding toward the mill"],
         negotiation:"Jo reaches out for the bottles."});
     }
-    const prepare=(count:number,target=destination,memory=emptyMemory())=>{
+    const prepare=(count:number,target=destination,memory=emptyMemory(),texts?:string[])=>{
       const actions=party.slice(0,count).map((h,i)=>({characterId:h.id,playerId:h.playerId!,actionId:`${memory.actions?.length}-${i}`,
-        text:`Ask ${helper} to catch the ${plural}${i?` sliding toward ${target}`:""}.`}));
+        text:texts?.[i] ?? `Ask ${helper} to catch the ${plural}${i?` sliding toward ${target}`:""}.`}));
       const round={actions,party:true,results:[]};
       trackActions(memory,area.name,round,undefined,undefined,false,false,witnesses,party.map(h=>h.name));
       return {memory,round,proposal:localProposal({plan,area,memory,party,actions,results:[],settled:new Set(),battleWon:false,puzzleScene:false})};
@@ -471,6 +482,21 @@ test("an opening witness can answer custom questions and attempt a requested cat
     branch.immediateHelp=undefined;
     assert.equal(prepare(2).proposal,undefined);
     branch.immediateHelp=true;
+    if(helper==="Jo") {
+      branch.commands.push("Ask Jo to safely stop the bottles sliding toward the mill");
+      branch.warning={command:"Ask Jo to warn people away from the bottles sliding toward the mill",
+        result:"Jo calls, “Step back from the bank!”"};
+    }
+    const warn=branch.warning!.command,stop=branch.commands.at(-1)!;
+    for(const texts of [[warn,stop],[stop,warn]]) {
+      const {memory,round,proposal}=prepare(2,destination,emptyMemory(),texts);
+      assert.ok(proposal?.kind==="decision");
+      const turn={plan,progress,memory,party,view,round,stages:[],victory:false,privateTurn:false,
+        text:proposal.text,update:proposal.prompt.story,question:proposal.prompt.question};
+      assert.ok(assessTurn(turn).accepted);
+      assert.deepEqual(commitTurn(turn,true).branchResults,[{subject:plural,outcome:"negotiation"}]);
+    }
+    assert.equal(prepare(2,destination,emptyMemory(),[warn,warn]).proposal,undefined);
     for(const count of [1,2]) {
       const {memory,round,proposal}=prepare(count);
       assert.ok(proposal?.kind==="decision");
@@ -547,9 +573,9 @@ test("compatible cleanup saves both changes and leaves conflicting uses for adju
       changes:[{subject:container,result:"seal the leaking barrel with a cork plug."},
         {subject:channel,result:"clear wood chips from the mill race."}]};
     const task=area.jointCleanup!;
-    const prepare=(other:string,memory=emptyMemory())=>{
+    const prepare=(other:string,memory=emptyMemory(),first=task.commands[0])=>{
       const actions=party.map((h,i)=>({characterId:h.id,playerId:h.playerId!,actionId:`${memory.actions?.length}-${i}`,
-        text:i?other:task.commands[0]}));
+        text:i?other:first}));
       const round={actions,party:true,results:[]};
       trackActions(memory,area.name,round,undefined,undefined,false,false,witnesses,party.map(h=>h.name));
       const proposal=localProposal({actions,results:[],area,memory,party,plan,settled:new Set(),battleWon:false,puzzleScene:false});
@@ -567,6 +593,20 @@ test("compatible cleanup saves both changes and leaves conflicting uses for adju
     assert.equal(saved.actions?.filter(a=>a.status==="resolved").length,2);
     for(const subject of [container,channel]) assert.deepEqual(saved.world?.find(w=>w.subject===subject)?.witnesses,witnesses);
     assert.equal(prepare(other,saved).proposal,undefined);
+    if(channel==="mill race") task.clearFirst={clear:"Brush the wood chips away from the mill race",seal:"seal the leaking barrel with the cork"};
+    const {clear,seal}=task.clearFirst!,both=`${clear} and ${seal}`;
+    for(const [first,second] of [[both,clear],[clear,both]]) {
+      const paired=prepare(second,emptyMemory(),first);
+      const p=paired.proposal;
+      assert.ok(p?.kind==="decision");
+      const next={...turn,memory:paired.memory,round:paired.round,text:p.text,update:p.prompt.story,question:p.prompt.question};
+      assert.ok(assessTurn(next).accepted);
+      const after=commitTurn(next,true);
+      assert.equal(after.world?.find(w=>w.subject===container)?.quote.startsWith(first===both?"Hero 1 seals":"Hero 2 seals"),true);
+      assert.equal(after.world?.length,2);
+      assert.equal(prepare(second,after,first).proposal,undefined);
+    }
+    assert.equal(prepare(clear+" if safe",emptyMemory(),both).proposal,undefined);
   }
 });
 

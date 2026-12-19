@@ -145,6 +145,9 @@ request `turnBrief` supplies its visible motion and destination, and
 only supplies the interior description for an explicit opening request.
 Asking whether a closed object has unusual contents reveals the exterior
 and the limit on visibility. See the opening brief regression.
+For a later opening, `turnBrief` supplies the interior to the narrator
+only for a matching witnessed label in the original area or a verified
+holder with a witnessed catch. `laterOpening` grants no access or new roll.
 Following by sight is observation within the room. Two catches explicitly
 targeting the nearest object cannot assume two distinct objects. After a
 rejected opening, `turnBrief` can retain evidence for the same audience
@@ -183,12 +186,17 @@ Opening witnesses use the same brief rule only before leaving the opening
 area. Asking a witness to intervene is separate from asking what they know.
 `immediateHelp` opts a local moving-object branch into an immediate attempt
 by its named NPC. One or two exact requests can share the same attempt.
+An optional `warning` can run alongside the attempt. Keep the warning
+separate from the negotiation receipt and test both submission orders.
 `branchEffects` records negotiation once, never a successful player check.
 See the parcel and bottle cases in `prepared-adventure.test.ts`.
 
 `jointCleanup` is an optional two-person task for sealing a container
 and clearing debris. Author equivalent commands in the same order, with
-materials already present and free to use. `story-local.ts` requires two
+materials already present and free to use. Optionally set `clearFirst`
+for a shared clearing followed by just one hero sealing the container.
+The longer request identifies that hero in either seat order.
+`story-local.ts` requires two
 fresh matching requests and no competing check, danger or change to the
 objects. It records separate witnessed `world` facts for the container
 and the channel. Reusing the container as a plug for the channel is a

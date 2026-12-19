@@ -572,6 +572,32 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
         ? supply.inside : undefined,
       guidance:"Following and watching are free. Name the hero following the objects, then explicitly inspecting the requested detail. Use the visible findings. Each hero can catch a separate object. A single catch does not save the group. Reveal contents only after an actual opening."
     } : undefined;
+  // Seeing the outside can lead to a later request to open one. Restore
+  // only the contents for adjudication, never the original moving supply.
+  const original=plan.areas.find(a=>a.id===plan.openingAreaId);
+  const items=original?.movingItems;
+  const laterOpening=items && !openingItems && !scene && !battleWon && !memory?.finale &&
+    !superseded(memory,items.inside) && actions.flatMap((a,index)=>{
+      if(!view.witnesses.includes(a.playerId) || !/^open the [\p{L} -]+[.!]?$/iu.test(a.text) ||
+          interpret(a.text).condition || interpret(a.text).excluded ||
+          /\b(?:or|then|unless|not|without)\b/i.test(a.text)) return [];
+      const request=command(a.text).replace(/ and inspect its contents$/,"");
+      const label=request.match(/^open ([\p{L}-]+) (?:labelled|labeled|marked) with ([\p{L} -]+)$/u);
+      if(label ? label[1]!==items.singular || !` ${command(items.outside)} `.includes(` ${label[2]} `) :
+          ![`open ${items.singular}`,`open caught ${items.singular}`].includes(request)) return [];
+      const held=memory?.custody?.filter(c=>c.item===items.singular);
+      if(held?.length) {
+        if(held.length!==1 || !visible(held[0].witnesses) ||
+            !party.some(h=>h.id===held[0].holderId && h.playerId===a.playerId) ||
+            !memory?.actions?.some(r=>`prop:${r.actionId}`===held[0].objectId && r.status==="success" && r.check &&
+              r.location===original?.name && /^catch (?!and open )/i.test(r.intent) && r.witnesses && visible(r.witnesses))) return [];
+      } else if(!label || area!==original || memory?.branchResults?.length || memory?.world?.length ||
+          !memory?.actions?.some(r=>r.location===area?.name && r.status==="resolved" && r.witnesses &&
+            visible(r.witnesses) && /^(?:inspect|examine|follow) /i.test(r.intent) && r.evidence &&
+            ` ${command(r.evidence)} `.includes(` ${label[2]} `) &&
+            ` ${command(r.evidence)} `.includes(` ${command(items.plural)} `))) return [];
+      return [index];
+    });
   const entities = interactions(plan).filter(e => e.area === view.areaId);
   const contacts = localContacts(plan,memory,view,submissions);
   const answers=publicAnswers(plan,memory,view,actions);
@@ -631,6 +657,8 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
       requestedTests:findings?.length && actions.some(a=>/\band (?:test|check|measure)\b/i.test(a.text)) ?
         "If a hero asks to inspect and test, describe the test they actually perform and its observable result. Watching alone does not perform a test. If unsafe or impossible, explain why and leave that step open." : undefined,
       openingItems,
+      laterOpening:items && laterOpening && laterOpening.length ? {actions:laterOpening,ifOpened:items.inside,
+        guidance:"Only if access is established and the hero actually opens this object, describe these contents. Do not renew motion or award a catch."} : undefined,
       availableLead: source && {lead:source.lead,suggestion:source.suggestion, direction:"After answering, offer this source if still unread or unheard. Never give its answer before the party consults it."},
       transition: priorArea && priorArea !== view.location ? `Bridge from ${priorArea} to ${view.location} with one physical landmark. Account for belongings and unfinished work.` : undefined,
       guardedApproach:guard && {objective:guard.objective,trigger:guard.prep?.trigger,

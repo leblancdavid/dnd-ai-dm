@@ -457,6 +457,11 @@ export function branchEffects(plan: CampaignPlan, memory: NarrativeMemory, view:
     if (!local && !arrival && !branch.requestAreas?.includes(view.areaId ?? "")) continue;
     const outcome = round && outcomes?.find(o => {
       const text = round.actions[o.action]?.text;
+      // A destination in an exact request for help can look like an
+      // exclusion ("toward the mill"). Require the witnessed attempt too.
+      if(text && local && branch.immediateHelp && !branch.dispatch && /^ask /i.test(text.trim()) &&
+          branch.commands.some(c=>c.toLowerCase()===text.trim().replace(/[.!]$/,"").toLowerCase()) &&
+          witnessedResult(o.quote,branch.negotiation)) return true;
       return !!text && ((local || /^(ask|persuade|negotiate|bargain|offer)/.test(command(text))) && matches(text, branch.commands) ||
         (prior?.phase === "accepted" && view.witnesses.every(id => prior.witnesses.includes(id)) && matches(text, branch.dispatch?.commands ?? [])));
     });

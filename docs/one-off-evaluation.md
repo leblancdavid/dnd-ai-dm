@@ -1308,6 +1308,16 @@ and reciting clues without comparing them. Exercise the former with a
 live narrator; `compareHeardClues` can contrast two heard statements
 without eliminating alternatives for the players.
 
+Batch 20 (`bfea2b0`) had 13 clean verified endings, 13 unaided listener
+solves and no severe sessions. Four-seat family settings from batch 19:
+mixed 52/52 correct and valid, 47/47 executable selections, narration 4.6,
+payoff and pacing 5, p95 87 ms; custom 53/57, narration 4.4, payoff 4.6,
+pacing 4, p95 6788 ms. Three impatient level-4 martial repeats on
+Challenging, seed 53: 35/35, narration, payoff and pacing 4, p95 7080 ms.
+The custom misses were an incomplete description inside a marked object,
+two compatible cleanup actions and a request for immediate help beside
+a public warning. The later portable-object changes were absent here.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,
