@@ -1107,6 +1107,30 @@ protect goal). `winsNeedingRescue` counts victories with a dying hero.
 Both use all trials as the denominator. A victory with a dead or stable
 hero can fall outside both categories. Preserve the original win rate.
 
+With earned cover, the 50-seed sweep above gave these percentages:
+
+| Difficulty | All had an action opportunity | Won with everyone above zero | Won with a dying hero |
+| --- | ---: | ---: | ---: |
+| Story | 98.50 | 97.76 | 1.57 |
+| Standard | 98.40 | 89.76 | 8.45 |
+| Challenging | 98.38 | 82.74 | 14.81 |
+
+The level-2 paladin/bard duo on Standard with cover had only 86% full
+participation and 14% of fights with a death. Venom can leave a hero
+unconscious with positive HP. Inspect `combatConditions` in timeout
+snapshots, since the raw conditions field missed that effect. See
+`combat-simulation.test.ts` seed 1754290738: a level-3 duo timed out at
+60 rounds; a separate diagnostic with a 130-round cap lost in round 76.
+Keep the original timeout in the report.
+
+An alternate level-3 duo roster (homunculus then flying sword) passed
+initial Standard review but raised the balanced duo's death rate from
+0% to 4% with cover in 200 trials starting at 58131. Keep the original
+roster and favor the balanced four-seat rehearsal. `spell-tools.test.ts`
+verifies that group's actual `start_combat` review with and without cover
+across all difficulties. Bulk simulations use the supplied roster directly;
+they cannot establish live review acceptance for other compositions.
+
 A separate check on four level-3 heroes with earned cover used average
 tactics, 200 trials per composition per difficulty and seed 10919.
 With fighter, cleric, rogue and wizard, Standard produced 32% close fights

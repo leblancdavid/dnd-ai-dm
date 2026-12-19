@@ -3,6 +3,7 @@ import { it } from "node:test";
 import type { Character, ClassName } from "@dnd/shared";
 import { createCharacterDraft, encounterLayout, normalizePreparedSpells, type SpellKey } from "@dnd/rules-engine";
 import { PLAYER_POLICIES, simulateBattle, simulateMatchup, type SimulationScenario } from "../src/combat-simulation";
+import { benchmarkParty } from "../src/combat-benchmark-party";
 
 function hero(className: ClassName, level: number, preparedSpells: SpellKey[] = []): Character {
   return normalizePreparedSpells({
@@ -75,6 +76,16 @@ it("committing spells overrides conservation against small targets",()=>{
   };
   assert.equal(simulateBattle(scenario,"smart",1).slotsSpent,0);
   assert.equal(simulateBattle({...scenario,spendResourcesEarly:true},"smart",1).slotsSpent,1);
+});
+
+it("timeout evidence includes incapacitating effects on a hero with positive HP",()=>{
+  const layout=encounterLayout("close-quarters");
+  layout.zones.find(z=>z.id===layout.partyStart)!.halfCover=true;
+  const result=simulateBattle({party:benchmarkParty(2,3,["paladin","bard"]),layout,difficulty:"standard",
+    monsters:[{kind:"homunculus",count:3}]},"average",1754290738);
+  assert.equal(result.outcome,"timeout");
+  assert.ok(result.timeoutState?.survivors.some(s=>s.hp>0 && s.conditions.includes("poisoned") &&
+    s.conditions.includes("unconscious")));
 });
 
 it("reports a capped battle as unresolved instead of assigning it a pressure score", () => {

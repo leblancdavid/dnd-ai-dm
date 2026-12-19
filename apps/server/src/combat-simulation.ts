@@ -1,6 +1,6 @@
 import { DEFAULT_CAMPAIGN_DIFFICULTY, type Ability, type Campaign, type CampaignDifficulty, type Character, type Combatant, type CombatState, type EncounterLayout, type Player } from "@dnd/shared";
 import {
-  advanceTurn, characterWeapon, combatOutcome, currentCombatant, encounterBudget, hasUncannyDodge, lifeAtZero, pendingCombatReaction,
+  advanceTurn, characterWeapon, combatConditions, combatOutcome, currentCombatant, encounterBudget, hasUncannyDodge, lifeAtZero, pendingCombatReaction,
   reconcileSpellConditions, recoverOnInitiative, remainingSlots, resolveAttackReaction, resolveCombatDeathSave, resolveMonsterTurn,
   resolveSurprisedTurn, savingThrowModifier, scoreEncounter, shieldSpellSlots, spellSlotCapacity, spendSpellSlot,
   SHIELD_AC_BONUS, startCombat, syncHeroVitality, updateGrapples, type CombatOutcome, type MonsterGroup, type Rng,
@@ -239,7 +239,7 @@ export function simulateBattle(scenario: SimulationScenario, policy: PlayerPolic
       timeoutState: {
         cap: combat.round > maxRounds ? "rounds" : "steps",
         survivors: combat.combatants.filter(({ hp, withdrawn }) => hp > 0 && !withdrawn)
-          .map(({ name, hp, conditions, zoneId }) => ({ name, hp, conditions, zoneId })),
+          .map(c => ({ name:c.name, hp:c.hp, conditions:[...combatConditions(c)], zoneId:c.zoneId })),
       },
     }),
   };

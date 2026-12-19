@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { z } from "zod";
-import { characterSupplies } from "@dnd/shared";
+import { characterSupplies, encounterMonsters, NewCampaignSchema } from "@dnd/shared";
 import { turnTools } from "../src/turn-brief";
 import { buildSystemPrompt } from "../src/prompt";
 import type { ExplorationCheckRequests } from "../src/exploration-checks";
@@ -176,6 +176,7 @@ function harness(
     redirectDisruptiveActions?: boolean;
     preparedRosters?: string[][];
     climaxRosters?: string[][];
+    storyPosition?: NonNullable<Parameters<typeof buildTools>[3]>["storyPosition"];
     freePlayCasterIds?: string[];
   } = {},
 ): Harness {
@@ -215,6 +216,7 @@ function harness(
       redirectDisruptiveActions: options.redirectDisruptiveActions,
       preparedRosters: options.preparedRosters,
       climaxRosters: options.climaxRosters,
+      storyPosition: options.storyPosition,
       freePlayCasterIds: options.freePlayCasterIds,
       stageSkillCheck: options.stageSkillCheck,
       stageToolCheck: options.stageToolCheck,
@@ -287,6 +289,25 @@ it("checks the real party before starting a prepared fight, without changing an 
   });
   assert.equal(rejected.code, "encounter_replan");
   assert.equal(lone.combat(), null);
+});
+
+it("starts the Christmas rehearsal through roster review with the advertised guards and earned cover",async()=>{
+  const {generateScenario}=await import("../src/scenario");
+  const {plan}=await generateScenario(NewCampaignSchema.parse({preparedAdventure:"christmas-star",
+    storyLanguage:"children",oneOffHours:1,levelRange:{min:3,max:3},partyRange:{min:2,max:8}}));
+  const encounter=plan.encounters[plan.mainStory.climax!.encounterIndex];
+  const keys=encounterMonsters(encounter,4);
+  for(const difficulty of ["story","standard","challenging"] as const) for(const cover of [false,true]) {
+    const {tools,combat}=harness(benchmarkParty(4,3,BENCHMARK_PARTY),{difficulty,climaxRosters:[keys],
+      storyPosition:(_,finale)=>({layout:encounter.prep?.layout,cover:finale && cover})});
+    const result=await run(tools,"start_combat",{reason:encounter.objective,preparedRoster:true,oneOffClimax:true,
+      monsters:keys.map(kind=>({kind,count:1}))});
+    assert.equal(result.ok,true,result.error);
+    const state=combat()!;
+    assert.ok(state.storyClimax);
+    assert.deepEqual(state.combatants.flatMap(c=>c.monsterKind?[c.monsterKind]:[]).sort(),[...keys].sort());
+    assert.equal(!!state.layout?.zones.find(z=>z.id===state.layout?.partyStart)?.halfCover,cover);
+  }
 });
 
 it("replans a fragile one-off finale for two level-three heroes and reviews the revised roster", async () => {
