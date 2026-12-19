@@ -370,6 +370,10 @@ the roof can no longer collapse.” `checkSetback` in `story-intent.ts`
 allows the second description when the impact qualifies a removed risk.
 The first statement remains conditional. A later slip or break still
 contradicts success. See the prevented risk test in `story-state.test.ts`.
+For a combined approach and fastening, `approachedFastening` also accepts
+“Ada approaches the loose mast from behind and braces it.” Both verbs
+must share the actor, direction and object within one sentence. Verify
+the matching and conflicting cases in `story-replay.test.ts`.
 
 For an inspection, “Ben finds tracks in the ford” can answer a request
 for signs of passage even when the next sentence says the tracks cannot

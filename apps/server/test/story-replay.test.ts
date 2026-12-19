@@ -204,6 +204,30 @@ test("a checked approach and fastening persist together for witnesses only",()=>
   assert.ok(!assessTurn({...replay,text:wrong,update:{outcomes:[{action:0,status:"success",quote:wrong}]}}).accepted);
 });
 
+test("a successful approach can name the object once and brace it in the same sentence",()=>{
+  const t=snapshot("opening").before;
+  const hero=t.party[0];
+  const submit=(text:string,quote:string,success=true)=>{
+    const action={actionId:"shore",characterId:hero.id,playerId:hero.playerId!,text,
+      plannedCheck:{skill:"athletics" as const,dc:14,reason:"Brace the loose mast."}};
+    const roll={playerId:action.playerId,skill:"athletics" as const,summary:"Athletics",success,challengeId:null};
+    const memory=emptyMemory();
+    submitStoryRound(t.plan,memory,t.view,t.party,{actions:[action],party:true,results:[]});
+    return assessTurn({...t,memory,round:{actions:[action],results:[roll],party:true},text:quote,
+      question:"What do you do next?",update:{outcomes:[{action:0,status:"success",quote}]}}).accepted;
+  };
+  const request="Approach from behind and brace the loose mast.";
+  const result=`${hero.name} approaches the loose mast from behind and braces it`;
+  assert.equal(submit(request,result+" above the deck. The mast holds firm."),true);
+  const impact=result+". The wood settles; even a heavy impact against the deck will no longer bring it down.";
+  assert.equal(submit(`${hero.name} approaches from behind and braces the loose mast.`,impact),true);
+  assert.equal(submit(request,impact,false),false);
+  for (const wrong of [result.replace("mast","boom")+".",result.replace("behind","below")+".",
+      result.replace("braces it","braces the rail")+".",result+". The mast comes loose.",
+      impact.replace("no longer ",""),result.replace(hero.name,"Someone")+"."])
+    assert.equal(submit(request,wrong),false,wrong);
+});
+
 test("a failed custom fastening records only the failed attempt",()=>{
   const t=snapshot("opening").before;
   const action={actionId:"mast",playerId:t.party[0].playerId!,text:"Secure the cracked mast."};

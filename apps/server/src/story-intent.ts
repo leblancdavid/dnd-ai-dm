@@ -420,6 +420,11 @@ export function checkSetback(intent:string, quote:string) {
         subjectMatch(intent,line))) return true;
   if (!thwarted(quote)) return false;
   if (helpExchange(intent,quote)) return false;
+  const [approach,impact,...rest]=quote.split(/(?<=[.!?])\s+/);
+  const actor=approach.match(/^([\p{L} ’'-]+) approaches /u)?.[1];
+  if (actor && impact && !rest.length && approachedFastening(intent,actor,approach) &&
+      /^[\p{L} -]+; even a heavy impact (?:against|on) the [\p{L} -]+ will no longer (?:bring it down|dislodge it|knock it loose)[.!]$/iu.test(impact) &&
+      !thwarted(impact.split(";")[0]) && !nonEvent(impact) && !/\b(?:slips|breaks free|comes loose|fails|but|unless|if)\b/i.test(impact)) return false;
   // A completed fastening can remove a hazard under a future impact.
   // The condition must qualify the removed threat, never the fastening.
   if (/^(secure|brace|steady)$/.test(interpret(intent).verb) && !/["“”]/.test(quote)) {
@@ -659,6 +664,19 @@ export function fasteningPassage(intent:string,actor:string) {
   const match=intent.trim().match(/^approach from (the (?:side|left|right)|above|below|behind) and (secure|brace) (the [\p{L}-]+(?: [\p{L}-]+){0,2} against (?:its|the) [\p{L}-]+(?: [\p{L}-]+)?)[.!]?$/iu);
   if (!match || !actor || /\b(?:if|unless|when|or|then|without|not|and|before|after|until|instead|while|using|with|to)\b/i.test(match[3])) return;
   return `${actor} approaches from ${match[1]} and ${match[2].toLowerCase()}s ${match[3]}.`;
+}
+
+// "Ada approaches the beam from behind and braces it" binds both verbs
+// to one hero and one object. Do not resolve a pronoun across sentences.
+export function approachedFastening(intent:string,actor:string,quote:string) {
+  if (!actor || !quote.startsWith(`${actor} approaches `)) return false;
+  const named=intent.startsWith(`${actor} approaches `);
+  const request=(named ? intent.slice(actor.length+1) : intent).trim()
+    .match(/^(approach(?:es)?) from (the (?:side|left|right)|above|below|behind) and (secure|brace)(s?) (the (?:[\p{L}-]+ ){0,2}[\p{L}-]+)[.!]?$/iu);
+  if (!request || named!==!!request[4] || named!==request[1].toLowerCase().endsWith("es") ||
+      /\b(?:if|unless|when|or|then|without|not|and|before|after|until|instead|while|using|with|to|from|against)\b/i.test(request[5])) return false;
+  const expected=`${actor} approaches ${request[5]} from ${request[2]} and ${request[3]}s it`;
+  return quote.startsWith(expected) && /^(?: (?:above|below|beside|under) the [\p{L}-]+)?[.!]$/u.test(quote.slice(expected.length));
 }
 
 export function completedIntent(intent: string, quote: string, actor: string) {

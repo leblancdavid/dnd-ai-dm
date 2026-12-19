@@ -7,7 +7,7 @@ import { inspectionPassage, inspectionPreview, isControlRequest, lockedKeys, loc
 import {preparationClarification} from "./story-readiness";
 import { blockedStations, missingStationInput } from "./story-route";
 import { locationEvidence, npcNames, npcPresence } from "./story-presence";
-import { actorMention, preparedSequence, subjectMatch, command, thwarted, checkSetback, causalResult, matchesAction, objectiveCommand, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence, introductionQuestion, introExchange, executesUnconfirmed, fasteningPassage, nonEvent } from "./story-intent";
+import { actorMention, preparedSequence, subjectMatch, command, thwarted, checkSetback, causalResult, matchesAction, objectiveCommand, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence, introductionQuestion, introExchange, executesUnconfirmed, fasteningPassage, approachedFastening, nonEvent } from "./story-intent";
 import { climaxArea, direct, localContacts, observationSubject, oppositionAt, record, requestedServing } from "./story-director";
 import { helpAndAsk, helpExchange } from "./story-intent";
 import type { InspectionProof } from "./story-round";
@@ -793,8 +793,11 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
       continue;
     }
     if (hero && !puzzle && parts.length===2 && entry.status==="success") {
-      const exact=fasteningPassage(intent,characterNarrationName(hero,party));
-      if (exact && entry.quote===exact && hero.hp>0 && !hero.supplies?.contactMadness && view.witnesses.includes(playerId)) continue;
+      const actor=characterNarrationName(hero,party);
+      const first=entry.quote.split(/(?<=[.!?])\s+/)[0];
+      if ((entry.quote===fasteningPassage(intent,actor) || approachedFastening(intent,actor,first) &&
+          !checkSetback(intent,entry.quote) && !/\b(?:slips|comes loose|breaks free|mistaken|instead)\b/i.test(entry.quote)) &&
+          hero.hp>0 && !hero.supplies?.contactMadness && view.witnesses.includes(playerId)) continue;
     }
     if (parts.length > 1 && !puzzle) {
       if (hero && parts.length===2 && /^ask\b/i.test(command(parts[0])) &&

@@ -53,6 +53,41 @@ the strongest pairs untouched and increased the caster pair's death rate
 (battles with any death) from 14% to 27%. Keep the shipped roster pending
 a candidate with better pacing and safety across parties.
 
+## Matched repeat on `086e66d`
+
+Same two plans and protocol as `7116210`. Retain both nonzero exits.
+
+| Metric | Prepared `e737df10` | Generated `a1d1e6d4` |
+| --- | ---: | ---: |
+| Valid turns | 58/59 | 50/51 |
+| Actions fulfilled / suggestions fulfilled | 61/77 · 42/51 | 63/69 · 43/46 |
+| Session mean / population SD (percentage points) | 84.0% / 13.2 | 91.5% / 5.0 |
+| Session range | 61–93% | 88–100% |
+| Unresolved routine | 1/39 | 0/36 |
+| Narration / coherence / pacing | 3.75 / 4.5 / 3.25 | 4 / 4.75 / 3.5 |
+| Agency / intent / payoff | 4.5 / 4 / 3.5 | 4.5 / 4.5 / 4 |
+| Severe sessions / clean endings | 2/4 · 2/4 | 0/4 · 3/4 |
+| Median / p95 response (ms) | 3266 / 9813 | 3406 / 11826 |
+
+Five victories, one defeat and two interrupted sessions. Deferred outcomes
+fell from 16 to five and abandoned outcomes from 14 to five. All five of
+each occurred in one prepared session. The reviewer flagged use of a tool
+before the handoff and unresolved requests resurfacing after the battle.
+These were different instructions, so verbatim retry matching could not
+settle them. No repeated preview backlog recurred. The display wording fix
+also shipped between rounds; this comparison cannot isolate either change.
+
+Offline, resubmitting the previous round's 11 deferred preview requests
+with their original deferrals retained three distinct requests across
+two owners. Starting instead with the old backlog, selecting the copy
+withdrawal three times cleared groups of three, two and six. Neither
+exercise changes the live grades.
+
+Both interrupted sessions had successful Athletics rolls. Reconstructing
+the first paragraph as each receipt and supplying a follow-up question
+passed validation after the approach-and-fastening correction. Subsequent
+play remains unmeasured.
+
 ## Matched repeat on `7116210`
 
 Same protocol as `676c104`, including the matched three-homunculus roster.
