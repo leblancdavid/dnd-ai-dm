@@ -2552,7 +2552,7 @@ async function runTurnChain(
       }
       linkEffects(play.plan,nextMemory,skillRound,storyUpdate);
       if (!restricted && !currentScene && !stagedScenes && !secretActions.length && !conclusion && skillRound && stagedDecision) {
-        const follow=recoverAfterRound(play.plan,nextMemory,party,view.witnesses,skillRound,storyUpdate,stagedDecision);
+        const follow=recoverAfterRound(play.plan,nextMemory,party,view.witnesses,skillRound,storyUpdate,stagedDecision,play.progress ?? undefined);
         const copy={...play,session:{...play.session}};
         if (follow && openDecision(copy,follow,players)) stagedDecision=follow;
       }

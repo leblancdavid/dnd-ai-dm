@@ -368,7 +368,7 @@ export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, sta
       progress.currentAreaId !== climaxArea(plan) || progress.quests[0]?.status !== "active" ||
       stages.length !== plan.mainStory.milestones.length || stages.at(-1) !== "climax" ||
       play.session.partyScenes?.length || !witnesses.length ||
-      narrative.mechanisms?.some(m => m.outcome === "bypassed") ||
+      narrative.mechanisms?.some(m => m.outcome === "bypassed") || narrative.transports?.length ||
       narrative.actions?.some(a => a.conflict || openAction(a)) ||
       witnessedTerms(narrative,witnesses) ||
       narrative.commitments?.some(c=>c.phase==="accepted" || c.phase==="dispatched") ||
@@ -631,6 +631,53 @@ export function pendingJourney(plan:CampaignPlan,memory:NarrativeMemory|undefine
       ("preparationId" in agreement ? agreement.preparationId : undefined)===trip.preparationId) return agreement;
 }
 
+// A freed, unnamed companion can be ready for one leg. Keep the original
+// release intact, and require separate evidence of current location and
+// willingness. Named people use the invitation and consent path instead.
+function escortLeg(plan:CampaignPlan,memory:NarrativeMemory,from:string,actor:string,intent:string,quote:string,seats:string[]) {
+  const request=intent.trim().match(/^arrange for the ([\p{L} -]{2,50}) to follow (?:us|the party) (?:to|along) ([\p{L} -]+)[.!]?$/iu);
+  if (!request || plan.length!=="one-off" || !seats.length || qualifiedJourney.test(intent) ||
+      /[“”"?]|\b(?:not|never|cannot|fails?|might|could|but|refuses?|unable|unless|instead|if|later|unwilling|stays?|remains? behind)\b/i.test(quote) ||
+      nonEvent(quote) || !quote.startsWith(actor+" ") || superseded(memory,quote)) return;
+  const target=request[1].toLowerCase();
+  const shared=(ids?:string[])=>seats.every(id=>ids?.includes(id));
+  const origin=plan.areas.find(a=>a.id===from);
+  const exits=plan.areas.filter(a=>command(a.name)===command(request[2]));
+  if (!origin || exits.length!==1 || exits[0].id===from || /\b(?:and|or|another|other)\b/i.test(target) ||
+      !plan.routes.some(r=>r.from===from && r.to===exits[0].id || r.to===from && r.from===exits[0].id) ||
+      !memory.scenes.some(s=>s.location===exits[0].name && shared(s.witnesses)) ||
+      plan.npcs.some(n=>wordsIn(target,n.name.split(" ")[0]))) return;
+  const lead=command(quote.slice(actor.length+1).split(/[;,.!]/)[0]);
+  const destination=command(exits[0].name);
+  const prepared=lead===`gets ${command(target)} ready to follow party toward ${destination}`;
+  const coaxed=["along","to"].some(prep=>lead===`coaxes ${command(target)} to follow ${prep} ${destination}`) &&
+    /\bready to (?:accompany|follow) the party(?: when they set out)?[.!]$/i.test(quote);
+  const beside=command(quote.slice(actor.length+1).split(/[.!]/)[0])===
+    `has ${command(target)} beside ${command(origin.name)} ready to follow toward ${destination}`;
+  if (!prepared && !coaxed && !beside) return;
+  const releases=memory.actions?.filter(a=>a.release?.target===target);
+  const freed=releases?.[0];
+  if (releases?.length!==1 || !freed?.release || !shared(freed.witnesses) || !freed.evidence ||
+      !["resolved","success"].includes(freed.status) || superseded(memory,freed.evidence) ||
+      releaseTarget(freed.intent,freed.evidence,freed.release.actor,plan.areas.find(a=>a.id===freed.release!.areaId)?.description)!==target) return;
+  const positions=memory.world?.filter(w=>command(w.subject)===`${command(target)} location`) ?? [];
+  const position=positions[0];
+  if (positions.length>1 || !position && freed.release.areaId!==from) return;
+  if (position && (!shared(position.witnesses) || superseded(memory,position.quote) ||
+      position.quote!==`The ${target} follows the party to ${origin.name}.` &&
+      !memory.actions?.some(a=>a.evidence===position.quote && shared(a.witnesses) && ["resolved","success"].includes(a.status) &&
+        command(a.intent).startsWith(`guide ${command(target)} `) && command(a.intent).endsWith(` to ${command(origin.name)}`) &&
+        !nonEvent(position.quote) && !thwarted(position.quote) && !/\b(?:toward|ahead|still|before|partway)\b/i.test(position.quote)))) return;
+  return {from,to:exits[0].id,target,actor,releaseId:freed.actionId,version:position ? position.version ?? 1 : 0};
+}
+
+function expireJourneys(memory:NarrativeMemory) {
+  for (const a of memory.actions ?? []) {
+    delete a.nextJourney;
+    delete a.nextEscort;
+  }
+}
+
 /** Call only for a successful whole-party travel command. The returned
  * sentences are part of its public log, before any arrival recap. */
 export function witnessTravel(play:CampaignPlay,before:CampaignProgress,witnesses:string[]) {
@@ -655,7 +702,21 @@ export function witnessTravel(play:CampaignPlay,before:CampaignProgress,witnesse
     currentFact(memory,`last party crossing by ${vehicle}`,quote,witnesses);
     lines.push(quote);
   }
-  for (const a of memory.actions ?? []) delete a.nextJourney;
+  const escorts=memory.actions?.filter(a=>a.nextEscort) ?? [];
+  const ready=escorts[0],leg=ready?.nextEscort;
+  if (!trip && escorts.length===1 && leg?.from===from && leg.to===to && ready.evidence &&
+      ready.location===plan.areas.find(a=>a.id===from)?.name && ["resolved","success","partial"].includes(ready.status) &&
+      witnesses.includes(ready.playerId) && witnesses.length===ready.witnesses?.length &&
+      witnesses.every(id=>ready.witnesses!.includes(id))) {
+    const checked=escortLeg(plan,memory,from,leg.actor,ready.intent,ready.evidence,witnesses);
+    if (checked?.to===to && checked.releaseId===leg.releaseId && checked.version===leg.version && checked.target===leg.target) {
+      const quote=`The ${leg.target} follows the party to ${destination!.name}.`;
+      currentFact(memory,`${leg.target} location`,quote,witnesses);
+      if (ready.status==="partial" && !ready.steps?.length && !ready.check && !ready.conflict) ready.status="resolved";
+      lines.push(quote);
+    }
+  }
+  expireJourneys(memory);
   if (trip?.to===to) {
     const npc=trip.npc;
     const quote=`${plan.npcs[npc].name.split(" ")[0]} travels with the party to ${plan.areas.find(p=>p.id===to)!.name}.`;
@@ -717,7 +778,7 @@ export function advanceDevelopments(play: CampaignPlay, before?: CampaignProgres
   const moved = before.currentAreaId !== progress.currentAreaId;
   if (moved && play.narrative) {
     delete play.narrative.openingWitnesses;
-    for (const a of play.narrative.actions ?? []) delete a.nextJourney;
+    expireJourneys(play.narrative);
   }
   if (moved && play.plan.length==="one-off" && before.currentAreaId && progress.currentAreaId &&
       !play.session.partyScenes?.length && progress.travelledPaths.some(p=>
@@ -774,7 +835,7 @@ export function controlSnapshot(memory:NarrativeMemory) {
 // or infer that an earlier request was performed.
 function untouched(entry:Action) {
   return entry.status==="deferred" && !!entry.controlSnapshot && !entry.check && !entry.conflict &&
-    !entry.pendingCommand && !entry.fulfilledBy && !entry.proposedJourney && !entry.nextJourney &&
+    !entry.pendingCommand && !entry.fulfilledBy && !entry.proposedJourney && !entry.nextJourney && !entry.nextEscort &&
     !entry.release && !entry.steps?.some(s=>s.done);
 }
 
@@ -1025,7 +1086,7 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
   outcomes: StoryUpdate["outcomes"], awaiting?: string, combat = false, simulated = false, witnesses?: string[],
   actors?: string[],areaId?:string|null,plan?:CampaignPlan|null) {
   const records = memory.actions ?? [];
-  if (outcomes?.length && areaId) for (const a of records) delete a.nextJourney;
+  if (outcomes?.length && areaId) expireJourneys(memory);
   const contested = contestedActions(round.actions,actors);
   const gift=sharedServing(round.actions.map(a=>a.text));
   if (gift && actors?.length===2 && witnesses && !simulated && !round.results.length &&
@@ -1146,11 +1207,15 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
     }
     const target=resolved && actor && result && areaId && completed(round,i,result.status) &&
       releaseTarget(text,result.quote,actor,plan?.areas.find(a=>a.id===areaId)?.description);
-    const journey=areaId && plan && actor && result && !combat && !simulated && !contested.has(i) &&
-      round.actions.length===1 && witnesses?.includes(playerId) &&
-      (completed(round,i,status) || status==="partial" && !roll && !round.actions[i].plannedCheck) &&
+    const eligible=areaId && plan && actor && result && !combat && !simulated && !contested.has(i) &&
+      round.actions.length===1 && witnesses && witnesses.includes(playerId) &&
+      (completed(round,i,status) || status==="partial" && !roll && !round.actions[i].plannedCheck);
+    const journey=eligible &&
       agreedJourney(plan,memory,areaId,actor,text,result.quote,witnesses);
+    const escort=eligible && !journey && round.party && !previous?.conflict && !previous?.check && !steps?.length &&
+      escortLeg(plan,memory,areaId,actor,text,result.quote,witnesses);
     return [{ actionId, playerId, location, intent: text, status, witnesses: previous?.witnesses ?? witnesses,
+      ...(escort && {nextEscort:escort}),
       ...(journey && {nextJourney:journey}),
       ...(status==="deferred" && result?.proposedJourney && areaId===result.proposedJourney.from &&
         !combat && !simulated && !roll && !contested.has(i) && round.actions.length===1 &&

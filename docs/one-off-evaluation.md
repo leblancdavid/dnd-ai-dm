@@ -132,8 +132,18 @@ time preserved the first refusal and the second success, and opened the
 road without combat credit. On 011 a direct relay to the local recipient
 validated without moving the distant speaker. These tests use replacement
 receipts; the original rejected drafts were unavailable. Do not change
-the recorded grades. Passenger tracking, custody and follow-through
-remain open problems.
+the recorded grades.
+
+Further offline checks on the same captures: 011 turn 77 supports
+a handoff from the holder, while the original turn 80 carry without
+that transfer fails validation. In 012, applying the recorded travel
+after turn 30 moves the companion to the next area. With that revised
+location, turn 31 records readiness for a second leg. Direct travel
+then moves the companion; replaying the actual withdrawal at turn 32
+before departure leaves it behind. In 024 turn 22
+records boarding and offers a group invitation. These transitions do
+not establish rescue or predict how players will respond. Repeated
+questions across turns and unrecognized descriptions remain risks.
 
 ## Ten-adventure diagnostic on `b0db760` (Round 37)
 

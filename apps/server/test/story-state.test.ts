@@ -27,6 +27,7 @@ import { appealCitation, inspectionCitation } from "../src/story-intent";
 import { moveCargo, travelParty } from "../src/story-route";
 import { contradictsRoster, rosterText, rosterView } from "../src/story-roster";
 import { applyProgressCommand } from "../src/campaign-progress";
+import { recoverAfterRound } from "../src/story-adjudication";
 
 test("checkpoint citations retain narrated punctuation and never invent an outcome",()=>{
   const line="The captain’s crew calls, “The ice has closed the pass.”";
@@ -1381,6 +1382,31 @@ test("a waiting carrier can receive the bundle without being moved or finishing 
   assert.deepEqual(memory.custody?.map(c=>[c.item,c.holder]),[["firewood bundle","ben"]]);
   assert.equal(memory.actions?.find(a=>a.playerId==="b")?.status,"deferred");
   assert.equal(handoff(),undefined);
+});
+
+test("a route cannot disguise cargo still held by a companion",()=>{
+  const {plan,memory}=fixture();
+  const party=[{name:"Ada",id:"ha",playerId:"a",hp:10},{name:"Ben",id:"hb",playerId:"b",hp:10}] as Character[];
+  const view={areaId:"inn",location:"Inn",witnesses:["a","b"]};
+  memory.custody=[{item:"basket",holder:"ada",holderId:"ha",mode:"possession",witnesses:view.witnesses,quote:"Ada takes the basket."}];
+  const intent="Carry the full basket across the stone bridge to the porters.";
+  const quote="Ben carries the full basket across the stone bridge to the porters.";
+  const check=()=>checkStoryUpdate({outcomes:[{action:0,status:"resolved",quote}]},quote,plan,memory,view,[],party,[intent],["b"]);
+  assert.match(check()!,/transfer/);
+  const text="Hand Ben the full basket.";
+  const handoff=()=>waitingHandoff(memory,party,party[0],text,view.location,view.witnesses);
+  memory.actions=[{actionId:"carry",intent:"Carry the basket aboard the ship.",playerId:"b",location:"Inn",status:"blocked",
+    witnesses:view.witnesses,evidence:"Ben cannot carry it aboard because the ship is gone."}];
+  assert.equal(handoff(),undefined);
+  memory.actions[0].evidence="Ada is holding it, so Ben cannot carry it aboard.";
+  memory.actions.unshift({...memory.actions[0],actionId:"change",intent:"Stay ashore",status:"resolved"});
+  assert.equal(handoff(),undefined);
+  memory.actions.shift();
+  const result=handoff()!;
+  trackActions(memory,view.location,{party:true,actions:[{actionId:"hand",playerId:"a",text}],results:[]},
+    [{action:0,status:"resolved",quote:result.quote}],undefined,false,false,view.witnesses,["Ada"]);
+  assert.equal(memory.custody[0].holder,"ben");
+  assert.equal(check(),null);
 });
 
 test("short names move the original prop, while borrowed stacks and idioms stay protected", () => {
@@ -3196,6 +3222,88 @@ test("an invitation survives reload but moves a consenting witness only on the a
   }
   const privateTrip=setup("I'll come.");
   assert.deepEqual(witnessTravel(privateTrip.play,privateTrip.before,["a"]),[]);
+});
+
+test("boarding a known vehicle offers one invitation without assuming consent or departure",()=>{
+  const {plan,progress}=fixture();
+  const witnesses=["a","b"],area=plan.areas.find(a=>a.id==="inn")!;
+  const view={areaId:"inn",location:area.name,witnesses};
+  const party=witnesses.map((playerId,i)=>({playerId,id:playerId,name:i?"Ben":"Ada",hp:10})) as Character[];
+  plan.areas[1]={...plan.areas[1],id:"ridge",name:"High Ridge"};
+  plan.npcs[0]={...plan.npcs[0],name:"Rin",areaId:"inn",role:"Guide"};
+  plan.preparation!.developments=[];
+  const edge={from:"inn",to:"ridge",description:"Rin's wagon carries the party in either direction along the ridge."};
+  plan.routes=[edge];
+  const prior=rememberScene(emptyMemory(),{areaId:"ridge",location:"High Ridge",witnesses},"The ridge is quiet.");
+  prior.relationships=[{npc:0,facet:"knowledge",witnesses,quote:"Rin describes the road."}];
+  prior.actions=[{actionId:"look",playerId:"b",location:area.name,intent:"Inspect the wagon",status:"resolved",
+    evidence:"Ben sees the farmers beside the wagon.",witnesses}];
+  const actions=[{actionId:"load",playerId:"a",text:"Help the farmers board Rin’s wagon carefully."}];
+  const quote="Ada helps the farmers aboard Rin's wagon.";
+  const load=(line=quote)=>{
+    const update={outcomes:[{action:0,status:"resolved" as const,quote:line}]};
+    const memory=rememberScene(prior,view,line,update,[],plan,actions);
+    const round={actions,party:true,results:[]};
+    trackActions(memory,area.name,round,update.outcomes,undefined,false,false,witnesses,["Ada"],"inn",plan);
+    return {memory,follow:recoverAfterRound(plan,memory,party,witnesses,round,update,
+      {playerId:null,question:"What next?",suggestions:[]},progress)};
+  };
+  const {memory,follow}=load();
+  assert.equal(memory.transports?.[0].status,"ready");
+  assert.equal(memory.actions?.[0].nextJourney,undefined);
+  assert.equal(follow?.suggestions[0],"Ask Rin to guide the party and the farmers to High Ridge by wagon");
+  assert.equal(load(`${quote} They step back off.`).memory.transports,undefined);
+  plan.routes.push({...edge,to:"elsewhere"});
+  assert.equal(load().memory.transports,undefined);
+  plan.routes.pop();
+  prior.actions[0].witnesses=["a"];
+  assert.equal(load().memory.transports,undefined);
+});
+
+test("a released companion follows only on the witnessed, agreed leg after reload",()=>{
+  const {plan,progress,play,memory}=fixture();
+  const witnesses=["a","b"],location=plan.areas.find(a=>a.id==="inn")!.name;
+  plan.areas[1]={...plan.areas[1],id:"ridge",name:"High Ridge"};
+  plan.routes=[{from:"inn",to:"ridge",description:"A public road."}];
+  plan.preparation!.developments=[];
+  memory.scenes=rememberScene(memory,{areaId:"ridge",location:"High Ridge",witnesses},"The ridge is quiet.").scenes;
+  const act=(actionId:string,text:string,quote:string)=>trackActions(memory,location,
+    {party:true,actions:[{actionId,text,playerId:"a"}],results:[]},[{action:0,status:"resolved",quote}],
+    undefined,false,false,witnesses,["Ada"],"inn",plan);
+  const request="Arrange for the pack mule to follow us to High Ridge.";
+  const quote="Ada coaxes the pack mule to follow to High Ridge. It is ready to accompany the party.";
+  act("early",request,quote);
+  assert.equal(memory.actions?.[0].nextEscort,undefined);
+  act("free","Free the pack mule.","Ada frees the pack mule.");
+  act("maybe",request,quote.replace("is ready","might be ready"));
+  assert.equal(memory.actions?.[0].nextEscort,undefined);
+  act("prepare",request,quote);
+  assert.equal(memory.actions?.find(a=>a.actionId==="prepare")?.nextEscort?.to,"ridge");
+  const before=structuredClone(progress);
+  progress.currentAreaId="ridge";
+  progress.travelledPaths=[{from:"inn",to:"ridge"}];
+  const reload=()=>CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(memory)))!;
+  play.narrative=reload();
+  assert.deepEqual(witnessTravel(play,before,["a"]),[]);
+  play.narrative=reload();
+  currentFact(play.narrative,"pack mule location","The mule is at the stables.",witnesses);
+  assert.deepEqual(witnessTravel(play,before,witnesses),[]);
+  play.narrative=reload();
+  assert.deepEqual(witnessTravel(play,before,witnesses),["The pack mule follows the party to High Ridge."]);
+  assert.equal(play.narrative.world?.[0].subject,"pack mule location");
+  assert.deepEqual(witnessTravel(play,before,witnesses),[]);
+  const next=play.narrative;
+  next.scenes=rememberScene(next,{areaId:"inn",location,witnesses},"The road leads back.").scenes;
+  trackActions(next,"High Ridge",{party:true,results:[],actions:[{actionId:"return",playerId:"a",
+    text:`Arrange for the pack mule to follow us to ${location}.`}]},
+    [{action:0,status:"partial",quote:`Ada has the pack mule beside High Ridge, ready to follow toward ${location}.`}],
+    undefined,false,false,witnesses,["Ada"],"ridge",plan);
+  const returning=next.actions!.find(a=>a.actionId==="return")!;
+  assert.equal(returning.status,"partial");
+  const ridge=structuredClone(progress);
+  progress.currentAreaId="inn";
+  assert.deepEqual(witnessTravel(play,ridge,witnesses),[`The pack mule follows the party to ${location}.`]);
+  assert.equal(returning.status,"resolved");
 });
 
 test("earlier answers and terms respect the audience at reunion",()=>{

@@ -971,7 +971,7 @@ for await (const beat of playtest()) {
   if (capture) writeFileSync(join(capture,`${runId}-${i}.json`),
     JSON.stringify({title:beat.title,before:snapshot,accepted,after:memory}),{flag:"wx",mode:0o600});
   if (accepted && autonomous && !privateTo && pendingPrompt) {
-    const follow=recoverAfterRound(plan,memory,party,view.witnesses,round,update,pendingPrompt);
+    const follow=recoverAfterRound(plan,memory,party,view.witnesses,round,update,pendingPrompt,play.progress ?? undefined);
     if (follow) {
       pendingPrompt=follow;
       question=handoff=follow.question;

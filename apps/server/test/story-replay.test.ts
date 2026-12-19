@@ -185,6 +185,26 @@ test("one decision boundary binds the owner and checks each recipient's suggesti
   assert.match(scoped.addressed.get(b)!,/note/);
 });
 
+test("a completed inspection leaves fresh options without changing restricted menus or explicit retries",()=>{
+  const t=snapshot("opening").before;
+  const hero=t.party[0];
+  const action={actionId:"lamp",playerId:hero.playerId!,characterId:hero.id,text:"Examine the brass lamp."};
+  const turn=storyAdjudication({...t,round:{actions:[action],results:[],party:true},allowInspection:true});
+  const text="Ada examines the brass lamp and finds a hairline crack in its base.";
+  const draft={text,story:{outcomes:[{action:0,status:"resolved" as const,quote:text}]},previous:"",clarify:true,guide:true};
+  const menu={playerId:null,question:"Where do you look next?",suggestions:["Inspect the brass lamp","Read the ledger"],suggestionChecks:[null,null]};
+  const result=turn.decision(menu,draft);
+  assert.ok(result.ok);
+  assert.deepEqual(result.input.suggestions,["Read the ledger"]);
+  assert.deepEqual(result.input.suggestionChecks,[null]);
+  for (const original of [{...menu,question:"Do you look again?"},{...menu,suggestionAudiences:[[hero.playerId!],null]},
+    {...menu,suggestions:[menu.suggestions[0]],suggestionChecks:[null]},{...menu,playerId:hero.playerId!}]) {
+    const retained=turn.decision(original,draft);
+    assert.ok(retained.ok);
+    assert.deepEqual(retained.input,original);
+  }
+});
+
 test("repeated deferrals preserve the player's choice without suggesting a puzzle setting",()=>{
   const t=snapshot("opening").before;
   const [owner,other]=t.view.witnesses;

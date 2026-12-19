@@ -1565,6 +1565,9 @@ describe("campaign plans and session decisions", () => {
       witnesses,intent:"Lend Bri the javelin",status:"deferred",evidence:quote});
     memory.openingWitnesses=[{role:"sailor",quote:"A sailor by the quay waves.",witnesses:[seat(cal)]}];
     memory.openingCommunity={name:"Portland",witnesses:[seat(cal)]};
+    const nextEscort={from:"wharf",to:"market",target:"pack mule",actor:"Cal",releaseId:"free-mule",version:0};
+    memory.actions.push({actionId:"escort",playerId:seat(cal),location:"the wharf",witnesses:[seat(cal)],
+      intent:"Arrange for the pack mule to follow us to Market.",status:"resolved",nextEscort});
     (memory.actions ??= []).push({actionId:"wharf-inspection",playerId:seat(cal),location:"the wharf",
       witnesses:[seat(cal)],intent:privateTask,status:"interrupted"});
     memory.mechanisms=[{index:0,locked:true,completedSteps:1,progress:"The damper sticks.",witnesses:[seat(cal)]}];
@@ -1601,6 +1604,11 @@ describe("campaign plans and session decisions", () => {
     assert.doesNotMatch(JSON.stringify(restored.state.play),/warning bell rings twice|openingAccount/);
     assert.deepEqual(imported.narrative?.mechanisms,[{...memory.mechanisms[0],witnesses:[owner]}]);
     assert.deepEqual(imported.narrative?.transports,[{...memory.transports[0],witnesses:[owner]}]);
+    const escort=imported.narrative?.actions?.find(a=>a.actionId==="escort");
+    assert.deepEqual(escort?.nextEscort,nextEscort);
+    assert.deepEqual(escort?.witnesses,[owner]);
+    assert.equal(escort?.playerId,owner);
+    assert.doesNotMatch(JSON.stringify(restored.state.play),/nextEscort|free-mule/);
     assert.deepEqual(imported.narrative?.passages?.[0].grant,{...memory.passages[0].grant,playerId:owner,witnesses:[owner]});
     assert.doesNotMatch(JSON.stringify(restored.state.play),/preparationId|The guards grant passage/);
     const reminder=storyReminder(imported,owner,false,[owner,other]).join(" ");

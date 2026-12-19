@@ -286,6 +286,10 @@ export function transfer(text:string) {
   const direct = recipientFirst && !/^(?:the|a|an|my|over|one)$/i.test(recipientFirst[1]) &&
     !/\bto\b/i.test(recipientFirst[2]) ? `${interpret(first).verb} ${recipientFirst[2]} to ${recipientFirst[1]}` : first;
   const normalized = command(direct)
+    // A route after the cargo describes the journey. Keep the recipient
+    // and source, and use the same object for requests and receipts.
+    .replace(/^(carry [\p{L} -]+?) (?:up|down|along|across|through) (?:[\p{L}-]+ ){0,2}(?:path|track|trail|road|stairs|ramp|bridge|lane|hall|corridor)(?= to | from |$)/u,"$1")
+    .replace(/^(carry [\p{L} -]+?) aboard (?:boat|ferry|raft|wagon|ship|cart)(?: for [\p{L} -]+)?$/u,"$1")
     .replace(/^((?:take|collect|receive|accept|retrieve) .+?) for delivery(?: with [\p{L} ]+)?$/u,"$1")
     .replace(/^take (?:charge|control) of /,"hold ").replace(/^take possession of /,"take ")
     .replace(/^(?:pick up|take hold of) /,"take ").replace(/^hand over /,"hand ");
@@ -431,15 +435,22 @@ export function waitingHandoff(memory:NarrativeMemory,party:Character[],actor:Ch
     command(characterNarrationName(h,party)) === request.destination);
   if (receivers.length !== 1) return;
   const receiver = receivers[0];
+  const name = characterNarrationName(actor,party);
+  // Open requests sort ahead of the newest finished action. A past refusal
+  // cannot stand in for a carrier's current request after another decision.
+  const latest=memory.actions?.find(a=>a.playerId===receiver.playerId &&
+    ["resolved","success","failure","blocked","denied","abandoned"].includes(a.status));
   const waiting = memory.actions?.filter(a => {
-    if (a.playerId !== receiver.playerId || a.location !== location || a.status !== "deferred" ||
+    if (a.playerId !== receiver.playerId || a.location !== location ||
+        !(a.status==="deferred" || a===latest && a.status==="blocked" && a.evidence &&
+          command(a.evidence).includes(`${command(name)} is holding it`) && /\bcannot carry\b/i.test(a.evidence)) ||
         a.check || a.conflict || a.witnesses?.length !== witnesses.length || !witnesses.every(id => a.witnesses!.includes(id)) ||
         /[?;"“”]|[.!]\s*\S/.test(a.intent)) return false;
-    const carry = interpret(a.intent.replace(/\btowards?\b/i,"to"));
-    return !carry.clarify && carry.verb === "carry" && !carry.from && carry.object === request.item;
+    const carry = transfer(a.intent.replace(/\btowards?\b/i,"to"));
+    return carry?.verb === "carry" && !carry.from && !carry.quantity && !carry.whole &&
+      custodyLabel(memory,carry.item)===custodyLabel(memory,request.item);
   });
   if (waiting?.length !== 1) return;
-  const name = characterNarrationName(actor,party);
   const recipient = characterNarrationName(receiver,party);
   const quote = `${name} ${request.verb === "hand" ? "hands" : "passes"} the ${request.item} to ${recipient}.`;
   const prior = transferEvidence(memory,name,text,quote)?.prior;

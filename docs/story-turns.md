@@ -121,6 +121,32 @@ alone separate from invitations including a prepared group. Only the
 confirmed preparation ID can move that group in `witnessTravel`. The
 server records the arrival across reloads and remaps witnesses on import.
 
+If the DM omits `groupTravel`, `saveGroup` can recover a witnessed
+boarding when a named guide's vehicle identifies one adjacent two-way
+route. Both the request and the outcome must identify the boarding.
+The same evidence checks apply. `recoverAfterRound` offers the group
+invitation when the road is clear. A completed boarding grants neither
+consent nor arrival.
+
+For a released companion outside the NPC roster, `trackActions` can
+bind `nextEscort` to the original release, the current location version
+and one known adjacent destination. An explicit readiness result can
+leave the journey partial. `witnessTravel` rechecks the evidence and
+audience on actual party travel and records the new location. Another
+action outcome or departure expires the agreement. Each further leg
+needs fresh assent. Ambiguous descriptions and old saves missing the
+location evidence require clarification. See the boarding, basket and
+pack mule regressions in `story-state.test.ts`.
+
+`story-operations.ts` separates common route phrases from the carried
+object so a route cannot bypass custody. A blocked carrier's latest
+finished request can support a handoff when the evidence identifies
+the current holder as the obstacle. The carrier still chooses the next
+action. For shared menus `story-adjudication.ts` removes an immediately
+repeated resolved inspection when another option remains. This leaves
+explicit retries, targeted questions, checks and custom input available.
+See “a completed inspection” in `story-replay.test.ts`.
+
 This does not model vehicle capacity, individual group members, offscreen
 travel or automatic rescue credit. Group and vehicle labels must still
 match prior evidence, so paraphrases can miss a preparation. See both

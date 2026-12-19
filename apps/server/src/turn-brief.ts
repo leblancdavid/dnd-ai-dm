@@ -434,7 +434,12 @@ export function publicPayoff(plan:CampaignPlan,areaId:string,memory:NarrativeMem
   });
   return JSON.stringify({
     location,defeated,opening:openingAccount(memory,seats),
-    releases:work.flatMap(a=>a.release ? [{location:a.location,evidence:a.evidence,limit:"Release alone does not establish transport or arrival."}] : []),
+    releases:work.flatMap(a=>a.release ? [{location:a.location,evidence:a.evidence,
+      lastLocation:memory.world?.find(f=>shared(f.witnesses) && command(f.subject)===`${command(a.release!.target)} location` &&
+        !superseded(memory,f.quote))?.quote,
+      limit:"Release alone does not establish transport or arrival. A witnessed leg only reaches its stated destination."}] : []),
+    passengers:memory.transports?.filter(t=>shared(t.witnesses) && !superseded(memory,t.quote))
+      .map(({group,status,quote})=>({group,status,quote})),
     completedStations:witnessedStations(plan,memory,seats,party),
     inspections:publicInspections(memory,seats),
     attribution:"Connect the final decision to one earlier contribution by a different hero when witnessed. Credit a station operation only to its recorded operator. Reading clues is separate. Preserve what inspections established, even if the motive or wider cause is unknown. Repeating instructions earns no extra advantage.",

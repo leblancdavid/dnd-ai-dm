@@ -1172,7 +1172,7 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
       record(next,view,"discovery",view.location,finding);
     }
   }
-  if (plan && view.areaId && update.groupTravel) saveGroup(next,plan,view.areaId,view.witnesses,actions,update);
+  if (plan && view.areaId) saveGroup(next,plan,view.areaId,view.witnesses,actions,update);
   for (const { subject, quote } of update.world ?? []) currentFact(next, subject, quote, view.witnesses);
   const changes:NonNullable<StoryUpdate["npcs"]>=[];
   for (const entry of update.npcs ?? []) {

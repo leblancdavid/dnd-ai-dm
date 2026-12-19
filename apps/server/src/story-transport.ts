@@ -43,11 +43,32 @@ export function groupEvidence(plan:CampaignPlan,area:string,memory:NarrativeMemo
   return o.quote;
 }
 
+// Recover an omitted preparation only when the guide's named vehicle
+// identifies a single adjacent route. Boarding is never permission to leave.
+function boarding(plan:CampaignPlan,area:string,intent:string,quote:string) {
+  const request=intent.trim().match(/^help the ([\p{L}-]+(?: [\p{L}-]+){0,2}) board (\p{L}+)['’]s ([\p{L}-]+)(?: carefully)?[.!]?$/iu);
+  if (!request || /\b(?:and|or|if|unless|not|only|some|another|other)\b/i.test(intent)) return;
+  const [,group,person,vehicle]=request;
+  const result=narration(quote);
+  if (!new RegExp(`^[\\p{L} ’'-]+ helps the ${group} (?:aboard|board) ${person}['’]s ${vehicle}(?:[,.!]|$)`,"iu").test(result) ||
+      /\b(?:but|instead|unless|if|disembarks?|leaves?|depart[s]?|ashore|off|back|refuses?|cannot|not|some|only)\b/i.test(result)) return;
+  const npc=plan.npcs.findIndex(n=>command(n.name.split(" ")[0])===command(person));
+  const vehicleName=new RegExp(`\\b${person}['’]s ${vehicle}\\b`,"iu");
+  const routes=plan.routes.filter(r=>(r.from===area || r.to===area) && vehicleName.test(r.description));
+  if (npc<0 || routes.length!==1) return;
+  const edge=routes[0];
+  if (!/\b(?:either direction|both directions|two.way|back and forth)\b/i.test(edge.description) ||
+      nonEvent(edge.description) || thwarted(edge.description)) return;
+  return groupTravelSchema.safeParse({npc,group,vehicle,to:edge.from===area ? edge.to : edge.from}).data;
+}
+
 export function saveGroup(next:NarrativeMemory,plan:CampaignPlan,area:string,witnesses:string[],
   actions:SkillCheckRound["actions"],update:StoryUpdate) {
-  const a=actions[0],group=update.groupTravel;
-  if (!group || actions.length!==1 || !a?.actionId || !witnesses.includes(a.playerId)) return;
-  const quote=groupEvidence(plan,area,next,witnesses,a.text,update);
+  const a=actions[0];
+  if (actions.length!==1 || !a?.actionId || !witnesses.includes(a.playerId)) return;
+  const group=update.groupTravel ?? (plan.length==="one-off" && boarding(plan,area,a.text,update.outcomes?.[0]?.quote ?? ""));
+  if (!group) return;
+  const quote=groupEvidence(plan,area,next,witnesses,a.text,{...update,groupTravel:group});
   if (quote) next.transports=[...(next.transports ?? []).filter(t=>command(t.group)!==command(group.group)),
     {...group,preparationId:a.actionId,areaId:area,quote,witnesses:[...witnesses],status:"ready"}];
 }

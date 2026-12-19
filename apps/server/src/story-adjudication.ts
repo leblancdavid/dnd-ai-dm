@@ -5,11 +5,12 @@ import { benefitError, challengeId, heroStatus } from "./story-benefits";
 import { passageCheckId, passageId } from "./story-passage";
 import { checkStoryUpdate, puzzlePromptError, uncoveredActions, type StoryUpdate, type viewpoint } from "./story-memory";
 import { characterNarrationName, storyNarration } from "./story-narration";
+import { inspectionKey } from "./story-intent";
 import { preparedMove, resumeOperation } from "./story-puzzles";
 import { inspectionOffer, inspectionProof } from "./story-round";
 import { unavailableCover } from "./story-roster";
-import { passageReceipt, unavailableStations } from "./story-route";
-import { checkDisposition, decisionKey, objectiveError, openAction, recoveryDecision, resumeInvitation, settledPuzzles, trackActions } from "./story-state";
+import { passageReceipt, travelObstacle, unavailableStations } from "./story-route";
+import { checkDisposition, decisionKey, journeyOptions, objectiveError, openAction, recoveryDecision, resumeInvitation, settledPuzzles, trackActions } from "./story-state";
 import { obstacleDecision, stalledDecision } from "./turn-brief";
 
 type Turn = {
@@ -147,6 +148,24 @@ export function storyAdjudication(turn: Turn) {
     const area=plan?.areas.find(a=>a.id===view.areaId);
     if (plan && area && draft.guide && input.playerId===null && !input.suggestionAudiences &&
         !input.responders && !input.timed && !story?.puzzle && !redirect) {
+      // A just-answered inspection need not be the very next choice.
+      // Keep deliberate reinspection, checks, private menus and sole leads.
+      const checks=input.suggestionChecks;
+      if (plan.length==="one-off" && !input.scene && !story?.danger && !story?.world?.length &&
+          checks?.length===input.suggestions.length && checks.every(c=>c===null) &&
+          !/\b(?:again|repeat|revisit|another|closer)\b/i.test(input.question)) {
+        const done=story?.outcomes?.flatMap(o=>{
+          const a=actions[o.action];
+          const key=a && !a.plannedCheck && o.status==="resolved" && inspectionKey(a.text);
+          return key ? [key] : [];
+        }) ?? [];
+        const fresh=input.suggestions.filter(label=>{
+          const key=inspectionKey(label);
+          return !key || !done.some(d=>d.kind===key.kind && d.subject===key.subject);
+        });
+        if (fresh.length && fresh.length<input.suggestions.length)
+          input={...input,suggestions:fresh,suggestionChecks:fresh.map(()=>null)};
+      }
       const suggestions=input.suggestions.map((label,i)=>input.suggestionChecks?.[i]===null
         ? inspectionOffer(plan,area,label) : label);
       if (new Set(suggestions.map(s=>s.toLowerCase().replace(/[.!]$/,""))).size===suggestions.length)
@@ -180,10 +199,30 @@ export function storyAdjudication(turn: Turn) {
 // original owner a chance to retire a stalled request. Never displace a
 // targeted decision, urgent response, or an offered roll.
 export function recoverAfterRound(plan:CampaignPlan,memory:NarrativeMemory,party:Character[],
-  witnesses:string[],round:SkillCheckRound,story:StoryUpdate|undefined,prompt:RequestDecisionInput) {
+  witnesses:string[],round:SkillCheckRound,story:StoryUpdate|undefined,prompt:RequestDecisionInput,
+  progress?:Pick<CampaignProgress,"exploration"|"currentAreaId">) {
   if (plan.length!=="one-off" || story?.danger || prompt.playerId || prompt.responders || prompt.timed ||
       prompt.suggestionAudiences || prompt.suggestionChecks?.some(Boolean)) return;
   const standing=party.flatMap(h=>h.playerId && heroStatus(h)==="standing" ? [h.playerId] : []);
+  const action=round.actions.length===1 && round.actions[0];
+  if (action && action.actionId && progress?.currentAreaId && standing.includes(action.playerId) && !story?.puzzle &&
+      witnesses.length===party.filter(h=>h.playerId).length && witnesses.every(id=>standing.includes(id))) {
+    const settled=settledPuzzles(memory,progress);
+    const here=progress.currentAreaId;
+    const escorted=memory.actions?.find(a=>a.actionId===action.actionId && a.playerId===action.playerId &&
+      a.witnesses?.length===witnesses.length && witnesses.every(id=>a.witnesses!.includes(id)))?.nextEscort;
+    const destination=escorted && plan.areas.find(a=>a.id===escorted.to);
+    if (escorted && destination && escorted.from===here && destination.name.length<=140 &&
+        !travelObstacle(plan,here,escorted.to,memory,settled))
+      return {playerId:action.playerId,question:`The ${escorted.target} is ready to follow. Travel to ${destination.name} now, or stay here?`,
+        suggestions:[`Travel to ${destination.name}`,"Stay here"],suggestionChecks:[null,null]};
+    const group=memory.transports?.find(t=>t.preparationId===action.actionId && t.areaId===here && t.status==="ready");
+    const option=group && journeyOptions(plan,memory,here,party,settled)
+      .find(o=>o.preparationId===group.preparationId);
+    if (group && option) return {playerId:action.playerId,
+      question:`The ${group.group} are ready. Do you ask ${option.person} to guide everyone to ${option.destination}, or make other plans?`,
+      suggestions:[option.request,"Discuss the next step"],suggestionChecks:[null,null]};
+  }
   return recoveryDecision(memory,witnesses,standing,!!memory.finale,
     round.actions.flatMap(a=>a.actionId ? [a.actionId] : []),plan,story?.puzzle?.index);
 }
