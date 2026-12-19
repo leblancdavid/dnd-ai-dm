@@ -9,7 +9,7 @@ import { socketDecision } from "./story-puzzles";
 import { informationRound, proofFor, type InspectionProof } from "./story-round";
 import { preparedPassageGrant, travelObstacle, travelParty } from "./story-route";
 import { currentOption, preparedAppeal } from "./story-options";
-import { journeyOffer, journeyOptions, openAction, pendingDecision, preparedRelease, proposedTripText, superseded, withdrawIntent } from "./story-state";
+import { copyWithdrawalPattern, journeyOffer, journeyOptions, openAction, pendingDecision, preparedRelease, proposedTripText, superseded, withdrawIntent } from "./story-state";
 
 type Action=SkillCheckRound["actions"][number] & {characterId:string};
 type LocalRound={
@@ -169,11 +169,13 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
     }
     if (/^withdraw my action: /i.test(solo.text) && solo.text.length<180) {
       const copy=structuredClone(memory);
-      const id=withdrawIntent(copy,solo.playerId,solo.text);
+      const id=withdrawIntent(copy,solo.playerId,solo.text,witnesses);
       const previous=memory.actions?.find(a=>a.actionId===id);
       const reference=/^withdraw my action: reference [a-f0-9]{10}[.!]?$/i.test(solo.text);
       if (!previous || !reference && !witnesses.every(p=>previous.witnesses?.includes(p))) return;
-      const quote=reference ? `${names[0]} withdraws an unfinished action.` :
+      const group=solo.text.trim().match(copyWithdrawalPattern);
+      const quote=group ? `${names[0]} withdraws all ${group[1]} copies of the unfinished request.` :
+        reference ? `${names[0]} withdraws an unfinished action.` :
         `${names[0]} withdraws the unfinished request: “${previous.intent}”`;
       const follow=pendingDecision({...copy,actions:copy.actions?.filter(a=>a.actionId!==solo.actionId)},
         witnesses,cast.map(h=>h.playerId!));

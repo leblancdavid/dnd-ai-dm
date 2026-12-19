@@ -1,6 +1,6 @@
 import type { CampaignPlan, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
-import { controlSnapshot, decisionKey, keyOf } from "./story-state";
+import { controlSnapshot, decisionKey, deferredRetry, keyOf } from "./story-state";
 import { accessInspection } from "./story-operations";
 import { missingStationInput } from "./story-route";
 import { command, directRequest, inspectionKey, interpret, words, nonEvent, thwarted, objectiveCommand, surveyRequest } from "./story-intent";
@@ -1325,6 +1325,17 @@ export function requestsControl(p:Puzzle,text:string) {
 export function resumeOperation(plan:CampaignPlan|null, memory:NarrativeMemory|undefined,
   view:{areaId?:string|null;location:string;witnesses:string[]}, action:SkillCheckRound["actions"][number]) {
   if (!plan || !memory || action.plannedCheck || !view.witnesses.includes(action.playerId)) return;
+  // A verbatim retry can still require clarification. Bind its identity
+  // before asking the parser whether the request is executable.
+  if (plan.length==="one-off" && !action.operation && view.areaId &&
+      plan.areas.filter(a=>a.name===view.location).length===1 &&
+      plan.areas.some(a=>a.id===view.areaId && a.name===view.location)) {
+    const id=deferredRetry(memory,action.playerId,view.location,view.witnesses,action.text);
+    if (id) {
+      action.actionId=id;
+      return;
+    }
+  }
   const text = action.text.replace(/^(?:complete|continue) (?:the |my )?attempt to /i,"")
     .replace(/^(?:continue|keep|complete) (placing|pulling|turning|setting|forcing|moving|trying|pressing|testing) /i,
     (_,verb:string) => ({placing:"place",pulling:"pull",turning:"turn",setting:"set",forcing:"force",moving:"move",trying:"try",pressing:"press",testing:"test"} as Record<string,string>)[verb.toLowerCase()]+" ");

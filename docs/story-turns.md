@@ -395,6 +395,33 @@ steps let `resumeOperation` reuse an untouched deferred request with the
 same owner and witnesses. See the shared object and comparison regressions
 in `story-state.test.ts`.
 
+### Repeated unfinished requests
+
+`submitStoryRound` calls `resumeOperation` before registering new actions.
+For a verbatim retry in a one-off, `deferredRetry` can reuse a single
+untouched deferred action ID even when the parser still needs clarification.
+For example, repeating “Signal the ferryman if the fog lifts, then wait
+for his reply” leaves one open request. It does not establish that the fog
+lifted or that a signal was sent. The next deferral can then trigger
+`recoveryDecision` and remains visible to the repeated-deferral audit.
+
+This match requires the owner, witness group, unique location, wording and
+saved control state to agree. A changed condition or a different setting
+needs fresh adjudication. Checked actions, costs, conflicts, journeys and
+completed steps stay outside this shortcut. Server-bound choices and
+recognized continuations retain their own validation. The ledger keeps the
+latest deferral for the request; previous messages remain in the transcript.
+
+An older save can already contain identical deferred entries. Recovery
+offers the owner a second option to withdraw the matching copies together.
+`withdrawIntent` checks the audience and recomputes the group from the
+current records. A changed set invalidates the choice. Single withdrawals
+still target one ID. No copies are removed on load, and no hero receives
+credit for cancelling them. See the verbatim retry and duplicate request
+cases in `story-replay.test.ts`.
+
+### Socket previews
+
 For socket boards, “place the peg in the left socket to preview it” names
 a position and requests only the reversible preview. `story-puzzles.ts`
 requires a free reset and a matching nonlocking preview. Keep conditions

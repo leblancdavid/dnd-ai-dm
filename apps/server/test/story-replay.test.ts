@@ -13,7 +13,7 @@ import { assessTurn, commitTurn, verifyReplay, type ReplayCase, type ReplayTurn 
 import { storyReport } from "../src/story-report";
 import { informationRound, inspectionProof, interruptedExchange, unansweredRound } from "../src/story-round";
 import { challengeId, recordedOutcomes } from "../src/story-benefits";
-import { checkDisposition, clarificationDecision, emptyMemory, endingError, openAction, trackActions, withdrawIntent } from "../src/story-state";
+import { checkDisposition, clarificationDecision, emptyMemory, endingError, openAction, pendingDecision, recoveryDecision, trackActions, withdrawIntent } from "../src/story-state";
 
 const fixture=(file:string)=>readFileSync(new URL(`fixtures/${file}`,import.meta.url),"utf8");
 const fixed:Pick<ReplayTurn,"plan"|"party"> & {turns:ReplayCase[]}=JSON.parse(fixture("story-state.json"));
@@ -266,6 +266,92 @@ test("a rejected simultaneous draft can ask one owner while preserving both unre
   delete t.memory.actions![1].check;
   t.memory.actions![1].witnesses=[actions[1].playerId];
   assert.equal(recover(),undefined);
+});
+
+test("verbatim retries share one unfinished request even when the instructions cannot be interpreted",()=>{
+  const t=snapshot("opening").before;
+  const {plan,view,party}=t;
+  const [owner,other]=view.witnesses;
+  const text="Signal the ferryman if the fog lifts, then wait for his reply.";
+  t.memory=emptyMemory();
+  for(let n=0;n<11;n++) {
+    const action={actionId:`fog-${n}`,playerId:owner,text};
+    t.round={actions:[action],party:true,results:[]};
+    submitStoryRound(plan,t.memory,view,party,t.round);
+    assert.equal(action.actionId,"fog-0");
+    const quote=`The signal remains unconfirmed (attempt ${n+1}).`;
+    trackActions(t.memory,view.location,t.round,[{action:0,status:"deferred",quote}],undefined,false,false,view.witnesses);
+    t.memory=CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(t.memory)))!;
+    assert.equal(t.memory.actions?.length,1);
+    assert.equal(t.memory.actions![0].evidence,quote);
+    assert.equal(t.memory.actions![0].status,"deferred");
+    assert.equal(!!t.memory.actions![0].repeatedDeferral,n>0);
+  }
+  const retry=(request=text,playerId=owner,witnesses=view.witnesses,memory=structuredClone(t.memory))=>{
+    const action={actionId:"fresh",playerId,text:request};
+    submitStoryRound(plan,memory,{...view,witnesses},party,{actions:[action],party:true,results:[]});
+    return action.actionId;
+  };
+  assert.equal(retry(text,owner,[...view.witnesses].reverse()),"fog-0");
+  assert.equal(retry(text,other),"fresh");
+  assert.equal(retry(text,owner,[owner]),"fresh");
+  assert.equal(retry(text.replace("fog lifts","tide turns")),"fresh");
+  for (const change of [{check:"Recorded"},{status:"pending-effect" as const},{pendingCommand:"Pay the pilot"},
+    {status:"resolved" as const},{conflict:"signal"},{steps:[{text:"Signal",done:true}]},
+    {proposedJourney:{npc:0,from:"inn",to:"dock"}},{controlSnapshot:"0".repeat(64)}]) {
+    const memory=structuredClone(t.memory);
+    Object.assign(memory.actions![0],change);
+    assert.equal(retry(text,owner,view.witnesses,memory),"fresh");
+  }
+  const follow=recoveryDecision(t.memory,view.witnesses,[owner],false,["fog-0"])!;
+  assert.equal(follow.suggestions.length,1);
+  assert.equal(withdrawIntent(t.memory,owner,follow.suggestions[0]),"fog-0");
+  assert.equal(retry(),"fresh");
+});
+
+test("old duplicate requests can be withdrawn together only with explicit unchanged consent",()=>{
+  const t=snapshot("opening").before;
+  const {plan,party,view}=t;
+  const owner=party[0].playerId!,other=party[1].playerId!;
+  const text="Place the peg in the left socket and preview the glass strip.";
+  const memory=emptyMemory();
+  for(let i=0;i<3;i++) trackActions(memory,view.location,{party:true,results:[],actions:[{playerId:owner,text,actionId:`old-${i}`}]},
+    [{action:0,status:"deferred",quote:`The preview remains unconfirmed (${i}).`}],undefined,false,false,view.witnesses);
+  const original=memory.actions![0];
+  memory.actions!.push({...original,actionId:"unheard",witnesses:[owner]},
+    {...original,actionId:"other",playerId:other},{...original,actionId:"rolled",check:"Recorded failure"},
+    {...original,actionId:"different",intent:text.replace("left","middle")},
+    {...original,actionId:"changed",controlSnapshot:"0".repeat(64)});
+  const saved=CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(memory)))!;
+  saved.scenes=[{location:view.location,witnesses:[owner],facts:[],recent:[],deferred:[text]}];
+  const prompt=pendingDecision(saved,view.witnesses,[owner])!;
+  const [single,all]=prompt.suggestions;
+  assert.match(all,/all 3 identical requests/);
+  assert.doesNotMatch(JSON.stringify(prompt),/left|middle/);
+  assert.equal(withdrawIntent(saved,other,all,view.witnesses),undefined);
+  assert.equal(withdrawIntent(saved,owner,all,[owner]),undefined);
+  const stale=structuredClone(saved);
+  assert.equal(withdrawIntent(stale,owner,single),original.actionId);
+  assert.equal(withdrawIntent(stale,owner,all,view.witnesses),undefined);
+  assert.equal(stale.actions!.filter(openAction).length,7);
+  const changed=structuredClone(saved);
+  changed.actions![1].actionId="replacement";
+  assert.equal(withdrawIntent(changed,owner,all,view.witnesses),undefined);
+  const actions=[{playerId:owner,actionId:"cancel",characterId:party[0].id,text:all}];
+  const round={actions,party:true,results:[]};
+  submitStoryRound(plan,saved,view,party,round);
+  const area=plan.areas.find(a=>a.id===view.areaId)!;
+  const proposal=localProposal({...round,plan,memory:saved,party,area,settled:new Set(),puzzleScene:false,battleWon:false});
+  assert.ok(proposal?.kind==="decision");
+  assert.match(proposal.text,/withdraws all 3 copies/);
+  assert.equal(saved.actions!.filter(a=>a.status==="abandoned").length,0);
+  const turn={...t,memory:saved,round,text:proposal.text,question:proposal.prompt.question,update:proposal.prompt.story};
+  assert.ok(assessTurn(turn).accepted);
+  const after=commitTurn(turn,true);
+  assert.deepEqual(after.actions?.filter(openAction).map(a=>a.actionId),["unheard","other","rolled","different","changed"]);
+  assert.equal(after.actions?.filter(a=>a.status==="abandoned" && a.evidence?.startsWith("The preview")).length,3);
+  assert.deepEqual(after.scenes.find(s=>s.witnesses.length===1)?.deferred,[text]);
+  assert.equal(withdrawIntent(after,owner,all,view.witnesses),undefined);
 });
 
 test("a clarification can be withdrawn by its owner without recommending the submitted settings",()=>{

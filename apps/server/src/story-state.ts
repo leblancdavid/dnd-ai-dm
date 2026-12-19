@@ -758,6 +758,33 @@ export function controlSnapshot(memory:NarrativeMemory) {
     .sort((a,b)=>a[0]-b[0]);
   return createHash("sha256").update(JSON.stringify(states)).digest("hex");
 }
+
+// Identity only. Never interpret an ambiguous action, remove a condition,
+// or infer that an earlier request was performed.
+function untouched(entry:Action) {
+  return entry.status==="deferred" && !!entry.controlSnapshot && !entry.check && !entry.conflict &&
+    !entry.pendingCommand && !entry.fulfilledBy && !entry.proposedJourney && !entry.nextJourney &&
+    !entry.release && !entry.steps?.some(s=>s.done);
+}
+
+function sameAudience(entry:Action,witnesses:string[]) {
+  return witnesses.includes(entry.playerId) && entry.witnesses?.length===witnesses.length &&
+    witnesses.every(id=>entry.witnesses!.includes(id));
+}
+
+function sameRequest(entry:Action,playerId:string,location:string,witnesses:string[],intent:string) {
+  return entry.playerId===playerId && entry.location===location && entry.intent.trim()===intent.trim() &&
+    sameAudience(entry,witnesses);
+}
+
+export function deferredRetry(memory:NarrativeMemory,playerId:string,location:string,witnesses:string[],intent:string) {
+  const matches=memory.actions?.filter(a=>untouched(a) && sameRequest(a,playerId,location,witnesses,intent));
+  if (!matches?.length) return;
+  const snapshot=controlSnapshot(memory);
+  const current=matches.filter(a=>a.controlSnapshot===snapshot);
+  if (current.length===1) return current[0].actionId;
+}
+
 const actionRef=(entry:Action)=>createHash("sha256").update(entry.actionId).digest("hex").slice(0,10);
 const canWithdraw=(entry:Action)=>openAction(entry) && !entry.pendingCommand &&
   entry.status!=="awaiting-roll" && entry.status!=="pending-effect";
@@ -769,6 +796,27 @@ function withdrawal(entry:Action,records:Action[],privateReference=false) {
   const unique=records.filter(a=>a.playerId===entry.playerId && canWithdraw(a) && command(a.intent)===command(intent)).length===1;
   const target=!privateReference && !explicitSetting(entry) && unique && intent.length<=130 && !/[?;"“”]/.test(intent) ? intent : `reference ${actionRef(entry)}`;
   return `Withdraw my action: ${target}`;
+}
+
+// Older saves may already contain multiple copies. Bind an explicit second
+// option to this exact set so a stale menu cannot cancel a later request.
+function copiesOf(entry:Action,records:Action[],witnesses:string[]) {
+  if (!untouched(entry) || !sameAudience(entry,witnesses)) return [];
+  return records.filter(a=>untouched(a) && a.controlSnapshot===entry.controlSnapshot &&
+    sameRequest(a,entry.playerId,entry.location,witnesses,entry.intent));
+}
+function copyWithdrawal(copies:Action[]) {
+  const {intent,location,controlSnapshot}=copies[0];
+  const ids=copies.map(a=>a.actionId).sort();
+  const ref=createHash("sha256").update(JSON.stringify([ids,intent,location,controlSnapshot])).digest("hex").slice(0,16);
+  return `Withdraw my action: all ${ids.length} identical requests, reference ${actionRef(copies[0])}-${ref}`;
+}
+export const copyWithdrawalPattern=/^withdraw my action: all (\d+) identical requests, reference ([a-f0-9]{10})-[a-f0-9]{16}$/i;
+function withdrawalOptions(entry:Action,records:Action[],witnesses:string[],privateTask=false) {
+  const suggestions=[withdrawal(entry,records,privateTask)];
+  const copies=privateTask ? [] : copiesOf(entry,records,witnesses);
+  if (copies.length>1) suggestions.push(copyWithdrawal(copies));
+  return {suggestions,suggestionChecks:suggestions.map(()=>null)};
 }
 /** Personal journal, never public narration. A completed prefix is evidence,
  * not an instruction to do the same work again. */
@@ -824,7 +872,7 @@ export function pendingDecision(memory:NarrativeMemory|undefined,witnesses:strin
   const intent=explicitSetting(entry) ? "Operate the mechanism" :
     remaining.length>190 ? `${remaining.slice(0,186)}…` : remaining.replace(/[.!?]$/,"");
   return {playerId:entry.playerId,question:`Your earlier action at ${entry.location} is unfinished: “${intent}.” How do you want to finish it, or do you withdraw it?`,
-    suggestions:[withdrawal(entry,memory!.actions!)],suggestionChecks:[null]};
+    ...withdrawalOptions(entry,memory!.actions!,witnesses)};
 }
 
 /** A later outcome can make an earlier request obsolete, but cannot supply
@@ -839,7 +887,7 @@ export function recoveryDecision(memory:NarrativeMemory|undefined,witnesses:stri
   if (stalled && !closing) {
     const step=explicitSetting(stalled) ? "Operate the mechanism" : stalled.steps?.find(s=>!s.done)?.text ?? stalled.intent;
     return {playerId:stalled.playerId,question:`“${step.slice(0,155)}” is still unfinished. What would you change about the approach, or do you withdraw that request?`,
-      suggestions:[withdrawal(stalled,records)],suggestionChecks:[null]};
+      ...withdrawalOptions(stalled,records,witnesses)};
   }
   const completed=records.filter(a=>recentIds.includes(a.actionId) && shared(a) &&
     ["resolved","success"].includes(a.status) && a.evidence && !superseded(memory,a.evidence));
@@ -861,7 +909,7 @@ export function recoveryDecision(memory:NarrativeMemory|undefined,witnesses:stri
           const state=saved.outcome==="bypassed" ? "bypassed" : "solved";
           return {playerId:entry.playerId,
             question:`The mechanism at ${entry.location} was already ${state}. Your request “${label.slice(0,140)}” is still open. Do you withdraw it, or is there something else you meant to do?`,
-            suggestions:[withdrawal(entry,records)],suggestionChecks:[null]};
+            ...withdrawalOptions(entry,records,witnesses)};
         }
       }
     }
@@ -882,21 +930,35 @@ export function recoveryDecision(memory:NarrativeMemory|undefined,witnesses:stri
     const context=related && !explicitSetting(entry) && !explicitSetting(related) && related.evidence!.length<=180 ? `${related.evidence} ` : "";
     const task=privateTask ? "an earlier private action" : `“${label.slice(0,155)}”`;
     return {playerId:entry.playerId,question:`${context}You still have ${task} open. Is anything left to do, or do you withdraw the unfinished request?`,
-      suggestions:[withdrawal(entry,records,privateTask)],suggestionChecks:[null]};
+      ...withdrawalOptions(entry,records,witnesses,privateTask)};
   }
 }
 /** Only the originating seat may explicitly cancel its own unfinished action.
  * A departure leaves all other commitments open for the return visit. */
-export function withdrawIntent(memory: NarrativeMemory, playerId: string, text: string) {
+export function withdrawIntent(memory: NarrativeMemory, playerId: string, text: string, witnesses?:string[]) {
+  const group=text.trim().match(copyWithdrawalPattern);
+  if (group) {
+    if (!witnesses || !memory.actions) return;
+    const anchors=memory.actions.filter(a=>a.playerId===playerId && actionRef(a)===group[2]);
+    if (anchors.length!==1) return;
+    const copies=copiesOf(anchors[0],memory.actions,witnesses);
+    if (copies.length<2 || copyWithdrawal(copies)!==text.trim()) return;
+    for (const copy of copies) abandon(memory,copy);
+    return anchors[0].actionId;
+  }
   const target = text.trim().match(/^(?:I )?(?:withdraw|cancel|abandon) (?:my action: )?([^?;"“”]+)$/i)?.[1];
   if (!target) return;
   const ref=target.match(/^reference ([a-f0-9]{10})[.!]?$/i)?.[1]?.toLowerCase();
   const matches = memory.actions?.filter(a => a.playerId === playerId && canWithdraw(a) &&
     (ref ? actionRef(a)===ref : command(a.intent) === command(target)));
   if (matches?.length !== 1) return;
-  const entry = matches[0];
+  abandon(memory,matches[0]);
+  return matches[0].actionId;
+}
+function abandon(memory:NarrativeMemory,entry:Action) {
   for (const scene of memory.scenes)
-    if (scene.location === entry.location && scene.witnesses.includes(playerId))
+    if (scene.location === entry.location &&
+        (entry.witnesses ? sameAudience(entry,scene.witnesses) : scene.witnesses.includes(entry.playerId)))
       scene.deferred = scene.deferred?.filter(line => line !== entry.evidence && line !== entry.intent);
   entry.status = "abandoned";
   if (entry.conflict) {
@@ -905,7 +967,6 @@ export function withdrawIntent(memory: NarrativeMemory, playerId: string, text: 
     const remaining = memory.actions?.filter(a => a.location === entry.location && a.conflict === target && openAction(a)) ?? [];
     if (remaining.length === 1) delete remaining[0].conflict;
   }
-  return entry.actionId;
 }
 // A shortened continuation needs independent evidence for the full object
 // and destination. Merely mentioning a similar object cannot finish the job.
@@ -964,7 +1025,7 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
       quote:servingQuote(gift,actors),witnesses,areaId:areaId??undefined});
   }
   for (const [i,a] of round.actions.entries()) if (!records.some(r => r.actionId === a.actionId && r.status!=="pending") &&
-      outcomes?.some(o=>o.action===i && ["resolved","abandoned"].includes(o.status))) withdrawIntent(memory, a.playerId, a.text);
+      outcomes?.some(o=>o.action===i && ["resolved","abandoned"].includes(o.status))) withdrawIntent(memory, a.playerId, a.text,witnesses);
   const current = round.actions.flatMap<Action>(({ playerId, text, actionId }, i) => {
     if (!actionId) return [];
     const previous = records.find((entry) => entry.actionId === actionId);
