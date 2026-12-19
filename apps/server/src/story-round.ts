@@ -67,8 +67,17 @@ export function interruptedExchange(memory:NarrativeMemory,location:string,party
             record.steps?.length!==2 || /\b(?:and|or|then|if|before|after)\b/i.test(request[3])) return;
         const verb=({catch:"catches",steady:"steadies",lift:"lifts"} as Record<string,string>)[request[1].toLowerCase()];
         const start=`${names[action]} ${verb} ${request[3]}`;
+        const follow=quote.slice(start.length).split(/(?<=[.!?])\s+/);
+        const inspectionLine=follow[1] ?? "";
+        const lead=inspectionLine.match(/^(.+?) (inspect|examine)s? (.+)$/iu);
+        if(!lead || lead[1]!==names[action] && !/^(she|he|they)$/i.test(lead[1])) return;
+        const object=request[3].trim().toLowerCase().replace(/^\S+ /,"");
+        const inspected=lead[3].toLowerCase().replace(/^the /,"");
+        const sameObject=/^(it|its|them|their)\b/i.test(lead[3]) ||
+          [object,object.split(/\s+/).at(-1)!].some(label=>inspected.startsWith(label) &&
+            /^[ .,!]/.test(inspected.slice(label.length)));
         if(!quote.startsWith(start) || !/^[ .,!]/.test(quote.slice(start.length)) ||
-            !new RegExp(`\\b${request[2]}s\\b`,"i").test(quote.slice(start.length)) ||
+            !sameObject || lead[2].toLowerCase()!==request[2].toLowerCase() ||
             !completedIntent(`${request[2]} ${request[3]}`,quote,names[action])) return;
         outcomes.push({action,status:"success",quote});
       } else {

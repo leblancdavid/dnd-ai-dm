@@ -1268,6 +1268,9 @@ export async function runDmTurn(args: SkillActions & {
     puzzleScene && "Deliver observations without drawing the conclusion. Never identify the winning setting in narration, dialogue, questions or suggestions before the players choose it. Offer a safe test, a source or an open question.",
     !routine && "Acceptance, dispatch and delivery differ. Quote a dispatch.result once on departure, not when agreeing. Only a host can abandon or choose a partial ending. Do not narrate loss without host direction or confirmed final defeat.",
     instruction ? `## This turn\n${instruction}` : "",
+    args.skillActions?.some(a=>args.recordedChecks?.some(r=>r.playerId===a.playerId) &&
+      clauses(a.text).slice(1).some(part=>/^(?:inspect|examine)\b/i.test(part))) &&
+      "For a checked action followed by inspection, keep the exact roll status. In the same paragraph name the hero and object, then show that hero's inspection and a grounded finding if still possible, even after failure. If access was lost, explain why. Another hero's inspection does not complete this one.",
     args.recordedChecks?.length
       ? "Continue at the point of uncertainty. Match each recorded check to the hero and attempt. Show the concrete outcome and cost, never the skill, dice, total or DC. Cite this submission in outcomes only. Omit complete and settled unless a distinct earlier task also finished."
       : args.partyResponses?.length

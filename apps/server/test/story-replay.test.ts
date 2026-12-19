@@ -379,7 +379,7 @@ test("a checked catch and inspection survives an unanswered second inspection",(
   submitStoryRound(t.plan,t.memory,t.view,t.party,t.round);
   t.round.results.push(roll);
   const prefix=`${a.name} catches a rolling bottle.`;
-  const first=`${prefix} She inspects the glass and finds a crack.`;
+  const first=`${prefix} She inspects its glass and finds a crack.`;
   const second=`${b.name}’s inspection of the bottles is still to be resolved.`;
   t.text=`${first}\n\n${second}`;
   const recover=()=>interruptedExchange(t.memory,t.view.location,t.party,actions,[roll],t.text);
@@ -396,6 +396,10 @@ test("a checked catch and inspection survives an unanswered second inspection",(
     actions.map((x,i)=>({name:t.party[i].name,text:x.text})));
   assert.equal(evidence?.outcomes?.[0].quote,first);
   t.text=`${prefix}\n\n${second}`;
+  assert.equal(recover(),undefined);
+  t.text=`${first.replace("its glass","the door")}\n\n${second}`;
+  assert.equal(recover(),undefined);
+  t.text=`${first.replace("She inspects","The merchant inspects")}\n\n${second}`;
   assert.equal(recover(),undefined);
   t.text=`${first}\n\n${second.replace("bottles","doors")}`;
   assert.equal(recover(),undefined);

@@ -104,6 +104,11 @@ paragraph. It must pass the usual validation. If the response ends with
 an explicitly unresolved second inspection, `interruptedExchange` can keep
 the complete first result and ask the other owner to continue or withdraw.
 Neither a successful die alone nor an unspoken second step suffices.
+For checked actions followed by an inspection, the narrator should show
+what the same hero can still examine after a setback, or explain why
+access was lost. Automatic recovery of a successful catch requires the
+next sentence to connect that hero and the inspected object. An unrelated
+finding or another person's inspection cannot stand in for it.
 
 On a fresh puzzle, `story-local.ts` can resolve simultaneous readings of
 all the freely available written sources. It records the spoken clues
