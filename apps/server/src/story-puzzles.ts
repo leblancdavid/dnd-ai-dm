@@ -196,7 +196,7 @@ export function compareHeardClues(facts:string[]) {
   const [a,b]=clauses;
   if(!a || !b || a[1]===b[1] || a[2]!==b[2] || a[3].startsWith("cannot")===b[3].startsWith("cannot")) return;
   const verb=a[2]==="socket" && clauses.every(c=>c?.[3].includes("play")) ? "plays" : "controls";
-  return `One clue tells you what a ${a[2]} ${verb}. The other tells you what a different ${a[2]} cannot do.`;
+  return `One clue tells you what a ${a[2]} ${verb}. The other rules out just one possibility for a different ${a[2]}. Try naming what still fits there.`;
 }
 
 // A request to compare evidence leaves the controls unchanged. If players

@@ -16,7 +16,7 @@ export function groupInspection(area:Area|undefined,text:string) {
   const items=area?.movingItems;
   if(!items) return;
   const {direction,plural}=items;
-  const pursuit=normalize(text).match(/^catch the (.+) and (inspect|examine) what is pulling them (.+)$/);
+  const pursuit=normalize(text).match(/^catch the (.+) and (inspect|examine) (?:them for )?what is pulling them (.+)$/);
   if(pursuit && items.motion && [plural,`sliding ${plural}`].includes(pursuit[1]) && pursuit[3]===direction)
     return {task:`Catch the ${plural}`,target:`the ${pursuit[1]}`,verb:pursuit[2],motion:items.motion};
   const match=normalize(text).match(/^catch and (inspect|examine) the (.+)$/);

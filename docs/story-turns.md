@@ -241,6 +241,13 @@ authored group check decides the fate of the remaining supply. Only an
 individual success can grant possession. The plural catch test in
 `prepared-adventure.test.ts` checks both seat orders and all four outcomes.
 
+“Examine the mill wheel and watch what happens to the leaves” requires a
+matching authored watch command on one unconditional public inspection.
+`visibleObservation` accepts “inspect” and “examine” interchangeably here.
+A static description alone cannot establish motion. Existing saves without
+that command retain their original observations. See the two-witness
+regression in `prepared-adventure.test.ts`.
+
 `visibleObservation` in `story-director.ts` binds a hands-off look or a
 room-qualified reading only to a unique unconditional arrival observation
 with a matching command. Secondary discoveries use the same subject lookup

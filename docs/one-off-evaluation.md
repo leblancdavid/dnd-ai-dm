@@ -1426,6 +1426,16 @@ averaged 4.8, payoff 4.85 and pacing 4.85. Custom on seed 211 finished
 pacing 3.6. Both incomplete games were severe. One lost two failed catch
 rolls; the other stalled on “Try first aid to stabilize Ben.”
 
+Batch 28 (`5999932`, version 5, same schedule): mixed finished 20/20
+clean, 218/221 correct and valid, 202/202 selected suggestions executable.
+Narration averaged 4.85, payoff 4.9 and pacing 4.95. All three objections
+concerned clue comparisons. Keep the grades and leave the final deduction
+to players. Custom finished 9/10 clean, 88/96 correct and valid, with
+10.5 s p95 response time. The severe game failed on a group interception
+worded “inspect them for what is pulling them” beside an individual catch.
+The subsequent authored watch command changes the Christmas plan hash;
+use a fresh baseline for paired comparisons.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,

@@ -52,6 +52,17 @@ export function observationSubject(plan:CampaignPlan,memory:NarrativeMemory|unde
 
 function visibleObservation(area:CampaignPlan["areas"][number],text:string) {
   const request=text.trim().replace(/[.!]$/,"").toLowerCase();
+  // Require an authored watch command. A static description of a detail
+  // alone cannot establish what happens to it.
+  const watch=request.match(/^(?:inspect|examine) the ([\p{L} -]+) and watch what happens to the ([\p{L} -]+)$/u);
+  if(watch && watch.slice(1).every(s=>!interpret(s).clarify)) {
+    const canonical=request.replace(/^examine /,"inspect ");
+    const matches=area.observations?.filter(o=>o.kind==="inspect" && o.onArrival && !o.requires &&
+      o.subjects[0].toLowerCase()===watch[1] &&
+      o.commands?.some(c=>c.toLowerCase().replace(/^examine /,"inspect ")===canonical));
+    if(matches?.length===1) return matches[0];
+    return;
+  }
   // Only a visible, unconditional observation supports a hands-off look.
   // A place suffix may identify this room, never a remote discovery.
   const visual=request.match(/^(?:look (?:closely )?at|inspect|examine) the ([\p{L} -]+) without touching it$/u);
@@ -308,7 +319,7 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
   const label=explicit || detail || subjectHere && subjectHere!==subject ? intent.trim().replace(/^(?:I )?(?:read|inspect|examine|study|look (?:closely )?at|check) (?:the )?/i,"").replace(/[.!]$/,"") :
     kind==="read" ? subjects.find(s=>command(s)===subject && /\bthe\b/i.test(s))?.replace(/^the /i,"") ?? subject : subject;
   const lead = speaker ? `${actor} asks ${intent.trim().replace(/^(?:I )?ask /i,"").replace(/[.!]$/,"")}.` :
-    `${actor} ${action} ${label}.`;
+    `${actor} ${action} ${explicit ? label.replace(/ and watch what happens to /i," and watches what happens to ") : label}.`;
   const text = `${lead} ${finding}`;
   if (text.length > 400) return;
   // Keep explicit re-inspections available, but stop prompting the whole
@@ -371,7 +382,8 @@ export function pairedObservations(plan:CampaignPlan,areaId:string,memory:Narrat
         !same && (a.kind!==b.kind || a.subject!==b.subject)) return;
     const lead=same && actions.some(a=>/\band its contents\b/i.test(a.text)) ?
       `examine the ${source.subjects[0]} and its contents. ${fact}` :
-      first.text.slice(names[0].length+1).replace(/^(examines|reads) /,(_,v:string)=>v.slice(0,-1)+" ");
+      first.text.slice(names[0].length+1).replace(/^(examines|reads) /,(_,v:string)=>v.slice(0,-1)+" ")
+        .replace(/^([^.!?]+) and watches what happens to /,"$1 and watch what happens to ");
     const quote=`${names[0]} and ${names[1]} ${lead}`;
     if (quote.length>400) return;
     return {text:quote,prompt:{...first.prompt,story:{fact,outcomes:[0,1].map(action=>({

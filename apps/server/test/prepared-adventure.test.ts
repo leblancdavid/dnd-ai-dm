@@ -200,6 +200,35 @@ test("a hands-off look and a local reading retain both discoveries in either sea
   }
 });
 
+test("two witnesses can watch an authored detail together without moving it",async()=>{
+  const generated=await generateScenario(christmas);
+  const {plan}=generated,area=plan.areas[1],progress=campaignLobby(christmas,generated).play.progress!;
+  const party=benchmarkParty(2,3,BENCHMARK_PARTY),witnesses=party.map(h=>h.playerId!);
+  progress.currentAreaId=area.id;
+  const view={areaId:area.id,location:area.name,witnesses};
+  for(const [surface,detail] of [["blue tube","feathers"],["mill wheel","leaves"]]) {
+    const text=`Examine the ${surface} and watch what happens to the ${detail}`;
+    if(surface==="mill wheel") area.observations=[{kind:"inspect",onArrival:true,subjects:[surface],
+      commands:["Inspect the mill wheel",text],finding:"The leaves swirl around the wheel and drift downstream.",
+      question:"Where next?",suggestions:["Look around","Inspect the wheel"]}];
+    const memory=emptyMemory();
+    const actions=party.map((h,i)=>({playerId:witnesses[i],characterId:h.id,actionId:`watch-${i}`,text:i?text+".":text}));
+    const round:SkillCheckRound={actions,party:true,results:[]};
+    trackActions(memory,area.name,round,undefined,undefined,false,false,witnesses,party.map(h=>h.name));
+    const p=localProposal({plan,area,memory,party,actions,results:[],settled:new Set(),battleWon:false,puzzleScene:false});
+    assert.ok(p?.kind==="decision");
+    assert.match(p.text,/ and watch what happens to /);
+    const turn={plan,progress,memory,party,view,round,stages:[],victory:false,privateTurn:false,
+      text:p.text,update:p.prompt.story,question:p.prompt.question};
+    assert.ok(assessTurn(turn).accepted);
+    const saved=commitTurn(turn,true);
+    assert.equal(saved.actions?.filter(a=>a.status==="resolved").length,2);
+    assert.equal(saved.custody?.length ?? 0,0);
+    for(const other of [text+" if safe",text.replace(detail,"ropes"),text+" and grab them"])
+      assert.equal(preparedObservation(plan,area.id,emptyMemory(),other,"Ada"),undefined);
+  }
+});
+
 test("a diagnosis can succeed without treating the patient",()=>{
   for(const name of ["Ben","Mira"]) {
     const exam=`Examine ${name} for wounds.`;
@@ -229,7 +258,8 @@ test("a plural catch and inspection needs the group check and cannot grant indiv
     for(const group of [0,1]) {
       const memory=emptyMemory();
       const actions=party.map((h,i)=>({playerId:witnesses[i],characterId:h.id,actionId:`catch-${i}`,
-        text:i===group ? `Catch and inspect the ${direction}-sliding ${plural}.` :
+        text:i===group ? (group===0 ? `Catch the sliding ${plural} and inspect them for what is pulling them ${direction}.` :
+          `Catch and inspect the ${direction}-sliding ${plural}.`) :
           `Catch and examine one of the ${plural} sliding ${direction}.`}));
       const round:SkillCheckRound={actions,party:true,results:[]};
       trackActions(memory,area.name,round,undefined,undefined,false,false,witnesses,party.map(h=>h.name));
@@ -257,6 +287,9 @@ test("a plural catch and inspection needs the group check and cannot grant indiv
         assert.deepEqual(saved.branchResults,[{subject:plural,outcome:success?"success":"failure"}]);
         assert.deepEqual(saved.custody?.map(c=>c.objectId) ?? [],caught?[`prop:catch-${1-group}`]:[]);
       }
+      rescue.challengeId=null;
+      assert.equal(propose(),undefined);
+      rescue.challengeId="check:0:0";
       individual.challengeId=rescue.challengeId;
       assert.equal(propose(),undefined);
     }
