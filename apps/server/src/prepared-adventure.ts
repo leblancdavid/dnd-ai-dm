@@ -1,6 +1,7 @@
 import { PREPARED_ADVENTURES, ScenarioSchema, type NewCampaignSchema } from "@dnd/shared";
 import { z } from "zod";
 import glass from "./adventures/remembered-glass";
+import star from "./adventures/christmas-star";
 
 type Brief=z.output<typeof NewCampaignSchema>;
 type Definition={
@@ -9,7 +10,9 @@ type Definition={
   settings:{label:string;detail:string}[];
   moods:{label:string;line:string}[];
 };
-const library:Record<NonNullable<Brief["preparedAdventure"]>,Definition>={"remembered-glass":glass};
+const library:Record<NonNullable<Brief["preparedAdventure"]>,Definition>={
+  "remembered-glass":glass,"christmas-star":star,
+};
 
 export const flavorSchema=z.object({
   setting:z.number().int().nonnegative().nullable(),
@@ -47,7 +50,7 @@ export async function loadAdventure(input:Brief,choose?:ChooseFlavor) {
       scenario.worldIntroduction+=`\n\n${setting.detail}`;
     }
     if (mood) {
-      scenario.tone=mood.label;
+      scenario.tone=`${mood.label}. ${scenario.tone}`;
       scenario.openingScene=`${mood.line}\n\n${scenario.openingScene}`;
     }
   }

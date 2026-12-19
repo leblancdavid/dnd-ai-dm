@@ -1011,3 +1011,26 @@ node --env-file=.env node_modules/@playwright/test/cli.js test -g 'story timing'
 Check first render and first audio against the 3 s and 5 s median targets.
 Run human playtests for spoken comprehension, session length, choice ownership,
 relationship continuity and payoff before release.
+## Christmas rehearsal
+
+Choose **Ready to play → The Christmas Star That Sneezed**. Allow an hour,
+2–8 heroes at one level from 2–5. Start with Standard and level 3. Leave
+flavor blank for repeatable preparation. The host can read aloud. Give
+different people the two clues and ask them to explain the choice before
+committing. To move together, agree on the same “Travel to …” action or
+follow the traveler. Custom actions remain available.
+
+Rehearse with two independent adult groups before inviting children.
+Record elapsed minutes to the first choice, battle and ending, unanswered
+requests, manual repairs, anyone missing a meaningful turn, whether players
+could repeat the clues and describe both prices, and individual enjoyment
+after the game. Include losses. Try a pause and reconnect. Count a scripted
+host fix as a repair. Automated roster review cannot establish these results.
+
+For a live diagnostic from `apps/server` with a configured provider, set
+`STORY_ADVENTURE=christmas-star`, `STORY_LEVEL=3`, `STORY_PARTY_SIZES=2`,
+`STORY_PARTIES=mixed` and run
+`node --import tsx src/story-simulation-cli.ts --matrix --grade --seats --playable --restart`.
+Keep complete output including failed children. Frozen inputs now carry
+`storyLanguage`; older inputs retain the default unless `STORY_LANGUAGE` is set.
+

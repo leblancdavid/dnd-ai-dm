@@ -9,7 +9,7 @@ import { generateWithChatGpt } from "./chatgpt-responses";
 import { inputModeSchema, partyTravelCommand, playerMenu, requestPlayerChoice, requestSimulationDraft } from "./story-player-choice";
 import { ChatGptSignInRequired, chatGptStatus } from "./chatgpt-auth";
 import { CampaignDifficultySchema, DEFAULT_CAMPAIGN_DIFFICULTY, CampaignPlanSchema, CampaignPlaySchema, campaignConclusion, campaignStoryStages, NewCampaignSchema, RULESET, ScenarioSchema, type CampaignPlay, type ChatMessage, type CombatState,
-  STORY_STAGE_PERCENT, encounterMonsters, type Player, type RequestDecisionInput, type SkillCheckRound } from "@dnd/shared";
+  PREPARED_ADVENTURES, StoryLanguageSchema, STORY_STAGE_PERCENT, encounterMonsters, type Player, type RequestDecisionInput, type SkillCheckRound } from "@dnd/shared";
 import { benchmarkParty } from "./combat-benchmark-party";
 import { combatFallback } from "./combat-narration";
 import { runDmTurn, type GuideUsage } from "./dm";
@@ -25,10 +25,12 @@ import { branchEffects, climaxArea, combatChallenge, record, retireOpposition } 
 import { resolveSkillCheck } from "./exploration-checks";
 import { buildTools, type ToolContext } from "./tools";
 import { checkStoryUpdate, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "./story-memory";
-import { advanceDevelopments, blockAfterDeath, currentFact, decisionKey, emptyMemory, endingError, openAction, preparedEnding, recoveryDecision, storyReminder, victoryDecision, victoryInstruction, withdrawIntent, witnessTravel } from "./story-state";
+import { advanceDevelopments, blockAfterDeath, currentFact, decisionKey, emptyMemory, endingError, openAction, preparedEnding, recoveryDecision, storyReminder, victoryDecision, victoryInstruction, withdrawIntent } from "./story-state";
+import { arrive, firstArrival } from "./story-journey";
+import { applyProgressCommand } from "./campaign-progress";
 import { simulateBattle } from "./combat-simulation";
 import { closingTurn, pendingRelease, releaseDecision, unfinishedReminder } from "./story-state";
-import { blockedStations, earlierBattles, localStation, moveCargo, travelObstacle, summonedAfter, travelParty } from "./story-route";
+import { blockedStations, earlierBattles, localStation, travelObstacle, summonedAfter, travelParty } from "./story-route";
 import { passageTerms } from "./story-passage";
 import { canTakeCombatAction, combatConditions, encounterLayout, isMonsterKey } from "@dnd/rules-engine";
 import { adjacentExits, arrivalBrief, confrontationGuidance, roundBrief, routeFocus } from "./turn-brief";
@@ -86,18 +88,20 @@ const composition = partyChoice.parse(process.env.STORY_PARTY ?? "martial");
 const goal = z.enum(["open","abandoned","failed","partial"]).parse(process.env.STORY_ENDING ?? "open");
 const generate=prepareOnly || !!preparedAdventure || process.argv.includes("--generated");
 const replay = process.argv.includes("--matrix-input") ? 0 : autonomous && !generate ? process.env.STORY_PLAN_INPUT : undefined;
-const generated = replay !== undefined ? z.object({scenario:ScenarioSchema,plan:CampaignPlanSchema})
+const storyLanguage=PREPARED_ADVENTURES.find(a=>a.id===preparedAdventure)?.language ??
+  StoryLanguageSchema.optional().parse(process.env.STORY_LANGUAGE);
+const generated = replay !== undefined ? z.object({scenario:ScenarioSchema,plan:CampaignPlanSchema,storyLanguage:StoryLanguageSchema.optional()})
   .parse(JSON.parse(readFileSync(replay,"utf8"))) :
   autonomous && generate ? await generateScenario(NewCampaignSchema.parse({
    ...(preparedAdventure ? {preparedAdventure} : {
      scenarioPrompt: process.env.STORY_SEED ?? "A village under a glass mountain must negotiate the cost of restoring daylight."}),
-  length: "one-off", oneOffHours: hours, partyRange, levelRange: { min:level, max:level },
+  length: "one-off", oneOffHours: hours, partyRange, levelRange: { min:level, max:level },storyLanguage,
 })).catch(error=>{
   if (error instanceof ChatGptSignInRequired) disconnected();
   throw error;
 }) : undefined;
 if (generated && replay === undefined && process.env.STORY_PLAN_OUTPUT)
-  writeFileSync(process.env.STORY_PLAN_OUTPUT, JSON.stringify(generated), {flag:"wx",mode:0o600});
+  writeFileSync(process.env.STORY_PLAN_OUTPUT, JSON.stringify({...generated,storyLanguage}), {flag:"wx",mode:0o600});
 if (prepareOnly) {
   if (!generated || replay!==undefined) throw new Error("Expected a newly generated scenario.");
   console.log(JSON.stringify({title:generated.scenario.title,partyRange,path:process.env.STORY_PLAN_OUTPUT}));
@@ -109,7 +113,7 @@ if (matrix) {
   let failed = 0;
   const seeds = (process.env.STORY_COMBAT_SEEDS ?? String(combatSeed)).split(",");
   const plans = process.env.STORY_PLAN_INPUTS?.split(";").map(path => readFileSync(path,"utf8")) ??
-    [generated ? JSON.stringify(generated) : ""];
+    [generated ? JSON.stringify({...generated,storyLanguage}) : ""];
   const compositions = (process.env.STORY_PARTIES ?? composition).split(",").map(value => partyChoice.parse(value.trim()));
   const profilesList=Object.keys(profiles);
   const configurations=sizes.flatMap(count=>seeds.flatMap(seed=>compositions.flatMap(roster=>
@@ -192,7 +196,8 @@ const context: ToolContext = {
   appendSummary() { throw new Error("Fixture is read-only"); },
 };
 const play: CampaignPlay = {
-  plan, session: { status: "active", number: 1, decision: null, difficulty },
+  plan, session: { status: "active", number: 1, decision: null, difficulty,
+    storyLanguage:generated && "storyLanguage" in generated ? StoryLanguageSchema.optional().parse(generated.storyLanguage) : storyLanguage },
   progress: { currentAreaId: plan.openingAreaId, visitedAreaIds: [plan.openingAreaId], revision: 0, travelledPaths: [], elapsedMinutes: 0,
     exploration: [], quests: [{ id: "quest", title: scenario.quest, status: "active" }] },
 };
@@ -500,7 +505,6 @@ async function* playtest(): AsyncGenerator<Beat> {
         transcript.push({blockedTravel:player.action,question:handoff});
         continue;
       }
-      const path = { from: area.id, to: id };
       const carried=passengers.map(h=>h.id);
       const travelers=travelParty(party,carried);
       if ("error" in travelers) {
@@ -509,37 +513,38 @@ async function* playtest(): AsyncGenerator<Beat> {
         transcript.push({blockedTravel:player.action,question:handoff});
         continue;
       }
-      const traversed = before.travelledPaths.some(p => p.from === area.id && p.to === id || p.from === id && p.to === area.id);
-      play.progress = { ...before, currentAreaId: id, elapsedMinutes: before.elapsedMinutes + 10,
-        travelledPaths: traversed ? before.travelledPaths : [...before.travelledPaths,path],
-        visitedAreaIds: [...new Set([...before.visitedAreaIds, id])] };
+      const edge=plan.routes.find(r=>r.from===area.id && r.to===id || r.from===id && r.to===area.id);
+      const travel=applyProgressCommand(play,{kind:"travel",areaId:id,carriedHeroIds:carried,
+        revision:before.revision,minutes:edge?.partyTravelMinutes ?? 10},party);
+      if (!travel.ok) throw new Error(travel.error);
       decisionsHere = 0;
       const priorCount=memory.passages?.length ?? 0;
-      moveCargo(memory,party,area.id,id);
-      const crossing=witnessTravel(play,before,players.map(p=>p.id));
+      const crossing=arrive(play,travel.progress,party,players.map(p=>p.id));
       advanceDevelopments(play, before);
       emit({travel:{from:area.id,to:id,carried:passengers.map(h=>h.name),arrivals:crossing},passage:memory.passages?.[priorCount]});
       const arrivalStart = history.length;
       const firstVisit = !before.visitedAreaIds.includes(id);
       append(`${travelers.walkers} ${travelers.verb} from ${area.name} to ${exit.name}${travelers.carrying}. ${crossing.length ? crossing.join(" ") : exit.description}${firstVisit ? ` ${plan.areas.find(a => a.id === id)!.description}` : ""}`);
-      const settled = settledPuzzles(memory, play.progress);
+      const settled = settledPuzzles(memory, travel.progress);
       const blocked=blockedStations(plan,memory,settled);
       const puzzle = plan.preparation?.puzzles.find((p,index) => p.areaId === id && !settled.has(index) && !blocked.has(index) &&
         !memory.mechanisms?.some(m => m.index === index));
       const recap = arrivalBrief(plan,memory,id,players.map(p=>p.id),firstVisit,settled,history);
-      if (recap) {
-        append(recap.reminder);
-        publicQuestions.set(history.length-1,recap.question);
-        seatQuestions.set(history.length-1,new Map(players.map(p=>[p.id,recap.question])));
+      if (firstVisit) pendingPrompt=firstArrival(play,players.map(p=>p.id),recap);
+      if (recap || pendingPrompt) {
+        if (recap) append(recap.reminder);
+        const offered=pendingPrompt ? [pendingPrompt.question,...pendingPrompt.suggestions].join(" ") : recap!.question;
+        publicQuestions.set(history.length-1,offered);
+        seatQuestions.set(history.length-1,new Map(players.map(p=>[p.id,offered])));
       }
       if (firstVisit && puzzle && recap) {
         const index = plan.preparation!.puzzles.indexOf(puzzle);
         if (!trials.has(index)) trials.set(index,{area:id,index,heard:heardSoFar()});
       }
       handoff = before.visitedAreaIds.includes(id) ? "What do you do next, or where do you continue?" : "What do you investigate here?";
-      if (recap) handoff = recap.question;
+      handoff=pendingPrompt?.question ?? recap?.question ?? handoff;
       if (battleWon && !firstVisit) {
-        const choice=victoryDecision(plan,memory,campaignStoryStages(plan,play.progress),play.progress,true,players.map(p=>p.id));
+        const choice=victoryDecision(plan,memory,campaignStoryStages(plan,travel.progress),travel.progress,true,players.map(p=>p.id));
         if (choice) {
           pendingPrompt=choice;
           handoff=choice.question;
@@ -548,10 +553,10 @@ async function* playtest(): AsyncGenerator<Beat> {
           seatQuestions.set(history.length-1,new Map(players.map(p=>[p.id,offered])));
         }
       }
-      if (!battleWon && id===climaxArea(plan)) {
+      if (!pendingPrompt && !battleWon && id===climaxArea(plan)) {
         const arrival=storyProgression(plan,memory,settled,id);
         if (firstWarning && finaleHere(arrival,id)) append("The defenders still bar the way.");
-        handoff=progressionQuestion(plan,arrival,id,play.progress.visitedAreaIds) ?? handoff;
+        handoff=progressionQuestion(plan,arrival,id,travel.progress.visitedAreaIds) ?? handoff;
       }
       transcript.push({ hero:party[seat].name, proposedTravel: player.action, arrival: exit.name, question:handoff,
         observations: history.slice(arrivalStart).map(m => m.content) });
@@ -888,6 +893,7 @@ for await (const beat of playtest()) {
         },
       });
       const result = await runDmTurn({
+        storyLanguage:play.session.storyLanguage,
         history: visible, earlierStory, context, plan, memory, scene: autonomous && !privateTo ? undefined : scene,
         localCheck: !privateTo, preparedTest: move,
         previousDecisionKey: previous,
@@ -1143,6 +1149,7 @@ if (autonomous && ending) {
     progress.revision++;
   }
   const result = closing ? {text:closing.epilogue} : await runDmTurn({
+    storyLanguage:play.session.storyLanguage,
     context, plan, history:history.filter(m=>!m.privateTo), memory, battleWon, tools: {}, onEvent() {}, onRequest() { totalRequests++; },
     resetDraft:()=>!reachedEnding && progress.quests[0].status==="active",
     onToolRejection: (tool,reason) => rejections.push(`${tool}: ${reason}`),

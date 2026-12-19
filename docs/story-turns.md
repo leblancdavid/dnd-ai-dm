@@ -42,6 +42,16 @@ Tests: `DM lookup` in `story-replay.test.ts`, `an invitation survives` in
 
 ## Generic story behavior
 
+`story-journey.ts` handles a shared move only on a one-off route with
+`partyTravelMinutes`. Every standing seat must name the same adjacent destination
+or explicitly follow a leader who does. Silence, conflicting plans, split scenes
+and ambiguous names leave the round for normal adjudication. Host travel and
+simulations use the same progress validation and `arrive` for cargo and witnesses.
+The simulator chooses an exit for the table; it cannot measure human agreement.
+`onArrival` offers public commands on first entry; `publicReply` permits a local
+witness's unconditional account. Keep gated evidence in `requires`. Verify with
+`prepared-adventure.test.ts` and the Christmas party API test.
+
 When a replay fails, describe the missing capability without proper names,
 locations or quoted commands. For example, “a group can travel with a
 guide after a witnessed preparation and explicit agreement” applies to

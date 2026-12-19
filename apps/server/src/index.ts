@@ -349,7 +349,8 @@ import { addQuestUpdate, applyProgressCommand } from "./campaign-progress";
 import { combatEvents, combatFallback, combatFalls, combatScene, consistentCombatProse, narrateCombat } from "./combat-narration";
 import { playerCombat, playerMessage } from "./combat-view";
 import { prepareCombatTravel } from "./combat-travel";
-import { earlierBattles, moveCargo, unavailableStations } from "./story-route";
+import { earlierBattles, unavailableStations } from "./story-route";
+import { agreedTravel, arrive, firstArrival } from "./story-journey";
 import { applyRoundEffects } from "./story-effects";
 import { syncSummonJournal } from "./summon-journal";
 import { settleStoppedTime } from "@dnd/rules-engine";
@@ -371,7 +372,7 @@ import { availableCover, heroStatus, stabilizationTarget, recordedStabilization,
 import { actionCheckId, mergeOutcomes, recoverAfterRound, selectedTerms, storyAdjudication, submitStoryRound } from "./story-adjudication";
 import { prepareMenu, currentOption } from "./story-options";
 import { campaignLobby } from "./campaign-lobby";
-import { blockAfterDeath, liveVictory, pendingRelease, releaseDecision, victoryInstruction, witnessTravel } from "./story-state";
+import { blockAfterDeath, liveVictory, pendingRelease, releaseDecision, victoryInstruction } from "./story-state";
 import { climaxBlock, earlierEncounterHere, storyProgression } from "./story-progression";
 import { bindCustody } from "./story-operations";
 import { consistencyError, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "./story-memory";
@@ -3267,14 +3268,10 @@ app.patch("/api/table/progress", async (request, reply) => {
     if (error) return reply.code(409).send({ error });
   }
   const returning = command.kind === "travel" && play.progress?.visitedAreaIds.includes(command.areaId);
-  const previousProgress=play.progress;
-  if (command.kind==="travel" && play.progress?.currentAreaId && !play.session.partyScenes?.length)
-    moveCargo(play.narrative,getCharacters(campaignId),play.progress.currentAreaId,command.areaId);
-  play.progress = result.progress;
-  if (command.kind==="travel" && previousProgress) {
-    const crossing=witnessTravel(play,previousProgress,rosterIds(getPlayers(campaignId)));
+  if (command.kind==="travel") {
+    const crossing=arrive(play,result.progress,getCharacters(campaignId),rosterIds(getPlayers(campaignId)));
     if (crossing.length) result.log+=` ${crossing.join(" ")}`;
-  }
+  } else play.progress=result.progress;
   if (pinOnly) {
     commitPlayUpdate(campaignId, play, []);
     return playView(play, auth.player.id, auth.player.role);
@@ -3287,6 +3284,15 @@ app.patch("/api/table/progress", async (request, reply) => {
       result.progress,wonStoryClimax(campaignId),rosterIds(getPlayers(campaignId)));
   const cue = [...(recap ? [recap.reminder] : []),
     ...(choice ? [choice.question] : recap && !play.session.decision ? [recap.question] : [])];
+  if (command.kind==="travel" && !returning && !ending && !play.session.partyScenes?.length) {
+    const players=getPlayers(campaignId);
+    const menu=firstArrival(play,rosterIds(players),recap || undefined);
+    if (menu && openDecision(play,menu,players,true)) {
+      const area=play.plan?.areas.find(a=>a.id===command.areaId);
+      if (area) cue.unshift(area.description);
+      if (!cue.includes(menu.question)) cue.push(menu.question);
+    }
+  }
   const log = [result.log,...cue].join("\n\n");
   const arrival = command.kind === "travel" ? result.log.replace(/^\*\*Travel\.\*\* /, "") : "";
   const message = dmMessage(campaignId, log, arrival ? [arrival,...cue] : []);
@@ -3999,6 +4005,26 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
     characterId && (kind === "custom" || kind === "suggestion") ? [{ playerId, text, plannedCheck, suggestionIndex, operation, actionId: newId() }] : []);
   if (actions.length) {
     const party = getCharacters(campaignId);
+    const roster=[...players.values()],seats=rosterIds(roster);
+    const travel=group && !timeExpired && !decision.targeted && !decision.scene && !secretActions.length &&
+      !getCombat(campaignId)?.active && !campaignConclusion(play) && !pendingStoryTurn(campaignId) &&
+      agreedTravel(play,party,seats,actions,followers);
+    if (travel && travel.ok && play.plan && travel.progress.currentAreaId) {
+      const areaId=travel.progress.currentAreaId;
+      const first=!play.progress?.visitedAreaIds.includes(areaId);
+      const crossing=arrive(play,travel.progress,party,seats);
+      const memory=play.narrative??=emptyMemory();
+      const recap=arrivalBrief(play.plan,memory,areaId,seats,first,settledPuzzles(memory,travel.progress),
+        first ? [] : getStoryPage(campaignId,null,STORY_PAGE_SIZE).messages);
+      const next=first ? firstArrival(play,seats,recap) :
+        victoryDecision(play.plan,memory,campaignStoryStages(play.plan,travel.progress),travel.progress,wonStoryClimax(campaignId),seats);
+      if (!next || !openDecision(play,next,roster,true)) updateAutomaticDecision(campaignId,play);
+      const content=[travel.log,...crossing,first && play.plan.areas.find(a=>a.id===areaId)?.description,
+        recap?.reminder,next?.question ?? recap?.question].filter(Boolean).join("\n\n");
+      messages.push(dmMessage(campaignId,content,storyNarration(content)));
+      commitPlayUpdate(campaignId,play,messages,travel.character);
+      return;
+    }
     const view = viewpoint(play.plan, campaignProgress(play).currentAreaId, party, play.session.partyScenes?.[0]);
     submitStoryRound(play.plan,play.narrative ??= emptyMemory(),view,party,{actions,party:group,results:[]});
   }

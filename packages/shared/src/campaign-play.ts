@@ -216,6 +216,8 @@ export const CampaignBlueprintSchema = z.object({
     observations: z.array(z.object({
       kind: z.enum(["inspect","read","ask","collect","test"]).optional(),
       publicIntroduction:z.literal(true).optional().describe("Only an opening witness's unconditional public answer."),
+      publicReply:z.literal(true).optional().describe("An unconditional local witness account, without terms or state changes."),
+      onArrival:z.literal(true).optional().describe("Offer the first public command when the party first enters."),
       commands: z.array(key).min(1).max(5).optional(),
       requires: z.string().max(300).optional(),
       subjects: z.array(key).min(1).max(4),
@@ -231,7 +233,10 @@ export const CampaignBlueprintSchema = z.object({
       departure: detail, complete: detail, consequence: detail }).optional(),
     pronunciation: z.string().trim().min(1).max(80).optional(),
   })).min(1).max(16),
-  routes: z.array(z.object({ from: key, to: key, description: detail })).max(40),
+  routes: z.array(z.object({ from: key, to: key, description: detail,
+    partyTravelMinutes:z.number().int().min(1).max(60).optional()
+      .describe("Opt in to unanimous public party movement on this edge. Omit for host-controlled travel."),
+  })).max(40),
   mainStory: z.object({
     conflict: detail,
     stakes: detail,

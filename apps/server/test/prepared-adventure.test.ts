@@ -8,6 +8,9 @@ import { storyAdjudication } from "../src/story-adjudication";
 import { assessTurn, commitTurn } from "../src/story-replay";
 import { reviewCampaignEncounters } from "../src/campaign-encounter-review";
 import { campaignLobby } from "../src/campaign-lobby";
+import { agreedTravel } from "../src/story-journey";
+import { preparedObservation } from "../src/story-director";
+import { checkStoryUpdate } from "../src/story-memory";
 import { loadAdventure } from "../src/prepared-adventure";
 import { generateScenario } from "../src/scenario";
 import { achieved, applyFollowUps, branchEffects } from "../src/story-director";
@@ -17,12 +20,52 @@ import { bypassDecision, locksBoard, preparedMove, preparedPassage, socketDecisi
 import { emptyMemory, endingError, preparedEnding, trackActions, victoryDecision } from "../src/story-state";
 
 const [entry]=PREPARED_ADVENTURES;
+const christmas=NewCampaignSchema.parse({preparedAdventure:"christmas-star",storyLanguage:"children",
+  oneOffHours:1,levelRange:{min:3,max:3},partyRange:{min:2,max:8}});
 const brief=NewCampaignSchema.parse({preparedAdventure:entry.id,oneOffHours:entry.hours,
   levelRange:{min:3,max:3},partyRange:{min:2,max:4}});
 
+test("a public route needs a unique adjacent destination and consent on this leg",async()=>{
+  const {play}=campaignLobby(brief,await generateScenario(brief));
+  play.session.status="active";
+  const party=benchmarkParty(2,3,BENCHMARK_PARTY),seats=party.map(h=>h.playerId!);
+  const plan=play.plan!,from=play.progress!.currentAreaId;
+  const edge=plan.routes.find(r=>r.from===from || r.to===from)!;
+  const site=plan.areas.find(a=>a.id===(edge.from===from ? edge.to : edge.from))!;
+  const actions=seats.map(playerId=>({playerId,text:`Travel to ${site.name}`}));
+  assert.equal(agreedTravel(play,party,seats,actions),undefined);
+  edge.partyTravelMinutes=4;
+  const solo=actions.slice(0,1);
+  assert.equal(agreedTravel(play,party,seats,solo),undefined);
+  assert.equal(agreedTravel(play,party,seats,solo,[{playerId:seats[1],leaderId:null}]),undefined);
+  assert.equal(agreedTravel(play,party,seats,solo,[{playerId:seats[1],leaderId:seats[0]}])?.ok,true);
+  assert.equal(agreedTravel(play,party,seats,[actions[0],{...actions[1],text:"Wait here"}]),undefined);
+  assert.equal(agreedTravel(play,party,seats,actions)?.ok,true);
+  plan.areas.push({...site,id:"duplicate"});
+  assert.equal(agreedTravel(play,party,seats,actions),undefined);
+  assert.equal(play.progress!.currentAreaId,from);
+});
+
+test("every Christmas observation alias gives an admissible public receipt at its own site",async()=>{
+  const {plan}=await generateScenario(christmas);
+  const party=benchmarkParty(2,3,BENCHMARK_PARTY),witnesses=party.map(h=>h.playerId!);
+  const memory=emptyMemory();
+  for(const area of plan.areas) for(const obs of area.observations ?? []) for(const intent of obs.commands ?? []) {
+    const result=preparedObservation(plan,area.id,memory,intent,party[0].name,"a",witnesses);
+    assert.ok(result,intent);
+    assert.equal(checkStoryUpdate(result.prompt.story,result.text,plan,memory,
+      {areaId:area.id,location:area.name,witnesses},[],party,[intent],[witnesses[0]]),null,intent);
+    if(obs.publicReply) {
+      assert.equal(preparedObservation(plan,area.id,memory,intent,"Ada","a",[]),undefined);
+      assert.equal(preparedObservation(plan,plan.openingAreaId,memory,intent,"Ada","a",witnesses),undefined);
+    }
+  }
+});
+
 test("each published level and party size passes the engine review, including fixed-size tables",async()=>{
-  for (const level of entry.levels) {
-    const input={...brief,levelRange:{min:level,max:level}};
+  for (const entry of PREPARED_ADVENTURES) for (const level of entry.levels) {
+    const input=NewCampaignSchema.parse({preparedAdventure:entry.id,oneOffHours:entry.hours,
+      storyLanguage:entry.language,partyRange:{min:entry.minPlayers,max:entry.maxPlayers},levelRange:{min:level,max:level}});
     const {plan}=await generateScenario(input);
     const reviewed=await reviewCampaignEncounters(plan);
     assert.deepEqual(reviewed.encounters,plan.encounters);
@@ -282,21 +325,25 @@ test("observations cannot overwrite a saved socket or hide a contradictory secon
   assert.equal(check("What if the peg rests in the middle socket?"),null);
 });
 
-test("every socket can be reset; a wrong commitment locks the board but leaves a priced exit",async()=>{
-  const {plan}=await generateScenario(brief);
+for(const [input,answer,damage] of [[brief,1,"Break the tempering tools"],[christmas,2,"Break the singing clock"]] as const)
+test(`${input.preparedAdventure}: every socket resets; a wrong commitment locks the board but leaves a priced exit`,async()=>{
+  const {plan}=await generateScenario(input);
   const p=plan.preparation!.puzzles[0],area=p.areaId;
   assert.ok(pendingBattlePuzzle(plan,new Set())!==undefined);
   assert.equal(pendingBattlePuzzle(plan,new Set([0])),undefined);
-  const price=bypassDecision(p,"Break the tempering tools","Ada")!;
-  assert.equal(preparedMove(plan,area,"Break the tempering tools",new Set()),undefined);
-  for (const [i,setting] of ["Test the left socket","Place the peg in the middle socket","Test the right socket"].entries()) {
-    const move=preparedMove(plan,area,setting,new Set())!;
+  const price=bypassDecision(p,damage,"Ada")!;
+  assert.equal(preparedMove(plan,area,damage,new Set()),undefined);
+  const options=socketDecision(p)!.suggestions;
+  assert.equal(options.length,3);
+  for (const [i,label] of options.entries()) {
+    const move=preparedMove(plan,area,label,new Set())!;
+    const setting=p.mechanics!.moves![move.moves![0]].action;
     const state={index:0,setting,completedSteps:move.steps?.length ?? 0};
     assert.ok(preparedMove(plan,area,"Lift the peg",new Set(),[state])?.reset);
     const result=preparedMove(plan,area,"Pull the handle",new Set(),[state])!;
-    assert.equal(result.kind,i===1?"solved":"test");
-    assert.equal(locksBoard(p,result),i!==1);
-    if(i===1) continue;
+    assert.equal(result.kind,i===answer?"solved":"test");
+    assert.equal(locksBoard(p,result),i!==answer);
+    if(i===answer) continue;
     const locked=[{...state,locked:true}];
     assert.equal(preparedMove(plan,area,"Lift the peg",new Set(),locked),undefined);
     assert.equal(preparedMove(plan,area,price.suggestions[0],new Set(),locked)?.cost,p.mechanics!.bypassCost);
@@ -314,12 +361,13 @@ test("leaving and losing require authority and cannot complete the quest",async(
   }
 });
 
-test("both paid and solved paths require battle and the selected outlet's own proof",async()=>{
-  const generated=await generateScenario(brief),{plan}=generated;
+for(const input of [christmas,brief])
+test(`${input.preparedAdventure}: both paid and solved paths require battle and the selected outlet's own proof`,async()=>{
+  const generated=await generateScenario(input),{plan}=generated;
   const climax=plan.mainStory.climax!,areaId=plan.encounters[climax.encounterIndex].areaId;
   const view={areaId,location:plan.areas.find(a=>a.id===areaId)!.name,witnesses:["a","b"]};
   for (const outcome of ["solved","bypassed"] as const) for(const [route,{objective}] of climax.routes!.entries()) {
-    const {play}=campaignLobby(brief,generated),progress=play.progress!;
+    const {play}=campaignLobby(input,generated),progress=play.progress!;
     progress.currentAreaId=areaId;
     const memory=emptyMemory();
     play.narrative=memory;
@@ -336,7 +384,9 @@ test("both paid and solved paths require battle and the selected outlet's own pr
     assert.ok(endingError(play,progress,["climax"],"completed",1-route,objective!.result,true));
     const closing=preparedEnding(play,progress,["climax"],true,view.witnesses);
     if (outcome==="bypassed") assert.equal(closing,undefined);
-    else {
+    else if(input===christmas) {
+      assert.match(closing!.epilogue,route===0 ? /candles/ : /sunrise/);
+    } else {
       assert.match(closing!.epilogue,/Alden/);
       assert.match(closing!.epilogue,route===0 ? /unsafe/ : /remain stone/);
       memory.relationships=[{npc:plan.npcs.findIndex(n=>n.name==="Alden Hollis"),facet:"location",witnesses:view.witnesses,quote:"Alden has left the district."}];

@@ -156,17 +156,18 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
     return (verb === kind || kind === "collect" && verb === "take") && o.commands?.some(c => command(c) === command(intent));
   }) ?? [];
   if (choices.length !== 1) return;
-  const { finding, question, suggestions, subjects, kind = "inspect", requires,publicIntroduction } = choices[0];
+  const { finding, question, suggestions, subjects, kind = "inspect", requires,publicIntroduction,publicReply } = choices[0];
   const contact = kind==="ask" && !recall ? localContacts(plan,memory,{areaId,location:area.name,witnesses:audience},intent) : [];
   const speaker = contact.length===1 ? contact[0] : undefined;
   if (kind==="ask" && !recall && (!speaker || !speaker.names.includes(command(subjects[0])) ||
       !speaker.names.some(n=>command(finding).startsWith(n+" ")) ||
       memory?.relationships?.some(r=>r.npc===speaker.index && ["broken","grievance","promise","availability"].includes(r.facet)))) return;
-  if (publicIntroduction && !recall && (kind!=="ask" || areaId!==plan.openingAreaId || !audience.length ||
+  if ((publicIntroduction || publicReply) && !recall && (kind!=="ask" || publicIntroduction && areaId!==plan.openingAreaId || !audience.length ||
+      publicReply && (requires || plan.length!=="one-off" || !speaker || plan.npcs[speaker.index]?.areaId!==areaId) ||
       !/^ask [\p{L} ’'-]+ (?:about|what|why|where|whether|how) /u.test(command(intent)) ||
       !/[“"][^“”"]{8,}[”"]/.test(finding) || /\b(?:secret|privately|promise|give|accept|agree|hand over)\b/i.test(finding) ||
       memory?.finale || memory?.callbacks.some(c=>c.npc===speaker?.index) ||
-      memory?.actions?.some(a=>a.actionId!==actionId && a.location!==area.name) ||
+      publicIntroduction && memory?.actions?.some(a=>a.actionId!==actionId && a.location!==area.name) ||
       plan.mainStory.milestones.some(m=>m.skillChallenges?.some(c=>matches(intent,c.commands ?? []))))) return;
   const prerequisite = memory?.world?.find(f => f.quote === requires && shared(f));
   const heard=requires && !superseded(memory,requires) && known.some(e=>e.quote===requires ||
@@ -175,7 +176,7 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
       (kind === "collect" && (!prerequisite || !subjects.some(s => command(s) === subject) ||
         !subjects.some(s => ` ${command(prerequisite.subject)} `.includes(` ${command(s)} `)) ||
         !/\b(?:available|offered|free to take)\b/i.test(prerequisite.quote) || thwarted(prerequisite.quote))) ||
-      (kind === "ask" && !requires && !publicIntroduction) ||
+      (kind === "ask" && !requires && !publicIntroduction && !publicReply) ||
       plan.preparation?.puzzles.some(p => p.areaId === areaId && p.mechanics?.moves?.some(m => command(m.action) === command(intent))) ||
       plan.preparation?.branches?.some(b => matches(intent,b.commands) || matches(intent,b.dispatch?.commands ?? [])) ||
       plan.mainStory.climax?.routes?.some(r => r.objective && objectiveCommand(intent,r.objective))) return;

@@ -1191,6 +1191,38 @@ describe("multiplayer turn loop", () => {
 });
 
 describe("campaign plans and session decisions", () => {
+  it("moves a Christmas party only after both seats agree, with fresh choices and no answer leak",async()=>{
+    const created=await api("POST","/api/campaigns",{body:{preparedAdventure:"christmas-star",oneOffHours:1,
+      levelRange:{min:3,max:3},partyRange:{min:2,max:2},storyLanguage:"children",decisionLeaderLimit:"all"}});
+    assert.equal(created.status,200,JSON.stringify(created.body));
+    const host=created.body as SessionResponse;
+    const tokens:string[]=[];
+    for(const name of ["Ada","Ben"]) {
+      const joined=await api("POST","/api/join",{body:{name,code:host.state.campaign.joinCode}});
+      const {token}=joined.body as SessionResponse;
+      tokens.push(token);
+      assert.equal((await api("POST","/api/table/characters",{token,body:{name,ancestry:"Human",className:"fighter"}})).status,200);
+    }
+    await startSession(host.token);
+    for(const [id,goal,label] of [["square","Toy Shop","Ask Nell about the goose"],["shop","Star Tower","Read the songbook"]]) {
+      const state=await settled(tokens[0]);
+      const decision=state.play.session.decision!;
+      const index=decision.suggestions.indexOf(`Travel to ${goal}`);
+      const url=`/api/table/decisions/${decision.id}/answer`;
+      const body=index>=0 ? {kind:"suggestion",index} : {kind:"custom",content:`Travel to ${goal}`};
+      assert.equal((await api("POST",url,{token:tokens[0],body})).status,202);
+      assert.equal((await table(tokens[1])).play.progress.currentAreaId,id);
+      assert.equal((await api("POST",url,{token:tokens[1],body})).status,202);
+      const after=await settled(tokens[0]);
+      assert.ok(after.play.session.decision?.suggestions.includes(label),JSON.stringify(after.play.session.decision));
+      assert.doesNotMatch(JSON.stringify(after.play),/middle socket cannot|sky-beacon|position.*right socket/i);
+      assert.equal((await api("POST",url,{token:tokens[0],body})).status,409);
+    }
+    const stored=(await table(host.token)).play;
+    assert.equal(stored.progress.currentAreaId,"tower");
+    assert.equal(stored.session.storyLanguage,"children");
+    assert.equal(stored.progress.paths.length,2);
+  });
   it("keeps independent decision queues for two five-player scenes and applies the host's leader limit", async () => {
     const created = await api("POST", "/api/campaigns", {
       body: { setting: "A town divided by a river", tone: "tense", decisionLeaderLimit: 2 },

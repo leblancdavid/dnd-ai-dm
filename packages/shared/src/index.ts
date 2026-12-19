@@ -2371,8 +2371,12 @@ export const MAX_SCENARIO_PROMPT_LENGTH = 2_000;
 // Only spoiler-free catalog data belongs in the client bundle.
 export const PREPARED_ADVENTURES = [{
   id:"remembered-glass", title:"The Glass That Remembered Stone",hours:1,
-  levels:[2,3,4],minPlayers:2,maxPlayers:4,
+  levels:[2,3,4],minPlayers:2,maxPlayers:4,language:"adult",
   description:"A market morning in a river town of glassmakers. A mystery, a hands-on puzzle and a fight over the town’s future.",
+},{
+  id:"christmas-star",title:"The Christmas Star That Sneezed",hours:1,
+  levels:[2,3,4,5],minPlayers:2,maxPlayers:8,language:"children",
+  description:"The lights of Sugarpine have vanished up a star’s nose! Follow a trail of feathers, solve a musical mystery and face the wind-up guards before the last sleigh arrives.",
 }] as const;
 
 export const NewCampaignSchema = z.object({
@@ -2396,7 +2400,7 @@ export const NewCampaignSchema = z.object({
     const entry=PREPARED_ADVENTURES.find(a=>a.id===preparedAdventure)!;
     if (length!=="one-off" || oneOffHours!==entry.hours || levelRange.min!==levelRange.max ||
         !entry.levels.some(l=>l===levelRange.min) || partyRange.min<entry.minPlayers || partyRange.max>entry.maxPlayers ||
-        storyLanguage!=="adult" || scenarioPrompt || setting || tone || premise)
+        storyLanguage!==entry.language || scenarioPrompt || setting || tone || premise)
       ctx.addIssue({code:"custom",path:["preparedAdventure"],message:"Use the prepared adventure’s duration, language, party sizes and levels. For minor changes use flavor."});
     return;
   }

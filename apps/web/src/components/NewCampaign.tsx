@@ -222,7 +222,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
         dmName: dmName.trim() || undefined,
         length,
         oneOffHours: length === "one-off" ? oneOffHours : undefined,
-        storyLanguage:prepared ? "adult" : storyLanguage,
+          storyLanguage:prepared?.language ?? storyLanguage,
         playerExperience,
         decisionLeaderLimit: decisionLeaderLimit === "" ? "all" : Number(decisionLeaderLimit),
         partyRange,
@@ -279,7 +279,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
             </button>
           </div>
           {prepared ? <>
-            <p className="muted small">{prepared.description} About {prepared.hours} hour · {prepared.minPlayers}–{prepared.maxPlayers} players · Adult story language.</p>
+            <p className="muted small">{prepared.description} About {prepared.hours} hour · {prepared.minPlayers}–{prepared.maxPlayers} players · {prepared.language==="children" ? "Family-friendly" : "Adult"} story language.</p>
             <label className="field">
               <span>Mood and setting (optional)</span>
               <input value={flavor} maxLength={240} placeholder="A quiet winter morning with an eerie mood"
