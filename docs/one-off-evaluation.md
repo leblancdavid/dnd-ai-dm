@@ -1165,6 +1165,13 @@ incorrectly opened the stair in narration. The stricter control validator
 rejects that previously accepted turn (one difference in 356 Christmas
 captures). This is separate from the unchanged 16 historical differences.
 
+On `a4e1c8b`, two of three custom repeats verified cleanly (13 and 15
+decisions). The third failed at the opening. A grader credited the two
+actions described by a rejected draft. Retain the raw 24/24 model score
+for comparison; `independent.correctAndValidRate` additionally requires
+a valid turn and a receipt for that action (22/24 here). Keep invalid
+turns in the denominator. The audit transcript now includes `accepted`.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,

@@ -1104,7 +1104,7 @@ for await (const beat of playtest()) {
     campaignStoryStages(plan,play.progress!),battleWon,view.witnesses,party);
   if (closed) automaticCoda=closed;
   const closingNow=closed || (autonomous && !!ending);
-  transcript.push({ scene, transition, withdrawals, intents: actions, rolls: round.results, text, question:closingNow ? undefined : question,
+  transcript.push({ scene, transition, withdrawals, intents: actions, rolls: round.results, accepted, text, question:closingNow ? undefined : question,
     options:closingNow ? undefined : Object.fromEntries(addressed),update, violations });
   const startedMs=Math.round(start-sessionStart), finishedMs=Math.round(performance.now()-sessionStart);
   const durationMs = finishedMs-startedMs;

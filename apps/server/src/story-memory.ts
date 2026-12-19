@@ -9,7 +9,7 @@ import { blockedStations, missingStationInput } from "./story-route";
 import { locationEvidence, npcNames, npcPresence } from "./story-presence";
 import { actorMention, preparedSequence, subjectMatch, command, thwarted, checkSetback, causalResult, matchesAction, objectiveCommand, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence, introductionQuestion, introExchange, executesUnconfirmed, fasteningPassage, approachedFastening, nonEvent } from "./story-intent";
 import { climaxArea, direct, localContacts, observationSubject, oppositionAt, record, requestedServing } from "./story-director";
-import { helpAndAsk, helpExchange } from "./story-intent";
+import { caughtObjectFinding, helpAndAsk, helpExchange } from "./story-intent";
 import type { InspectionProof } from "./story-round";
 import { unavailableCover } from "./story-roster";
 import { accessInspection, equipmentOffer, namedTool, permissionFor, permissionRequest, promisedCollection, witnessedOffer } from "./story-operations";
@@ -854,6 +854,10 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
         const forms=[verb,verb+"s",verb+"es",verb+"d",verb+"ed"];
         if (/[^aeiou]y$/.test(verb)) forms.push(verb.slice(0,-1)+"ies",verb.slice(0,-1)+"ied");
         const at = tokens.findIndex((w,i) => i > last && forms.includes(w));
+        if(at<0 && index===1 && hero && entry.status==="success" &&
+            caughtObjectFinding(intent,entry.quote,characterNarrationName(hero,party))) continue;
+        if(at<0 && index===1 && entry.status==="success" && /^(inspect|examine)$/.test(verb))
+          return "After the first step, explicitly name the hero inspecting the same object and give the observable result. Cite the whole paragraph.";
         if (at < 0 && (entry.status !== "partial" || parts.slice(index+1).some(p => hero && confirmsVerb(p,entry.quote,characterNarrationName(hero,party)))))
           return "Resolve the requested steps in order. Stop at the first unmet prerequisite.";
         if (at < 0) break;

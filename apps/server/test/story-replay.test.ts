@@ -368,6 +368,30 @@ test("a narrated failed check leaves a simultaneous unanswered question with its
   assert.equal(recover(),undefined);
 });
 
+test("a visible negative finding on a caught object answers a search for clues",()=>{
+  const t=snapshot("opening").before;
+  t.memory=emptyMemory();
+  const [a,b]=t.party;
+  const actions=[{actionId:"walk",playerId:a.playerId!,characterId:a.id,text:"Follow the tracks uphill."},
+    {actionId:"look",playerId:b.playerId!,characterId:b.id,text:"Catch and inspect a rolling bottle for clues."}];
+  t.round={actions,party:true,results:[]};
+  submitStoryRound(t.plan,t.memory,t.view,t.party,t.round);
+  t.round.results.push({playerId:b.playerId!,skill:"sleightOfHand",success:true,summary:"Successful catch."});
+  t.question="Do you follow the tracks or ask the guards?";
+  const testFinding=(detail:string)=>{
+    const first=`${a.name} follows the tracks uphill.`;
+    const last=`${b.name} catches a rolling bottle. ${detail}`;
+    t.text=`${first}\n\n${last}`;
+    t.update={outcomes:[{action:0,quote:first,status:"resolved"},{action:1,quote:last,status:"success"}]};
+    return assessTurn(t);
+  };
+  const verdict=testFinding("Its glass is shiny, but it gives no clear indication of who dropped it.");
+  assert.ok(verdict.accepted,JSON.stringify(verdict));
+  assert.equal(testFinding("Its glass is shiny.").accepted,false);
+  assert.equal(testFinding("The door is shiny, but it gives no clear indication of who dropped it.").accepted,false);
+  assert.equal(testFinding("Its glass is shiny, but it might hold a clue.").accepted,false);
+});
+
 test("a checked catch and inspection survives an unanswered second inspection",()=>{
   const t=snapshot("opening").before;
   t.memory=emptyMemory();

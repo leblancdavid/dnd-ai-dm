@@ -110,6 +110,12 @@ access was lost. Automatic recovery of a successful catch requires the
 next sentence to connect that hero and the inspected object. An unrelated
 finding or another person's inspection cannot stand in for it.
 
+For “catch and inspect a rolling bottle for clues”, the ordering check
+also accepts an immediate detail about its surface and an explicit lack
+of clues following the named catch. `caughtObjectFinding` only relaxes
+the repeated verb requirement. The ordinary inspection evidence and roll
+checks still apply. An adjective alone does not answer the search.
+
 An inspection of an object and a detail at its edge can use one finding
 when the authored command and both subject aliases match at the same site.
 See the marble basin regression in `prepared-adventure.test.ts`.

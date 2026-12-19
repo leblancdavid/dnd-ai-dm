@@ -700,6 +700,20 @@ export function approachedFastening(intent:string,actor:string,quote:string) {
   return quote.startsWith(expected) && /^(?: (?:above|below|beside|under) the [\p{L}-]+)?[.!]$/u.test(quote.slice(expected.length));
 }
 
+// A negative visual finding can answer a search for clues without repeating
+// "inspects". Only bind an immediate observation to a single caught object.
+export function caughtObjectFinding(intent:string,quote:string,actor:string) {
+  const request=intent.match(/^(?:I )?catch and (?:inspect|examine) (an? [\p{L} -]+) for clues[.!]?$/iu);
+  if(!request || interpret(request[1]).clarify || /\b(?:with|from|in|on|at|by|to|for)\b/i.test(request[1])) return false;
+  const [caught,finding,...extra]=quote.split(/(?<=[.!?])\s+/);
+  const start=`${actor} catches ${request[1]}`;
+  if(!caught.startsWith(start) || !finding || extra.length ||
+      !/^(?: before it [\p{L} -]+)?[.!]$/iu.test(caught.slice(start.length)) ||
+      /\b(?:and|or|instead|if|unless|without)\b/i.test(caught)) return false;
+  return /^Its [\p{L}-]+ is [\p{L}-]+,? but (?:it )?(?:gives|shows|offers|reveals) no (?:clear )?(?:clues?|indication|signs?)(?: (?:of|about|as to) [\p{L} ’'-]+)?[.!]$/iu.test(finding) &&
+    !/\b(?:and|or|if|unless|instead|then)\b/i.test(finding);
+}
+
 export function completedIntent(intent: string, quote: string, actor: string) {
   intent=directRequest(intent);
   // A witness can describe a failure in the past without negating the

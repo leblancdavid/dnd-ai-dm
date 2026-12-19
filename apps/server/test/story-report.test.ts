@@ -12,6 +12,11 @@ test("a fair failure can be correct; ambiguous and missing independent judgments
   const lost={...failed,ref:"1:0",routine:true,disposition:"incorrect",reason:"An accessible document was ignored."};
   const counts=auditCounts(expected,{judgments:[failed,lost]});
   assert.equal(counts.correct,1);
+  assert.equal(counts.correctAndValid,1);
+  const rejected=auditCounts([{...expected[0],invalid:true}],{judgments:[failed]});
+  assert.equal(rejected.correct,1);
+  assert.equal(rejected.correctAndValid,0);
+  assert.equal(rejected.executable,1);
   assert.equal(counts.incorrectRoutine,1);
   assert.equal(counts.executable,1);
   for(const judgments of [[failed],[failed,failed],[lost,failed],[]]) {

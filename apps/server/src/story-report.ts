@@ -535,7 +535,7 @@ export function storyReport(logs:string[]) {
           const status=invalid ? "rejected" : byAction.get(i) ?? "omitted";
           const source:unknown=row.submissions[i]?.choiceSource;
           const group=byChoiceSource[source==="suggestion" || source==="custom" || source==="no-options" ? source : "unknown"];
-          expected.push({ref:`${turns}:${i}`,suggestion:source==="suggestion"});
+          expected.push({ref:`${turns}:${i}`,suggestion:source==="suggestion",invalid:invalid || status==="omitted"});
           group.submissions++;
           if (group===byChoiceSource.suggestion) {
             suggestions++;
@@ -759,6 +759,7 @@ export function storyReport(logs:string[]) {
     byChoiceSource,suggestionOutcomes,
     calibration,
     independent:{...independent,correctRate:independent.submissions===independent.unclear ? null : ratio(independent.correct,independent.submissions),
+      correctAndValidRate:independent.submissions===independent.unclear ? null : ratio(independent.correctAndValid,independent.submissions),
       executableRate:independent.suggestions===independent.unknownSuggestions ? null : ratio(independent.executable,independent.suggestions)},
     distinctPlans:plans.size,revisions:revisions.size,badSources,matrixRuns,missingSnapshots,missingActions,missingEvidence,
     simultaneous,privateTurns,reconnections,timingErrors,actionErrors,budgetErrors,
