@@ -1097,6 +1097,16 @@ cover were 6.2%, 23.9% and 38.1% respectively. The level-2 support duo won
 80% on Standard with cover, so increasing every roster risks hurting small
 parties. Preserve per-table output alongside aggregate results.
 
+`representativeCombat` counts a seat once per battle if the hero had a
+normal turn with `canTakeCombatAction`, even if no HP changed. Reactions
+and death saves alone do not count. `seatParticipation` is the fraction of
+seats with that opportunity; `allActed` is the fraction of battles where
+every seat had one. Neither measures human engagement. `allStandingWins`
+counts victories with every hero above zero HP at the end (the Christmas
+protect goal). `winsNeedingRescue` counts victories with a dying hero.
+Both use all trials as the denominator. A victory with a dead or stable
+hero can fall outside both categories. Preserve the original win rate.
+
 A separate check on four level-3 heroes with earned cover used average
 tactics, 200 trials per composition per difficulty and seed 10919.
 With fighter, cleric, rogue and wizard, Standard produced 32% close fights

@@ -1,4 +1,5 @@
 import type { ClassName } from "@dnd/shared";
+import { canTakeCombatAction, combatOutcome, lifeAtZero } from "@dnd/rules-engine";
 import { BENCHMARK_PARTY, benchmarkParty } from "./combat-benchmark-party";
 import { simulateMatchup, type SimulationScenario } from "./combat-simulation";
 
@@ -16,8 +17,21 @@ export function representativeCombat(
   const parties = Object.entries(samples).map(([name, classes]) => {
     const party = benchmarkParty(players, level, classes, weary);
     let restored = 0, enemyLoss = 0;
+    const acted=new Set<string>();
+    let allActed=0, seatsActed=0, allStanding=0, rescueNeeded=0;
     const result = simulateMatchup({
       ...scenario, party,
+      // Only normal hero turns count. A reaction or death save alone
+      // doesn't give a seat the chance to choose an action.
+      observeTurn(actor) { if(canTakeCombatAction(actor)) acted.add(actor.id); },
+      observeEnd(heroes,state) {
+        seatsActed+=acted.size;
+        if(acted.size===heroes.length) allActed++;
+        acted.clear();
+        if(combatOutcome(state)!=="victory") return;
+        if(heroes.every(h=>h.hp>0)) allStanding++;
+        if(heroes.some(h=>lifeAtZero(h)?.status==="dying")) rescueNeeded++;
+      },
       observeExchange(_, before, after) {
         for (const fighter of after.combatants) {
           const prior = before.combatants.find(c => c.id === fighter.id);
@@ -33,6 +47,8 @@ export function representativeCombat(
       enemyHpLostPerRound: enemyLoss / (trials * result.meanRounds),
       heroHpRestored: restored / trials, damageFraction: result.meanDamageFraction,
       knockdowns: result.knockdownRate, close: result.ratings.close,
+      allActed:allActed/trials, seatParticipation:seatsActed/(players*trials),
+      allStandingWins:allStanding/trials, winsNeedingRescue:rescueNeeded/trials,
     } };
   });
   const average = { ...parties[0].metrics };

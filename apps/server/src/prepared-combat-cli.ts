@@ -39,5 +39,7 @@ for(const cover of new Set(tables.map(t=>t.cover))) {
   const worst=group.reduce((a,b)=>a.average.wins<b.average.wins?a:b);
   console.log(JSON.stringify({summary:{id,difficulty,seed,cover,battles:rows.length*trials,wins:mean("wins"),
     deaths:mean("deaths"),rounds:mean("rounds"),firstRoundWins:mean("firstRoundWins"),close:mean("close"),
+    allActed:mean("allActed"),seatParticipation:mean("seatParticipation"),
+    allStandingWins:mean("allStandingWins"),winsNeedingRescue:mean("winsNeedingRescue"),
     unresolved:mean("unresolved"),worstTable:{level:worst.level,players:worst.players,wins:worst.average.wins}}}));
 }
