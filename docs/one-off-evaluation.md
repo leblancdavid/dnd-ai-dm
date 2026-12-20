@@ -108,6 +108,24 @@ and Standard and 99.33% on Challenging. The march played in 83.33%, 74%
 and 67.44% respectively. All 2,700 ended in party victory, including three
 Standard and seven Challenging battles with at least one hero death.
 
+Full roster rerun (`bed70d6`, seed 1729, 50 trials per composition,
+three compositions, both cover states, 28 tables): all 168 fresh balanced
+roster reviews passed. These are averages over 8,400 battles per difficulty.
+“Everyone” counts normal action opportunities, including in losses.
+
+|Difficulty|Party wins|Close fights|Hero death in battle|Everyone|Unresolved|
+|---|---:|---:|---:|---:|---:|
+|Story|99.86%|6.31%|0.40%|98.62%|1|
+|Standard|99.29%|25.08%|1.20%|98.52%|4|
+|Challenging|99.20%|39.21%|2.11%|98.45%|5|
+
+Eight unresolved trials were level-3 duos (Standard and Challenging,
+two per cover state each). Two were covered level-4 duos (Story and
+Challenging). All ten used the paladin/bard support party and remain
+in the totals. The safety checks passed even
+though Standard and Challenging win rates exceeded the desired 80–90%
+and 65–80% ranges. Close fights and the march measure different goals.
+
 ## Difficulty and close victories
 
 `metrics.verifiedGameEndings` checks game receipts independently of the
