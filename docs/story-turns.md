@@ -711,6 +711,13 @@ uses the addressed seat and action ID. `trackActions` preserves partial steps
 and pending effects when a later draft provides no receipt. See “withdrawing a
 check” in `story-state.test.ts`.
 
+For a socket puzzle, put public labels and the requested function in
+`socketBoard.vocabulary` so the read-aloud orientation can vary. Labels
+carry no positional meaning. `story-puzzles.ts` still reads the old
+“find the … socket” and “serve …, one each” wording for saved plans
+without vocabulary. A target outside the labels must not produce a menu.
+See the greenhouse example in `prepared-adventure.test.ts`.
+
 Several heroes may choose the same physical rescue. One miss cannot destroy
 the very object the other just saved. `preparedBenefits` in `story-benefits.ts`
 uses a challenge's optional `sharedMiss` only for distinct heroes with

@@ -155,6 +155,8 @@ const puzzle = z.object({
       wrongPress:z.literal("lock"), directPins:z.literal(true),
     }).optional(),
     socketBoard:z.object({reset:z.literal("free"),commit:z.literal("handle"),
+      vocabulary:z.object({labels:z.array(key).length(3),target:key}).optional()
+        .describe("Public labels in arbitrary order and the requested function. Never encode the solution order."),
       wrongCommit:z.literal("lock").optional(),
       previews:z.array(z.enum(["blue","amber","green"])).length(3)}).optional(),
     proof: z.object({

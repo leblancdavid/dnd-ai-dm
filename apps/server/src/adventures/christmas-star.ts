@@ -2,7 +2,7 @@
 // answer must change the clues, the safe previews and the proof together.
 const title="The Christmas Star That Sneezed";
 const cost="The stair opens without cover and the village loses its singing clock.";
-const result="The guard rail rises to give cover, and the stair to the star opens.";
+const result="Ding, ding, DONG! The bells shake snow off the roof. The stair to the star opens. A guard rail springs up to give you cover.";
 const clues="The songbook says the left socket plays the drum. The tag says the middle socket cannot play the bells. Both clues are available without a roll.";
 const puzzle={
   areaId:"tower",title:"Three Sounds for a Star",
@@ -10,9 +10,10 @@ const puzzle={
   clues,solution:"The drum goes on the left. The middle cannot play the bells, so it plays the pipe. Place the peg in the right socket and pull the handle.",
   writtenSources:["songbook","tag"],fallback:"Break the singing clock. "+cost,
   mechanics:{
-    socketBoard:{reset:"free",commit:"handle",wrongCommit:"lock",previews:["blue","amber","green"]},
+    socketBoard:{reset:"free",commit:"handle",wrongCommit:"lock",previews:["blue","amber","green"],
+      vocabulary:{labels:["pipe","bells","drum"],target:"bells"}},
     proof:{evidence:clues,condition:"Pull the handle with the peg in the right socket.",result,requirements:[["handle"],["pull"]]},
-    orientation:"To open the stair, find the bells socket. Left, middle and right serve pipe, bells, drum, one each in unknown order. Place the peg to see a light. Lift it to reset. Pull the handle to play. A wrong pull locks the board until you break the singing clock.",
+    orientation:"You’re at the singing clock in Star Tower. Ring the bells to open the stair. Three sockets: left, middle, right. Each plays a different sound: pipe, bells or drum. Place the peg to see a light. Lift it to reset. Pull the handle to play. A wrong pull locks the board until you break the clock.",
     moves:[
       {at:0,action:"Test the left socket",response:"A blue line appears while the peg rests there.",effect:"test"},
       {at:0,action:"Test the middle socket",response:"An amber line appears while the peg rests there.",effect:"test"},
@@ -94,16 +95,16 @@ const shop={
   arrivals:{first:"A wooden goose sneezes a tiny feather onto Nell’s nose.",peaceful:"A line of toy ducks waddles round the bench.",urgent:"The tube gives a high whistle.",setback:"The goose sneezes again.",changed:"Nell sets a clean scarf over the goose."},
   observations:[
     {kind:"ask",onArrival:true,publicReply:true,subjects:["Nell","goose"],commands:["Ask Nell about the goose","Ask Nell about the feathers","Ask Nell about the star","Ask Nell about the tube"],
-      finding:"Nell says, “I filled the goose with tickle feathers. One flew up the blue tube to the star! A sneeze makes the star suck light in. The tower has a switch to let it out.”",
+      finding:"Nell says, “I wanted a goose that giggled! I stuffed it with tickle feathers. One flew up the blue tube and tickled the star instead. Every sneeze sucks in more light. The switches in the tower can let it out.”",
       question:"Do you follow the tube or check Nell’s story?",suggestions:["Inspect the torn sack","Travel to Star Tower"]},
     {kind:"inspect",onArrival:true,subjects:["torn sack","sack"],commands:["Inspect the torn sack","Examine the sack",
       "Inspect the torn sack and its contents","Inspect the torn sack for clues about what made the star sneeze","Inspect the torn sack beside the toy goose"],
-      finding:"The torn sack holds white feathers. One sticks out through the rip. More feathers lead from the toy goose to the mouth of the blue tube.",
+      finding:"A white feather pokes through the rip like a little waving hand. A trail of its friends leads from the toy goose to the mouth of the blue tube.",
       question:"How do the feathers get up to the star?",suggestions:["Inspect the blue tube","Ask Nell about the goose"]},
     {kind:"inspect",onArrival:true,subjects:["blue tube","tube","feathers at the mouth of the blue tube"],
       commands:["Inspect the blue tube","Examine the tube","Inspect the blue tube and the feathers at its mouth",
         "Inspect the blue tube and watch what happens to the feathers"],
-      finding:"The blue tube has a label that reads: Release trapped light at the top of Star Tower. A cool draft pulls inward at the rim. A feather shoots up the tube. The star sneezes and a spark flies after it.",
+      finding:"A cool draft tugs at your sleeves. A feather shoots up the blue tube. High above, the star sneezes. Whoosh! A spark flies after the feather. A label on the tube reads: Release trapped light at the top of Star Tower.",
       question:"Do you go to the tower or talk to Nell first?",suggestions:["Travel to Star Tower","Ask Nell about the goose"]},
     {kind:"read",onArrival:true,subjects:["toy manual","manual"],commands:["Read the toy manual","Read the manual"],
       finding:"The toy manual warns that a sneeze winds up the tin guards. The guards protect the light switches until their springs run down in battle.",
@@ -183,7 +184,7 @@ const scenario={
       climax:{routes:routeChoices,encounterIndex:1,decision:choice,
         payoff:"Remember Pip and the Christmas supper. Show the chosen price. If the clock broke, the villagers must sing the hours themselves. Mention the parcels only as witnessed.",
         requiredBattle:{identities:["the tin guards"],afterPuzzle:0,solveCover:true,
-          warning:{text:"Clank! {count} tin guards march across the top step. One tries to blow a whistle, but it has no mouth. The toys have no ears to hear a plea. You must beat them to reach the switches. The ramp behind you is clear.",
+          warning:{text:"Clank! {count} tin guards block the switches. One tries to blow a whistle. It has no mouth. No ears for pleading, either! You’ll have to beat them or head back down the ramp.",
             question:"Do you face the tin guards, read the switch labels from here, or go back down the ramp?",
             confront:"Face the tin guards",inspect:"Read the switch labels"},
           opposition:"The wind-up guards defend both switches. They have no ears. They cannot bargain. Defeat all guards before touching a switch.",

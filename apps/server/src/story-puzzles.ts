@@ -19,7 +19,12 @@ function bankSide(puzzle:Puzzle) {
 }
 function circuits(puzzle:Puzzle) {
   return puzzle.mechanics?.keyBank?.circuits ??
+    puzzle.mechanics?.socketBoard?.vocabulary?.labels ??
     puzzle.mechanics?.orientation?.match(/\bserve ([\p{L}, ]+?), one each/iu)?.[1].split(/,\s*/);
+}
+function socketTarget(puzzle:Puzzle) {
+  return puzzle.mechanics?.socketBoard?.vocabulary?.target ??
+    puzzle.mechanics?.orientation?.match(/\bfind the ([\p{L} -]+) socket\./iu)?.[1];
 }
 function directPin(text:string) {
   if (interpret(text).clarify || /[.!]\s*\S/.test(text)) return;
@@ -157,7 +162,7 @@ export function keyClarification(puzzle:Puzzle,intent:string,actor:string) {
 // order. A test and an advance can both leave the peg seated.
 export function socketDecision(puzzle:Puzzle,setting?:string) {
   const m=puzzle.mechanics;
-  const target=m?.orientation?.match(/\bfind the ([\p{L} -]+) socket\./iu)?.[1];
+  const target=socketTarget(puzzle);
   if (m?.socketBoard?.reset!=="free" || m.socketBoard.commit!=="handle" ||
       !target || !circuits(puzzle)?.includes(target) ||
       !m.moves?.some(move=>move.at===1 && command(move.action)==="pull handle") ||
@@ -211,7 +216,7 @@ export function comparisonQuestion(operation:string|undefined,previousKey?:strin
 export function socketClarification(puzzle:Puzzle,intent:string,actor:string) {
   const board=puzzle.mechanics?.socketBoard;
   const labels=circuits(puzzle);
-  const target=puzzle.mechanics?.orientation?.match(/\bfind the ([\p{L} -]+) socket\./iu)?.[1];
+  const target=socketTarget(puzzle);
   if (!board || board.commit!=="handle" || !labels || !target || !labels.includes(target) ||
       !/^(?:put|place|insert) [\p{L} -]+[.!]?$/iu.test(intent.trim())) return;
   const parts=command(intent).replace(/^(?:put|place|insert) /,"").split(" and ");

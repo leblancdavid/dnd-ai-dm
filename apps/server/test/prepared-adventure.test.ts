@@ -1398,6 +1398,13 @@ test("a seated peg can be moved and committed once, with the same risk on every 
   assert.ok(!seated.suggestions.some(text=>/left/.test(text)));
   assert.equal(socketDecision(p,"unknown"),undefined);
   assert.equal(move(preview),undefined);
+  p.mechanics!.orientation="The greenhouse seedlings need mist. The controls supply heat, mist or shade.";
+  assert.equal(socketDecision(p),undefined);
+  const board=p.mechanics!.socketBoard!;
+  board.vocabulary={labels:["heat","mist","shade"],target:"mist"};
+  assert.deepEqual(socketDecision(p),free);
+  board.vocabulary.target="rain";
+  assert.equal(socketDecision(p),undefined);
 });
 
 test("withdrawing a request resumes the witnessed setting without ending the puzzle",async()=>{

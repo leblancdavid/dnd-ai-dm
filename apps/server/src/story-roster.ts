@@ -31,7 +31,7 @@ export function battleWarning(plan:CampaignPlan,areaId:string,station:number,siz
   if (!count || !warning.text.includes("{count}")) return;
   const bonus=teamBonus(plan.encounters[climax.encounterIndex],size);
   const text=warning.text.replaceAll("{count}",String(count))+
-    (bonus ? ` Bonus: ${bonus.goal} and ${bonus.reward}` : "");
+    (bonus ? ` ${bonus.goal}, and ${bonus.reward}` : "");
   if (contradictsRoster(text,count)) return;
   return {warning:text,question:warning.question,suggestions:[warning.confront,warning.inspect]};
 }
