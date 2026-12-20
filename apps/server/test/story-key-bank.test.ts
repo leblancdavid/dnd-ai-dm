@@ -40,6 +40,22 @@ test("loss revisions use the complete ending budget without enlarging spoken rec
   assert.equal(receipt.passages[0].maxCharacters,180);
 });
 
+test("dependency repairs can clarify a fallback and offstage plan without changing travel or triggers",()=>{
+  const scenario=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}});
+  const edit=dependencyPassages(scenario,["story.milestones[0].objective: Provide a fallback.",
+    "cast[0].agenda.offstage: Do not assume a journey.","events[0].change: Keep the warning local."])!;
+  const change="The keeper lights a signal at the dock.";
+  const objective="Find the crossing from the logbook or ask the keeper.";
+  const offstage="Stay at the dock.";
+  assert.equal(edit.schema.safeParse({line0:objective,line1:offstage,line2:change.repeat(11)}).success,false);
+  const result=edit.apply([objective,offstage,change]).blueprint;
+  assert.equal(result.mainStory.milestones[0].objective,objective);
+  assert.equal(result.npcs[0].agenda?.offstage,offstage);
+  assert.equal(result.npcs[0].areaId,scenario.blueprint.npcs[0].areaId);
+  assert.deepEqual(result.preparation.developments![0],{...scenario.blueprint.preparation.developments![0],change});
+  assert.equal(dependencyPassages(scenario,["cast[0].areaId: Move the keeper."]),undefined);
+});
+
 test("a remote backup supply can be placed locally without rewriting payment or mechanism",()=>{
   const scenario=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}});
   const p=compileKeyBank({...seed,device:"sockets"});

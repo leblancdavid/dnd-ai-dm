@@ -99,6 +99,16 @@ can exceed it; `shorten_endings` condenses just those entries before
 schema validation and rehearsal. The provider integration test exercises
 both the oversized initial draft and the repair limit.
 
+The `55222b5` two-hour sweep prepared three of nine adventures. All
+three reached verified endings, two were clean, 48/51 intentions were
+valid and 38/38 suggestions executed. Six preparation failures remain
+in that baseline. Several assumed an unrecorded journey or made a
+necessary clue depend on optional help. Stage participants and equipment
+where the choice occurs and provide a reachable fallback on paid paths.
+`dependencyPassages` can edit a milestone objective, an offstage plan
+or a development's wording, leaving actor locations and triggers intact.
+Development and follow-up changes must fit the shared 400-character limit.
+
 Two costly redrafts came from details the reviewer could not see:
 
 - `rehearsalPuzzles` now exercises the three direct pin commands against
