@@ -450,6 +450,16 @@ function operation(intent: string, puzzle: Puzzle) {
     intent=intent.replace(/^((?:place|put|move|insert|set|lift|remove) (?:the )?)([\p{L} -]+? peg)\b/iu,
       (whole,verb,title)=>command(title)===command(puzzle.title) ? `${verb}peg` : whole);
   if (/\btest the footing safely from here\b/i.test(puzzle.mechanics?.orientation ?? "")) {
+    const tiled=/\bthree tiled paths bend out of sight behind screens\b/i.test(puzzle.setup);
+    const cross=intent.match(/^(take|follow) the (left|right|middle)(-hand)? (?:(tile|tiled|screened) )?path(?: (across|through the screened fork|to reach the (\p{L}+)))?[.!]?$/iu);
+    if(cross && !(cross[3] && cross[2].toLowerCase()==="middle") &&
+        (tiled || !cross[4] && !/^through/i.test(cross[5] ?? "")) &&
+        (!cross[6] || command(puzzle.mechanics?.orientation ?? "").includes(`reach ${cross[6].toLowerCase()} left middle and right paths`)))
+      intent=`Follow the ${cross[2]} path`;
+    const tap=tiled && intent.match(/^(?:safely )?tap the first tile of the (left|right|middle)(?:-hand)? path(?: safely)?[.!]?$/i);
+    if(tap && puzzle.mechanics?.moves?.some(m=>!m.at && m.effect==="test" && !m.locksUntilBypass &&
+        command(m.action)===`test ${tap[1].toLowerCase()} path`))
+      intent=`Test the ${tap[1]} path`;
     // A destination on a preview is a hypothesis. Require a physical side
     // and a named possibility; the first foothold never proves the far end.
     const preview=intent.match(/^(?:safely )?test the (left|middle|right) path(?: towards? the (\p{L}+))?[.!]?$/iu);

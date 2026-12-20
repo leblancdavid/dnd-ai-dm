@@ -626,7 +626,7 @@ export function puzzlePromptError(plan:CampaignPlan|null|undefined,area:string|n
       const options=[question,...suggestions].map(command);
       const offers=options.filter(s=>/\b(?:take|follow|traverse|walk along|cross on|commit to)\b/.test(s));
       const sides=["left","middle","right"].filter(side=>offers.some(s=>
-        new RegExp(`\\b${side} (?:(?:screened|tiled) )?(?:path|trail)\\b`).test(s)));
+        new RegExp(`\\b${side} (?:hand )?(?:(?:screened|tiled|tile) )?(?:path|trail)\\b`).test(s)));
       if (sides.length && sides.length<3 && !offers.some(s=>/\bleft (?:or |and )?middle (?:or |and )?right\b/.test(s)))
         return "Ask which path the players choose without recommending a specific direction.";
     }
@@ -1014,6 +1014,16 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
     plan?.preparation?.puzzles[puzzle.index]?.mechanics?.moves?.[puzzle.moves[0]];
   const outsidePayment=paid && paid.effect==="bypass" && paid.response===puzzle?.quote &&
     puzzle.cost===paid.response ? spoken.replace(paid.response," ") : spoken;
+  // A paraphrased shutter drop is still a lock. A warning about a future
+  // wrong turn or a reminder of an existing lock is not a new transition.
+  const shutterDrop=spoken.replace(/“[^”]*”|"[^"]*"/g," ").split(/(?<=[.!?])\s+/).some(s=>
+    /^(?:a |the )?shutters? (?:rattles? down|drops?|falls?|slams? shut|close[sd]?|blocks?)\b.*\b(?:each of the |all )?three paths\b/i.test(s.trim()) &&
+    !/\b(?:if|unless|would|could|might|may|never|not)\b/i.test(s));
+  if(shutterDrop && plan?.preparation?.puzzles.some((p,index)=>p.areaId===view.areaId &&
+      !resolved.includes(index) && !memory?.mechanisms?.some(m=>m.index===index && (m.locked || m.outcome)) &&
+      p.mechanics?.moves?.some(m=>m.locksUntilBypass && m.response.includes("shutters block all three paths")) &&
+      !(puzzle?.index===index && locksBoard(p,puzzle))))
+    return "A shutter drop requires a recorded wrong path. Keep the crossing unchanged for an unresolved action.";
   const unrecorded = plan?.preparation?.puzzles.some((p,index) => p.areaId === view.areaId &&
     !resolved.includes(index) && !memory?.mechanisms?.some(m => m.index === index && m.outcome) &&
     p.mechanics?.moves?.some((move,i) => (move.effect === "advance" || move.locksUntilBypass ||

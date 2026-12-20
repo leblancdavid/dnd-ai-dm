@@ -15,7 +15,7 @@ import { actionCheckId, storyAdjudication } from "../src/story-adjudication";
 import { compileOptions, currentOption, guardedMenu, prepareMenu, selectedMove, selectedTerms } from "../src/story-options";
 import { boundedAttempt } from "../src/story-ruling";
 import { localProposal } from "../src/story-local";
-import { clauses } from "../src/story-operations";
+import { clauses, transfer } from "../src/story-operations";
 import { dmGuide } from "../src/dm-guide";
 import { firstArrival } from "../src/story-journey";
 import { battleApproach, battleWarning } from "../src/story-roster";
@@ -1478,6 +1478,10 @@ test("indoor crossings preserve the deduction, safe tests and the price after ei
   plan.preparation!.puzzles=[indoor];
   const move=(s:string)=>preparedMove(plan,"inn",s,new Set());
   const menu=crossingDecision(indoor)!;
+  const view={areaId:"inn",location:"Inn",witnesses:["a"]};
+  const closed="A shutter rattles down across each of the three paths.";
+  assert.match(checkStoryUpdate({},closed,plan,emptyMemory(),view,[],[],[],[])!,/recorded wrong path/);
+  assert.equal(checkStoryUpdate({},"The shutters block all three paths if you choose wrong.",plan,emptyMemory(),view,[],[],[],[]),null);
   assert.equal(puzzlePromptError(plan,"inn",emptyMemory(),[],menu.question,menu.suggestions),undefined);
   assert.ok(puzzlePromptError(plan,"inn",emptyMemory(),[],"What next?",["Take the left screened path"]));
   assert.deepEqual(menu.suggestions,["Follow the left path","Follow the middle path","Follow the right path"]);
@@ -1487,8 +1491,20 @@ test("indoor crossings preserve the deduction, safe tests and the price after ei
     assert.deepEqual(move(s.replace("path","tiled path")),move(s));
   }
   assert.equal(move("Take the left screened path if clear."),undefined);
+  for(const request of ["Take the right-hand tile path to reach the intake.","Follow the right-hand path across.",
+    "Take the right-hand path through the screened fork.","Take the right screened path."]) {
+    assert.deepEqual(move(request),move("Follow the right path"),request);
+    assert.equal(transfer(request),undefined);
+  }
+  assert.ok(transfer("Take the right-hand path map."));
+  assert.ok(transfer("Take the tile from Ben."));
+  assert.equal(move("Take the right-hand tile path to reach the vent."),undefined);
+  assert.equal(move("Take the right-hand tile path if clear."),undefined);
+  assert.deepEqual(move("Safely tap the first tile of the right-hand path."),move("Test the right path"));
+  assert.equal(move("Tap the first tile of the right path and cross."),undefined);
   plan.preparation!.puzzles=[outdoor];
   assert.equal(move("Take the left screened path."),undefined);
+  assert.equal(move("Safely tap the first tile of the right-hand path."),undefined);
   assert.doesNotMatch(JSON.stringify(indoor),/shale|slide/i);
   const wrong=indoor.mechanics.moves!.filter(m=>m.locksUntilBypass);
   assert.equal(wrong.length,2);

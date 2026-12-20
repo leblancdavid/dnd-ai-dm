@@ -309,7 +309,7 @@ export function transfer(text:string) {
   if ((!inbound.test(verb) && !outbound.test(verb)) || !object) return;
   // Taking a route is movement. Keep physical items such as a trail map
   // and explicit collections from another holder in the custody pipeline.
-  if (verb==="take" && !from && /^(?:(?:left|middle|right|center|centre) )?(?:path|trail|route|road)$/.test(object)) return;
+  if (verb==="take" && !from && /^(?:(?:left|right)(?: hand)? |(?:middle|center|centre) )?(?:(?:screened|tile|tiled) )?(?:path|trail|route|road)(?: through screened fork| across)?$/.test(object)) return;
   const raw = object.replace(/^(?:promised|offered|available) /,"");
   const label = raw.replace(/^(?:all (?:of )?(?:my )?(?:remaining )?|remaining |rest of )/,"");
   const whole = label !== raw;
