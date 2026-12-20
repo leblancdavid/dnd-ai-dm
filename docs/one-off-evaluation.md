@@ -34,6 +34,15 @@ listener trials. Narration averaged 3.4, coherence 4, pacing 2.8 and
 payoff 3.2. Gingerbread scored 2 on pacing. This is a reminder to check
 severe reviews independently even when every game ends cleanly.
 
+At `b987bad` four frozen games (Twelve Nights at three hours; Reindeer,
+Gingerbread and Snow Globe at four) all finished cleanly with verified
+endings, 72/72 valid intentions, 50/50 executable suggestions, all
+15 puzzles solved unaided and no severe reviews. All 15 stations used
+the combined reading. Narration, coherence, pacing and payoff each
+averaged 3.5. Reviewers still flagged repetitive device sequences and
+thin endings. These were targeted replays of existing plans and do not
+measure fresh generation reliability.
+
 Version 13 recognizes a direct request to pass carefully and a stated
 purpose such as “so we can help repair the wheel”. Require the prepared
 defenders and check, and match any named destination. The concession
@@ -295,6 +304,13 @@ and both mutually exclusive results together. Commands and conditions
 stay fixed. Keep each result within 180 characters; an overlong repair
 reports its actual length for condensation. See the fuel example in
 `story-state.test.ts`.
+
+When the editor revisits a passage, `generateScenario` supplies up to
+three previous objections that led to its current wording. For example,
+adding the ferry's fate should preserve an earlier fix for the stranded
+crew. Only matching field paths and unchanged text qualify. History is
+local to that draft and stays out of independent rehearsal, saved plans
+and player prompts. `chatgpt.integration.test.ts` checks both rounds.
 
 `advanceDevelopments` can record a distant change privately. A return
 trigger requires a previous visit. If rehearsal expects the players to
