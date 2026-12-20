@@ -32,6 +32,16 @@ reset wording on an unlocked, seated peg with a free lift. The saved
 listener failure still counts: it never pulled the handle. Keep the
 seven-command budget and report retests separately.
 
+Batch 42 (`a4a6ed9`, same level-2 settings) verified both the duo and
+eight cleanly, with 22/22 valid intentions and 20/20 executable suggestions.
+Both listeners solved unaided in four or five commands. Narration, payoff,
+participation and fairness averaged 5, agency 4.5, engagement and uncertainty
+4. Each of the 28 configurations now has a clean observed run across batches
+40 and 42. This does not change the original 26/28. Neither retest repeated
+the sound request; both listeners said “Lift the peg.” The exact phrases
+are covered by `prepared-adventure.test.ts`, including “Lift the peg free”
+added after the retest revision.
+
 Batch 41 (`a0a65f2`, version 6, balanced Standard, mixed input, seed 211)
 revisited the level-4 cautious eight and level-5 impatient four, plus
 cooperative and disruptive groups at each of 6–8 seats at level 3. All
