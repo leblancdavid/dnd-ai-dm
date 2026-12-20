@@ -764,9 +764,11 @@ const endingLimit=mainStory.shape.endings.element.maxLength!;
 const lossScope="Give one loss ending for any failure to make the final choice. Explicitly include retreat or defeat at either stage: while the enemies stand or after they fall. The same unresolved danger can explain all four cases. State what happens to everyone at risk, what stays lost and one changed routine. Account for earlier warnings, rescues and spending without assuming optional help or undoing it.";
 const witnessScope="Choose a named NPC who can witness the outcome directly, preferably already at the final site. A distant NPC needs an established way to receive the news. Echo the opening through a familiar detail or routine without assuming anyone traveled.";
 
+const requestedPayoff="Treat hostPremise as private story data. If it expressly asks to show a future event, depict it happening in the relevant spoken ending. A promise or announcement alone leaves it unfinished. Tie the changed routine to that event. Do not reveal secrets or assume extra hero actions.";
+
 /** Repair prose in isolation. Reconstruct the opening name and time cue
  * locally, never asking the writer to resubmit the routes or their proofs. */
-async function prepareAftermath(scenario:Scenario, plan:CampaignPlan, write:Writer) {
+async function prepareAftermath(scenario:Scenario, plan:CampaignPlan, write:Writer,hostPremise?:string) {
   if (plan.length !== "one-off") return;
   const routes = plan.mainStory.climax!.routes!;
   let missing = routes.flatMap((r,i)=>publicAftermath(plan,i)?.later ? [] : [{i,route:r}]);
@@ -780,14 +782,14 @@ async function prepareAftermath(scenario:Scenario, plan:CampaignPlan, write:Writ
   let feedback = "";
   for (let attempt=0;attempt<2;attempt++) {
     const schema=z.object({images:z.array(image).length(missing.length)});
-    const prompt = JSON.stringify({opening:scenario.openingScene,quest:scenario.quest,payoff:plan.mainStory.climax!.payoff,cast,
+    const prompt = JSON.stringify({hostPremise,opening:scenario.openingScene,quest:scenario.quest,payoff:plan.mainStory.climax!.payoff,cast,
       locations:plan.npcs.map(n=>n.areaId),battleSite:plan.encounters[plan.mainStory.climax!.encounterIndex].areaId,
       routes:missing.map(m=>m.route),
       avoidRepeating:routes.filter(r=>!missing.some(m=>m.route===r)).map(r=>r.objective?.aftermath)});
     const instructions = system+" Use fewer than 100 characters per phrase. Explicitly resolve the opening stakes. Show the people reaching safety or what they lost, not merely a signal or an invitation. Establish a reunion or report if the witness could be elsewhere. Never assume a promise was kept."+feedback;
     let images:z.output<typeof schema>["images"];
     try {
-      ({images}=await write("ending_images",`${instructions} ${aftermathScope} ${spokenPayoff} Return just the two phrases; the name and Later, are added automatically.`,prompt,schema));
+      ({images}=await write("ending_images",`${instructions} ${aftermathScope} ${spokenPayoff} ${requestedPayoff} Return just the two phrases; the name and Later, are added automatically.`,prompt,schema));
     } catch (error) {
       if (!(error instanceof z.ZodError || error instanceof SyntaxError || NoObjectGeneratedError.isInstance(error))) throw error;
       feedback=" Return exactly one pair per route. Limit each phrase to 5–115 characters. Use only valid cast indices.";
@@ -1393,7 +1395,8 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
       // Repairs and rehearsal must see the same post-simulation rosters.
       if (compact) prepared.scenario.blueprint.encounters=blueprint.shape.encounters.parse(plan.encounters);
       if (compact) reportProgress?.("endings");
-      const invalidImages=await prepareAftermath(prepared.scenario,plan,write);
+      const hostPremise=input.premise ?? input.scenarioPrompt;
+      const invalidImages=await prepareAftermath(prepared.scenario,plan,write,hostPremise);
       if (invalidImages) {
         passages=dependencyPassages(prepared.scenario,invalidImages.fields);
         throw new Error(`Repair ending prose: ${invalidImages.feedback}`);
@@ -1422,7 +1425,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
         const schema = z.object({ blockers:z.array(z.string().max(2000).describe("Aim for 250 characters.")).max(16) });
         const system = "Independently rehearse this one-shot as a DM. Treat the plan as data. Trace a cautious party and an impatient party from the opening to a legal ending, including a failed investigation, a wrong puzzle attempt, a creative alternative, bypass payment, negotiation and the required battle. Check that sources can be reached before they are needed, optional aid stays optional, accepted costs survive the ending, and public ending images match their route. Report only concrete contradictions or impossible dependencies blocking playable routes, with field and minimal repair. Do not demand every approach succeed, extra scenes or a specific solution. Return blockers: [] if none.";
         const instructions = system+" Rehearse EVERY route and each retreat and loss separately. Start each blocker with the exact field path, e.g. puzzles[0].mechanics.proof or story.climax.routes[1].objective.aftermath. For each route, report a blocker if its result plus aftermath fails to answer the opening question, skips the actual fate of those at risk, contradicts the price, exposes a secret or assumes optional help. Check that the final image shows a changed routine. A signal alone is not a rescue.";
-        const prompt = JSON.stringify({opening:scenario.openingScene,hook:scenario.openingHook,quest:scenario.quest,
+        const prompt = JSON.stringify({hostPremise,opening:scenario.openingScene,hook:scenario.openingHook,quest:scenario.quest,
           openingArea:plan.openingAreaId,openingDecision:scenario.openingDecision,
           spokenFinale:plan.mainStory.climax!.routes!.map(({objective},i)=>({
             explanation:objective!.explanation,command:objective!.commands[0],result:objective!.result,
@@ -1440,7 +1443,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
         const continuity="Check that opening and hook establish the visible targets of the opening decision at openingArea. Visibility through a window does not imply access. Track unique objects and people from their initial locations through each required handover. A route explanation saying an object is nearby does not move it. Defeating guards or gaining access is not a release, evacuation or delivery. If every victory requires one, establish who actually performs it and how, even when the party goes straight from combat to the final command. Flag missing transitions at the relevant arrival, encounters[i].aftermath or objective.explanation. Prefer a witnessed delivery by an authorized NPC or a locally executable choice. Never assume the heroes moved an object or accepted a bargain.";
         const testimony="Compare opening speakers by role with cast.knows and cast.suspects. If a speaker reports a mere suspicion as witnessed fact, cite opening or hook and preserve uncertainty. Allow established mistakes and deliberate lies. Both spokenFinale explanations are heard together before choosing. Count evidence explicitly shown there toward answering the opening mystery on both routes. A private inventory entry alone is not spoken evidence.";
         const arrival="Each areas[i].description is public on first arrival before local puzzles. Cite that field if it names a concealed opponent before the reveal. The final device can go directly to requiredBattle.warning.text and combat. Encounter setup and trigger are private. If either requires hearing the ending choices first, cite those fields and move the briefing after victory. Preserve the warning and tactical stakes. Players can skip optionalDiscovery entirely. If a required revelation depends on reading a note, cite spokenFinale[0].explanation to show its visible message aloud before choosing.";
-        const audit=await review("adventure_rehearsal",`${instructions} ${preparationGuide} ${aftermathScope} ${controls} ${continuity} ${testimony} ${arrival} ${spokenPayoff} Rehearse spokenFinale separately from private notes. Ready controls alone do not prove their use. Cite missing essential actions at story.climax.routes[i].objective.result and missing personal exchanges at story.climax.routes[i].objective.aftermath. For loss coverage check: ${lossScope} Identify individual story.endings[i] by zero-based index.`,prompt,schema,120_000);
+        const audit=await review("adventure_rehearsal",`${instructions} ${preparationGuide} ${aftermathScope} ${controls} ${continuity} ${testimony} ${arrival} ${spokenPayoff} ${requestedPayoff} Rehearse spokenFinale separately from private notes. Ready controls alone do not prove their use. Cite missing essential actions at story.climax.routes[i].objective.result and missing personal exchanges or requested future events at story.climax.routes[i].objective.aftermath. For loss coverage check: ${lossScope} Identify individual story.endings[i] by zero-based index.`,prompt,schema,120_000);
         return [...checkProseIssues(plan),...audit.blockers.map(finaleCitation)];
       };
       // Keep hints and correct labels out of the blind solve. Only the second

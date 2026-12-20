@@ -37,7 +37,7 @@ const templateGroups: { name: string; templates: CampaignTemplateDraft[] }[] = [
         opening: "A gingerbread castle fled with the mayor's sash. It now blocks the ovens.",
         causeAndClues: "Wish sugar woke the exhibits. Crumbs and the judges' menu show why the gingerbread folk fear the midnight tasting.",
         progression: "Parley at the drawbridge. Fight enchanted cutters in the fair hall beside the ovens and castle. The mayor offers the hall as a home or its winter fuel for one warm night.",
-        payoff: "Either choice makes the mayor replace tasting with a parade. Show the castle's Christmas morning.",
+        payoff: "Instead of tasting, show the castle leading the mayor's parade every Christmas morning.",
       },
       {
         id: "last-carol-at-frostgate", name: "The Last Carol at Frostgate",

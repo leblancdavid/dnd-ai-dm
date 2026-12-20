@@ -941,6 +941,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           assert.equal(battleSite,blueprint.encounters[blueprint.mainStory.climax.encounterIndex].areaId);
           assert.deepEqual(locations,blueprint.npcs.map(n=>n.areaId));
           assert.match(body.instructions,/witness the outcome directly/);
+          assert.equal(JSON.parse(body.input[0].content).hostPremise,"premise" in expectedBrief ? expectedBrief.premise : expectedBrief.scenarioPrompt);
           assert.equal(cast[0],"Mara Vell");
           assert.equal(routes.length,1);
           assert.equal(routes[0].objective.condition,"bell-released");
@@ -979,6 +980,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         if (body.text?.format.name === "adventure_rehearsal") {
           const draft = JSON.parse(body.input[0].content);
           assert.equal(draft.priorEdits,undefined);
+          assert.equal(draft.hostPremise,"premise" in expectedBrief ? expectedBrief.premise : expectedBrief.scenarioPrompt);
+          assert.match(body.instructions,/promise or announcement alone/);
           assert.doesNotMatch(body.instructions,/story\.(fact|groupTravel)\b/);
           assert.match(body.instructions,/later setbacks cannot erase another hero/);
           assert.match(body.instructions,/onSuccessfulPassage only after a successful bound Persuasion check/);

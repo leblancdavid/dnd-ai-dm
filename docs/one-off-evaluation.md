@@ -68,6 +68,14 @@ public warning. Keep ending explanations after victory. Check the cellar
 door test in `story-state.test.ts` and the rehearsal payload in
 `chatgpt.integration.test.ts`.
 
+At `89752c5`, a frozen Snow Globe finished cleanly; Gingerbread
+verified with a missing parade and Reindeer stopped at a screened path
+mistaken for an item. All three were four-hour games. `scenario.ts`
+now gives the private ending writer and rehearsal the submitted host
+premise so they can check a promised event against the spoken aftermath.
+An announcement cannot substitute for showing an event the host asked
+to see. Keep private premises out of player instructions and narration.
+
 At `26375af` a targeted fresh run prepared all four games in 187–262
 seconds. Frostgate (3 hours) and Twelve Nights (2) finished cleanly.
 Gingerbread and Reindeer (4 each) both failed with severe reviews.
