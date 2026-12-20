@@ -365,6 +365,20 @@ export function unnamedControl(puzzle:Puzzle,intent:string,step=0) {
   return {object,positions:positions.sort((a,b)=>spoken.indexOf(a.position)-spoken.indexOf(b.position))};
 }
 
+// Only the compiled first-foothold tests are independent of carried
+// supplies. Following a path can lock every exit and is never a preview.
+export function footingTests(puzzle:Puzzle) {
+  const moves=puzzle.mechanics?.moves;
+  const selection=unnamedControl(puzzle,"Test the footing safely from here");
+  if(!moves || selection?.object!=="path" || selection.positions.length!==3 ||
+      !selection.positions.every(({index,position})=>{
+        const move=moves[index];
+        return sides.includes(position) && move.effect==="test" && !move.locksUntilBypass &&
+          move.response===`The first foothold on the ${position} path holds firm. Its far end is out of sight.`;
+      })) return;
+  return selection.positions.map(({index})=>({index,action:moves[index].action}));
+}
+
 function listeningTest(intent:string,puzzle:Puzzle) {
   if (!/\bsay [“"]test[”"] with a pitch and instrument to listen safely/i.test(puzzle.mechanics?.orientation ?? "")) return;
   intent=intent.replace(/\b(low|middle|high)[ -]pitch(?:ed)? (bell|gong)\b/i,"$1 $2")

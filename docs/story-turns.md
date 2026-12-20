@@ -978,6 +978,13 @@ Leaving off the count, pressing twice or waiting until “once the crew
 leaves” cannot authorize it. Use distinct control names in new finales
 when possible. See the terminal count test in `story-state.test.ts`.
 
+An unresolved handoff in another room must not prevent a reversible
+footing test. `footingTests` recognizes the three compiled first-step
+responses and offers only those tests for an unspecified path. `dm.ts`
+keeps the remote dispute open. A local conflict, a move that locks the
+crossing, or a commitment to follow a path gets no exception. Verify
+the crossing cases in `story-key-bank.test.ts`.
+
 For a socket puzzle, put public labels and the requested function in
 `socketBoard.vocabulary` so the read-aloud orientation can vary. Labels
 carry no positional meaning. `story-puzzles.ts` still reads the old

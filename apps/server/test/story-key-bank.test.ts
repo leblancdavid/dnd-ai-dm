@@ -7,7 +7,7 @@ import { mockScenario } from "../src/mock-scenario";
 import { dependencyPassages, missingCastLocations, rehearsalPuzzles } from "../src/scenario";
 import { alternateEvidence, compileKeyBank, keyBankDraft, proposedBank, validatedBank } from "../src/story-key-bank";
 import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions } from "../src/story-memory";
-import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, stationRequest, unnamedControl, writtenClue } from "../src/story-puzzles";
+import { bypassDecision, footingTests, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, stationRequest, unnamedControl, writtenClue } from "../src/story-puzzles";
 import { checkDisposition, controlSnapshot, emptyMemory, recoveryDecision, trackActions, withdrawIntent } from "../src/story-state";
 import { applyRoundEffects } from "../src/story-effects";
 import { climaxBlock, earlierEncounterHere, finaleHere, progressionQuestion, progressionTrace, remainingControls, storyProgression } from "../src/story-progression";
@@ -1391,6 +1391,17 @@ test("an environmental crossing hides the route until chosen and binds evidence 
   const move=preparedMove(plan,"inn",step,new Set())!;
   assert.deepEqual(preparedMove(plan,"inn",step.replace("Follow","Commit to"),new Set()),move);
   assert.equal(unnamedControl(puzzle,"Test the footing safely from here.")?.positions.length,3);
+  const safe=footingTests(puzzle)!;
+  assert.deepEqual(safe.map(t=>t.action),["Test the left path","Test the middle path","Test the right path"]);
+  assert.ok(!safe.some(t=>move.moves?.includes(t.index)));
+  for(const t of safe) {
+    const preview=preparedMove(plan,"inn",t.action,new Set())!;
+    assert.equal(preview.kind,"test");
+    assert.deepEqual(preview.moves,[t.index]);
+    const changed=structuredClone(local);
+    changed.mechanics!.moves![t.index].locksUntilBypass=true;
+    assert.equal(footingTests(changed),undefined);
+  }
   assert.equal(unnamedControl(puzzle,"Test the footing of the paths safely from the fork.")?.positions.length,3);
   assert.equal(unnamedControl(puzzle,"Test the footing cautiously from the fork.")?.positions.length,3);
   for (const position of positions) {

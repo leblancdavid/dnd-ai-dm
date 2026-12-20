@@ -53,7 +53,7 @@ import { availableRoutes, openAction, pendingDecision, superseded, victoryDecisi
 import { preparation, preparationClarification } from "./story-readiness";
 import { finaleHere, remainingControls, settledPuzzles, storyProgression } from "./story-progression";
 import { actorMention, objectivePassage, command, followThrough, introductionQuestion, introExchange, subjectMatch, thwarted, matchesAction, objectiveCommand, interpret, witnessedResult, spokenQuestion, resemblesObjective, words } from "./story-intent";
-import { bypassDecision, compareHeardClues, comparisonQuestion, inspectControls, inspectPreview, keyClarification, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, puzzleQuestion, relatedRecollection, selectorTerms, socketClarification, socketDecision, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
+import { bypassDecision, compareHeardClues, comparisonQuestion, footingTests, inspectControls, inspectPreview, keyClarification, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, puzzleQuestion, relatedRecollection, selectorTerms, socketClarification, socketDecision, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, sharedServing, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
 import { climaxArea, confrontationMenu, heardPuzzleFacts, localContacts, preparedObservation, puzzleLead, questionLead, requestedServing, witnessedReplies } from "./story-director";
 import { deferredOutcomes, interruptedExchange, sharedRequest, unansweredRound } from "./story-round";
@@ -672,11 +672,15 @@ export async function runDmTurn(args: SkillActions & {
       const unnamed=controls.length===1 && !physical?.locked && !lockedKeys(controls[0],physical?.setting) &&
         unnamedControl(controls[0],solo.text,physical?.completedSteps);
       if (unnamed) {
-        const quote=`${characterNarrationName(hero,context.party)} pauses. ${unnamed.object==="path" ? "Which path to test is still undecided." : `No ${unnamed.object} has moved yet.`}`;
+        const tests=unnamed.object==="path" ? footingTests(controls[0]) : undefined;
+        const suggestions=tests?.map(t=>t.action) ?? ["Compare the clues","Inspect the controls"];
+        const actor=characterNarrationName(hero,context.party);
+        const quote=unnamed.object==="path" ? `${actor} pauses before testing the footing. No path has been chosen yet.` :
+          `${actor} pauses. No ${unnamed.object} has moved yet.`;
         const options=unnamed.positions.map(p=>p.position).join(" or ");
         onEvent({type:"text",value:quote});
         const answer=await ask.execute({playerId:solo.playerId,question:`Which ${unnamed.object} do you mean: ${options}?`,
-          suggestions:["Compare the clues","Inspect the controls"],suggestionChecks:[null,null],
+          suggestions,suggestionChecks:suggestions.map(()=>null),
           story:{outcomes:[{action:0,status:"deferred",quote}]}});
         if (answer.ok || !args.resetDraft?.()) return {text:quote,toolEvents:[],promptRejected:!answer.ok};
       }
@@ -769,9 +773,13 @@ export async function runDmTurn(args: SkillActions & {
     const finalMove=mechanic?.moves?.[test?.moves?.at(-1) ?? -1];
     const boundMove = finalMove?.locksUntilBypass ? finalMove : mechanic?.moves?.[test?.moves?.[0] ?? -1];
     const attempt = boundMove?.attempt;
+    const localTest=test?.kind==="test" && test.moves?.length===1 && !test.reset && !test.cost &&
+      local && args.plan?.preparation?.puzzles[test.index]?.areaId===local.id &&
+      footingTests(args.plan.preparation.puzzles[test.index])?.some(t=>t.index===test.moves![0]);
     if (test && boundMove && mechanic?.orientation &&
         hero && ask && heroStatus(hero) === "standing" && args.localCheck && !solo.plannedCheck && !args.progress?.explorationSpells?.length &&
-        !args.memory?.actions?.some(a => a.conflict && openAction(a)) &&
+        !args.memory?.actions?.some(a => a.conflict && openAction(a) &&
+          (!localTest || !a.location || a.location===local?.name)) &&
         !args.memory?.scenes.some(s => s.location === local?.name && s.danger)) {
       const actor = characterNarrationName(hero,context.party);
       const puzzle = args.plan!.preparation!.puzzles[test.index];
