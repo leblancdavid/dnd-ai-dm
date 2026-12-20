@@ -29,7 +29,8 @@ export type CampaignRosterReplacement = {
 };
 
 export class CampaignEncounterReviewError extends Error {
-  constructor(readonly issues: string[], readonly replacements: CampaignRosterReplacement[]) {
+  constructor(readonly issues: string[], readonly replacements: CampaignRosterReplacement[],
+    readonly underpowered:CampaignRosterReplacement[]=[]) {
     super(issues.join("\n"));
   }
 }
@@ -192,6 +193,7 @@ export async function reviewCampaignEncounters(plan: CampaignPlan, deadline?:Abo
   const encounters = [...plan.encounters];
   const issues: string[] = [];
   const replacements: CampaignRosterReplacement[] = [];
+  const underpowered:CampaignRosterReplacement[]=[];
   for (const [index, encounter] of encounters.entries()) {
     if (encounter.kind !== "combat" || !encounter.prep) continue;
     const level = campaignActLevel(levelRange, encounter.prep.act - 1, acts);
@@ -226,6 +228,7 @@ export async function reviewCampaignEncounters(plan: CampaignPlan, deadline?:Abo
         const location = `encounters[${index}].${field}, ${players} level-${level} heroes`;
         if (reviewed.issue === "too-easy") {
           if (alternatives[0]) replacements.push({encounterIndex:index,variantIndex,monsterKeys:alternatives[0]});
+          else underpowered.push({encounterIndex:index,variantIndex,monsterKeys:[...keys]});
           issues.push(`${location}: ` +
             `The one-off finale is too easy (${reviewed.reason}). ` +
             (alternatives[0] ? `Tested reinforcements: ${JSON.stringify(alternatives[0])}. ` :
@@ -251,6 +254,6 @@ export async function reviewCampaignEncounters(plan: CampaignPlan, deadline?:Abo
     }
     encounters[index] = { ...encounter, monsterKeys, prep: { ...encounter.prep, partyVariants } };
   }
-  if (issues.length) throw new CampaignEncounterReviewError(issues, replacements);
+  if (issues.length) throw new CampaignEncounterReviewError(issues, replacements,underpowered);
   return { ...plan, encounters };
 }

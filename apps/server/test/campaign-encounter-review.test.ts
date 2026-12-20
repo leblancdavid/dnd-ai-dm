@@ -5,9 +5,35 @@ import { encounterLayout } from "@dnd/rules-engine";
 import { BENCHMARK_PARTY, benchmarkParty } from "../src/combat-benchmark-party";
 import { CampaignEncounterReviewError, reviewCampaignEncounters, reviewEncounterRoster } from "../src/campaign-encounter-review";
 import { mockScenario } from "../src/mock-scenario";
-import { rosterPassages } from "../src/scenario";
+import { finaleRosterEdit, rosterPassages } from "../src/scenario";
 
 const layout = encounterLayout("close-quarters");
+
+it("a burst failure at one size can change only that proposal and its warning prose",async()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:7,max:8},levelRange:{min:3,max:3}} as const;
+  const draft=mockScenario(brief);
+  const encounterIndex=draft.blueprint.mainStory.climax.encounterIndex;
+  const fight=draft.blueprint.encounters[encounterIndex];
+  fight.monsterKeys=Array(4).fill("magmin");
+  const weak=Array<string>(6).fill("rat");
+  fight.prep.partyVariants=[{players:8,monsterKeys:weak}];
+  const plan=()=>CampaignPlanSchema.parse({...draft.blueprint,...brief,ruleset:RULESET});
+  await assert.rejects(reviewCampaignEncounters(plan()),error=>{
+    assert.ok(error instanceof CampaignEncounterReviewError);
+    assert.deepEqual(error.underpowered,[{encounterIndex,variantIndex:0,monsterKeys:weak}]);
+    const edit=finaleRosterEdit(draft,error)!;
+    const descriptions=Object.fromEntries(edit.passages.map(p=>[p.key,p.text]));
+    for(const rosters of [[weak],[["wolf"]],[["rat","bystander"]],[["rat","wolf","bat","skeleton"]],[]])
+      assert.equal(edit.schema.safeParse({rosters,descriptions}).success,false);
+    const next=edit.apply(edit.schema.parse({rosters:[["rat","wolf"]],descriptions}));
+    assert.deepEqual(next.blueprint.encounters[encounterIndex].prep.partyVariants[0].monsterKeys,["rat","wolf"]);
+    assert.deepEqual(next.blueprint.encounters[encounterIndex].monsterKeys,fight.monsterKeys);
+    assert.deepEqual(next.blueprint.preparation,draft.blueprint.preparation);
+    assert.deepEqual(fight.prep.partyVariants[0].monsterKeys,weak);
+    assert.equal(finaleRosterEdit(draft,new CampaignEncounterReviewError(["unrelated",...error.issues],[],error.underpowered)),undefined);
+    return true;
+  });
+});
 
 it("rehearses mixed support when another copy would overshoot the finale safety limit",async()=>{
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:6,max:8},levelRange:{min:3,max:3}} as const;

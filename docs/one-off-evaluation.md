@@ -81,6 +81,13 @@ true sentences still fail as one receipt. `dependencyPassages` and
 as `finaleRehearsal` so a malformed edit gets a format retry before it
 can displace an already validated result. See `story-state.test.ts`.
 
+If a finale fails the burst check and no tested reinforcement fits,
+`finaleRosterEdit` requests only the rejected sizes and common opposition
+descriptions. The server fixes the slots, keeps the lead and requires a
+new proposal. The usual simulations still run before rehearsal. The rat
+fixture in `campaign-encounter-review.test.ts` verifies that the writer
+cannot also replace the approved smaller roster or change puzzle content.
+
 `oneOffTimingBrief` derives the route and index examples from `ONE_OFF_PACING`.
 Investigation and combat share an encounter array. Puzzles use a different
 array. In particular the two-hour finale is encounter zero and follows

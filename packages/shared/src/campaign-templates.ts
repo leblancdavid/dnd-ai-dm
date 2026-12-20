@@ -34,9 +34,9 @@ const templateGroups: { name: string; templates: CampaignTemplateDraft[] }[] = [
       {
         id: "gingerbread-uprising", name: "The Gingerbread Uprising",
         setting: "A city square hosting a Christmas gingerbread fair", tone: "Playful and mischievous",
-        opening: "A gingerbread castle has fled the judging table with the mayor's sash. It now blocks the ovens.",
-        causeAndClues: "Wish sugar brought the exhibits to life. Crumb tracks and the judges' menu show why the gingerbread folk fear the midnight tasting.",
-        progression: "Parley at the drawbridge. Fight the enchanted cutters still following the menu. At the ovens, give up the fair hall for a permanent home or spend its winter fuel to heat a refuge in the yard.",
+        opening: "A gingerbread castle fled with the mayor's sash. It now blocks the ovens.",
+        causeAndClues: "Wish sugar woke the exhibits. Crumbs and the judges' menu show why the gingerbread folk fear the midnight tasting.",
+        progression: "Parley at the drawbridge. Fight enchanted cutters still following the menu. At the ovens, give up the fair hall for a permanent home or spend its winter fuel to heat a refuge in the yard.",
         payoff: "Show what replaces the tasting and where the castle spends Christmas morning.",
       },
       {
@@ -59,7 +59,7 @@ const templateGroups: { name: string; templates: CampaignTemplateDraft[] }[] = [
         id: "gift-of-thaw", name: "The Gift of the Thaw",
         setting: "A snowbound valley with a frozen orchard and a Christmas market", tone: "Intimate and bittersweet",
         opening: "A wrapped gift at the market thaws every ornament nearby, but nobody can lift it.",
-        causeAndClues: "The orchard's winter guardian packed its spring warmth into a gift. The tag and a pattern of budding branches show where it expects the gift to go.",
+        causeAndClues: "The orchard's winter guardian packed spring warmth into the gift. Its tag and budding branches show where that heat belongs.",
         progression: "Gain the guardian's trust. Defeat frost thieves drawn to the heat. Open the gift in place to warm stranded families tonight or send its warmth back through the roots for a late frost.",
         payoff: "Show who shares their hearth and what blooms when winter ends.",
       },
@@ -82,7 +82,7 @@ const templateGroups: { name: string; templates: CampaignTemplateDraft[] }[] = [
       {
         id: "nutcracker-night-watch", name: "The Nutcracker Night Watch",
         setting: "A toy workshop where carved figures wake at midnight on Christmas Eve", tone: "Heroic and hopeful",
-        opening: "Nutcracker sentries ring the alarm when the mice carry off the workshop's last bundle of gifts.",
+        opening: "Nutcrackers sound the alarm as mice carry off the workshop's last bundle of gifts.",
         causeAndClues: "A blocked chimney route left the mice's own parcels undelivered. Tiny delivery slips and soot prints map a way through the workshop walls.",
         progression: "Fight the rogue sweepers blocking the passage. Send mice and sentries on a joint run leaving the floor unwatched or keep the watch and use the slower mouse tunnels.",
         payoff: "Show the first gifts reaching both sides and who takes the next watch together.",

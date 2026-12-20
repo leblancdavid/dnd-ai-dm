@@ -14,6 +14,7 @@ test("Christmas generation uses the same nine editable briefs at every supported
   for(const {id,hours,input,players} of all) {
     const t=CAMPAIGN_TEMPLATE_GROUPS.find(g=>g.name==="Christmas")!.templates.find(t=>t.id===id)!;
     assert.equal(input.premise,t.premise);
+    assert.ok(`${t.premise} End with a shared feast.`.length<=500,`Leave room for host edits: ${id}`);
     assert.equal(input.setting,t.setting);
     assert.equal(input.tone,t.tone);
     assert.equal(input.preparedAdventure,undefined);
