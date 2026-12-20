@@ -59,7 +59,7 @@ const inputMode=inputModeSchema.parse(process.env.STORY_INPUT_MODE ?? "mixed");
 const live = !(prepareOnly && preparedAdventure) && (process.argv.includes("--live") || autonomous);
 const grade = process.argv.includes("--grade") || process.argv.includes("--benchmark");
 const intentAudit=process.argv.includes("--intent-audit");
-const evaluationVersion=16;
+const evaluationVersion=17;
 const repeatGrade=process.argv.includes("--repeat-grade");
 if(repeatGrade && (!grade || !autonomous)) throw new Error("--repeat-grade requires an autonomous graded game.");
 if(intentAudit && (!grade || !autonomous)) throw new Error("--intent-audit requires an autonomous graded game.");
@@ -1236,8 +1236,11 @@ if (autonomous && ending) {
   reachedEnding = campaignConclusion(persisted) === ending;
   if (reachedEnding) append(result.text);
   transcript.push({ ending, text: result.text, reachedEnding });
+  const checkpoint=persisted.progress!.storyCheckpoints?.find(c=>c.index===finalIndex);
+  // An unresolved stage can legitimately have no evidence. Keep it for
+  // diagnosis without presenting it as a receipt for the rejected ending.
   emit({ ending, text: result.text, reachedEnding, rejections, quest:persisted.progress!.quests[0].status,
-    finale:persisted.narrative?.finale,checkpoint:persisted.progress!.storyCheckpoints?.find(c=>c.index===finalIndex) });
+    finale:persisted.narrative?.finale,...(checkpoint?.stage==="resolved" ? {checkpoint} : {unresolvedCheckpoint:checkpoint}) });
 }
 if (autonomous && (!reachedEnding || goal !== "open" && ending !== goal)) failures++;
 if (!autonomous) for (const status of ["completed", "failed", "partial", "abandoned"] as const) {

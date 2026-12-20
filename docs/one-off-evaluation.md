@@ -94,6 +94,13 @@ committed it. Preserve those failed trials. Across the four games,
 executable, and no review was severe. Narration, coherence and pacing
 averaged 4, payoff 4.25. This was a targeted run, not a catalog estimate.
 
+Version 17 records an unfinished stage as `unresolvedCheckpoint` when
+the closing request fails. A climax can lack evidence. Emitting it as
+the closing `checkpoint` invalidated the trace and discarded otherwise
+complete intent judgments (28 unclear in the four-hour Gingerbread
+version 6 example). Preserve historical counts. Only a resolved
+checkpoint with evidence can certify an ending; see `story-report.test.ts`.
+
 Version 16 adds Spare the Dying to the single public spell requests
 handled by `simulationHealing`. The live resolver checks known cantrips
 including class defaults. A stable hero remains unconscious at zero HP;

@@ -298,6 +298,24 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
     return rows.map(row=>JSON.stringify(row)).join("\n");
   });
   assert.equal(storyReport(logs).simulationPassed,true);
+  // A failed ending has no closing receipt. Keep its independent judgments
+  // while refusing to certify it, even if the summary claims completion.
+  const rejected=logs[2].split("\n").map(line=>JSON.parse(line));
+  const close=rejected.find(r=>r.checkpoint);
+  delete close.checkpoint;
+  Object.assign(close,{reachedEnding:false,quest:"active",unresolvedCheckpoint:{index:0,stage:"climax"}});
+  const summaryAt=rejected.findIndex(r=>r.termination);
+  const {runId,planHash,ordinal}=rejected[summaryAt];
+  rejected[summaryAt].ordinal++;
+  rejected.splice(summaryAt,0,{runId,planHash,ordinal,intentAudit:{judgments:["0:0","1:0"].map(ref=>({
+    ref,disposition:"correct",routine:true,executable:"yes",reason:"The stated operation took effect.",
+  }))}});
+  const rejectedReport=()=>storyReport([rejected.map(r=>JSON.stringify(r)).join("\n")]).metrics;
+  assert.equal(rejectedReport().independent.correctAndValid,2);
+  assert.equal(rejectedReport().verifiedGameEndings,0);
+  close.checkpoint={stage:"resolved"};
+  assert.equal(rejectedReport().independent.correctAndValid,0);
+  assert.equal(rejectedReport().verifiedGameEndings,0);
   const outlier=storyReport([logs[0].replace('"narration":5','"narration":1'),...logs.slice(1)]);
   assert.equal(outlier.metrics.consistency.quality.narration.p10,5);
   assert.equal(outlier.metrics.consistency.quality.narration.min,1);
