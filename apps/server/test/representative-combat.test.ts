@@ -38,7 +38,8 @@ test("short trials retain timeouts for every sample, even at a two-seat table", 
 });
 
 test("winning can leave seats without a turn or a companion in need of rescue",()=>{
-  const quick=representativeCombat({monsters:[{kind:"goblin",count:1}],difficulty:"standard"},8,5,5,211);
+  const quick=representativeCombat({monsters:[{kind:"goblin",count:1}],difficulty:"standard"},8,5,5,211,false,4);
+  assert.equal(quick.average.bonusWins,1);
   assert.equal(quick.average.wins,1);
   assert.equal(quick.average.allStandingWins,1);
   assert.ok(quick.average.seatParticipation>0 && quick.average.seatParticipation<1);

@@ -2,8 +2,8 @@
 
 Start with two separate adult tables. Allow extra time for character creation.
 The one-hour target covers the adventure itself. For the first group, try
-level 3 with four players. For the second, change the group size or try a
-different mix of heroes. Use a fresh campaign each time.
+level 3 with six players. For the second, try eight players and a different
+mix of heroes. Use a fresh campaign each time.
 
 1. At `#/dm` choose **Ready to play → The Christmas Star That Sneezed**.
    Leave the optional flavor blank and choose **Load adventure**. Check the
@@ -22,7 +22,11 @@ different mix of heroes. Use a fresh campaign each time.
    group explain its reasoning before committing. Avoid supplying a solution.
 5. Pause and reconnect one player. Check that the same question, discoveries
    and consequences are still available. During combat, check that players
-   know whose turn it is and what they can do.
+   know whose turn it is and what they can do. At six to eight seats, listen
+   for the toy band's bonus. Win by the end of round four with everyone awake
+   and still in the fight to hear the march. Either way, a victory opens both
+   choices. Ask whether the deadline made helping a friend more exciting or
+   made people feel rushed. Record anyone who never got to choose an action.
 6. At the ending ask, “What did your choice change?” and “What did it cost?”
    Record a well-earned loss as a valid conclusion. Ask each person privately
    what they enjoyed, what confused them and whether they would play again.

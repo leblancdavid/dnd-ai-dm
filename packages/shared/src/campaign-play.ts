@@ -133,6 +133,10 @@ const encounterPrep = z.object({
   challenge: z.object({
     kind: z.enum(["hold", "escape", "protect"]),
     rounds: z.number().int().min(1).max(20), goal: detail, success: detail, failure: detail,
+    teamBonus:z.object({
+      minPlayers:partySize, byRound:z.number().int().min(1).max(20),
+      reward:z.string().trim().min(1).max(100), missed:z.string().trim().min(1).max(100),
+    }).optional().describe("Optional public flourish for a timely protect victory with every hero standing. Never gates the main quest."),
   }).optional(),
   act: z.number().int().min(1).max(12),
   trigger: detail,

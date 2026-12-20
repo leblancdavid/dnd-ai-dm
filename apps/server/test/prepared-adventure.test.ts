@@ -703,7 +703,9 @@ test("the Christmas rail needs a shared solve and never survives the bypass",asy
   assert.doesNotMatch(roster().approach!.leverage,/no cover/);
   assert.equal(battleWarning(plan,"shop",0,2),undefined);
   assert.match(battleWarning(plan,"tower",0,2)!.warning,/3 tin guards/);
-  assert.match(battleWarning(plan,"tower",0,8)!.warning,/2 tin guards/);
+  assert.doesNotMatch(battleWarning(plan,"tower",0,5)!.warning,/toy band/);
+  for(const n of [6,7,8])
+    assert.match(battleWarning(plan,"tower",0,n)!.warning,/3 tin guards.*round 4.*toy band/);
   const view={areaId:"tower",location:"Star Tower",witnesses};
   let saved=emptyMemory();
   for(const intent of plan.preparation!.puzzles[0].mechanics!.steps!) {
@@ -1078,6 +1080,14 @@ test("each published level and party size passes the engine review, including fi
     assert.deepEqual(reviewed.encounters,plan.encounters);
     for(let size=entry.minPlayers;size<=entry.maxPlayers;size++) {
       const fixed=await generateScenario({...input,partyRange:{min:size,max:size}});
+      if(entry.id==="christmas-star") {
+        const warning=battleWarning(fixed.plan,"tower",0,size)!;
+        assert.equal(warning.warning.includes("toy band"),size>=6);
+        assert.deepEqual(warning,battleWarning(plan,"tower",0,size));
+        const {play}=campaignLobby({...input,partyRange:{min:size,max:size}},fixed);
+        const restored=CampaignPlaySchema.parse(JSON.parse(JSON.stringify(play)));
+        assert.deepEqual(battleWarning(restored.plan!,"tower",0,size),warning);
+      }
       for(const [i,e] of plan.encounters.entries()) {
         assert.deepEqual(fixed.plan.encounters[i].monsterKeys,encounterMonsters(e,size));
         assert.deepEqual(fixed.plan.encounters[i].prep?.partyVariants,[]);
@@ -1087,6 +1097,17 @@ test("each published level and party size passes the engine review, including fi
   for (const change of [{preparedAdventure:"other"},{oneOffHours:3},{partyRange:{min:1,max:4}},
     {levelRange:{min:5,max:5}},{scenarioPrompt:"Replace the entire mystery"}])
     assert.equal(NewCampaignSchema.safeParse({...brief,...change}).success,false);
+});
+
+test("all Christmas settings and moods preserve the playable opening and mechanics",async()=>{
+  const original=await loadAdventure(christmas);
+  for(const setting of [null,0,1]) for(const mood of [null,0,1]) {
+    const flavored=await loadAdventure({...christmas,flavor:"Winter"},async()=>({setting,mood}));
+    assert.deepEqual(flavored.blueprint,original.blueprint);
+    assert.deepEqual(flavored.openingDecision,original.openingDecision);
+    assert.equal(flavored.worldIntroduction!==original.worldIntroduction,setting!==null);
+    assert.equal(flavored.openingScene!==original.openingScene,mood!==null);
+  }
 });
 
 test("optional model choices can only select authored details and never mutate the definition",async()=>{
@@ -1454,11 +1475,13 @@ test("calling for aid beside a final operation neither rolls for the helper nor 
   assert.ok(!assessTurn({...turn,memory:saved}).accepted);
 });
 
-for(const input of [christmas,brief])
-test(`${input.preparedAdventure}: both paid and solved paths require battle and the selected outlet's own proof`,async()=>{
+const christmasTables=PREPARED_ADVENTURES[1].levels.flatMap(level=>
+  Array.from({length:7},(_,i)=>({...christmas,levelRange:{min:level,max:level},partyRange:{min:i+2,max:i+2}})));
+for(const input of [...christmasTables,brief])
+test(`${input.preparedAdventure} L${input.levelRange.min} seats ${input.partyRange.min}: both paid and solved paths require battle and the selected outlet's own proof`,async()=>{
   const generated=await generateScenario(input),{plan}=generated;
   const climax=plan.mainStory.climax!,areaId=plan.encounters[climax.encounterIndex].areaId;
-  const view={areaId,location:plan.areas.find(a=>a.id===areaId)!.name,witnesses:["a","b"]};
+  const view={areaId,location:plan.areas.find(a=>a.id===areaId)!.name,witnesses:[..."abcdefgh"].slice(0,input.partyRange.min)};
   for (const outcome of ["solved","bypassed"] as const) for(const [route,{objective}] of climax.routes!.entries()) {
     const {play}=campaignLobby(input,generated),progress=play.progress!;
     progress.currentAreaId=areaId;
@@ -1477,8 +1500,9 @@ test(`${input.preparedAdventure}: both paid and solved paths require battle and 
     assert.ok(endingError(play,progress,["climax"],"completed",1-route,objective!.result,true));
     const closing=preparedEnding(play,progress,["climax"],true,view.witnesses);
     if (outcome==="bypassed") assert.equal(closing,undefined);
-    else if(input===christmas) {
+    else if(input.preparedAdventure==="christmas-star") {
       assert.match(closing!.epilogue,route===0 ? /candles/ : /sunrise/);
+      if(input.partyRange.min!==2 || input.levelRange.min!==3) continue;
       const lost={...benchmarkParty(1,3,BENCHMARK_PARTY)[0],name:"Dax",playerId:"b",hp:0,life:{status:"dead" as const}};
       const ending=(hero:typeof lost)=>preparedEnding(play,progress,["climax"],true,view.witnesses,[hero])!.epilogue;
       assert.match(ending(lost),/Dax, who died/);

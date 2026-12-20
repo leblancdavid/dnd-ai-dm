@@ -10,7 +10,7 @@ import { decisionOrder, inputModeSchema, partyTravelCommand, playerMenu, request
 import { ChatGptSignInRequired, chatGptStatus } from "./chatgpt-auth";
 import { CampaignDifficultySchema, DEFAULT_CAMPAIGN_DIFFICULTY, CampaignPlanSchema, CampaignPlaySchema, campaignConclusion, campaignStoryStages, NewCampaignSchema, RULESET, ScenarioSchema, type CampaignPlay, type ChatMessage, type CombatState,
   PREPARED_ADVENTURES, StoryLanguageSchema, STORY_STAGE_PERCENT, encounterMonsters, type Player, type RequestDecisionInput, type SkillCheckRound } from "@dnd/shared";
-import { benchmarkParty } from "./combat-benchmark-party";
+import { BENCHMARK_PARTY, benchmarkParty } from "./combat-benchmark-party";
 import { combatFallback } from "./combat-narration";
 import { runDmTurn, type GuideUsage } from "./dm";
 import { assessTurn, commitTurn, type ReplayTurn } from "./story-replay";
@@ -97,8 +97,8 @@ const profiles = {
 };
 const profileSchema=z.enum(["impatient","cautious","curious","disruptive","cooperative"]);
 const profile = profileSchema.parse(process.env.STORY_PROFILE ?? "cooperative");
-const parties = { martial:["fighter","rogue"], mixed:["fighter","wizard"], casters:["cleric","wizard"] } as const;
-const partyChoice = z.enum(["martial","mixed","casters"]);
+const parties = { martial:["fighter","rogue"], mixed:["fighter","wizard"], casters:["cleric","wizard"], balanced:BENCHMARK_PARTY } as const;
+const partyChoice = z.enum(["martial","mixed","casters","balanced"]);
 const composition = partyChoice.parse(process.env.STORY_PARTY ?? "martial");
 const goal = z.enum(["open","abandoned","failed","partial"]).parse(process.env.STORY_ENDING ?? "open");
 const generate=prepareOnly || !!preparedAdventure || process.argv.includes("--generated");

@@ -8,6 +8,7 @@ import { freeEvidence, witnessClue, witnessReply, writtenClue } from "./story-pu
 import { servingQuote, sharedServing } from "./story-operations";
 import { groupInspection, helpCommand } from "./moving-items";
 import { inspectedGroupResult } from "./story-benefits";
+import { earnedTeamBonus, teamBonus } from "./story-roster";
 
 type View = { areaId?: string | null; location: string; witnesses: string[] };
 type Entry = NonNullable<NarrativeMemory["ledger"]>[number];
@@ -974,5 +975,12 @@ export function combatChallenge(plan: CampaignPlan, progress: CampaignProgress, 
   const success = challenge.kind === "escape" ? heroes.every(h => h.withdrawn && h.hp > 0)
     : challenge.kind === "protect" ? heroes.every(h => h.hp > 0) && end === "victory"
     : standing && (state.round > challenge.rounds || end === "victory");
-  return { areaId: bound!.areaId, subject: challenge.goal, quote: success ? challenge.success : challenge.failure };
+  const bonus=teamBonus(bound,heroes.length);
+  const quote=success ? challenge.success : challenge.failure;
+  if(bonus && end==="victory") {
+    const earned=earnedTeamBonus(state,bonus.byRound);
+    const result=earned ? bonus.reward[0].toUpperCase()+bonus.reward.slice(1) : bonus.missed;
+    return {areaId:bound.areaId,subject:bonus.goal,quote:`${quote} ${result}`,earned};
+  }
+  return { areaId: bound.areaId, subject: challenge.goal, quote };
 }

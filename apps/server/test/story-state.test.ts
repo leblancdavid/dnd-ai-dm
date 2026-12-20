@@ -2725,6 +2725,7 @@ test("branch consequences persist once; personal opportunities and hypotheses re
 test("a secondary combat objective can succeed independently of the final battle gate", () => {
   const { plan, progress } = fixture();
   const combat = { round: 4, storyClimax: true, combatants: [{ kind: "pc", hp: 3 }] } as CombatState;
+  combat.combatants[0].conditions=[];
   assert.match(combatChallenge(plan, progress, combat, "ended")!.quote, /reach/);
   combat.round = 2;
   assert.match(combatChallenge(plan, progress, combat, "ended")!.quote, /stranded/);
@@ -2735,6 +2736,24 @@ test("a secondary combat objective can succeed independently of the final battle
   assert.match(combatChallenge(plan,progress,combat,"defeat")!.quote,/party was defeated/);
   assert.equal(combatChallenge(plan,progress,combat,"retreat"),undefined);
   assert.equal(combatChallenge(plan,progress,combat,"victory")!.quote,challenge.failure);
+  challenge.teamBonus={minPlayers:2,byRound:2,reward:"the ferry bell rings twice.",missed:"The ferry slips away."};
+  assert.equal(combatChallenge(plan,progress,combat,"victory")!.quote,challenge.failure);
+  combat.combatants.push({...combat.combatants[0],hp:5});
+  assert.equal(combatChallenge(plan,progress,combat,"victory")!.earned,false);
+  combat.combatants[0].hp=1;
+  const earned=combatChallenge(plan,progress,combat,"victory")!;
+  assert.equal(earned.earned,true);
+  assert.match(earned.quote,/The ferry bell rings twice/);
+  combat.combatants[0].withdrawn=true;
+  assert.equal(combatChallenge(plan,progress,combat,"victory")!.earned,false);
+  combat.combatants[0].withdrawn=false;
+  combat.combatants[0].conditions=["unconscious"];
+  assert.equal(combatChallenge(plan,progress,combat,"victory")!.earned,false);
+  combat.combatants[0].conditions=[];
+  combat.round=3;
+  assert.match(combatChallenge(plan,progress,combat,"victory")!.quote,/ferry slips away/);
+  assert.doesNotMatch(combatChallenge(plan,progress,combat,"defeat")!.quote,/ferry/);
+  assert.equal(combatChallenge(plan,progress,combat,"retreat"),undefined);
   delete combat.storyClimax;
   assert.equal(combatChallenge(plan, progress, combat, "victory"), undefined);
 });

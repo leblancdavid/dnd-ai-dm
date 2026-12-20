@@ -2,6 +2,7 @@ import type { ClassName } from "@dnd/shared";
 import { canTakeCombatAction, combatOutcome, lifeAtZero } from "@dnd/rules-engine";
 import { BENCHMARK_PARTY, benchmarkParty } from "./combat-benchmark-party";
 import { simulateMatchup, type SimulationScenario } from "./combat-simulation";
+import { earnedTeamBonus } from "./story-roster";
 
 // Order matters at small tables. Keep the original benchmark as a control.
 const samples = {
@@ -12,13 +13,13 @@ const samples = {
 
 export function representativeCombat(
   scenario: Pick<SimulationScenario, "monsters" | "layout" | "difficulty" | "maxRounds">,
-  players: number, level: number, trials: number, seed: number, weary = false,
+  players: number, level: number, trials: number, seed: number, weary = false, bonusRound?:number,
 ) {
   const parties = Object.entries(samples).map(([name, classes]) => {
     const party = benchmarkParty(players, level, classes, weary);
     let restored = 0, enemyLoss = 0;
     const acted=new Set<string>();
-    let allActed=0, seatsActed=0, allStanding=0, rescueNeeded=0;
+    let allActed=0, seatsActed=0, allStanding=0, rescueNeeded=0, bonusWins=0;
     const result = simulateMatchup({
       ...scenario, party,
       // Only normal hero turns count. A reaction or death save alone
@@ -29,6 +30,7 @@ export function representativeCombat(
         if(acted.size===heroes.length) allActed++;
         acted.clear();
         if(combatOutcome(state)!=="victory") return;
+        if(bonusRound && earnedTeamBonus(state,bonusRound)) bonusWins++;
         if(heroes.every(h=>h.hp>0)) allStanding++;
         if(heroes.some(h=>lifeAtZero(h)?.status==="dying")) rescueNeeded++;
       },
@@ -49,6 +51,7 @@ export function representativeCombat(
       knockdowns: result.knockdownRate, close: result.ratings.close,
       allActed:allActed/trials, seatParticipation:seatsActed/(players*trials),
       allStandingWins:allStanding/trials, winsNeedingRescue:rescueNeeded/trials,
+      bonusWins:bonusWins/trials,
     } };
   });
   const average = { ...parties[0].metrics };

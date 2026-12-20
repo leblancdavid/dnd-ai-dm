@@ -1,6 +1,21 @@
-import { encounterMonsters, plannedPartySize, type CampaignPlan, type NarrativeMemory } from "@dnd/shared";
+import { encounterMonsters, plannedPartySize, type CampaignPlan, type CombatState, type NarrativeMemory } from "@dnd/shared";
+import { combatConditions } from "@dnd/rules-engine";
 
 const numbers=["zero","one","two","three","four","five","six","seven","eight"];
+
+export function teamBonus(encounter:CampaignPlan["encounters"][number],players:number) {
+  const challenge=encounter.prep?.challenge;
+  const bonus=challenge?.teamBonus;
+  if(challenge?.kind!=="protect" || !bonus || players<bonus.minPlayers) return;
+  return {...bonus,goal:`Win by the end of round ${bonus.byRound} with everyone awake and still in the fight`};
+}
+
+/** Evaluate only after victory, from the final initiative state. */
+export function earnedTeamBonus(state:CombatState,byRound:number) {
+  const heroes=state.combatants.filter(c=>c.kind==="pc");
+  return state.round<=byRound && heroes.length>0 &&
+    heroes.every(h=>h.hp>0 && !h.withdrawn && !combatConditions(h,state).includes("unconscious"));
+}
 
 /** Public handoff for a local, mandatory battle. Caller verifies that the
  * station has just opened and no prior encounter or preparation is pending. */
@@ -14,7 +29,9 @@ export function battleWarning(plan:CampaignPlan,areaId:string,station:number,siz
         (o.kind==="read" || o.kind==="inspect") && o.commands?.includes(warning.inspect))) return;
   const count=rosterView(plan,climax.encounterIndex,size).opponentCount;
   if (!count || !warning.text.includes("{count}")) return;
-  const text=warning.text.replaceAll("{count}",String(count));
+  const bonus=teamBonus(plan.encounters[climax.encounterIndex],size);
+  const text=warning.text.replaceAll("{count}",String(count))+
+    (bonus ? ` Bonus: ${bonus.goal} and ${bonus.reward}` : "");
   if (contradictsRoster(text,count)) return;
   return {warning:text,question:warning.question,suggestions:[warning.confront,warning.inspect]};
 }
