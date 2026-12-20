@@ -67,7 +67,9 @@ function openingGreeting({plan,area,memory,actions,results}:LocalRound,names:str
   // refer to it more briefly in speech. Never borrow another lead's labels.
   if(detail ? !` ${command(entry.finding)} `.includes(` ${detail} `) &&
         !entry.subjects.slice(1).some(s=>command(s)===detail) :
-      command(speakers[0].role).split(" ").at(-1)!==label) return;
+      command(speakers[0].role).split(" ").at(-1)!==label &&
+        !(command(speakers[0].role).startsWith(`${label} and `) &&
+          entry.subjects.slice(1).some(s=>command(s)===label))) return;
   const quote=`${names.join(" and ")} ${names.length===1?"talks":"talk"} to the ${request[1]}. ${entry.finding}`;
   if(quote.length>400) return;
   const outcomes=actions.map((_,action)=>({action,quote,status:"resolved" as const,

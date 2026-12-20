@@ -584,6 +584,12 @@ test("joint greetings use only the unique visible speaker's unconditional introd
     }
   }
   assert.equal(greet("Talk to the person in the red cap."),undefined);
+  plan.npcs[0].role="Pilot and harbor keeper";
+  assert.equal(greet(request),undefined);
+  area.observations[0].subjects.push("pilot");
+  assert.equal(greet(request)?.kind,"decision");
+  area.observations[0].subjects.pop();
+  plan.npcs[0].role="River pilot";
   const visible="Talk to the person in the green cap.";
   memory.openingAccount.text+=" The green-capped figure waves. The blue-coated figure waits.";
   assert.equal(greet("Talk to the green-capped figure.")?.kind,"decision");
@@ -1517,6 +1523,10 @@ test("an environmental crossing hides the route until chosen and binds evidence 
     const preview=preparedMove(plan,"inn",t.action,new Set())!;
     assert.equal(preview.kind,"test");
     assert.deepEqual(preview.moves,[t.index]);
+    for(const goal of [seed.target,seed.other,seed.third])
+      assert.deepEqual(preparedMove(plan,"inn",`Safely ${t.action.toLowerCase()} toward the ${goal}.`,new Set()),preview);
+    for(const suffix of ["toward the sea","toward the vent if clear","toward the vent then cross"])
+      assert.equal(preparedMove(plan,"inn",`Safely ${t.action.toLowerCase()} ${suffix}.`,new Set()),undefined);
     const changed=structuredClone(local);
     changed.mechanics!.moves![t.index].locksUntilBypass=true;
     assert.equal(footingTests(changed),undefined);

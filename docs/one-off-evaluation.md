@@ -51,6 +51,15 @@ and changed morning routine. Narration averaged 4, coherence and payoff
 3.67 each. Every pacing score was 3. These games used evaluation 15;
 earlier reviews remain separate.
 
+At `26375af` a targeted fresh run prepared all four games in 187–262
+seconds. Frostgate (3 hours) and Twelve Nights (2) finished cleanly.
+Gingerbread and Reindeer (4 each) both failed with severe reviews.
+Gingerbread deferred a safe path preview; Reindeer deferred a crossing
+and later repeated an earned ending. In a separate frozen run at `14f1c92`
+Reindeer, Gift of Thaw and Snow Globe all verified with no severe reviews,
+but only Gift was clean. Reindeer disclosed concealed opponents and Snow
+Globe described a recovered hero as having stayed up the entire battle.
+
 Version 15 retries a ChatGPT transport interruption once within the
 original postgame request deadline. `group.err` records `retryTransport`.
 The first complete result stands, including a low grade or failed solve.

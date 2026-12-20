@@ -1035,6 +1035,10 @@ For a locking choice, require one advance and two wrong moves that lock,
 and warn before commitment. See the arrival and musical exchange tests.
 For sockets, “pull the handle with the peg where it is” commits only
 a recognized saved preview and incurs the normal wrong-pull cost.
+For a safe path preview, a named destination is a hypothesis. Require
+the side and a listed destination when one is supplied. Never confirm
+the far end in the response. A greeting can use the first occupation
+in a compound role if the opening and public introduction both name it.
 See the musical exchange and socket tests in `story-key-bank.test.ts`.
 
 For a socket puzzle, put public labels and the requested function in

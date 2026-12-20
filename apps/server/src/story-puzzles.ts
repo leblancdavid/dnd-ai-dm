@@ -439,6 +439,13 @@ function operation(intent: string, puzzle: Puzzle) {
     intent=intent.replace(/^((?:place|put|move|insert|set|lift|remove) (?:the )?)([\p{L} -]+? peg)\b/iu,
       (whole,verb,title)=>command(title)===command(puzzle.title) ? `${verb}peg` : whole);
   if (/\btest the footing safely from here\b/i.test(puzzle.mechanics?.orientation ?? "")) {
+    // A destination on a preview is a hypothesis. Require a physical side
+    // and a named possibility; the first foothold never proves the far end.
+    const preview=intent.match(/^(?:safely )?test the (left|middle|right) path(?: towards? the (\p{L}+))?[.!]?$/iu);
+    if (preview && (!preview[2] || circuits(puzzle)?.includes(preview[2].toLowerCase())) &&
+        puzzle.mechanics?.moves?.some(m=>!m.at && m.effect==="test" && !m.locksUntilBypass &&
+          command(m.action)===`test ${preview[1].toLowerCase()} path`))
+      intent=`Test the ${preview[1]} path`;
     if (/\b(?:at|mark|marks) the fork\b/i.test(puzzle.setup))
       intent=intent.replace(/^(test [\p{L} ’'-]+) from the fork[.!]?$/iu,"$1 from here");
     intent=intent.replace(/^test (?:the )?(left|middle|right) path['’]s footing( from here)?[.!]?$/i,"test the footing of the $1 path$2")
