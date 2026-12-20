@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { preparationTiming, templateFlags, templateTrials, verifyTemplateBrief, verifyTemplateTrial } from "./template-trials";
+import { catalogChecks, preparationTiming, templateFlags, templateTrials, verifyReadyScenario, verifyTemplateBrief, verifyTemplateTrial } from "./template-trials";
 import { scheduledResults } from "./story-comparison";
 import { storyReport } from "./story-report";
 
@@ -17,8 +17,9 @@ if(action==="list") {
   process.exit(0);
 }
 if(action==="report") {
-  const logs:string[]=[];
+  const logs=new Map<typeof cells[number],string>();
   const versions=new Set<string>();
+  const runIds=new Set<string>();
   let batchRevision:string|undefined;
   const successfulMs:number[]=[],failedMs:number[]=[];
   let prepared=0,clean=0,failed=0;
@@ -50,19 +51,37 @@ if(action==="report") {
     const text=read(log);
     const result=scheduledResults(JSON.parse(read(manifest)),text);
     const {revision,rows}=result;
-    verifyTemplateTrial(cell,brief,JSON.parse(read(plan)),result);
+    const frozen=JSON.parse(read(plan));
+    verifyTemplateTrial(cell,brief,frozen,result);
+    await verifyReadyScenario(cell,frozen.scenario);
+    const {runId}=rows[0].trial;
+    if(runIds.has(runId)) throw Error("Duplicate trial across catalog cells");
+    runIds.add(runId);
     if(revision) versions.add(`${revision}:${rows[0].trial.evaluationVersion}`);
     if(versions.size>1) throw Error("Mixed revisions or evaluation versions across template games");
     const diagnosis=rows[0]?.diagnosis;
     if(diagnosis?.clean) clean++;
-    logs.push(text);
+    logs.set(cell,text);
     console.log(JSON.stringify({id,hours,ms,revision,runId:rows[0].trial.runId,evaluationVersion:rows[0].trial.evaluationVersion,
       clean:diagnosis?.clean ?? false,verified:diagnosis?.gameVerified ?? false,reasons:diagnosis?.reasons ?? ["incomplete"],
       severe:diagnosis?.severe,scores:diagnosis?.scores,belowTarget:diagnosis?.belowTarget,unscored:diagnosis?.unscored,
       independent:diagnosis?.independent}));
   }
-  const m=logs.length ? storyReport(logs).metrics : undefined;
-  console.log(JSON.stringify({scheduled:cells.length,prepared,failed,clean,verified:m?.verifiedGameEndings,independent:m?.independent,
+  const report=storyReport([...logs.values()]);
+  function breakdown(field:"hours"|"id") {
+    return [...new Set(cells.map(c=>c[field]))].map(value=>{
+      const group=cells.filter(c=>c[field]===value);
+      const m=storyReport(group.flatMap(c=>logs.has(c) ? [logs.get(c)!] : [])).metrics;
+      return {[field]:value,scheduled:group.length,clean:m.cleanEndings,verified:m.verifiedGameEndings,
+        reviewed:m.diagnostics.filter(d=>d.scores).length,severe:m.consistency.severe.length,
+        narration:m.narration,pacing:m.pacing,payoff:m.payoff,independent:m.independent,
+        failedTrials:m.failedTrials,listenerTrials:m.listenerTrials};
+    });
+  }
+  const m=report.metrics;
+  const checks=catalogChecks(cells.length,report);
+  console.log(JSON.stringify({group,checks,scheduled:cells.length,prepared,failed,clean,verified:m.verifiedGameEndings,independent:m.independent,
+    byStory:breakdown("id"),byDuration:breakdown("hours"),
     revision:batchRevision,preparation:{successful:preparationTiming(successfulMs),failed:preparationTiming(failedMs)},
     severe:m?.consistency.severe,allTargets:m?.consistency.allTargets,quality:m?.consistency.quality,
     continuity:m?.continuity,listenerTrials:m?.listenerTrials,failedTrials:m?.failedTrials,

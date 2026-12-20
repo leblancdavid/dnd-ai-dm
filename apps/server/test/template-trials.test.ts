@@ -4,7 +4,9 @@ import { CampaignPlanSchema, ONE_OFF_PACING, RULESET, ScenarioSchema } from "@dn
 import { createHash, randomUUID } from "node:crypto";
 import { scheduledResults } from "../src/story-comparison";
 import { CAMPAIGN_TEMPLATE_GROUPS } from "@dnd/shared/campaign-templates";
-import { preparationTiming, templateFlags, templateTrials, verifyTemplateBrief, verifyTemplateTrial } from "../src/template-trials";
+import { catalogChecks, preparationTiming, templateFlags, templateTrials, verifyReadyScenario, verifyTemplateBrief, verifyTemplateTrial } from "../src/template-trials";
+import { loadAdventure } from "../src/prepared-adventure";
+import { storyReport } from "../src/story-report";
 import { draftGuard, fillDraftRosters, fillDraftRoute, guardedExitSchema, oneOffTimingBrief } from "../src/scenario";
 import { mockScenario } from "../src/mock-scenario";
 
@@ -49,6 +51,37 @@ test("Christmas generation uses the same nine editable briefs at every supported
   }
   assert.throws(()=>templateTrials("Christmas",5));
   assert.throws(()=>templateTrials("Christmas",1,"christmas-star"));
+});
+
+test("catalog trials separate the two prepared arrangements from editable briefs",async()=>{
+  const ordinary=templateTrials("Ready"),alternate=templateTrials("ReadyAlternate");
+  assert.equal(ordinary.length,36);
+  assert.equal(alternate.length,36);
+  for(const [i,cell] of ordinary.entries()){
+    const other=alternate[i];
+    assert.equal(cell.input.preparedAdventure,cell.id);
+    assert.deepEqual(other,{...cell,input:{...cell.input,alternatePuzzles:true}});
+    assert.deepEqual(templateTrials("Ready",cell.hours,cell.id),[cell]);
+    assert.deepEqual(cell.input.partyRange,{min:cell.players,max:cell.players});
+    assert.equal(cell.players,templateTrials("Christmas",cell.hours,cell.id.slice(6))[0].players);
+  }
+  const scenario=await loadAdventure(ordinary[0].input);
+  await verifyReadyScenario(ordinary[0],JSON.parse(JSON.stringify(scenario)));
+  await assert.rejects(verifyReadyScenario(alternate[0],scenario),/arrangement/);
+  assert.throws(()=>templateTrials("Ready",1,"christmas-star"));
+  assert.throws(()=>templateTrials("Ready",1,"gingerbread-uprising"));
+});
+
+test("catalog checks keep missing games and unknown intentions below target",()=>{
+  const report=storyReport([]);
+  assert.equal(catalogChecks(36,report).complete,false);
+  assert.equal(catalogChecks(36,report).intentions,false);
+  assert.equal(catalogChecks(36,report).suggestions,false);
+  report.metrics.cleanEndings=34;
+  assert.equal(catalogChecks(36,report).clean,false);
+  report.metrics.cleanEndings=35;
+  assert.equal(catalogChecks(36,report).clean,true);
+  assert.equal(catalogChecks(36,report).complete,false);
 });
 
 test("a same-duration schedule cannot borrow a different template, frozen story or party",()=>{

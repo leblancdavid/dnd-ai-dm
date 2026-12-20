@@ -24,6 +24,35 @@ Set `STORY_ALTERNATE_PUZZLES=1` with a flexible prepared ID to run
 the alternate arrangement. Use a separate output directory and keep
 its plan hash. A changed arrangement is a different plan.
 
+### Repeatable catalog checks
+
+From `apps/server`, use the same trial runner as editable briefs. `Ready`
+and `ReadyAlternate` select the flexible prepared catalog. Each schedule
+uses one level-3, balanced cooperative party of 6–8 per story across all
+durations, Standard difficulty, mixed input, seed 211, independent
+listeners, grading, intent audit and restart. `list` and `report` are
+offline; `run` uses the configured provider for play and review. Use
+separate, private directories outside the checkout for every schedule.
+
+```sh
+node --import tsx src/template-trials-cli.ts list ../../../ready-a Ready
+node --import tsx src/template-trials-cli.ts run ../../../ready-a Ready
+node --import tsx src/template-trials-cli.ts report ../../../ready-a Ready
+node --import tsx src/template-trials-cli.ts list ../../../ready-b ReadyAlternate 3 ready-gift-of-thaw
+```
+
+Use identical filters for list, run and report. Reporting reloads the
+authored scenario locally to distinguish the two arrangements, so use
+the revision that ran the games. The last JSON line includes `checks`:
+complete submissions, verified traces, 95% clean games across scheduled cells, 98% correct
+and valid intentions, 99% executable suggestions and the existing
+consistency, quality and puzzle checks. `byStory` and `byDuration` keep
+the scheduled counts visible next to the reviewed counts. Inspect each separately, including
+severe or missing reviews. The exit code still counts clean cells only.
+These checks cover one party profile. They cannot certify harder combat,
+novel actions, repeatability or real play duration. Repeat the same
+frozen schedules before drawing conclusions about consistency.
+
 ### First standard arrangement sweep (`f45cd8f`)
 
 All 36 plans loaded, using level 3, balanced parties of 6–8, Standard,

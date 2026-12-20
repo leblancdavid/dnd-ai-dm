@@ -1,8 +1,9 @@
-import { CampaignPlanSchema, NewCampaignSchema, ONE_OFF_PACING, OneOffHoursSchema, ScenarioSchema } from "@dnd/shared";
+import { CampaignPlanSchema, NewCampaignSchema, ONE_OFF_PACING, OneOffHoursSchema, PREPARED_ADVENTURES, ScenarioSchema } from "@dnd/shared";
 import { CAMPAIGN_TEMPLATE_GROUPS } from "@dnd/shared/campaign-templates";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { scheduledResults } from "./story-comparison";
+import type { storyReport } from "./story-report";
 
 type Cell=ReturnType<typeof templateTrials>[number];
 export const templateFlags=["--grade","--playable","--seats","--restart","--intent-audit"];
@@ -38,7 +39,32 @@ export function verifyTemplateTrial(cell:Cell,brief:Cell & {revision:string},
       trial.scenarioHash!==digest(ScenarioSchema.parse(frozen.scenario))) throw Error("Template schedule or frozen plan mismatch");
 }
 
+// Verify the requested catalog entry and arrangement independently of
+// the archived schedule. Both variants have the same public title.
+export async function verifyReadyScenario(cell:Cell,scenario:unknown) {
+  if(!cell.input.preparedAdventure) return;
+  const {loadAdventure}=await import("./prepared-adventure");
+  if(!isDeepStrictEqual(await loadAdventure(cell.input),ScenarioSchema.parse(scenario)))
+    throw Error("Prepared story or arrangement differs from the scheduled catalog entry");
+}
+
 export function templateTrials(group:string, duration?:number, id?:string) {
+  if(group==="Ready" || group==="ReadyAlternate") {
+    const flexible=PREPARED_ADVENTURES.filter(a=>"supportedHours" in a);
+    const cells=flexible.flatMap((entry,i)=>{
+      if(id && entry.id!==id) return [];
+      const players=6+i%3;
+      return entry.supportedHours.filter(h=>duration===undefined || h===duration).map(hours=>({
+        id:entry.id,hours,players,input:NewCampaignSchema.parse({
+          preparedAdventure:entry.id,...(group==="ReadyAlternate" && {alternatePuzzles:true}),
+          oneOffHours:hours,storyLanguage:entry.language,playerExperience:"beginner",
+          partyRange:{min:players,max:players},levelRange:{min:3,max:3},
+        }),
+      }));
+    });
+    if(!cells.length) throw Error("Unknown flexible adventure or duration");
+    return cells;
+  }
   const catalog=CAMPAIGN_TEMPLATE_GROUPS.find(g=>g.name===group)?.templates;
   const templates=catalog?.filter(t=>!id || t.id===id);
   if(!templates?.length) throw new Error("Unknown template group or ID");
@@ -54,4 +80,21 @@ export function templateTrials(group:string, duration?:number, id?:string) {
       return {id,hours:oneOffHours,players:6+index%3,input};
     });
   });
+}
+
+// A catalog sweep is a narrower test than the broad simulation suite.
+// Keep every scheduled preparation in the denominator, including missing logs.
+export function catalogChecks(scheduled:number,report:ReturnType<typeof storyReport>) {
+  const {metrics:m,checks}=report;
+  return {
+    complete:scheduled>0 && m.matrixRuns===scheduled && m.adventures===scheduled &&
+      m.revisions===1 && !m.incomplete && !m.missingSnapshots &&
+      !m.missingSummaries && !m.missingReviews && !m.missingListeners && !m.incompleteAudits &&
+      !m.independent.unclear && !m.independent.unknownSuggestions && !m.badSources,
+    verifiedTraces:scheduled>0 && m.adventures===scheduled && !m.missingEvidence,
+    clean:scheduled>0 && m.cleanEndings/scheduled>=.95,
+    intentions:(m.independent.correctAndValidRate ?? 0)>=.98,
+    suggestions:(m.independent.executableRate ?? 0)>=.99,
+    consistency:checks.consistency,quality:checks.quality,puzzles:checks.puzzles,
+  };
 }
