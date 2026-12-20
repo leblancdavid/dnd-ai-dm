@@ -118,6 +118,13 @@ flags against the schedule. Keep changed briefs in separate batches. An
 interrupted generation has no `prepared.json`; a rejected generation has
 `failed.json`. Neither supplies a game score.
 
+Read each played row's `verified`, `clean`, `severe`, `scores` and
+`unscored` separately. Use `runId` to match a severe review to its
+template and duration. The summary's `quality` distributions and
+`allTargets` count come from the same session reviews as `storyReport`.
+A clean game can still have severe pacing or a weak payoff. The report
+exit status checks clean completion of every scheduled cell only.
+
 In the initial four original-brief pilots (one different template per
 duration at `5f2d983`), none reached play. Review rejected a remote payment
 and incomplete ending at one hour and missing handoffs at three hours.

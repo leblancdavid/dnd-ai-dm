@@ -56,12 +56,16 @@ if(action==="report") {
     const diagnosis=rows[0]?.diagnosis;
     if(diagnosis?.clean) clean++;
     logs.push(text);
-    console.log(JSON.stringify({id,hours,ms,revision,clean:diagnosis?.clean ?? false,reasons:diagnosis?.reasons ?? ["incomplete"],belowTarget:diagnosis?.belowTarget}));
+    console.log(JSON.stringify({id,hours,ms,revision,runId:rows[0].trial.runId,evaluationVersion:rows[0].trial.evaluationVersion,
+      clean:diagnosis?.clean ?? false,verified:diagnosis?.gameVerified ?? false,reasons:diagnosis?.reasons ?? ["incomplete"],
+      severe:diagnosis?.severe,scores:diagnosis?.scores,belowTarget:diagnosis?.belowTarget,unscored:diagnosis?.unscored,
+      independent:diagnosis?.independent}));
   }
   const m=logs.length ? storyReport(logs).metrics : undefined;
   console.log(JSON.stringify({scheduled:cells.length,prepared,failed,clean,verified:m?.verifiedGameEndings,independent:m?.independent,
     revision:batchRevision,preparation:{successful:preparationTiming(successfulMs),failed:preparationTiming(failedMs)},
-    severe:m?.consistency.severe,continuity:m?.continuity,listenerTrials:m?.listenerTrials,failedTrials:m?.failedTrials,
+    severe:m?.consistency.severe,allTargets:m?.consistency.allTargets,quality:m?.consistency.quality,
+    continuity:m?.continuity,listenerTrials:m?.listenerTrials,failedTrials:m?.failedTrials,
     narration:m?.narration,coherence:m?.coherence,agency:m?.agency,payoff:m?.payoff,participation:m?.participation,
     fairness:m?.fairness,engagement:m?.engagement,pacing:m?.pacing,unaidedSolveRate:m?.unaidedSolveRate}));
   process.exit(clean===cells.length ? 0 : 1);
