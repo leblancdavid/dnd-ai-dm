@@ -979,6 +979,9 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         if (body.text?.format.name === "adventure_rehearsal") {
           const draft = JSON.parse(body.input[0].content);
           assert.equal(draft.priorEdits,undefined);
+          assert.doesNotMatch(body.instructions,/story\.(fact|groupTravel)\b/);
+          assert.match(body.instructions,/later setbacks cannot erase another hero/);
+          assert.match(body.instructions,/retreat or defeat at either stage/);
           assert.match(body.instructions,/cast\.knows and cast\.suspects/);
           const witness=mockScenario(brief).blueprint.npcs[0];
           assert.equal(draft.cast[0].role,witness.role);

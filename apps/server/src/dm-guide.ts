@@ -17,7 +17,14 @@ const guidance = {
   ending:"The required battle needs server victory. Then show the actual objective fulfilled and account for promises and costs before claiming success.",
 };
 
-export const preparationGuide = `Engine limits: ${Object.values(guidance).join(" ")} Every mandatory change must have a reachable, witnessed cause. Avoid dependencies on untracked logistics. A development tied to an NPC reserves that person until shown, preventing voluntary accompaniment. Keep departure events local. Never script someone following the party, arriving elsewhere or speaking at the destination inside a background change. Stage essential witnesses at their destination and let optional travelers decide in play.`;
+// Turn receipts belong to live play. Rehearsal sees only the plan.
+export const preparationGuide = [
+  "Engine limits: This is an unplayed adventure. Hero actions, rolls, earned benefits and travel are recorded during play. Never require those records in a plan.",
+  "Each skill challenge needs a possible success and setback. Check that later setbacks cannot erase another hero’s earned benefit. Cite the specific conflicting field.",
+  "Travel requires adjacent legs. Group journeys require local assembly, a guide and consent. No offscreen trips or capacity tracking.",
+  guidance.passage, guidance.controls, guidance.ending,
+  "Every mandatory change must have a reachable, witnessed cause. Avoid dependencies on untracked logistics. A development tied to an NPC reserves that person until shown, preventing voluntary accompaniment. Keep departure events local. Never script someone following the party, arriving elsewhere or speaking at the destination inside a background change. Stage essential witnesses at their destination and let optional travelers decide in play.",
+].join(" ");
 
 type Input = {
   plan:CampaignPlan; memory?:NarrativeMemory; party:Character[]; here:string;

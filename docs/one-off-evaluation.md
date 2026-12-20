@@ -262,6 +262,21 @@ valid intentions, 441/443 executable suggestions (two unknown), and
 blocked travel after apparent permission. This predates the guarded
 menu and the spoken finale rehearsal; keep retests separate.
 
+At `09fa4b5` (evaluation 6), 25/36 prepared, 21 verified and 13
+finished cleanly. Prepared/verified/clean from one through four hours:
+7/7/6, 6/6/5, 6/3/0, 6/5/2. There were 488/549 correct and valid
+intentions, 382/400 executable suggestions (18 unknown), 10 severe
+reviews and five failed listener trials out of 381. Narration averaged
+3.52, coherence 3.40, pacing 2.80 and payoff 3.16. Median preparation
+was 247 seconds for successes and 271 seconds for failures.
+
+`preparationGuide` in `dm-guide.ts` covers possible consequences.
+Only the live guide should ask for a roll receipt in `story.fact` or
+assembly in `story.groupTravel`. Rehearsal previously demanded evidence
+of a hero earning shelter before play, blocking otherwise actionable
+repairs. A later setback that cancels earned shelter still needs review.
+Check the rehearsal instructions in `chatgpt.integration.test.ts`.
+
 Check the shortest legal path when editing a template. For example,
 preparing a flight board does not establish that the pilot agreed to
 rest stops or that anyone selected them. Make activating the stops part
