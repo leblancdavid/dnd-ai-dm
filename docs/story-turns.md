@@ -626,6 +626,12 @@ With only a score in shared memory, offer the unread diary. Otherwise a
 request to compare can remain unfinished all the way to the ending.
 `chatgpt.integration.test.ts` exercises this through the local music turn.
 
+Giving two local people space to talk resolves the submitting heroes'
+choice to step back. It earns no dialogue, agreement, farewell or travel.
+`localProposal` checks each contact separately and leaves absent people
+and compound actions for adjudication. The two-miner regression is in
+`story-key-bank.test.ts`.
+
 “Lift the peg, place it in the middle socket, and pull the handle” is a
 single submission on a board with a free lift and a seated peg. Check the
 prior setting before evaluating the placement and pull. Apply the same rule

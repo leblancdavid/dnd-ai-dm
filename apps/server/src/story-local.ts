@@ -424,6 +424,23 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
   const shared=(text:string,question:string,suggestions:string[],outcomes:StoryUpdate["outcomes"]):Proposal=>
     ({kind:"decision",text,prompt:{playerId:null,question,suggestions,suggestionChecks:suggestions.map(()=>null),story:{outcomes}}});
 
+  // Leaving room for a conversation neither starts it nor settles it.
+  const space=actions[0].text.trim().match(/^give ([\p{L}’'-]+) and ([\p{L}’'-]+) (?:a quiet moment|some space|space) to talk[.!]?$/iu);
+  if(space && !danger && !conflict && !battleWon && !results.length &&
+      actions.every(a=>a.text===actions[0].text && !a.operation && !a.plannedCheck &&
+        !authoredCheck(plan,area.id,a.text) && !memory?.actions?.some(m=>m.actionId===a.actionId &&
+          (m.check || m.evidence || !openAction(m))))) {
+    const contacts=space.slice(1).map(name=>localContacts(plan,memory,view,name));
+    if(contacts.every((c,i)=>c.length===1 && c[0].names.includes(command(space[i+1]))) &&
+        contacts[0][0].index!==contacts[1][0].index) {
+      const outcomes=names.map((name,action)=>({action,status:"resolved" as const,
+        quote:`${name} steps back to give ${space[1]} and ${space[2]} a quiet moment to talk.`}));
+      const text=outcomes.map(o=>o.quote).join("\n\n");
+      if(valid(text,{outcomes})) return shared(text,"What do you do while you wait?",
+        ["Look around","Wait nearby"],outcomes);
+    }
+  }
+
   // A stale or ambiguous treatment cannot become a generic Medicine roll.
   // Close only this attempt and offer the actual patients still needing care.
   if(solo && battleWon && !danger && !conflict && !results.length && !solo.operation &&

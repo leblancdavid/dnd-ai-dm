@@ -373,6 +373,27 @@ test("a future inspection in a passage request earns access without performing t
   assert.equal(memory.defeatedEncounters,undefined);
 });
 
+test("giving two nearby people room to talk completes only the heroes' own actions",()=>{
+  const {plan,witnesses,settled}=guardedRoute();
+  const area=plan.areas[0];
+  plan.npcs=["Lea","Milo"].map(name=>({...plan.npcs[0],name,areaId:area.id,role:"Miner"}));
+  plan.preparation!.developments=[];
+  const party=witnesses.map(playerId=>({playerId,id:playerId,name:playerId==="a"?"Ada":"Ben",hp:10})) as Character[];
+  const attempt=(text:string)=>localProposal({plan,area,party,settled,memory:emptyMemory(),
+    actions:witnesses.map(playerId=>({playerId,characterId:playerId,actionId:playerId,text})),
+    results:[],puzzleScene:false,battleWon:false});
+  const request="Give Lea and Milo a quiet moment to talk.";
+  const result=attempt(request);
+  assert.equal(result?.kind,"decision");
+  if(result?.kind==="decision") {
+    assert.deepEqual(result.prompt.story.outcomes?.map(o=>o.status),["resolved","resolved"]);
+    assert.doesNotMatch(result.text,/says|agree|promise/);
+  }
+  assert.equal(attempt("Give Lea and Milo a quiet moment to talk and take the lamp."),undefined);
+  plan.npcs[1].areaId=plan.areas[1].id;
+  assert.equal(attempt(request),undefined);
+});
+
 test("two appeals acknowledging a risk bind to the named defenders and exit",()=>{
   const {plan,index,from,to,witnesses,settled}=guardedRoute();
   plan.encounters[index].setup="Canal workers guard the gate.";
