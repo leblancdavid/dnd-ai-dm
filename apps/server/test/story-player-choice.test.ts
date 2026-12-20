@@ -46,6 +46,26 @@ test("party travel requires an explicit exit choice without unadjudicated compan
   assert.ok(partyTravelCommand("Carry Ben to East Gate","East Gate","Carry Ben to "));
 });
 
+test("postgame audits keep the first complete judgment and share one deadline across interruptions",async()=>{
+  const {auditRequest}=await import("../src/provider-interruption");
+  const signals:AbortSignal[]=[];
+  const interrupted=new Error("OpenAI could not complete the ChatGPT request.");
+  const grade=await auditRequest("seat_review",120000,async signal=>{
+    signals.push(signal);
+    if(signals.length===1) throw interrupted;
+    return 1;
+  });
+  assert.equal(grade,1);
+  assert.equal(signals.length,2);
+  assert.equal(signals[0],signals[1]);
+  for(const [error,expected] of [[interrupted,2],[new SyntaxError(),1],[new Error("Sign in again"),1],
+    [new Error(`${interrupted.message} (HTTP 429)`),1]] as const) {
+    let calls=0;
+    await assert.rejects(auditRequest("seat_review",120000,async()=>{calls++;throw error;}),error);
+    assert.equal(calls,expected);
+  }
+});
+
 test("an interrupted simulated choice retries once with the original instructions and deadline",async()=>{
   const error=new Error("OpenAI could not complete the ChatGPT request.");
   const signal=new AbortController().signal;

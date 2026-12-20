@@ -43,6 +43,14 @@ averaged 3.5. Reviewers still flagged repetitive device sequences and
 thin endings. These were targeted replays of existing plans and do not
 measure fresh generation reliability.
 
+Version 15 retries a ChatGPT transport interruption once within the
+original postgame request deadline. `group.err` records `retryTransport`.
+The first complete result stands, including a low grade or failed solve.
+The same interruption classification keeps failed preparation reviews
+from requesting a new campaign draft. No retries for malformed grades,
+sign-in or quota errors. See `story-player-choice.test.ts`. Passage
+verification stays at version 13.
+
 Version 14 uses `earlierVictoryNotice` after simulated guard combat.
 An aftermath note beginning “After a concession” previously announced
 a bargain even after two failed appeals and a fight. Only a recorded

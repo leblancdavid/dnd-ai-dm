@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { interruptedRequest } from "./provider-interruption";
 
 export const inputModeSchema=z.enum(["mixed","custom","suggestions"]);
 // Give both slots in a simultaneous round to the least-heard eligible seats.
@@ -38,9 +39,7 @@ export async function requestSimulationDraft<T>(generate:(system:string)=>Promis
   catch (error) {
     if (signal.aborted) throw error;
     const malformed=error instanceof z.ZodError || error instanceof SyntaxError;
-    const interrupted=error instanceof Error &&
-      /^(?:OpenAI could not complete the ChatGPT request\.|ChatGPT returned an incomplete response\.|The ChatGPT connection ended before the response completed\.|fetch failed)$|^OpenAI could not complete the ChatGPT request\. \(HTTP (?:500|502|503|504|52[0-4])\b/.test(error.message);
-    if (!malformed && !interrupted) throw error;
+    if (!malformed && !interruptedRequest(error)) throw error;
     console.error(`${malformed ? "Invalid" : "Interrupted"} simulated ${role} response; retrying once.`);
     return generate(malformed ? `${system}\n${correction}` : system);
   }

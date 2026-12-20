@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import { interruptedRequest } from "./provider-interruption";
 import { openai } from "@ai-sdk/openai";
 import { generateObject, NoObjectGeneratedError, TypeValidationError } from "ai";
 import {
@@ -59,7 +60,7 @@ function preparationWriter(chat:boolean, deadline?:AbortSignal, model?:string) {
         return await request();
       } catch (error) {
         // Retry only the interrupted component, inside its original budget.
-        if (!deadline || schemaName==="adventure_flavor" || signal.aborted || !transientPreparationError(error)) throw error;
+        if (!deadline || schemaName==="adventure_flavor" || signal.aborted || !interruptedRequest(error)) throw error;
         if (process.env.STORY_AUDIT_METRICS==="1") console.warn(JSON.stringify({retryTransport:schemaName}));
         await delay(1000,undefined,{signal});
         return request();
@@ -72,8 +73,6 @@ function preparationWriter(chat:boolean, deadline?:AbortSignal, model?:string) {
   };
 }
 type Writer=ReturnType<typeof preparationWriter>;
-const transientPreparationError=(error:unknown)=>error instanceof Error &&
-  /connection ended before the response completed|HTTP (?:500|502|503|504|52[0-4])\b|^fetch failed$/.test(error.message);
 
 // The reviewer can name fields, but never supplies a writable object path.
 // Only replace individually identified passages; revalidate the whole draft.
@@ -1477,7 +1476,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
         commandRepairs,puzzleRepairs,payoffRepairs,formatRetries,durationMs:Math.round(performance.now()-generationStart)}));
       return { scenario: reviewedScenario, plan };
     } catch (error) {
-      if (compact && (deadline?.aborted || transientPreparationError(error))) throw error;
+      if (compact && (deadline?.aborted || interruptedRequest(error))) throw error;
       feedback = error instanceof z.ZodError ? describeIssues(error) : String(error);
       if (/^Error: (?:Repair spoken evidence: redesign|Route \d+:)/.test(feedback)) draftToRepair = scenario;
       if (process.env.STORY_AUDIT_METRICS === "1") console.warn(JSON.stringify({ draftAttempts,repairAttempts,feedback }));
