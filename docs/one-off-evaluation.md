@@ -58,7 +58,9 @@ Two costly redrafts came from details the reviewer could not see:
 - A fragile group can fail the first-round limit, yet another identical
   enemy can make it unsafe. `reinforce` tries up to three supporting kinds
   of the same creature type sharing an elemental immunity, retaining the
-  lead. A higher-XP ally can replace one duplicate. The exact new roster
+  lead. A higher-XP ally can replace a duplicate and the normal safety
+  check can trim further duplicates. Cache only the tested survivors.
+  The exact new roster
   must pass both ordinary and opening-burst checks before prose repair.
   `campaign-encounter-review.test.ts` covers six through eight heroes.
   These trials select candidates; measure outcomes separately with fresh
@@ -72,6 +74,12 @@ victories included a hero death. The first two shares exceed the 50%
 preparation threshold on this second sample. Single-seed acceptance can
 miss that variation. These results do not meet the intended Standard or
 Challenging victory bands and do not measure a generated story session.
+
+`objective.result` is witnessed as a single sentence. Two individually
+true sentences still fail as one receipt. `dependencyPassages` and
+`repairRoute` validate the replacement with the same `validResult` check
+as `finaleRehearsal` so a malformed edit gets a format retry before it
+can displace an already validated result. See `story-state.test.ts`.
 
 `oneOffTimingBrief` derives the route and index examples from `ONE_OFF_PACING`.
 Investigation and combat share an encounter array. Puzzles use a different

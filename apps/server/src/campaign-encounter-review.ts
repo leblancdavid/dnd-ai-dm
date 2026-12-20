@@ -176,8 +176,8 @@ async function reinforce(scenario:Scenario, keys:string[], deadline?:AbortSignal
       await setImmediate();
       deadline?.throwIfAborted();
       const roster=[...base,...Array<string>(count).fill(kind)];
-      const trial=reviewEncounterRoster(scenario,groupKeys(roster),{oneOffClimax:true,allowTrim:false});
-      if(trial.monsters) return roster;
+      const trial=reviewEncounterRoster(scenario,groupKeys(roster),{oneOffClimax:true,allowTrim:stronger});
+      if(trial.monsters) return trial.monsters.flatMap(({kind,count})=>Array<string>(count).fill(kind));
       if(trial.issue==="unsafe") break;
     }
   }

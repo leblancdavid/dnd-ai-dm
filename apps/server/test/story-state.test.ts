@@ -133,6 +133,9 @@ test("a rehearsal can repair named passages without rewriting the cast, controls
   const depleted=dependencyPassages(draft,["story.climax.routes[0].objective.result: The bypass already consumed the fuel."])!;
   const result="The winch locks and the line drops into the water.";
   const explanation="The counterweight turns the winch even with an empty fuel tank.";
+  assert.ok(depleted.schema.safeParse({line0:result,line1:explanation}).success);
+  for(const line0 of ["The winch locks. The line drops.","The winch fails to turn.","The pilot imagines the line dropping."])
+    assert.equal(depleted.schema.safeParse({line0,line1:explanation}).success,false);
   assert.deepEqual(depleted.apply([result,explanation]).blueprint.mainStory.climax.routes![0].objective,
     {...original,result,explanation});
   assert.deepEqual(fixed.blueprint.mainStory.climax.routes![0].objective,

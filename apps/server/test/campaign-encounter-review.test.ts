@@ -17,6 +17,7 @@ it("rehearses mixed support when another copy would overshoot the finale safety 
   const original=["magmin","magmin","magmin"];
   fight.monsterKeys=original;
   for(const variant of fight.prep.partyVariants) variant.monsterKeys=original;
+  fight.prep.partyVariants[1].monsterKeys=[...original,"magmin"];
   const plan=CampaignPlanSchema.parse({...draft.blueprint,...brief,ruleset:RULESET});
   await assert.rejects(reviewCampaignEncounters(plan),error=>{
     assert.ok(error instanceof CampaignEncounterReviewError);
@@ -29,7 +30,7 @@ it("rehearses mixed support when another copy would overshoot the finale safety 
       target.monsterKeys=monsterKeys;
     }
     assert.ok(encounter.monsterKeys.includes("steam_mephit"));
-    assert.ok(encounter.prep!.partyVariants[1].monsterKeys.includes("azer"));
+    assert.deepEqual(encounter.prep!.partyVariants[1].monsterKeys,["magmin","magmin","azer"]);
     return true;
   });
   assert.deepEqual((await reviewCampaignEncounters(plan)).encounters,plan.encounters);
