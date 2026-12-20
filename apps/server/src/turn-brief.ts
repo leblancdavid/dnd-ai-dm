@@ -8,7 +8,7 @@ import { openingContacts, priorReadings, recallScene, viewpoint } from "./story-
 import type { StoryUpdate } from "./story-memory";
 import { availableRoutes, openAction, pendingRelease, superseded, unverifiedEnding } from "./story-state";
 import { finaleHere, progressionQuestion, settledPuzzles, storyProgression, waitingFor } from "./story-progression";
-import { climaxArea, direct, directorBrief, localContacts, publicAnswers, puzzleLead, puzzleReturn, recalledAnswers, witnessedTerms } from "./story-director";
+import { climaxArea, direct, directorBrief, localContacts, publicAnswers, puzzleLead, puzzleReturn, readingFollowUps, recalledAnswers, witnessedTerms } from "./story-director";
 import { command, directRequest, inspectionKey, interpret, objectiveCommand } from "./story-intent";
 import { challengeArea } from "./story-benefits";
 import { puzzleActionEvidence, solvedMoves, writtenClue } from "./story-puzzles";
@@ -630,6 +630,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   const entities = interactions(plan).filter(e => e.area === view.areaId);
   const contacts = localContacts(plan,memory,view,submissions);
   const answers=publicAnswers(plan,memory,view,actions);
+  const followUps=readingFollowUps(plan,memory,view,actions);
   const bystanders=openingContacts(plan,memory,view,submissions);
   const operations = actions.map(a => {
     const parts = clauses(a.text);
@@ -671,6 +672,8 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
         guidance:"These witnesses are here. They can report what they saw or admit uncertainty. A shared job title does not establish a distant NPC's identity or knowledge."} : undefined,
       contactsHere: contacts.length ? {people:contacts.map(c => c.name),
         guidance:"Use their prepared roles. Resolve a direct search here. A blocked handoff does not make the recipient absent. Do not send the party back to the person who sent them."} : undefined,
+      readingFollowUps:followUps.length ? {followUps,
+        guidance:"Private conditional answers. Check the shared reading against requires and current speaker availability first. Only if satisfied, include the speaker's relevant lead. Do not send heroes back to reread the same text."} : undefined,
       publicAnswers:answers.length ? {answers,
         guidance:"These speakers know and freely share these facts. Answer the relevant parts of each question, including any known way forward. Do not deny knowledge they have. Distinguish knowing a route from guaranteeing its safety. Leave unrelated details unspoken."} : undefined,
       proposedOnly: operations.some(o => o.target || o.ordered || o.requestedTransfer) ? operations : undefined,

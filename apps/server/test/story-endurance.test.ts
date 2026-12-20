@@ -44,6 +44,32 @@ test("a private physical setback cautions a later attempt without sharing its hi
   assert.equal(packet("Secure the cart").changedOpportunity,undefined);
 });
 
+test("a shared reading supplies a conditional speaker lead only for its own topic",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,ruleset:RULESET,...brief});
+  const area=plan.areas[0];
+  plan.npcs[0]={...plan.npcs[0],name:"Rosa",areaId:area.id,role:"Harbor pilot"};
+  const account='Rosa says, "The old ferry still calls there."';
+  area.observations=[{kind:"ask",commands:["Ask Rosa about East Bay"],subjects:["East Bay"],
+    requires:"The brass plate says East Bay.",finding:account,question:"Where do you go next?",suggestions:["Look around"]}];
+  const progress={currentAreaId:area.id,quests:[],revision:0,areas:[],paths:[],elapsedMinutes:0,exploration:[]};
+  const party=[{name:"Ada",playerId:"a"},{name:"Ben",playerId:"b"}] as Character[];
+  const memory=emptyMemory();
+  memory.actions=[{actionId:"read",playerId:"a",location:area.name,status:"resolved",witnesses:["a","b"],
+    intent:"Read the brass plate.",evidence:"Ada reads the brass plate. The plate says East Bay."}];
+  const packet=(text="Ask Rosa if she knows where East Bay is.")=>JSON.parse(turnBrief(plan,progress,undefined,memory,
+    party,false,party.map((h,i)=>({playerId:h.playerId!,actionId:`ask${i}`,text})),true).split("\n").at(-1)!);
+  assert.deepEqual(packet().readingFollowUps.followUps[0].actions,[0,1]);
+  assert.equal(packet().readingFollowUps.followUps[0].account,account);
+  assert.equal(packet().publicAnswers,undefined);
+  assert.equal(packet("Ask Rosa about West Bay.").readingFollowUps,undefined);
+  memory.actions[0].witnesses=["a"];
+  assert.equal(packet().readingFollowUps,undefined);
+  memory.actions[0].witnesses=["a","b"];
+  memory.actions[0].status="deferred";
+  assert.equal(packet().readingFollowUps,undefined);
+});
+
 test("compact inspections retrieve only relevant local hooks and keep timing conditions intact",()=>{
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
   const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,ruleset:RULESET,...brief});

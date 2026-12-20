@@ -118,6 +118,36 @@ function publicAccount(finding:string,names:string[]) {
     !/\b(?:secret|privately|promise|give|accept|agree|hand over)\b/i.test(finding);
 }
 
+// Private context only. Keep a conditional account separate from free replies:
+// the narrator must compare the actual reading with the authored prerequisite.
+export function readingFollowUps(plan:CampaignPlan,memory:NarrativeMemory|undefined,view:View,
+  actions:SkillCheckRound["actions"]) {
+  const area=plan.areas.find(a=>a.id===view.areaId);
+  if(!area || !view.witnesses.length || !memory || memory.finale || plan.length!=="one-off") return [];
+  return area.observations?.flatMap(o=>{
+    if(o.kind!=="ask" || !o.requires || superseded(memory,o.finding) || superseded(memory,o.requires)) return [];
+    const match=command(o.requires).match(/^([\p{L} -]+) says ([\p{L} -]+)$/u);
+    if(!match || !o.subjects.some(s=>command(s)===match[2])) return [];
+    const [,source,topic]=match;
+    const reading=memory.actions?.find(a=>a.location===area.name && a.status==="resolved" &&
+      view.witnesses.every(id=>a.witnesses?.includes(id)) && a.evidence && !superseded(memory,a.evidence) &&
+      `${command(a.intent)} `.startsWith(`read ${source} `) &&
+      ["read","reads"].some(verb=>` ${command(a.evidence!)} `.includes(` ${verb} ${source} `)) &&
+      ` ${command(a.evidence)} `.includes(` ${source.split(" ").at(-1)} says ${topic} `));
+    if(!reading) return [];
+    const asked=actions.flatMap((a,i)=>{
+      const request=directRequest(a.text);
+      const question=command(request).match(/^ask (.+?) (?:about|if|whether|where|what|how) (.+)$/);
+      if(!question || !view.witnesses.includes(a.playerId) || !` ${question[2]} `.includes(` ${topic} `)) return [];
+      const contacts=localContacts(plan,memory,view,request).filter(c=>c.names.includes(question[1]));
+      if(contacts.length!==1 || !publicAccount(o.finding,contacts[0].names) ||
+        !o.commands?.some(c=>command(c)===`ask ${question[1]} about ${topic}`)) return [];
+      return [i];
+    });
+    return asked.length ? [{actions:asked,requires:o.requires,heard:reading.evidence,account:o.finding}] : [];
+  }) ?? [];
+}
+
 /** A custom question can use the same public knowledge as a menu reply.
  * This is narrator context only; it grants neither disclosure nor a receipt. */
 export function publicAnswers(plan:CampaignPlan,memory:NarrativeMemory|undefined,view:View,

@@ -660,6 +660,12 @@ receipt and the roster warning. The shared shutter test in
 `story-key-bank.test.ts` verifies that an extra opening still fails
 adjudication and an unrelated gate remains in the warning.
 
+`readingFollowUps` supplies private narrator context for a named local
+speaker asked about the text of a sign or label. A resolved reading and
+its words must be witnessed by the full audience. The narrator still
+checks the authored prerequisite; this grants no dialogue or progress.
+See the harbor pilot case in `story-endurance.test.ts`.
+
 When comparing a witnessed spring or foothold test with two heard clues,
 `compareHeardClues` distinguishes physical feedback from the mapping the
 players must deduce. Only the exact non-informative test qualifies; a
