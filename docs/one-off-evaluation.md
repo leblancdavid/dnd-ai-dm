@@ -5,6 +5,20 @@ boundaries and how to turn a live failure into a regression test.
 
 ## Checking the Christmas table
 
+Batch 36 (`215755a`, version 5, balanced Standard, mixed input, seed 211)
+sampled one game at each of the 28 supported tables. The profile differed
+by level, so level comparisons are confounded. There were 27 verified
+endings, 26 clean reviews, 296/299 correct and valid intentions, 270/270
+executable suggestions and 27/27 unaided listener solves. Narration averaged
+4.54, payoff 4.71, agency 4.93 and participation 4.86. One reviewer wanted
+the winning deduction supplied. Leave it to the players. The level-5 quartet
+hit the same conflicting catch as batch 34. An eight-seat level-4 review
+could not confirm the march was heard from the combat record alone.
+`preparedEnding` now echoes the optional `publicCoda` only for the latest
+matching local combat result with exact earned text and all current witnesses.
+The two ending tests cover both prices, absent evidence, a private result
+and a missed deadline. The callback never supplies proof of victory.
+
 Batch 34 (8cdd7a9, version 5, mixed party and input, Standard level 3,
 6–8 seats, seed 419) had 14/15 clean verified endings, 160/163 correct and
 valid intentions and 150/150 executable suggestions. The eight-seat impatient

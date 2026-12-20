@@ -983,8 +983,7 @@ export function combatChallenge(plan: CampaignPlan, progress: CampaignProgress, 
   const quote=success ? challenge.success : challenge.failure;
   if(bonus && end==="victory") {
     const earned=earnedTeamBonus(state,bonus.byRound);
-    const result=earned ? bonus.reward[0].toUpperCase()+bonus.reward.slice(1) : bonus.missed;
-    return {areaId:bound.areaId,subject:bonus.goal,quote:`${quote} ${result}`,earned};
+    return {areaId:bound.areaId,subject:bonus.goal,quote:earned ? bonus.earnedQuote : `${quote} ${bonus.missed}`,earned};
   }
   return { areaId: bound.areaId, subject: challenge.goal, quote };
 }

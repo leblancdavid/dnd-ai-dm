@@ -5,6 +5,7 @@ import type { StoryUpdate } from "./story-memory";
 import { npcPresence } from "./story-presence";
 import { readyGroups, groupInvitation } from "./story-transport";
 import { publicAftermath } from "./one-off";
+import { teamBonus } from "./story-roster";
 import { recordDetour, travelObstacle, travelParty } from "./story-route";
 import { preparations,readyRoute } from "./story-readiness";
 import { preparedSequence, command, completed, completedIntent, directRequest, interpret, matchesAction, objectiveCommand, subjectMatch, checkSetback, witnessedResult, confirmsVerb, causalResult, followThrough, helpAndAsk, nonEvent, thwarted } from "./story-intent";
@@ -403,7 +404,13 @@ export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, sta
   const source = narrative.actions?.find(a => a.actionId === finale.proof!.actionId);
   const objective = plan.mainStory.climax.routes?.[finale.route]?.objective;
   const ending=publicAftermath(plan,finale.route);
-  const callback=ending?.later && branchCoda(plan,narrative,witnesses);
+  const battle=plan.encounters[plan.mainStory.climax.encounterIndex];
+  const bonus=battle && teamBonus(battle,witnesses.length);
+  const receipt=bonus?.publicCoda && narrative.ledger?.find(e=>e.kind==="combat" &&
+    e.areaId===battle.areaId && e.subject===bonus.goal);
+  const celebration=receipt && receipt.quote===bonus?.earnedQuote &&
+    witnesses.every(id=>receipt.witnesses.includes(id)) ? bonus.publicCoda : undefined;
+  const callback=ending?.later && [branchCoda(plan,narrative,witnesses),celebration].filter(Boolean).join(" ");
   const epilogue=callback && ending?.later ? ending.text.replace(ending.later,`${callback} ${ending.later}`) : ending?.text;
   if (narrative.actions?.some(a=>a.release)) return;
   if (epilogue && plan.mainStory.climax.routes?.some(r=>{

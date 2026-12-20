@@ -137,6 +137,7 @@ const encounterPrep = z.object({
     teamBonus:z.object({
       minPlayers:partySize, byRound:z.number().int().min(1).max(20),
       reward:z.string().trim().min(1).max(100), missed:z.string().trim().min(1).max(100),
+      publicCoda:z.string().trim().min(1).max(140).optional(),
     }).optional().describe("Optional public flourish for a timely protect victory with every hero standing. Never gates the main quest."),
   }).optional(),
   act: z.number().int().min(1).max(12),

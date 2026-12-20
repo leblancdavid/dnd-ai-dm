@@ -7,7 +7,9 @@ export function teamBonus(encounter:CampaignPlan["encounters"][number],players:n
   const challenge=encounter.prep?.challenge;
   const bonus=challenge?.teamBonus;
   if(challenge?.kind!=="protect" || !bonus || players<bonus.minPlayers) return;
-  return {...bonus,goal:`Win by the end of round ${bonus.byRound} with everyone awake and still in the fight`};
+  const reward=bonus.reward[0].toUpperCase()+bonus.reward.slice(1);
+  return {...bonus,goal:`Win by the end of round ${bonus.byRound} with everyone awake and still in the fight`,
+    earnedQuote:`${challenge.success} ${reward}`};
 }
 
 /** Evaluate only after victory, from the final initiative state. */

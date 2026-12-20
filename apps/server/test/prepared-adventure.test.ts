@@ -17,7 +17,7 @@ import { preparedObservation } from "../src/story-director";
 import { checkStoryUpdate, puzzlePromptError, rememberScene } from "../src/story-memory";
 import { loadAdventure } from "../src/prepared-adventure";
 import { generateScenario } from "../src/scenario";
-import { achieved, applyFollowUps, branchEffects } from "../src/story-director";
+import { achieved, applyFollowUps, branchEffects, combatChallenge, record } from "../src/story-director";
 import { checkSetback, objectivePassage } from "../src/story-intent";
 import { pendingBattlePuzzle } from "../src/story-progression";
 import { bypassDecision, compareHeardClues, locksBoard, preparedMove, preparedPassage, requestsControl, socketDecision, solvedMoves, writtenClue } from "../src/story-puzzles";
@@ -1564,6 +1564,21 @@ test(`${input.preparedAdventure} L${input.levelRange.min} seats ${input.partyRan
     if (outcome==="bypassed") assert.equal(closing,undefined);
     else if(input.preparedAdventure==="christmas-star") {
       assert.match(closing!.epilogue,route===0 ? /candles/ : /sunrise/);
+      if(view.witnesses.length>=6) {
+        const state={round:4,storyClimax:true,combatants:view.witnesses.map(()=>({kind:"pc",hp:3}))} as import("@dnd/shared").CombatState;
+        for(const hero of state.combatants) hero.conditions=[];
+        const quote=combatChallenge(plan,progress,state,"victory")!;
+        const finish=()=>preparedEnding(play,progress,["climax"],true,view.witnesses)!.epilogue;
+        assert.doesNotMatch(finish(),/victory march/);
+        record(memory,{...view,witnesses:view.witnesses.slice(1)},"combat",quote.subject,quote.quote);
+        assert.doesNotMatch(finish(),/victory march/);
+        record(memory,view,"combat",quote.subject,quote.quote);
+        assert.match(finish(),/victory march/);
+        state.round=5;
+        const late=combatChallenge(plan,progress,state,"victory")!;
+        record(memory,view,"combat",late.subject,late.quote);
+        assert.doesNotMatch(finish(),/victory march/);
+      }
       if(input.partyRange.min!==2 || input.levelRange.min!==3) continue;
       const lost={...benchmarkParty(1,3,BENCHMARK_PARTY)[0],name:"Dax",playerId:"b",hp:0,life:{status:"dead" as const}};
       const ending=(hero:typeof lost)=>preparedEnding(play,progress,["climax"],true,view.witnesses,[hero])!.epilogue;
