@@ -16,7 +16,7 @@ import { puzzleActionEvidence, solvedMoves, writtenClue } from "./story-puzzles"
 import { characterNarrationName } from "./story-narration";
 import { unansweredQuote } from "./story-round";
 import { openingQuestionsOnly } from "./moving-items";
-import { blockedStations, clearedGuard, encounterPassage, guardedApproach, nextBattle, travelObstacle } from "./story-route";
+import { blockedStations, clearedGuard, encounterPassage, guardedApproach, nextBattle, openedDestination, travelObstacle } from "./story-route";
 import { rosterView } from "./story-roster";
 import { clauses, interactions, transfer } from "./story-operations";
 import { audiencePace, oneOffDirection } from "./one-off";
@@ -92,9 +92,17 @@ export function revealedExit(plan:CampaignPlan,area:string,index:number,result:s
   if (plan.length!=="one-off" || plan.preparation?.puzzles[index]?.areaId!==area ||
       superseded(memory,result) || /\b(?:not|no|never|unless|if|might|could|blocked|guarded|closed|locked|unsafe)\b/i.test(result)) return;
   const directions=[...result.matchAll(/\b(?:path|way|passage|route|road|track|bridge|stairs|trail|lane|walkway) (?:to|toward|into) (?:the )?([\p{L} ’'-]+?)(?=[.,;!]|$)/giu)];
-  if (directions.length!==1) return;
-  const name=command(directions[0][1]);
-  const matches=plan.areas.filter(a=>command(a.name)===name || command(a.name).endsWith(` ${name}`));
+  const mechanics=plan.preparation.puzzles[index].mechanics;
+  const proof=mechanics?.proof?.result;
+  // The backup may shorten "passage door" to "door". Require the same
+  // destination in the actual opening clause before the price.
+  const destination=proof && openedDestination(proof);
+  const opened=destination && (result===proof || result===mechanics?.bypassCost &&
+    openedDestination(result.split(/,? and /i)[0])===destination) ? destination : undefined;
+  if (directions.length!==(opened ? 0 : 1)) return;
+  const name=command(opened ?? directions[0][1]);
+  const matches=plan.areas.filter(a=>opened ? a.name.toLowerCase().replace(/^the /,"")===opened :
+    command(a.name)===name || command(a.name).endsWith(` ${name}`));
   if (matches.length!==1) return;
   const exit=matches[0];
   if (exit.id===area || exit.name.length>120 || !plan.routes.some(r=>r.from===area && r.to===exit.id || r.to===area && r.from===exit.id) ||

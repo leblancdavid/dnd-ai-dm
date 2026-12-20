@@ -1356,10 +1356,18 @@ test("a public grant or a travelled detour clears only the earlier handoff, neve
   assert.equal(bypassed.defeatedEncounters,undefined);
   const path="The shutter lifts, revealing a path to the High Lock Chamber.";
   assert.equal(revealedExit(plan,from,1,path,settled)?.id,to);
+  const gate=`The east gate opens to ${plan.areas.find(a=>a.id===to)!.name}`;
+  station.mechanics!.proof!.result=`${gate}.`;
+  const paid=station.mechanics!.bypassCost=`${gate.replace("east gate","gate")} and the spare line snaps.`;
+  assert.equal(revealedExit(plan,from,1,`${gate}.`,settled)?.id,to);
+  assert.equal(revealedExit(plan,from,1,paid,settled)?.id,to);
+  assert.equal(revealedExit(plan,from,1,"The spare line snaps.",settled),undefined);
+  assert.equal(revealedExit(plan,from,1,`${gate} and the bridge collapses.`,settled),undefined);
   assert.equal(revealedExit(plan,from,1,path.replace("a path","a blocked path"),settled),undefined);
   guard.prep!.aftermath="The road opens.";
   assert.equal(leave([0,1]).passages,undefined);
   assert.equal(revealedExit(plan,from,1,path,settled),undefined);
+  assert.equal(revealedExit(plan,from,1,paid,settled),undefined);
 });
 
 test("the private rehearsal binds each exposed pin to the real key press, including wrong presses",()=>{

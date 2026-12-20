@@ -1015,6 +1015,10 @@ footing does not. `passageGate` also checks named tracks, trails and
 exits: “The track opens to Port” blocks travel to Port until resolution.
 A conditional opening or a different destination leaves that journey
 alone. The partial tune test exercises this through `applyProgressCommand`.
+After the solve, `revealedExit` uses the same destination check to
+offer travel. A paid backup must state the same opening in its own
+result. The destination still has to be unique, adjacent and accessible.
+This gives players the choice to move or stay without moving them.
 `bypassConsent` keeps the whole cost in the suggested action, including
 both clauses when the backup opens a way and consumes an item.
 

@@ -37,6 +37,12 @@ export function moveCargo(memory:NarrativeMemory|undefined,party:Character[],fro
 const qualified = (sentence:string) =>
   /\b(?:if|unless|might|could|would|may|never|not|cannot|without|no longer)\b|n['’]t\b/i.test(sentence);
 
+export function openedDestination(effect:string) {
+  const sentence=effect.toLowerCase().split(/(?<=[.!?])\s+/).at(-1)!;
+  if (qualified(sentence)) return;
+  return sentence.match(/\b(?:hatch|latch|door|doorway|gate|path|track|trail|route|exit|barrier|passage|way|bridge|walkway) (?:opens|lifts|rises|lowers|is clear|unlocks) (?:toward|into|to) (?:the )?([^.!?]+)[.!?]?$/)?.[1];
+}
+
 // A route is not a general lock on exploration. Require an authored physical
 // opening naming this exit, not just a recommended next stop or a clue.
 export function passageGate(plan:CampaignPlan,from:string,to:string,settled:Set<number>) {
@@ -54,12 +60,8 @@ export function passageGate(plan:CampaignPlan,from:string,to:string,settled:Set<
   for (const beat of plan.oneOffRoute ?? []) {
     if (beat.kind!=="puzzle" || settled.has(beat.index)) continue;
     const puzzle=plan.preparation?.puzzles[beat.index];
-    const effect=puzzle?.mechanics?.proof?.result.toLowerCase();
-    if (puzzle?.areaId!==from || !effect) continue;
-    const sentence=effect.split(/(?<=[.!?])\s+/).at(-1)!;
-    if (qualified(sentence)) continue;
-    const opens=sentence.match(/\b(?:hatch|latch|door|doorway|gate|path|track|trail|route|exit|barrier|passage|way|bridge|walkway) (?:opens|lifts|rises|lowers|is clear|unlocks) (?:toward|into|to) (?:the )?([^.!?]+)[.!?]?$/);
-    if (opens?.[1]===destination) return puzzle;
+    const effect=puzzle?.mechanics?.proof?.result;
+    if (puzzle?.areaId===from && effect && openedDestination(effect)===destination) return puzzle;
   }
 }
 
