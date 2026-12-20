@@ -31,6 +31,17 @@ export function preparedAppeal(scene:Omit<Scene,"party">,text:string) {
   return {skill:"persuasion" as const,dc:option.prepared.dc,reason:option.reason};
 }
 
+/** Only an active earlier encounter can offer this choice. Preparing the
+ * menu neither grants permission nor commits the party to combat. */
+export function guardedMenu(scene:Omit<Scene,"party">) {
+  const option=passageOption(scene);
+  if(!option?.prepared) return;
+  const check=preparedAppeal(scene,option.text);
+  if(!check) return;
+  return {playerId:null,question:`The ${option.terms.defenders} guard the way ahead. Do you ask for passage, confront them or step back?`,
+    suggestions:[option.text,"Confront the opposition","Step back"],suggestionChecks:[check,null,null]};
+}
+
 export function prepareMenu(scene:Scene,menu:Menu) {
   const suggestionChecks=menu.suggestionChecks?.map((check,i)=>{
     if (menu.suggestionAudiences?.[i] || check?.skill!=="persuasion") return check;

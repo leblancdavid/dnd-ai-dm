@@ -16,7 +16,7 @@ import { runDmTurn, type GuideUsage } from "./dm";
 import { assessTurn, commitTurn, type ReplayTurn } from "./story-replay";
 import { storyNarration } from "./story-narration";
 import { actionCheckId, mergeOutcomes, recoverAfterRound, selectedTerms, storyAdjudication, submitStoryRound } from "./story-adjudication";
-import { prepareMenu } from "./story-options";
+import { guardedMenu, prepareMenu } from "./story-options";
 import { join } from "node:path";
 import { env } from "./env";
 import { mockScenario } from "./mock-scenario";
@@ -426,15 +426,16 @@ async function* playtest(): AsyncGenerator<Beat> {
         : {warning:rosterView(plan,encounterIndex,party.length).setup,
           question:"How do you respond to the threat? You can confront it, prepare, or step back."});
       announced.add(encounterIndex);
+      const guard=early!==undefined ? guardedMenu({plan,here:area.id,memory,settled:completed}) : undefined;
+      handoff=guard?.question ?? intro.question;
       // The local puzzle handoff may already contain the whole warning.
       // Keep the review transcript aligned with what the table heard.
       if(!authored || !history.at(-1)?.content.includes(intro.warning)) {
         append(intro.warning);
-        transcript.push(intro);
+        transcript.push({...intro,question:handoff});
       }
-      handoff=intro.question;
       if (finale) firstWarning={location:area.name,quote:intro.warning};
-      pendingPrompt=authored ? {playerId:null,question:intro.question,suggestions:authored.suggestions,suggestionChecks:[null,null]} : undefined;
+      pendingPrompt=authored ? {playerId:null,question:intro.question,suggestions:authored.suggestions,suggestionChecks:[null,null]} : guard;
     }
     const prep=finale && step.phase==="preparation" ? step.choice : undefined;
     if (prep && !pendingPrompt) {

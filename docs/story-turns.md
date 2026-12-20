@@ -715,6 +715,12 @@ route. Permission still needs the specific passage roll and receipt.
 to avoid frightening others. It does not establish anyone's reaction.
 The canal test checks both simultaneous requests and added conditions.
 
+`guardedMenu` in `story-options.ts` gives a checked appeal alongside
+confrontation and withdrawal at an active prepared exit. The local
+device handoff and simulation warning use the same menu. Recheck the
+exit when compiling the selected action. A closed puzzle, defeated
+defenders or a different location must not offer this concession.
+
 `preservesPassengers` filters both the DM's proposed journey options
 and the saved clarification. When a player asks a guide to bring a
 group, offering to take the guide alone can strand the group. Resolve

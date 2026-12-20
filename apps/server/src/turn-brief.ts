@@ -11,7 +11,7 @@ import { finaleHere, progressionQuestion, settledPuzzles, storyProgression, wait
 import { climaxArea, direct, directorBrief, localContacts, publicAnswers, puzzleLead, puzzleReturn, readingFollowUps, recalledAnswers, witnessedTerms } from "./story-director";
 import { command, directRequest, inspectionKey, interpret, objectiveCommand } from "./story-intent";
 import { challengeArea } from "./story-benefits";
-import { passageOption, preparedAppeal } from "./story-options";
+import { guardedMenu, passageOption } from "./story-options";
 import { puzzleActionEvidence, solvedMoves, writtenClue } from "./story-puzzles";
 import { characterNarrationName } from "./story-narration";
 import { unansweredQuote } from "./story-round";
@@ -231,9 +231,7 @@ export function obstacleDecision(plan:CampaignPlan, memory:NarrativeMemory|undef
           a.location===view.location && a.status==="resolved" && a.evidence &&
           view.witnesses.every(id=>a.witnesses?.includes(id)) &&
           addressed(a.intent,a.evidence) && !superseded(memory,a.evidence))) {
-        const check=preparedAppeal(scene,option.text);
-        if (check) return {question:`Do you ask the ${option.terms.defenders} for passage, confront them or step back?`,
-          suggestions:[option.text,"Confront the opposition","Step back"],suggestionChecks:[check,null,null]};
+        return guardedMenu(scene);
       }
     }
     const refusal=/\b(?:won['’]t|can['’]t|will not|cannot|refuses? to) (?:let (?:you|the party) (?:through|pass|by)|allow passage|stand aside)\b/i;

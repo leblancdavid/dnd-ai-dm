@@ -58,6 +58,7 @@ import { clauses, conflict, permissionFor, permissionRequest, promisedCollection
 import { climaxArea, confrontationMenu, heardPuzzleFacts, localContacts, preparedObservation, puzzleLead, questionLead, requestedServing, witnessedReplies } from "./story-director";
 import { deferredOutcomes, interruptedExchange, sharedRequest, unansweredRound } from "./story-round";
 import { rosterView } from "./story-roster";
+import { guardedMenu } from "./story-options";
 import { unavailableStations } from "./story-route";
 import { inputDecision } from "./story-puzzles";
 
@@ -792,6 +793,8 @@ export async function runDmTurn(args: SkillActions & {
           storyProgression(args.plan,args.memory,new Set([...settled,test.index]),local.id).phase==="final-battle"
           ? confrontationMenu(args.plan,local.id,test.index,context.party.filter(h=>h.playerId).length,
               args.memory,context.party.flatMap(h=>h.playerId ? [h.playerId] : []),solo.actionId) : undefined;
+        const guard=solved && !warning && !args.scene && args.plan && local && args.battleWon===false
+          ? guardedMenu({plan:args.plan,here:local.id,memory:args.memory,settled:new Set([...settled,test.index])}) : undefined;
         const narration=orient ? `${mechanic.orientation}\n\n${passage}` : warning ? `${passage}\n\n${warning.warning}` : passage;
         onEvent({type:"text",value:narration});
         const onward = solved && args.plan && local && args.battleWon === false &&
@@ -838,7 +841,7 @@ export async function runDmTurn(args: SkillActions & {
             choice ? choice.suggestions :
             socket ? ["Pull the handle","Lift the peg"] : selector ? ["Pull the signal lever","Inspect the selector"] :
             ["Compare the result with the clues","Inspect the controls"],suggestionChecks:choice ? choice.suggestions.map(()=>null) : [null,null],
-          story:{puzzle:test,outcomes:[{action:0,status:"resolved",quote:passage}]}});
+          ...guard,story:{puzzle:test,outcomes:[{action:0,status:"resolved",quote:passage}]}});
         if (result.ok || !args.resetDraft?.()) return {text:narration,toolEvents:[],promptRejected:!result.ok};
       }
     }

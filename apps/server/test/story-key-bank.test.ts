@@ -12,7 +12,7 @@ import { checkDisposition, controlSnapshot, emptyMemory, recoveryDecision, track
 import { applyRoundEffects } from "../src/story-effects";
 import { climaxBlock, earlierEncounterHere, finaleHere, progressionQuestion, progressionTrace, remainingControls, storyProgression } from "../src/story-progression";
 import { actionCheckId, storyAdjudication } from "../src/story-adjudication";
-import { compileOptions, currentOption, prepareMenu, selectedMove, selectedTerms } from "../src/story-options";
+import { compileOptions, currentOption, guardedMenu, prepareMenu, selectedMove, selectedTerms } from "../src/story-options";
 import { boundedAttempt } from "../src/story-ruling";
 import { localProposal } from "../src/story-local";
 import { clauses } from "../src/story-operations";
@@ -424,9 +424,15 @@ function guardedRoute() {
 
 test("repeated public questions offer a separate prepared appeal while the exit is guarded",()=>{
   const {plan,index,from,to,settled,witnesses}=guardedRoute();
+  plan.encounters[index].prep!.trigger="After puzzle 1 is solved, the workers guard the barricade.";
   plan.encounters[index].prep!.passage={to,defenders:"workers",motive:"Keep the canal safe.",boundary:"They stay here.",dc:15};
   const location=plan.areas[0].name;
   const memory=emptyMemory();
+  const scene={plan,here:from,memory,settled};
+  assert.equal(guardedMenu({...scene,settled:new Set()}),undefined);
+  assert.equal(guardedMenu({...scene,here:to}),undefined);
+  const first=guardedMenu(scene)!;
+  assert.equal(prepareMenu({...scene,party:[]},first).operations?.[0]?.kind,"passage");
   const ask=()=>obstacleDecision(plan,memory,{areaId:from,location,witnesses},settled,
     "Ask the workers about the canal.",{action:0,status:"resolved",quote:"Ada asks the workers about the canal. They describe the current."});
   assert.equal(ask(),undefined);
@@ -435,11 +441,13 @@ test("repeated public questions offer a separate prepared appeal while the exit 
   assert.equal(ask(),undefined);
   memory.actions[0].witnesses=witnesses;
   const offer=ask()!;
+  assert.deepEqual(offer,first);
   assert.equal(offer.suggestions[0],"Ask the workers for passage");
   assert.equal(offer.suggestionChecks[0]?.dc,15);
   assert.equal(nextBattle(plan,memory,settled),index);
   memory.defeatedEncounters=[index];
   assert.equal(ask(),undefined);
+  assert.equal(guardedMenu(scene),undefined);
 });
 
 test("a future inspection in a passage request earns access without performing the inspection",()=>{
