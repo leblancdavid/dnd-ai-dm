@@ -194,6 +194,14 @@ finale inventory and pre-choice explanation for that repair. Rehearse
 the revised cause on both puzzle paths; a communication channel alone
 does not prove that anyone spoke, agreed or traveled.
 
+`adventure_rehearsal` receives `spokenFinale` separately from private
+notes. Check the short path through battle and the chosen command.
+Private notes can promise an exchange the players never hear. A frozen
+Twelve Nights retest at `60b30c7` finished both longer games cleanly
+but scored 3/5 on payoff in both: the personal goodbye stayed in the
+notes. The provider integration test checks each route's read-aloud
+fields. No private ending text is copied into live narration.
+
 At `0fdcfd8`, version 6, three frozen-plan retests verified all three
 endings, 46/46 correct and valid intentions and 36/36 executable
 suggestions. Gift of Thaw (one hour) finished clean. Twelve Nights

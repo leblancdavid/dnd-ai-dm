@@ -968,6 +968,9 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             "Mara Vell watches the flood recede from the ferry steps. Later, she serves breakfast to the ferrymen again.");
           assert.ok(!draft.story.climax.routes[0].objective.commands.includes("Free the bell if Mara agrees"));
           assert.ok(draft.puzzles.length && draft.story.climax.requiredBattle && draft.story.climax.routes.length >= 2);
+          assert.deepEqual(draft.spokenFinale,draft.story.climax.routes.map(({objective:o}:{
+            objective:{explanation:string;commands:string[];result:string;aftermath:string}
+          })=>({explanation:o.explanation,command:o.commands[0],result:o.result,noBypassImage:o.aftermath})));
           assert.ok(draft.route.length && draft.paths.length);
           const blockers=[];
           if (draftRequests===2 && repairs===2) {
