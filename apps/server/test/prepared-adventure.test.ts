@@ -993,6 +993,15 @@ test("two readers at a moving supply's destination hear the same complete public
     assert.ok(assessTurn(turn).accepted);
     const saved=commitTurn(turn,true);
     assert.equal(saved.actions?.filter(a=>a.evidence?.includes(notice.finding)).length,2);
+    const after=emptyMemory();
+    if(place==="ferry dock") notice.readableAfter=["loading"];
+    record(after,view,"branch",place==="cake stall" ? "parcels" : "loading","The boxes are stacked.");
+    const read=()=>preparedObservation(plan,area.id,after,`Read the ${label}`,"Ada");
+    const story=read()?.prompt.story;
+    assert.ok(story && "fact" in story);
+    assert.equal(story.fact,notice.finding);
+    record(after,view,"branch","flood","Water covers the notice.");
+    assert.equal(read(),undefined);
     assert.equal(preparedObservation(plan,area.id,emptyMemory(),`Read the ${label} beside the castle.`,"Ada"),undefined);
   }
 });
@@ -1316,6 +1325,15 @@ test("a safe light test and a clue reading leave the socket deduction to the pla
   assert.equal(right?.moves?.length,1);
   assert.deepEqual(move("Place the peg in the right socket and preview it"),right);
   assert.deepEqual(move("Place the peg in the right socket to check its light."),right);
+  for(const side of ["left","middle","right"]) {
+    const placement=`Place the peg in the ${side} socket`;
+    const request=`${placement} to preview its sound`;
+    const result=move(request+".")!;
+    assert.deepEqual(result,move(placement));
+    assert.equal(result.moves?.length,1);
+    assert.match(result.quote,/No sound plays until you pull the handle/);
+    assert.equal(move(request+" if safe."),undefined);
+  }
   assert.equal(move("Place the peg in the right socket and preview it if safe."),undefined);
   assert.equal(move("Place the peg in the right socket to test it if safe."),undefined);
   assert.deepEqual(preview,move("Place the peg in the left socket"));
@@ -1343,6 +1361,7 @@ test("a free reset and new preview remain one reversible operation, with no impl
   const state={index:0,setting:"Test the left socket",completedSteps:0};
   const move=(text:string)=>preparedMove(plan,p.areaId,text,new Set(),[state]);
   const expected=move("Lift the peg and place it in the middle socket");
+  assert.equal(preparedMove(plan,p.areaId,"Place the peg in the right socket to preview its sound.",new Set()),undefined);
   assert.equal(expected?.reposition,"lift");
   assert.equal(expected?.kind,"progress");
   for(const text of ["Lift the peg, place it in the middle socket, and inspect the preview light.",

@@ -8,6 +8,7 @@ import { command, directRequest, inspectionKey, interpret, words, nonEvent, thwa
 type Puzzle = NonNullable<CampaignPlan["preparation"]>["puzzles"][number];
 type Event = NonNullable<StoryUpdate["puzzle"]> & {pin?:string; reposition?:"lift"|"keep"; inspected?:true};
 const sides = ["left","middle","right"];
+const silentPreview=" No sound plays until you pull the handle.";
 const freeReset = (p:Puzzle)=>p.mechanics?.socketBoard?.reset==="free" || /\breset freely\b/i.test(p.mechanics?.rule ?? "");
 const hasPreview = (p:Puzzle)=>!!p.mechanics?.socketBoard || /\bpreview\w*/i.test(p.mechanics?.rule ?? "");
 function bankSide(puzzle:Puzzle) {
@@ -375,6 +376,12 @@ function operation(intent: string, puzzle: Puzzle) {
       intent=intent.replace(/^((?:take|follow) the (?:left|middle|right) (?:path|trail)) towards? the release[.!]?$/i,"$1");
   }
   if (puzzle.mechanics?.socketBoard) {
+    // A mistaken expectation about a safe preview is not a commitment.
+    // Only accept it if this very setting explains the limit to the player.
+    const sound=intent.match(/^((?:place|put|insert|set|move) (?:the )?peg (?:in|into|to) (?:the )?(left|middle|right) socket) to preview (?:its|the) sound[.!]?$/i);
+    if(sound && puzzle.mechanics.moves?.some(m=>!m.at && !m.locksUntilBypass &&
+        m.response.endsWith(silentPreview) && socketPreview(puzzle,m.action)?.position===sound[2].toLowerCase()))
+      intent=sound[1];
     // A terminal count is unambiguous. "Once the lamp lights" is a
     // condition and must still reach the normal clarification guard.
     intent=intent.replace(/^(pull (?:the )?(?:[\p{L}-]+ )?handle) once[.!]?$/iu,"$1");
@@ -1581,7 +1588,8 @@ export function puzzlePlanError(puzzle: Puzzle, young = false) {
   if (board && (bank || steps.length!==2 || !moves.some(m=>m.at===1 && m.effect==="advance" &&
       command(m.action)==="pull handle" && m.response===proof?.result) ||
       !moves.some(m=>m.at===1 && m.effect==="test" && command(m.action)==="lift peg") ||
-      sides.some((side,i)=>!moves.some(m=>!m.at && m.response.replace(/^An /,"A ")===`A ${board.previews[i]} line appears while the peg rests there.` &&
+      sides.some((side,i)=>!moves.some(m=>!m.at && [".","."+silentPreview].some(end=>
+        m.response.replace(/^An /,"A ")===`A ${board.previews[i]} line appears while the peg rests there${end}`) &&
         (m.effect==="advance" && command(m.action)===`place peg in ${side} socket` ||
          m.effect==="test" && (board.wrongCommit ? !m.demonstration : !!m.demonstration) && command(m.action)===`test ${side} socket`)))))
     return "The socket previews, demonstrations, reset, handle and final proof must agree.";

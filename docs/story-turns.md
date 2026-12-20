@@ -723,6 +723,18 @@ cannot establish which tube was examined. Check every authored alias with
 the public receipt test in `prepared-adventure.test.ts`.
 See the greenhouse example in `prepared-adventure.test.ts`.
 
+Hearing a sound and previewing a light are distinct operations. For the
+singing clock, “place the peg in the right socket to preview its sound”
+places it once and explains the silence. `story-puzzles.ts` requires that
+explanation in the selected move's feedback. A different board without it
+still needs clarification. Never infer permission to pull the handle.
+
+In `story-director.ts`, `readableAfter` lists the branch subjects that
+leave a public notice and its leads intact. Include the matching follow-up
+subjects as well. For example, wet wrapping paper leaves the delivery list
+readable. An unlisted change, combat or conflicting world fact still blocks
+the prepared reading. See the ferry notice in `prepared-adventure.test.ts`.
+
 Several heroes may choose the same physical rescue. One miss cannot destroy
 the very object the other just saved. `preparedBenefits` in `story-benefits.ts`
 uses a challenge's optional `sharedMiss` only for distinct heroes with

@@ -5,6 +5,17 @@ boundaries and how to turn a live failure into a regression test.
 
 ## Checking the Christmas table
 
+Large-table rehearsals (balanced, level 3 Standard, mixed input, all five
+profiles at 6–8 seats, version 6) each verified 15 endings and graded 13
+clean. Batch 38 (`06ed0a0`, seed 419) scored 171/171 valid intentions,
+157/157 executable suggestions, narration 4.33 and payoff 4.80. Two reviews
+missed the march. Batch 39 (`ec6bfe5`, seed 691) scored 170/174, 160/160,
+4.60 and 4.80 respectively. One review missed the march and another found
+a leading question after a shared reading. Two intention judgments wanted
+the winning deduction and two came from a repeated sound preview request.
+The saved grades predate the callback, stable reading and silent preview
+fixes. Different seeds and plans prevent a paired comparison.
+
 Batch 36 (`215755a`, version 5, balanced Standard, mixed input, seed 211)
 sampled one game at each of the 28 supported tables. The profile differed
 by level, so level comparisons are confounded. There were 27 verified

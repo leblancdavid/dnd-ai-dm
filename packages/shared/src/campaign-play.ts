@@ -251,6 +251,7 @@ export const CampaignBlueprintSchema = z.object({
     observations: z.array(z.object({
       kind: z.enum(["inspect","read","ask","collect","test"]).optional(),
       steadyToRead:z.object({hazard:key,above:z.array(key).max(4).optional()}).optional().describe("A flapping public notice that two readers can steady in place without taking it."),
+      readableAfter:z.array(key).max(8).optional().describe("Local branch and follow-up subjects that leave this public text and its leads unchanged."),
       publicIntroduction:z.literal(true).optional().describe("Only an opening witness's unconditional public answer."),
       publicReply:z.literal(true).optional().describe("An unconditional local witness account, without terms or state changes."),
       onArrival:z.literal(true).optional().describe("Offer the first public command when the party first enters."),

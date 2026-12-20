@@ -320,8 +320,10 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
       suggestions:lead ? [lead,"Discuss the next step"] : ["Discuss the next step"],suggestionChecks:lead ? [null,null] : [null],
       story:{outcomes:[{action:0,status:"resolved" as const,quote:text}]}}};
   }
+  const unchanged=kind==="read" && !requires && !recall && choices[0].readableAfter;
   if (!decisionKey(question) || unverifiedEnding([finding,question,...suggestions].join(" ")) || superseded(memory, finding) ||
-      memory?.ledger?.some(e => e.areaId === areaId && ((!recall && e.quote === finding) || e.kind === "branch" || e.kind === "combat")) ||
+      memory?.ledger?.some(e => e.areaId === areaId && ((!recall && e.quote === finding) ||
+        e.kind === "branch" && !(unchanged && unchanged.includes(e.subject)) || e.kind === "combat")) ||
       memory?.world?.some(f => f !== prerequisite && subjects.some(alias => command(`${f.subject} ${f.quote}`).includes(command(alias))))) return;
   const action = recall ? "recalls the" : { inspect: "examines the", collect: "takes the", test: "tests the",
     read:verb==="read" ? "reads the" : "examines the", ask: "asks" }[kind];
