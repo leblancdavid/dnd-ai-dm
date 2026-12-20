@@ -236,6 +236,14 @@ valid intentions, 441/443 executable suggestions (two unknown), and
 blocked travel after apparent permission. This predates the guarded
 menu and the spoken finale rehearsal; keep retests separate.
 
+Check the shortest legal path when editing a template. For example,
+preparing a flight board does not establish that the pilot agreed to
+rest stops or that anyone selected them. Make activating the stops part
+of the launch itself. Keep an optional mishap away from the runner or
+the launch can become impossible. Likewise a silent alarm can be a
+concrete price even with people on watch. Re-run the host brief at all
+four durations after edits; old frozen plans retain their own premises.
+
 `advanceDevelopments` can record a distant change privately. A return
 trigger requires a previous visit. If rehearsal expects the players to
 see a remote puzzle event when it happens, `dependencyPassages` can
