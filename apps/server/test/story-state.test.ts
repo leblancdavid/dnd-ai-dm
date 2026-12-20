@@ -1902,6 +1902,14 @@ test("a private speech citation cannot move a local witness or publish their rep
   assert.equal(checkStoryUpdate({},"Mara is absent at Riverfront.",plan,memory,view,[]),null);
   assert.equal(checkStoryUpdate({},"Mara has no recorded arrival here.",plan,gone,view,[]),null);
   assert.match(checkStoryUpdate({},'Mara says, “Good morning.”',plan,gone,view,[])!,/arrival/);
+  const namesake=[{id:"hero",playerId:"a",name:"Mara",hp:10}] as Character[];
+  const question="Mara asks the sailors where they saw the boat.";
+  const ask=(quote:string,intent="Ask the sailors where they saw the boat.")=>checkStoryUpdate(
+    {outcomes:[{action:0,status:"resolved",quote}]},quote,plan,gone,view,[],namesake,[intent],["a"]);
+  assert.equal(ask(`${question} The sailors point downstream.`),null);
+  assert.match(ask(`${question} Mara replies, “It was here.”`)!,/arrival/);
+  assert.match(ask(question,"Ask the bakers where they saw the boat.")!,/arrival/);
+  assert.match(ask(question.replace("Mara",plan.npcs[0].name))!,/arrival/);
   const relay="Ben tells Iris that Mara says the grain is ready.";
   assert.equal(checkStoryUpdate({},relay,plan,gone,view,[]),null);
   assert.match(checkStoryUpdate({},`${relay} Mara nods.`,plan,gone,view,[])!,/arrival/);

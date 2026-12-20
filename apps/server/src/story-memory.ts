@@ -729,7 +729,20 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
           return "That person is already here. Answer the local request without inventing a new arrival.";
         continue;
       }
-      const actsHere = dialogueHere(spoken,names) || spoken.split(/(?<=[.!?])\s+/).some(s=>{
+      // A hero can share an absent resident's given name. Exclude only the
+      // cited hero's question to the submitted recipient, never the reply.
+      let dialogue=spoken;
+      if(names.length>1) for(const o of update.outcomes ?? []) {
+        const id=actorIds[o.action];
+        const hero=id && party.find(h=>h.playerId===id);
+        if(!hero || !view.witnesses.includes(id) || hero.hp<=0 || o.status!=="resolved") continue;
+        const actor=characterNarrationName(hero,party);
+        if(command(actor)!==names[1] || !o.quote.startsWith(`${actor} asks `)) continue;
+        const target=command(intents[o.action] ?? "").match(/^ask (\p{L}+) (?:where|who|why|when|how|what|whether|about)\b/u);
+        if(!target || !command(o.quote).startsWith(`${names[1]} asks ${target[1]} `)) continue;
+        dialogue=dialogue.replace(o.quote,()=>o.quote.slice(actor.length));
+      }
+      const actsHere = dialogueHere(dialogue,names) || dialogue.split(/(?<=[.!?])\s+/).some(s=>{
         if (/\b(?:letter|note|recording|message|through|from|across|over the)\b/i.test(s)) return false;
         // In "Ada tells Jo that Ren says ...", only Ada speaks here.
         // Remove just the embedded attribution, retaining later actions.

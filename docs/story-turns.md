@@ -742,6 +742,12 @@ requires `groupEvidence`, including an earlier public sighting. A guide's
 quoted offer is insufficient. The Summit Refuge case exercises this
 boundary. The prepared invitation and the journey remain separate turns.
 
+In `checkStoryUpdate`, a seated hero and an absent NPC may share a
+given name. For a resolved question, match the hero, action and recipient
+before excluding the hero's opening attribution from the NPC presence
+check. Keep checking replies and full names. See the two Maras in
+`story-state.test.ts`.
+
 `preservesPassengers` filters both the DM's proposed journey options
 and the saved clarification. When a player asks a guide to bring a
 group, offering to take the guide alone can strand the group. Resolve
