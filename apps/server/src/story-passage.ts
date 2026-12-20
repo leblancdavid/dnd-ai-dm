@@ -58,9 +58,19 @@ export function inspectionAppeal(text:string) {
   return match[1].toLowerCase();
 }
 
+export function aidAppeal(text:string) {
+  // "Let us pass and help repair ..." states why the party wants entry.
+  // The grant covers only passage. No repair, promise or NPC aid is implied.
+  const aid=text.trim().match(/^ask the (\p{L}+s) to let (?:us|the party) pass and help (?:restore|repair|rebuild|rescue|protect) the ([\p{L}-]+(?: [\p{L}-]+){0,2})[.!]?$/iu);
+  if(aid && !/\b(?:and|or|if|then|unless|until|before|after|only|without|pay|give|promise|offer|attack|to|in|at|from|for|with|by|through)\b/i.test(aid[2]))
+    return aid[1].toLowerCase();
+}
+
 // Acknowledging a risk is speech, not a promise to remove it. Bind a
 // qualified role only when the encounter actually introduces that role.
 export function accessAppeal(text:string) {
+  const role=aidAppeal(text);
+  if(role) return {role};
   // A declared search is the purpose of entry, not a second action or
   // evidence that the party found anything. Keep named exits intact.
   const purpose=text.match(/ through the (?:gate|door|exit|barricade|passage)( to (?:find|investigate|locate) the [\p{L}-]+(?: [\p{L}-]+){0,3}(?: for the [\p{L}-]+)?)[.!]?$/iu);

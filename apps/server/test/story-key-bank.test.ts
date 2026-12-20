@@ -11,7 +11,7 @@ import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzle
 import { checkDisposition, controlSnapshot, emptyMemory, recoveryDecision, trackActions, withdrawIntent } from "../src/story-state";
 import { applyRoundEffects } from "../src/story-effects";
 import { climaxBlock, earlierEncounterHere, finaleHere, progressionQuestion, progressionTrace, remainingControls, storyProgression } from "../src/story-progression";
-import { actionCheckId } from "../src/story-adjudication";
+import { actionCheckId, storyAdjudication } from "../src/story-adjudication";
 import { compileOptions, currentOption, prepareMenu, selectedMove, selectedTerms } from "../src/story-options";
 import { boundedAttempt } from "../src/story-ruling";
 import { localProposal } from "../src/story-local";
@@ -563,6 +563,23 @@ test("two appeals acknowledging a risk bind to the named defenders and exit",()=
   assert.equal(actionCheckId(plan,from,{...directed,text:through},check),`passage:${index}:ask1`);
   const purpose=through.replace("gate.","gate to find the missing valve for the pump.");
   assert.equal(actionCheckId(plan,from,{...directed,text:purpose},check),`passage:${index}:ask1`);
+  const aid={...directed,text:"Ask the workers to let the party pass and help repair the canal lock."};
+  const binding=actionCheckId(plan,from,aid,check);
+  assert.equal(binding,`passage:${index}:ask1`);
+  const allowed=localProposal({...turn,actions:[aid],results:[{...results[1],challengeId:binding}]});
+  assert.equal(allowed?.kind,"decision");
+  if(allowed?.kind==="decision")
+    assert.equal(allowed.text,"Ben asks the workers for passage. The workers agree to let the party through.");
+  const memory=emptyMemory();
+  memory.mechanisms=[...settled].map(index=>({index,outcome:"solved",progress:"Open.",witnesses}));
+  const unbound=storyAdjudication({plan,memory,party,view:{areaId:from,location:turn.area.name,witnesses},
+    progress:{currentAreaId:from,visitedAreaIds:[from],revision:0,travelledPaths:[],elapsedMinutes:0,exploration:[],quests:[]},
+    stages:[],victory:false,allowInspection:false,
+    round:{party:true,actions:[aid],results:[{...results[1],challengeId:null}]}});
+  const quote='Ben asks the workers for passage. A worker says, “You may go into High Lock Chamber.”';
+  assert.match(unbound.assess(quote,{outcomes:[{action:0,status:"success",quote}]}).error ?? "",/did not grant passage/);
+  for(const extra of ["lock and pay","lock then attack","lock if allowed","lock at sea"])
+    assert.equal(actionCheckId(plan,from,{...aid,text:aid.text.replace("canal lock",extra)},check),null);
   const grant=(challengeId:string,success=true)=>JSON.parse(roundBrief([directed],
     [{...results[1],challengeId,success}],party)).actions[0].passageCheck;
   assert.equal(grant(`passage:${index}:ask1`),true);

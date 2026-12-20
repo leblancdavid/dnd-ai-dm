@@ -146,6 +146,14 @@ defenders and that the concession belongs to the next exit.
 
 ### Generated results and targeted retests
 
+At `0fdcfd8`, version 6, three frozen-plan retests verified all three
+endings, 46/46 correct and valid intentions and 36/36 executable
+suggestions. Gift of Thaw (one hour) finished clean. Twelve Nights
+(two hours) failed an independent listener trial. Missing Star (three
+hours) scored 2 for coherence and pacing after the narrator announced
+permission that the travel rules could not honor. A clean intention
+audit alone misses that failure across turns.
+
 At `55222b5` the complete matrix prepared 16/36, verified 13/36 and
 finished 5/36 clean. There were 301/330 correct and valid intentions,
 236/236 executable suggestions and 10/16 played sessions with a serious

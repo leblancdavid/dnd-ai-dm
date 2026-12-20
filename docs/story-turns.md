@@ -705,6 +705,13 @@ attempt after two public conversations with the defenders. Asking for
 information earns no passage. The canal test in `story-key-bank.test.ts`
 also checks that a private conversation cannot trigger this offer.
 
+A three-hour trial lost fourteen turns to repeated travel attempts after
+a successful general Persuasion roll was narrated as permission to pass.
+`accessAppeal` treats “let the party pass and help repair the canal lock”
+as a request for entry only. `story-adjudication.ts` rejects direct
+spoken permission following an unrelated social success on that guarded
+route. Permission still needs the specific passage roll and receipt.
+
 The device compiler announces names in alphabetical order separately
 from physical positions. A rehearsal interpreted two parallel lists as
 a left-to-right mapping. `story-puzzles.ts` reads both the new list and

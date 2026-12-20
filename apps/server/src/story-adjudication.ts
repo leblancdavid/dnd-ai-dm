@@ -1,5 +1,5 @@
 import type { CampaignPlan, CampaignProgress, Character, NarrativeMemory, RequestDecisionInput, SkillCheckRound, StoryStage } from "@dnd/shared";
-import { currentOption, selectedMove } from "./story-options";
+import { currentOption, passageOption, selectedMove } from "./story-options";
 export { selectedTerms } from "./story-options";
 import { benefitError, challengeId, heroStatus, stabilizationTarget } from "./story-benefits";
 import { accessAppeal, inspectionAppeal, passageCheckId, passageId } from "./story-passage";
@@ -109,8 +109,18 @@ export function storyAdjudication(turn: Turn) {
   // must expose missing physical receipts rather than silently adding them.
   function assess(text: string, update: StoryUpdate) {
     const mismatch = disposition(update);
-    const error = mismatch ?? medicalError(text) ?? checkStoryUpdate(update, text, plan, memory, view, resolved, party, intents, seats, proof);
+    const error = mismatch ?? permissionError(text) ?? medicalError(text) ?? checkStoryUpdate(update, text, plan, memory, view, resolved, party, intents, seats, proof);
     return {mismatch, error};
+  }
+  function permissionError(text:string) {
+    if (!plan || !view.areaId || !round?.results.some(r=>r.skill==="persuasion" && r.success) ||
+        !/[“"](?:All right[.!] )?You (?:may|can) (?:pass|go through|go into|enter|come through)\b/i.test(text)) return;
+    const option=passageOption({plan,here:view.areaId,memory,settled});
+    if (!option?.prepared || !actions.some(a=>` ${command(a.text)} `.includes(` ${option.terms.defenders} `) &&
+        /\b(?:pass|passage|through|enter|entry|access)\b/i.test(a.text))) return;
+    if (!actions.some(({actionId,playerId})=>actionId && round.results.some(r=>r.playerId===playerId && r.success &&
+        r.skill==="persuasion" && r.challengeId===passageId(option.terms.encounter,actionId))))
+      return `This roll did not grant passage. Describe what the conversation earned without allowing entry. Offer “${option.text}” as a separate choice.`;
   }
   // A diagnosis or an attempted rescue cannot change anyone's vital signs.
   // Both adapters pass the actual party after applying the recorded roll.
