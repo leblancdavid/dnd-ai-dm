@@ -5,6 +5,16 @@ boundaries and how to turn a live failure into a regression test.
 
 ## Checking the Christmas table
 
+Batch 41 (`a0a65f2`, version 6, balanced Standard, mixed input, seed 211)
+revisited the level-4 cautious eight and level-5 impatient four, plus
+cooperative and disruptive groups at each of 6–8 seats at level 3. All
+eight games verified cleanly, with 91/91 valid intentions, 83/83 executable
+suggestions and eight unaided solves. The march appeared in all seven
+eligible endings and was absent for the quartet. Narration, coherence,
+agency, participation, fairness, continuity, intent and payoff averaged 5;
+pacing averaged 4.63, engagement and uncertainty 4. These targeted reruns
+share a combat seed and predate the sound preview and notice changes.
+
 Large-table rehearsals (balanced, level 3 Standard, mixed input, all five
 profiles at 6–8 seats, version 6) each verified 15 endings and graded 13
 clean. Batch 38 (`06ed0a0`, seed 419) scored 171/171 valid intentions,
