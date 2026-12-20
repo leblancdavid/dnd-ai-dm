@@ -3,6 +3,24 @@
 See [How the server resolves a story turn](story-turns.md) for the runtime
 boundaries and how to turn a live failure into a regression test.
 
+## Ready-to-play Christmas catalog
+
+Keep the ready catalog, editable briefs and original `christmas-star`
+separate in reports. `ready-gingerbread-uprising`, for example, loads the
+server's authored story. `gingerbread-uprising` selects an editable brief
+for fresh generation. They share a title, so always record the input ID,
+duration and plan hash. A second run of an identical ready adventure
+measures variation in play, not in story generation.
+
+The [framework checks](../apps/server/test/one-off-framework.test.ts)
+exercise 9 stories × 4 durations × 2 arrangements. A separate local
+load check covered all four levels for those 72 configurations, with
+rosters for 2–8 seats. All 72 level-three lobbies also exported and
+imported into an isolated SQLite database. These are structural checks.
+Score actual play separately, including independent listening, intent
+audits, early disclosures and losses. Use `STORY_ADVENTURE` with the
+`ready-` ID and `STORY_HOURS` for the standard arrangement.
+
 ## Generated Christmas templates
 
 Version 8 includes the approach description for a prepared guard encounter.
@@ -256,6 +274,16 @@ correct and valid. Both shorter games deferred paired inspections
 and scored 3/5 for pacing and intent. The three- and four-hour games
 had 32/32 valid intentions. All four scored 4/5 for narration.
 These are four independent drafts with one game apiece.
+
+On the same frozen one- and two-hour Gingerbread drafts at `f96096e`,
+both endings verified, with 22/24 correct and valid intentions and 20/20
+executable suggestions. Both scored 4 for pacing. Only two hours was
+clean; the one-hour review found a spoiler. Fresh Frostgate at `7dd5f93`
+prepared and finished cleanly at one and three hours, with 33/33 valid
+intentions and 31/31 executable suggestions. Two and four hours failed
+preparation. Fresh Snow Globe at `c2e3c3a` verified two and four hours,
+with 32/32 valid intentions and 30/30 executable suggestions. Four hours
+had a postgame audit issue. One and three hours failed preparation.
 
 Version 15 retries a ChatGPT transport interruption once within the
 original postgame request deadline. `group.err` records `retryTransport`.
