@@ -29,6 +29,25 @@ test(`${id} opens a fresh table at the selected level without sending the privat
   await expect(page.getByLabel("Player experience")).toHaveValue("beginner");
 });
 
+test("a returning family can load a four-hour adventure with alternate puzzles",async({page})=>{
+  await page.goto(`http://127.0.0.1:${process.env.LOREKEEPER_TEST_PORT}/#/dm/new`);
+  const picker=page.getByLabel("Scenario template");
+  await picker.selectOption("ready-snow-globe-heist");
+  const alternate=page.getByLabel(/Use alternate puzzles/);
+  await alternate.check();
+  await picker.selectOption("ready-gingerbread-uprising");
+  await expect(alternate).not.toBeChecked();
+  await alternate.check();
+  await page.getByLabel("Target session duration").selectOption("4");
+  const request=page.waitForRequest(req=>new URL(req.url()).pathname==="/api/campaigns" && req.method()==="POST");
+  await page.getByRole("button",{name:"Load adventure"}).click();
+  const data=(await request).postDataJSON();
+  expect(data).toMatchObject({preparedAdventure:"ready-gingerbread-uprising",alternatePuzzles:true,
+    storyLanguage:"children",oneOffHours:4,levelRange:{min:3,max:3},partyRange:{min:2,max:8}});
+  expect(data).not.toHaveProperty("blueprint");
+  await expect(page.getByRole("heading",{name:"Waiting room"})).toBeVisible();
+});
+
 test("campaign setup keeps template spoilers hidden while sending the full brief", async ({ page }) => {
   await page.goto(`http://127.0.0.1:${process.env.LOREKEEPER_TEST_PORT}/#/dm/new`);
 

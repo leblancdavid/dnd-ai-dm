@@ -1,7 +1,10 @@
 import { PREPARED_ADVENTURES, ScenarioSchema, type NewCampaignSchema } from "@dnd/shared";
 import { z } from "zod";
 import glass from "./adventures/remembered-glass";
-import star from "./adventures/christmas-star";
+import star, { closeQuartersRosters } from "./adventures/christmas-star";
+import { CHRISTMAS_STORIES } from "@dnd/shared/campaign-templates";
+import { stories } from "./adventures/christmas-stories";
+import { buildOneOff } from "./one-off-framework";
 
 type Brief=z.output<typeof NewCampaignSchema>;
 type Definition={
@@ -10,9 +13,23 @@ type Definition={
   settings:{label:string;detail:string}[];
   moods:{label:string;line:string}[];
 };
-const library:Record<NonNullable<Brief["preparedAdventure"]>,Definition>={
+const library={
   "remembered-glass":glass,"christmas-star":star,
 };
+
+// Save the largest threat for the finale. A patrol can be passed by
+// persuasion and never receives the finale's reinforcement requirement.
+const patrolRosters=Object.fromEntries(Object.entries(closeQuartersRosters).map(([level,bySize])=>[
+  level,Object.fromEntries(Object.entries(bySize).map(([size,keys])=>[size,keys.slice(-Math.max(2,keys.length-1))]))
+]));
+
+function definition(entry:typeof PREPARED_ADVENTURES[number],input:Brief):Definition {
+  if(!("storyId" in entry)) return library[entry.id];
+  const {setting,tone}=CHRISTMAS_STORIES.find(t=>t.id===entry.storyId)!;
+  return {...buildOneOff({title:entry.title,setting,tone,hours:input.oneOffHours ?? entry.hours,
+    alternate:input.alternatePuzzles,story:stories[entry.storyId],finalRoster:closeQuartersRosters,patrolRoster:patrolRosters}),
+    settings:star.settings,moods:star.moods};
+}
 
 export const flavorSchema=z.object({
   setting:z.number().int().nonnegative().nullable(),
@@ -23,7 +40,7 @@ type ChooseFlavor=(prompt:string)=>Promise<z.infer<typeof flavorSchema>>;
 export async function loadAdventure(input:Brief,choose?:ChooseFlavor) {
   const id=input.preparedAdventure!;
   const entry=PREPARED_ADVENTURES.find(a=>a.id===id)!;
-  const {scenario:source,rosters,settings,moods}=library[id];
+  const {scenario:source,rosters,settings,moods}=definition(entry,input);
   // Parsing produces a fresh tree. A table may never mutate the library.
   const scenario=ScenarioSchema.parse(source);
   if (scenario.title!==entry.title) throw new Error("Prepared adventure title differs from its catalog entry.");

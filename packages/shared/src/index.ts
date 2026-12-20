@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CHRISTMAS_STORIES } from "./campaign-templates";
 import { SummonedCombatantSchema, SummonCastSchema, SummonOrderSchema } from "./summoning";
 import {
   CampaignLevelRangeSchema,
@@ -13,6 +14,7 @@ import {
   EXPLORATION_SPELL_KEYS,
   GeneratedBlueprintSchema,
   OneOffHoursSchema,
+  ONE_OFF_HOURS,
   OpeningDecisionSchema,
   PartyRangeSchema,
   PlayerExperienceSchema,
@@ -2369,6 +2371,10 @@ export type Scenario = z.infer<typeof ScenarioSchema>;
 export const MAX_SCENARIO_PROMPT_LENGTH = 2_000;
 
 // Only spoiler-free catalog data belongs in the client bundle.
+export const CHRISTMAS_ADVENTURES=CHRISTMAS_STORIES.map(({id,name,opening})=>({
+  id:`ready-${id}` as const,storyId:id,title:name,description:opening,
+  hours:1,supportedHours:ONE_OFF_HOURS,levels:[2,3,4,5],minPlayers:2,maxPlayers:8,language:"children",
+} as const));
 export const PREPARED_ADVENTURES = [{
   id:"remembered-glass", title:"The Glass That Remembered Stone",hours:1,
   levels:[2,3,4],minPlayers:2,maxPlayers:4,language:"adult",
@@ -2377,10 +2383,11 @@ export const PREPARED_ADVENTURES = [{
   id:"christmas-star",title:"The Christmas Star That Sneezed",hours:1,
   levels:[2,3,4,5],minPlayers:2,maxPlayers:8,language:"children",
   description:"The lights of Sugarpine have vanished up a star’s nose! Follow a trail of feathers, solve a musical mystery and face the wind-up guards before the last sleigh arrives.",
-}] as const;
+},...CHRISTMAS_ADVENTURES] as const;
 
 export const NewCampaignSchema = z.object({
   preparedAdventure:z.enum(PREPARED_ADVENTURES.map(a=>a.id)).optional(),
+  alternatePuzzles:z.literal(true).optional(),
   flavor:z.string().trim().min(1).max(240).optional(),
   name: z.string().trim().min(1).max(80).optional(),
   setting: z.string().trim().min(1).max(80).optional(),
@@ -2395,10 +2402,13 @@ export const NewCampaignSchema = z.object({
   decisionLeaderLimit: DecisionLeaderLimitSchema.default(DEFAULT_DECISION_LEADER_LIMIT),
   partyRange: PartyRangeSchema.default(DEFAULT_PARTY_RANGE),
   levelRange: CampaignLevelRangeSchema.default(DEFAULT_CAMPAIGN_LEVEL_RANGE),
-}).superRefine(({ scenarioPrompt, setting, tone, premise, length, levelRange, oneOffHours, preparedAdventure, flavor, partyRange, storyLanguage }, ctx) => {
+}).superRefine(({ scenarioPrompt, setting, tone, premise, length, levelRange, oneOffHours, preparedAdventure, alternatePuzzles, flavor, partyRange, storyLanguage }, ctx) => {
+  if(alternatePuzzles && !CHRISTMAS_ADVENTURES.some(a=>a.id===preparedAdventure))
+    ctx.addIssue({code:"custom",path:["alternatePuzzles"],message:"Choose a Christmas adventure with alternate puzzles."});
   if (preparedAdventure) {
     const entry=PREPARED_ADVENTURES.find(a=>a.id===preparedAdventure)!;
-    if (length!=="one-off" || oneOffHours!==entry.hours || levelRange.min!==levelRange.max ||
+    const supportsHours="supportedHours" in entry ? oneOffHours && entry.supportedHours.includes(oneOffHours) : oneOffHours===entry.hours;
+    if (length!=="one-off" || !supportsHours || levelRange.min!==levelRange.max ||
         !entry.levels.some(l=>l===levelRange.min) || partyRange.min<entry.minPlayers || partyRange.max>entry.maxPlayers ||
         storyLanguage!==entry.language || scenarioPrompt || setting || tone || premise)
       ctx.addIssue({code:"custom",path:["preparedAdventure"],message:"Use the prepared adventure’s duration, language, party sizes and levels. For minor changes use flavor."});

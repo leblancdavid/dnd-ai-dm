@@ -117,6 +117,8 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
   const [name, setName] = useState("");
   const [template, setTemplate] = useState(randomTemplate);
   const [prepared,setPrepared]=useState<(typeof PREPARED_ADVENTURES)[number]>();
+  const [alternatePuzzles,setAlternatePuzzles]=useState(false);
+  const flexible=prepared && "supportedHours" in prepared;
   const [flavor,setFlavor]=useState("");
   const [isCustom, setIsCustom] = useState(false);
   const [customBrief, setCustomBrief] = useState({ setting: "", tone: "", premise: "" });
@@ -155,11 +157,12 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
     setShowHook(false);
     const entry=PREPARED_ADVENTURES.find(item=>item.id===id);
     setPrepared(entry);
+    setAlternatePuzzles(false);
     setError(null);
     if (entry) {
       setLength("one-off");
       setOneOffHours(entry.hours);
-      setStartingLevel(String(entry.levels[Math.floor(entry.levels.length/2)]));
+      setStartingLevel(String("supportedHours" in entry ? 3 : entry.levels[Math.floor(entry.levels.length/2)]));
       setMinPlayers(String(entry.minPlayers));
       setMaxPlayers(String(entry.maxPlayers));
       setIsCustom(false);
@@ -213,7 +216,8 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
     try {
       const { token, seatCode, state } = await api.createCampaign({
         name: name.trim() || undefined,
-        ...(prepared ? {preparedAdventure:prepared.id,flavor:flavor.trim() || undefined} : {
+        ...(prepared ? {preparedAdventure:prepared.id,flavor:flavor.trim() || undefined,
+          alternatePuzzles:flexible && alternatePuzzles ? true : undefined} : {
           setting: setting || undefined,
           tone: tone || undefined,
           premise: isCustom ? undefined : prompt || undefined,
@@ -261,10 +265,10 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
               <select value={scenarioId} onChange={(event) => selectTemplate(event.target.value)}>
                 <option value={CUSTOM_SCENARIO}>Custom scenario</option>
                 <optgroup label="Ready to play">
-                  {PREPARED_ADVENTURES.map(item=><option key={item.id} value={item.id}>{item.title}</option>)}
+                  {PREPARED_ADVENTURES.map(item=><option key={item.id} value={item.id}>{item.title}{"supportedHours" in item ? " · 1–4 hours" : ""}</option>)}
                 </optgroup>
                 {CAMPAIGN_TEMPLATE_GROUPS.map((group) => (
-                  <optgroup key={group.name} label={group.name}>
+                  <optgroup key={group.name} label={group.name==="Christmas" ? "Christmas · generate a new story" : group.name}>
                     {group.templates.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
                   </optgroup>
                 ))}
@@ -279,7 +283,11 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
             </button>
           </div>
           {prepared ? <>
-            <p className="muted small">{prepared.description} About {prepared.hours} hour · {prepared.minPlayers}–{prepared.maxPlayers} players · {prepared.language==="children" ? "Family-friendly" : "Adult"} story language.</p>
+            <p className="muted small">{prepared.description} {flexible ? "1–4 hours" : `About ${prepared.hours} hour`} · {prepared.minPlayers}–{prepared.maxPlayers} players · {prepared.language==="children" ? "Family-friendly" : "Adult"} story language.</p>
+            {flexible && <label className="campaign-hook-toggle">
+              <input type="checkbox" checked={alternatePuzzles} onChange={event=>setAlternatePuzzles(event.target.checked)} />
+              Use alternate puzzles for a returning group
+            </label>}
             <label className="field">
               <span>Mood and setting (optional)</span>
               <input value={flavor} maxLength={240} placeholder="A quiet winter morning with an eerie mood"
@@ -339,7 +347,8 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
             </select>
           </label>
 
-          {length === "one-off" && (
+          </>}
+          {length === "one-off" && (!prepared || flexible) && (
             <>
               <label className="field">
                 <span>Target session duration</span>
@@ -356,7 +365,6 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
             </>
           )}
 
-          </>}
           <details className="setup-options">
           <summary>Character levels · {startingLevel}{length !== "one-off" && finalLevel && `–${finalLevel}`}</summary>
           <div className="campaign-party-range">

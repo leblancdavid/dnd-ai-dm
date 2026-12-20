@@ -1,0 +1,186 @@
+import type { OneOffHours, Scenario } from "@dnd/shared";
+import { draftPacing } from "./one-off";
+import { compileKeyBank, keyBankDraft } from "./story-key-bank";
+
+type Choice = [lever:string, price:string, result:string, aftermath:string];
+type Speaker = [name:string, role:string, account:string];
+export type AdventureStory = {
+  places:[opening:string,investigation:string,finale:string];
+  witness:Speaker;
+  keeper:Speaker;
+  scene:string;
+  quest:string;
+  trace:string;
+  record:string;
+  truth:string;
+  foes:string;
+  threat:string;
+  finale:"crossing"|"echoes"|"keys"|"sockets";
+  stage:string;
+  rescue:[items:string,hazard:string,saved:string,lost:string];
+  loss:string;
+  choices:[Choice,Choice];
+};
+
+type Blueprint=Scenario["blueprint"];
+type Area=Blueprint["areas"][number];
+type Encounter=Blueprint["encounters"][number];
+type Roster=Record<number,Record<number,string[]>>;
+type Framework={
+  title:string; setting:string; tone:string; hours:OneOffHours; alternate?:boolean;
+  story:AdventureStory; finalRoster:Roster; patrolRoster:Roster;
+};
+
+function speaker([name,role,account]:Speaker,areaId:string,motive:string) {
+  return {name,role,areaId,motive,portrayal:`Speak as the ${role}. ${account}`,
+    conversation:{knows:account,suspects:"The controls may still work.",mistaken:"Expected an ordinary evening.",
+      conceals:"Worries about making things worse.",trade:"Shares the account freely.",initiates:"Asks what the visitors have noticed.",
+      voice:account,reaction:"Stops to listen before answering.",changesMind:"Direct evidence outweighs a guess.",routine:`Works here as ${role}.`},
+    agenda:{fear:"Time running out.",belief:motive,offstage:"Stays at this post.",leverage:"Ask about the work here."}};
+}
+
+function location(id:string,name:string,description:string,objects:string,goal:string,obstacle:string,evidence:string,departure:string):Area {
+  return {id,name,description,atmosphere:"Cold air carries the sound of distant bells.",
+    geography:{entry:"A level approach allows a return trip.",distances:"Ten feet to the nearest fittings.",elevation:"Level ground.",
+      sight:description,concealed:"Anything beyond a closed barrier is out of sight.",objects,hazards:obstacle},
+    discovery:evidence,scene:{goal,obstacle,pressure:"Time is short.",evidence,choice:goal,departure,complete:departure,consequence:"Keep spent supplies and changes on return."}};
+}
+
+// Station order follows the pacing table. Use a separate area for the
+// patrol: a puzzle opens its own exit, persuasion opens only the next one.
+const devices=[
+  {device:"crossing",room:"Tile Walk",target:"arch",other:"well",third:"mill",sources:"survey",reasoning:"elimination",spare:"silk banner"},
+  {device:"echoes",room:"Echo Gallery",target:"chime",other:"drum",third:"pipe",sources:"workshop",reasoning:"sequence",spare:"silver whistle"},
+  {device:"keys",room:"Clock Room",target:"bolt",other:"fan",third:"lamp",sources:"workshop",reasoning:"matching",spare:"brass medal"},
+  {device:"sockets",room:"Switch Hall",target:"screen",other:"clock",third:"bell",sources:"correspondence",reasoning:"adjacency",spare:"singing clock"},
+] as const;
+
+export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRoster,patrolRoster}:Framework) {
+  const {route,puzzles:count,encounters}=draftPacing(hours);
+  const last=count-1,finalIndex=encounters-1;
+  const [start,middle,end]=s.places;
+  const [guide,role,account]=s.witness;
+  const [keeper,job]=s.keeper;
+  const cast=[speaker(s.witness,"start",s.quest),speaker(s.keeper,"final",s.keeper[2])];
+  const choices=s.choices.map(([lever,price,result,aftermath],i)=>{
+    const command=`Pull the ${lever} lever`;
+    return {approach:command,consequence:price,objective:{condition:`lever-${lever}`,commands:[command],result,aftermath,
+      explanation:`${i===0 ? `The note says: ${s.truth} ` : ""}${command}. ${price}`}};
+  });
+  const decision=choices.map(c=>c.objective.explanation).join(" ");
+  const finalDevice=devices.findIndex(d=>d.device===s.finale);
+  const deviceAt=(index:number)=>devices[(finalDevice+4-last+index+(alternate ? 2 : 0))%devices.length];
+  const stations=route.map(({kind,index})=>{
+    if(kind==="investigation") return {id:"trail",name:middle};
+    if(kind==="combat") return index===finalIndex ? undefined : {id:"patrol",name:"Watch Post"};
+    return index===last ? {id:"final",name:end} : {id:`station-${index}`,name:index===0 ? middle : deviceAt(index).room};
+  }).filter(a=>a!==undefined);
+  const first=stations[0].name;
+  const [items,hazard,success,failure]=s.rescue;
+  const trigger=`A gust sends the ${items} tumbling toward ${hazard}.`;
+  const travel=`Travel to ${first}`,ask=`Ask ${guide} what happened`,read="Read the notice",catchIt=`Catch the ${items}`;
+  const check={skill:"sleightOfHand" as const,dc:10,reason:`Catch the ${items} before they reach ${hazard}.`};
+  const startArea=location("start",start,s.scene,`${guide}, notice, ${items}, ${hazard}`,s.quest,
+    trigger,`${account} The notice points to ${first}.`,`${first} is accessible without a roll.`);
+  startArea.observations=[
+    {kind:"ask",publicIntroduction:true,subjects:[guide,role],commands:[ask,`Ask ${guide} what needs attention`],
+      finding:`${guide} says, “${account} Try ${first}.”`,question:"Where will you look next?",suggestions:[read,travel]},
+    {kind:"read",subjects:["notice"],commands:[read,"Inspect the notice"],finding:`${s.trace} A fresh arrow on the notice points to ${first}.`,
+      question:"What do you make of the trail?",suggestions:[ask,travel]}];
+  const areas:Area[]=[startArea];
+  const puzzles:Blueprint["preparation"]["puzzles"]=[];
+  const fights:Encounter[]=[];
+  const protect={kind:"protect" as const,rounds:1,goal:"Finish with everyone standing.",success:"Every hero is standing at victory.",failure:"A hero is down at victory."};
+  const prep={act:1,partyVariants:[]};
+  for(const [i,{id,name}] of stations.entries()) {
+    const next=stations[i+1];
+    const back=`Travel to ${areas.at(-1)!.name}`;
+    if(id==="trail"){
+      const area=location(id,name,`A framed record hangs beside a clear path to ${end}.`,"framed record, path",
+        "Check the record or follow the trail.","The writing is faded but legible.",s.record,`The path leads to ${end}.`);
+      area.observations=[{kind:"read",commands:["Read the record","Inspect the record"],subjects:["record","framed record"],
+        finding:s.record,question:"Where now?",suggestions:[`Travel to ${end}`,back]}];
+      areas.push(area);
+      continue;
+    }
+    if(id==="patrol"){
+      const setup=`Tin sentries block the exit to ${next.name}. One raises a hand. “State your business!”`;
+      const goal=`Reach ${next.name} by persuasion or victory.`;
+      areas.push(location(id,name,setup,"tin sentries, shields",goal,"The sentries guard the exit.",`Their orders are to stop the ${s.foes}.`,
+        `Only passage or victory clears the exit to ${next.name}.`));
+      fights.push({kind:"combat",areaId:id,setup,objective:goal,monsterKeys:[],alternatives:"Persuade the sentries to allow passage.",
+        prep:{...prep,layout:"close-quarters",challenge:protect,trigger:"Attack the sentries or force their exit.",
+          passage:{to:next.id,defenders:"sentries",motive:`They fear the ${s.foes} will slip through.`,boundary:"Passage alone, no escort or supplies.",dc:10},
+          aftermath:`The exit to ${next.name} is clear.`}});
+      continue;
+    }
+    const index=puzzles.length,final=id==="final";
+    const d=deviceAt(index);
+    const opening=final ? "The screen opens" : `The gate opens to ${next.name}`;
+    const purpose=final ? "open the screen" : `open the gate to ${next.name}`;
+    const result=final ? `${opening} and a guard rail rises for cover.` : `${opening}.`;
+    const cost=final ? `${opening} without cover and the ${d.spare} breaks.` : `The ${d.spare} breaks and the gate opens to ${next.name}.`;
+    const puzzle=compileKeyBank(keyBankDraft.parse({...d,areaId:id,title:`${s.places[0]}: ${d.room}`,crossingSurface:"tiles",purpose,result,
+      bypass:`Break the ${d.spare}`,cost}));
+    puzzles.push(puzzle);
+    const sources=puzzle.writtenSources!;
+    const record=i===0 ? ` A framed record reads: ${s.record}` : "";
+    const feature=final ? `${keeper}, the ${job}, stands beside a closed screen. ${s.stage} A note hangs above the screen.` : `A closed gate bars the way to ${next.name}.`;
+    const area=location(id,name,`${feature} A spare ${d.spare} sits within reach.${record}`,
+      `${puzzle.setup} ${final ? `note, snow sack, screen, ${s.choices.map(c=>c[0]+" lever").join(" and ")} behind the screen` : "gate"}`,`Use the clues or pay the price to ${purpose}.`,
+      puzzle.mechanics!.rule,`Both the ${sources[0]} and the ${sources[1]} can be read freely. ${final ? `The note says: ${s.truth}` : record}`,
+      final ? "Defeat the opposition before choosing a lever." : `The opened gate leads to ${next.name}.`);
+    if(final) area.observations=[{kind:"read",commands:["Read the note","Inspect the note"],subjects:["note"],
+      finding:`The note reads: ${s.truth}`,question:"What will you try?",suggestions:[`Read the ${sources[0]}`,`Read the ${sources[1]}`]}];
+    areas.push(area);
+  }
+  const exploration=areas[hours===1 ? 1 : 0];
+  const investigate:Encounter={kind:"exploration",areaId:exploration.id,setup:exploration.description,objective:"Follow the trail.",
+    alternatives:"Inspect the evidence or continue without a roll.",monsterKeys:[],prep:{...prep,trigger:`Enter ${exploration.name}.`,aftermath:exploration.scene!.departure}};
+  const opposition=`The ${s.foes} block both levers. ${s.threat} They cannot be persuaded.`;
+  const escalation="Approaching either lever starts combat. Retreat is possible by the return path.";
+  const finale:Encounter={kind:"combat",areaId:"final",setup:opposition,objective:`Defeat the ${s.foes} to reach the levers.`,monsterKeys:[],
+    alternatives:"Use any earned cover, focus attacks or fall back.",prep:{...prep,layout:"close-quarters",trigger:`After the screen opens: ${escalation}`,
+      aftermath:`Both levers are accessible. ${decision}`,challenge:{...protect,teamBonus:{minPlayers:6,byRound:4,
+        reward:"a victory peal rings out!",missed:"The victory bells stay quiet.",publicCoda:"A victory peal echoes down the path."}}}};
+  const scenario:Scenario={
+    title,setting,tone,premise:s.quest,quest:s.quest,worldIntroduction:`${setting}. Tonight your journey begins at ${start}. ${guide}, the ${role}, is on duty.`,
+    openingScene:s.scene,openingHook:`${guide} waves you over. “${s.quest}” A notice points to ${first}.`,
+    openingDecision:{question:`${trigger} What do you do?`,suggestions:[ask,catchIt,read,travel],suggestionChecks:[null,check,null,null]},
+    npcs:cast.map(({name,role})=>({name,role,description:`The ${role} on duty at ${name===guide ? start : end}.`})),
+    hooks:[s.quest,s.scene,`A notice points to ${first}.`],
+    blueprint:{environment:setting,openingAreaId:"start",areas,npcs:cast,oneOffRoute:route,
+      routes:stations.map(({id,name},i)=>({from:areas[i].id,to:id,partyTravelMinutes:1,description:`A short passage links ${areas[i].name} and ${name}.`})),
+      encounters:hours===1 ? [investigate,finale] : hours===2 ? [finale,investigate] : [...fights,finale],
+      mainStory:{conflict:s.truth,stakes:s.loss,milestones:[{areaId:stations[0].id,objective:s.quest,
+        clue:{revelation:s.truth,discovery:"Read the record and the note.",fallback:"The note above the final screen is freely visible."},
+        skillChallenges:[{areaId:"start",commands:[catchIt],check,parallelObservations:[ask,read],sharedMiss:`The ${items} slip away.`,
+          trigger,success,setback:failure},
+          {areaId:"final",commands:["Secure the snow sack"],trigger:"A snow sack sways beside the screen.",
+            check:{skill:"athletics",dc:10,reason:"Secure the heavy snow sack."},success:"The sack swings safely against the wall.",setback:"Snow dusts the floor, leaving the way clear."}]}],
+        climax:{encounterIndex:finalIndex,decision,routes:choices,payoff:"Show the chosen cost, any broken devices and witnessed changes.",
+          requiredBattle:{identities:[`the ${s.foes}`],afterPuzzle:last,solveCover:true,opposition,escalation,
+            leverage:"Only solving the last mechanism raises the rail for half cover.",
+            warning:{text:`{count} ${s.foes} guard the levers. ${s.threat} They ignore pleas. You can still turn back.`,
+              question:"Stand and fight, read the note or retreat?",confront:`Face the ${s.foes}`,inspect:"Read the note"}}},
+        endings:[...choices.map(c=>c.objective.aftermath),`Defeat: ${s.loss}`,`Retreat before victory: ${s.loss}`,
+          "After victory without a choice the controls remain free but unused. Preserve every cost already paid."]},
+      sideStories:[{title:`Runaway ${items}`,areaId:"start",hook:trigger,outcome:`On a catch: ${success} On a miss: ${failure}`}],
+      detourGuidance:"Respect creative solutions. Never require the catch, a specific witness or a roll for a clue.",
+      preparation:{puzzles,partyGuidance:"Rotate readers, testers and speakers. Invite quieter voices before a costly choice.",
+        invitations:[{areaId:"start",aptitudes:["sleightOfHand"],opportunity:catchIt,dilemma:"Help or follow the trail.",payoff:success}],
+        branches:[{areaId:"start",affects:"start",npc:0,subject:items,commands:[catchIt,`Ask ${guide} to catch the ${items}`],minutes:5,immediateHelp:true,
+          success,failure,delay:failure,detour:`${guide} stays behind.`,negotiation:`${guide} catches the ${items} in a hat.`,
+          publicCoda:{success:`${guide} adds a drawing of the rescued ${items} to the notice.`,
+            failure:`${guide} hangs a little windbreak beside the notice to stop more ${items} blowing away.`}}],
+        mysteries:[{truth:s.truth,timeline:`${s.truth} ${s.scene}`,motive:s.keeper[2],contradiction:s.trace,
+          leads:[{areaId:"start",source:"notice",clue:s.trace},{areaId:stations[0].id,source:"record",clue:s.record},{areaId:"final",source:"note",clue:s.truth}]}],
+        history:[{event:s.truth,presentDayImpact:s.scene}],
+        developments:[{areaId:"start",trigger:"departure",npc:0,subject:"notice",change:`${guide} pins down the corners of the notice.`}],
+        traps:[{areaId:"final",title:"Snow Shower",warning:"A sack of snow sways beside the screen.",trigger:"Bump the sack.",bypass:"Step around it or secure it.",consequence:"Snow spills over the nearest hat."}],
+        rewards:[{areaId:"final",title:"A Token of Thanks",condition:"Choose a lever after victory.",loot:`${keeper} offers each hero a silver badge.`}]}}
+  };
+  const rosters:Record<number,Roster>={[finalIndex]:finalRoster};
+  if(fights.length) rosters[0]=patrolRoster;
+  return {scenario,rosters};
+}

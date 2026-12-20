@@ -1,4 +1,11 @@
-import { oneOffPacing, type CampaignPlay, type CampaignPlan, type NarrativeMemory } from "@dnd/shared";
+import { ONE_OFF_PACING, oneOffPacing, type CampaignPlay, type CampaignPlan, type NarrativeMemory } from "@dnd/shared";
+
+export function draftPacing(hours:keyof typeof ONE_OFF_PACING) {
+  const {beats}=ONE_OFF_PACING[hours];
+  let puzzles=0,encounters=0;
+  const route=beats.map(({kind})=>({kind,index:kind==="puzzle" ? puzzles++ : encounters++}));
+  return {route,puzzles,encounters};
+}
 
 /** Only route-owned prose is eligible. The general endings list also contains
  * defeat and conditional branches and is not indexed by route. */

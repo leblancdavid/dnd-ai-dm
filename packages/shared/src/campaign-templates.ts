@@ -11,10 +11,7 @@ interface CampaignTemplateDraft {
 
 // Each hook leads to evidence, a consequential choice, and a visible result.
 // These are private drafting notes; the generator reveals them through play.
-const templateGroups: { name: string; templates: CampaignTemplateDraft[] }[] = [
-  {
-    name: "Christmas",
-    templates: [
+export const CHRISTMAS_STORIES = [
       {
         id: "missing-christmas-star", name: "The Missing Christmas Star",
         setting: "Snowbound Hollybrook on Christmas Eve", tone: "Cozy, whimsical, and hopeful",
@@ -87,8 +84,12 @@ const templateGroups: { name: string; templates: CampaignTemplateDraft[] }[] = [
         progression: "Fight rogue sweepers. Start option one with what the note says. Spend the last spring to bag both loads and lose the alarm or power it while two local sorters bag both by dawn.",
         payoff: "Show the cost and who shares the next watch.",
       },
-    ],
-  },
+    ] as const satisfies readonly CampaignTemplateDraft[];
+
+export type ChristmasStoryId = typeof CHRISTMAS_STORIES[number]["id"];
+
+const templateGroups: { name: string; templates: readonly CampaignTemplateDraft[] }[] = [
+  {name:"Christmas",templates:CHRISTMAS_STORIES},
   {
     name: "Roads, rivers, and frontiers",
     templates: [
