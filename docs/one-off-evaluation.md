@@ -27,6 +27,21 @@ reliability across repeated generations or other levels, sizes and profiles.
 Report generation failures, missing children and unplayed plans separately
 from game scores. Inspect the private plans and actual session time before
 hosting. A passed budget check only establishes an upper bound in simulation.
+Run `report` against the same catalog revision used for generation. It checks
+the archived brief, plan and scenario hashes, party settings and evaluation
+flags against the schedule. Keep changed briefs in separate batches. An
+interrupted generation has no `prepared.json`; a rejected generation has
+`failed.json`. Neither supplies a game score.
+
+In the initial four original-brief pilots (one different template per
+duration at `5f2d983`), none reached play. Review rejected a remote payment
+and incomplete ending at one hour and missing handoffs at three hours.
+The two-hour draft exceeded the participation note limit and the four-hour
+draft timed out. These failures measure preparation only. The generator
+now condenses long participation notes before the normal saved-plan checks.
+Final commands must specify the operation unambiguously: “Turn the beacon
+to sea” can be executed; “Turn the beacon toward the sea” still triggers the
+proximity safeguard. See `story-state.test.ts` and `chatgpt.integration.test.ts`.
 
 `oneOffTimingBrief` derives the route and index examples from `ONE_OFF_PACING`.
 Investigation and combat share an encounter array. Puzzles use a different

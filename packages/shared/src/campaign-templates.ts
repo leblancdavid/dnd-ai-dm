@@ -20,7 +20,7 @@ const templateGroups: { name: string; templates: CampaignTemplateDraft[] }[] = [
         setting: "Snowbound Hollybrook on Christmas Eve", tone: "Cozy, whimsical, and hopeful",
         opening: "Open in Clem's bakery. Soot defies the draft; tracks from the empty star post lead to Dotti's shop.",
         causeAndClues: "A storm snuffed the hearth lantern. A carol and soot hint how to relight it. Dotti borrowed the star to warm Pip, her clockwork toy.",
-        progression: "Dotti brings Pip and the star to the lantern. Soot sprites fight to keep their stolen heat. Afterward aim the lamp through the star to guide the sleigh now or warm Pip first.",
+        progression: "Dotti, Pip and the star are at the shop's hearth lantern. Soot sprites fight to keep their stolen heat. Afterward set the lamp to guide the sleigh now or warm Pip first.",
         payoff: "Show the cost to Pip or the sleigh and what Dotti does next.",
       },
       {

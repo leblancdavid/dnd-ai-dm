@@ -1,5 +1,27 @@
-import { NewCampaignSchema, ONE_OFF_PACING, OneOffHoursSchema } from "@dnd/shared";
+import { CampaignPlanSchema, NewCampaignSchema, ONE_OFF_PACING, OneOffHoursSchema, ScenarioSchema } from "@dnd/shared";
 import { CAMPAIGN_TEMPLATE_GROUPS } from "@dnd/shared/campaign-templates";
+import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import type { scheduledResults } from "./story-comparison";
+
+type Cell=ReturnType<typeof templateTrials>[number];
+export const templateFlags=["--grade","--playable","--seats","--restart","--intent-audit"];
+
+export function verifyTemplateTrial(cell:Cell,brief:Cell & {revision:string},
+  frozen:{plan:unknown;scenario:unknown;storyLanguage:string},result:ReturnType<typeof scheduledResults>) {
+  const {revision,...recorded}=brief;
+  const digest=(value:unknown)=>createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  const trial=result.rows[0]?.trial;
+  if(!isDeepStrictEqual(cell,recorded) || !/^[a-f0-9]{40}$/.test(revision) ||
+      result.revision!==null && revision!==result.revision) throw Error("Template brief or revision mismatch");
+  if(result.rows.length!==1 || trial.hours!==cell.hours || trial.partySize!==cell.players ||
+      trial.level!==cell.input.levelRange.min || trial.storyLanguage!==cell.input.storyLanguage ||
+      trial.storyLanguage!==frozen.storyLanguage || trial.inputMode!=="mixed" || trial.composition!=="balanced" ||
+      trial.profile!=="cooperative" || trial.seed!=="211" || trial.goal!=="open" || trial.difficulty!=="standard" ||
+      trial.decisionLimit!==100 || !isDeepStrictEqual(trial.flags,templateFlags) ||
+      trial.planHash!==digest(CampaignPlanSchema.parse(frozen.plan)) ||
+      trial.scenarioHash!==digest(ScenarioSchema.parse(frozen.scenario))) throw Error("Template schedule or frozen plan mismatch");
+}
 
 export function templateTrials(group:string, duration?:number, id?:string) {
   const catalog=CAMPAIGN_TEMPLATE_GROUPS.find(g=>g.name===group)?.templates;

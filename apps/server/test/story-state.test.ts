@@ -117,6 +117,8 @@ test("only fully tested roster substitutions inside the original cast get narrow
   assert.deepEqual(revisionOnly.blueprint.encounters[encounterIndex].monsterKeys,["skeleton","skeleton"]);
   assert.equal(revisionOnly.blueprint.encounters[encounterIndex].setup,"Bones rattle by the door.");
   assert.equal(dependencyPassages(draft,[`${path}.variants[99].monsterKeys: Add a third enemy.`]),undefined);
+  assert.deepEqual(dependencyPassages(draft,[`${path}.variants: The promised number differs across sizes.`])?.passages,
+    revision.passages);
   assert.equal(rosterPassages(draft,new CampaignEncounterReviewError(["unsafe","untested variant"],error.replacements)),undefined);
   assert.equal(rosterPassages(draft,new CampaignEncounterReviewError(["unsafe"],[{encounterIndex,monsterKeys:["wolf"]}])),undefined);
 });
@@ -694,11 +696,11 @@ test("opening the final choice requires an executable and unambiguous prepared c
   assert.equal(finaleRehearsal(plan),undefined);
   const routes = plan.mainStory.climax!.routes!;
   const original=routes[0].objective!.commands[0];
-  for (const text of ["Pull the near rope","Secure the near cable","Set the near dial"]) {
+  for (const text of ["Pull the near rope","Secure the near cable","Set the near dial","Turn the beacon to sea","Set the harbor dial"]) {
     routes[0].objective!.commands[0]=text;
     assert.equal(finaleRehearsal(plan),undefined,text);
   }
-  for (const text of ["Pull near the rope","Set the dial near the lever","Pull the near rope if safe","Pull the near rope or the far rope"]) {
+  for (const text of ["Turn the beacon toward the sea","Pull near the rope","Set the dial near the lever","Pull the near rope if safe","Pull the near rope or the far rope"]) {
     routes[0].objective!.commands[0]=text;
     assert.match(finaleRehearsal(plan)!,/executable/,text);
   }

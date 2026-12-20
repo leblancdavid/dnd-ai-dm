@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { templateTrials } from "./template-trials";
+import { templateFlags, templateTrials, verifyTemplateTrial } from "./template-trials";
 import { scheduledResults } from "./story-comparison";
 import { storyReport } from "./story-report";
 
@@ -18,25 +18,38 @@ if(action==="list") {
 }
 if(action==="report") {
   const logs:string[]=[];
-  let prepared=0,clean=0;
-  for(const {id,hours} of cells) {
+  const versions=new Set<string>();
+  let prepared=0,clean=0,failed=0;
+  for(const cell of cells) {
+    const {id,hours}=cell;
     const dir=join(root,`${id}-${hours}`);
     const plan=join(dir,"plan.json"),manifest=join(dir,"schedule.json"),log=join(dir,"group.jsonl");
-    if(existsSync(plan)) prepared++;
+    const failure=join(dir,"failed.json"),timing=join(dir,"prepared.json");
+    if(existsSync(failure)) {
+      failed++;
+      console.log(JSON.stringify({id,hours,status:"preparation-failed",ms:JSON.parse(read(failure)).ms}));
+      continue;
+    }
+    const ms=existsSync(timing) ? JSON.parse(read(timing)).ms : undefined;
+    if(existsSync(plan) && ms!==undefined) prepared++;
     if(!existsSync(manifest) || !existsSync(log)) {
-      console.log(JSON.stringify({id,hours,status:existsSync(plan)?"unplayed":existsSync(dir)?"preparation-incomplete":"missing"}));
+      console.log(JSON.stringify({id,hours,ms,status:existsSync(plan)?"unplayed":existsSync(dir)?"preparation-incomplete":"missing"}));
       continue;
     }
     const text=read(log);
-    const {revision,rows}=scheduledResults(JSON.parse(read(manifest)),text);
+    const result=scheduledResults(JSON.parse(read(manifest)),text);
+    const {revision,rows}=result;
+    verifyTemplateTrial(cell,JSON.parse(read(join(dir,"brief.json"))),JSON.parse(read(plan)),result);
+    if(revision) versions.add(`${revision}:${rows[0].trial.evaluationVersion}`);
+    if(versions.size>1) throw Error("Mixed revisions or evaluation versions across template games");
     const diagnosis=rows[0]?.diagnosis;
-    if(rows.length!==1 || rows[0].trial.hours!==hours) throw Error(`Unexpected schedule: ${dir}`);
     if(diagnosis?.clean) clean++;
     logs.push(text);
-    console.log(JSON.stringify({id,hours,revision,clean:diagnosis?.clean ?? false,reasons:diagnosis?.reasons ?? ["incomplete"],belowTarget:diagnosis?.belowTarget}));
+    console.log(JSON.stringify({id,hours,ms,revision,clean:diagnosis?.clean ?? false,reasons:diagnosis?.reasons ?? ["incomplete"],belowTarget:diagnosis?.belowTarget}));
   }
   const m=logs.length ? storyReport(logs).metrics : undefined;
-  console.log(JSON.stringify({scheduled:cells.length,prepared,clean,verified:m?.verifiedGameEndings,independent:m?.independent,
+  console.log(JSON.stringify({scheduled:cells.length,prepared,failed,clean,verified:m?.verifiedGameEndings,independent:m?.independent,
+    severe:m?.consistency.severe,continuity:m?.continuity,listenerTrials:m?.listenerTrials,failedTrials:m?.failedTrials,
     narration:m?.narration,coherence:m?.coherence,agency:m?.agency,payoff:m?.payoff,participation:m?.participation,
     fairness:m?.fairness,engagement:m?.engagement,pacing:m?.pacing,unaidedSolveRate:m?.unaidedSolveRate}));
   process.exit(clean===cells.length ? 0 : 1);
@@ -75,7 +88,7 @@ for(const cell of cells) {
   save(join(dir,"prepared.json"),{ms});
   const out=openSync(join(dir,"group.jsonl"),"wx",0o600),err=openSync(join(dir,"group.err"),"wx",0o600);
   const result=spawnSync(process.execPath,["--import","tsx",fileURLToPath(new URL("./story-simulation-cli.ts",import.meta.url)),
-    "--matrix","--grade","--seats","--playable","--restart","--intent-audit"],{
+    "--matrix",...templateFlags],{
     stdio:["ignore",out,err],env:{...process.env,DB_PATH:join(dir,"table.sqlite"),STORY_ADVENTURE:undefined,
       STORY_PLAN_INPUT:undefined,STORY_PLAN_OUTPUT:undefined,STORY_PLAN_INPUTS:plan,STORY_MANIFEST_OUTPUT:join(dir,"schedule.json"),
       STORY_REPLAY_DIR:join(dir,"replays"),STORY_PARTY_SIZES:String(players),STORY_PROFILES:"cooperative",

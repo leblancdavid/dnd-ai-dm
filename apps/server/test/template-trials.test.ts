@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ONE_OFF_PACING } from "@dnd/shared";
+import { CampaignPlanSchema, ONE_OFF_PACING, RULESET, ScenarioSchema } from "@dnd/shared";
+import { createHash, randomUUID } from "node:crypto";
+import { scheduledResults } from "../src/story-comparison";
 import { CAMPAIGN_TEMPLATE_GROUPS } from "@dnd/shared/campaign-templates";
-import { templateTrials } from "../src/template-trials";
+import { templateFlags, templateTrials, verifyTemplateTrial } from "../src/template-trials";
 import { fillDraftRosters, oneOffTimingBrief } from "../src/scenario";
 import { mockScenario } from "../src/mock-scenario";
 
@@ -22,6 +24,24 @@ test("Christmas generation uses the same nine editable briefs at every supported
   }
   assert.throws(()=>templateTrials("Christmas",5));
   assert.throws(()=>templateTrials("Christmas",1,"christmas-star"));
+});
+
+test("a same-duration schedule cannot borrow a different template, frozen story or party",()=>{
+  const [cell,other]=templateTrials("Christmas",1);
+  const brief={...cell,revision:"f".repeat(40)};
+  const scenario=ScenarioSchema.parse(mockScenario(cell.input));
+  const plan=CampaignPlanSchema.parse({...scenario.blueprint,...cell.input,ruleset:RULESET});
+  const frozen={scenario,plan,storyLanguage:"children"};
+  const digest=(value:unknown)=>createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  const schedule=[{runId:randomUUID(),planHash:digest(plan),scenarioHash:digest(scenario),hours:1,level:3,
+    partySize:6,profile:"cooperative",composition:"balanced",seed:"211",inputMode:"mixed",difficulty:"standard",
+    goal:"open",decisionLimit:100,storyLanguage:"children",flags:templateFlags,mode:"chatgpt",model:"fixture"}];
+  const result=scheduledResults(schedule,"");
+  verifyTemplateTrial(cell,brief,frozen,result);
+  assert.throws(()=>verifyTemplateTrial(other,brief,frozen,result),/brief/);
+  assert.throws(()=>verifyTemplateTrial(cell,brief,{...frozen,scenario:{...scenario,title:"Changed"}},result),/schedule/);
+  result.rows[0].trial.partySize++;
+  assert.throws(()=>verifyTemplateTrial(cell,brief,frozen,result),/schedule/);
 });
 
 test("missing draft sizes reuse a smaller proposal for review without changing existing variant indices",()=>{

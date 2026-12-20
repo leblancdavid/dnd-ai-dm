@@ -843,6 +843,11 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             delta: JSON.stringify({ beats: dodge < 0 ? [] : [{ action: dodge, prose: "Lookout shifts her weight, ready to duck aside." }] }),
           }, { type: "response.completed", response: { output: [] } });
         }
+        if (body.text?.format.name === "party_guidance") {
+          assert.ok(body.input[0].content.length>1000);
+          return events({type:"response.output_text.delta",delta:JSON.stringify({partyGuidance:"Rotate the first reader each scene."})},
+            {type:"response.completed",response:{output:[]}});
+        }
         if (body.text?.format.name === "area_discoveries") {
           const notes=JSON.parse(body.input[0].content);
           assert.equal(notes.length,1);
@@ -1000,6 +1005,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
            }
           if (draftRequests === 3) delete draft.blueprint.mainStory.climax.requiredBattle;
           if (draftRequests === 4) {
+            draft.blueprint.preparation.partyGuidance="Rotate the first reader each scene. ".repeat(32);
             assert.match(body.input[0].content, /Fill mainStory\.climax\.requiredBattle for a one-off/);
             const finale = draft.blueprint.encounters[draft.blueprint.mainStory.climax.encounterIndex]!;
             finale.monsterKeys = ["animated_armor"];
