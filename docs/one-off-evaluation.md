@@ -312,6 +312,14 @@ crew. Only matching field paths and unchanged text qualify. History is
 local to that draft and stays out of independent rehearsal, saved plans
 and player prompts. `chatgpt.integration.test.ts` checks both rounds.
 
+Four-hour briefs request one of each device. `compileKeyBank` accepts
+`crossingSurface: "tiles"` for indoor crossings. The setting changes
+the warning and wrong-path feedback; both wrong paths lock all three
+routes and leave the same priced backup available at the fork. Omitted
+surface retains the original shale crossing. Check the indoor crossing
+test in `story-key-bank.test.ts`. Device variety is a generation request,
+so verify actual device mixes in fresh plans.
+
 `advanceDevelopments` can record a distant change privately. A return
 trigger requires a previous visit. If rehearsal expects the players to
 see a remote puzzle event when it happens, `dependencyPassages` can

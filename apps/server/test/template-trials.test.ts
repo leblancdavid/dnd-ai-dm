@@ -128,6 +128,7 @@ test("the author gets duration-specific indices into separate encounter and puzz
     for(const [i,{kind}] of beats.entries())
       assert.deepEqual(route[i],{kind,index:kind==="puzzle"?puzzles++:encounters++});
     assert.equal(route.length,beats.length);
+    assert.equal(text.includes("one each of crossing, echoes, keys and sockets"),puzzles===4);
     assert.ok(text.includes(`climax.encounterIndex=${encounters-1}; requiredBattle.afterPuzzle=${puzzles-1}`));
   }
 });

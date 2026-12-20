@@ -1380,6 +1380,21 @@ test("a change of source keeps both audible clues independently accessible witho
   }
 });
 
+test("indoor crossings preserve the deduction, safe tests and the price after either shutter lock",()=>{
+  const outdoor=compileKeyBank({...seed,device:"crossing"});
+  const indoor=compileKeyBank({...seed,device:"crossing",crossingSurface:"tiles",sources:"workshop"});
+  assert.deepEqual(compileKeyBank({...seed,device:"crossing",crossingSurface:"shale"}),outdoor);
+  assert.equal(puzzlePlanError(indoor),null);
+  assert.deepEqual(indoor.mechanics.steps,outdoor.mechanics.steps);
+  assert.deepEqual(footingTests(indoor),footingTests(outdoor));
+  assert.equal(indoor.mechanics.bypassCost,outdoor.mechanics.bypassCost);
+  assert.match(indoor.mechanics.orientation!,/shutters/);
+  assert.doesNotMatch(JSON.stringify(indoor),/shale|slide/i);
+  const wrong=indoor.mechanics.moves!.filter(m=>m.locksUntilBypass);
+  assert.equal(wrong.length,2);
+  for(const m of wrong) assert.match(m.response,/shutters block all three paths/);
+});
+
 test("an environmental crossing hides the route until chosen and binds evidence to the chosen path",()=>{
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
   const draft=mockScenario(brief).blueprint;

@@ -15,6 +15,7 @@ function distinct({target,other,third}:z.infer<typeof labels>,ctx:z.RefinementCt
 export const circuitLabels=labels.superRefine(distinct);
 export const keyBankDraft = z.object({
   device:z.enum(["keys","sockets","echoes","crossing"]).optional(),
+  crossingSurface:z.enum(["shale","tiles"]).optional().describe("Only for crossing: loose shale outdoors or tiled paths with shutters indoors."),
   sources:z.enum(["workshop","testimony","survey","correspondence"]).optional(),
   reasoning:z.enum(["adjacency","elimination","testimony","sequence","matching","experiment","allocation","traces"]).optional(),
   areaId:z.string(), title:z.string(), ...labels.shape,
@@ -177,24 +178,29 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>, practice=false
   const order = solutions[0];
   const answer = positions[order.indexOf(0)];
   if (seed.device==="crossing") {
+    const tiled=seed.crossingSurface==="tiles";
+    const fork=tiled ? "Three tiled paths bend out of sight behind screens." : "Three paths wind through loose shale.";
+    const risk=tiled ? "Take a wrong path and shutters block all three." : "Taking a wrong path blocks all three in a slide.";
     const trail=(s:string)=>s.replace(/\bkeys\b/g,"paths").replace(/\bkey\b/g,"path")
       .replace(/\bserves\b/g,"leads to").replace(/\bserve\b/g,"lead to");
     const clues=evidence(trail(plaque),trail(book));
     const step=`Follow the ${answer} path`;
     return {areaId,title,clues,writtenSources,
-      setup:`Three paths wind through loose shale. ${pair} mark the fork. Backup: ${bypass}. The price: ${cost}`,
+      setup:`${fork} ${pair} mark the fork. Backup: ${bypass}. The price: ${cost}`,
       solution:`${trail(deduction)} ${step}.`,fallback:`${bypass}. ${cost}`,
       hints:{notice:`Compare the ${one} with the ${two}.`,compare:trail(compare)},
       mechanics:{steps:[step],bypassCost:cost,
-        orientation:`To ${purpose.replace(/[.!]$/,"")}, reach the ${target}. The left, middle and right paths each lead somewhere different. ${inventory} Test the footing safely from here. Taking a wrong path blocks all three in a slide. Only the backup remains then.`,
-        rule:"Testing the shale is safe. Following a path commits the crossing.",
+        orientation:`To ${purpose.replace(/[.!]$/,"")}, reach the ${target}. The left, middle and right paths each lead somewhere different. ${inventory} Test the footing safely from here. ${risk} Only the backup remains then.`,
+        rule:`Testing the ${tiled ? "first tile" : "shale"} is safe. Following a path commits the crossing.`,
         misconception:"The destinations are not listed in path order.",
         partialFeedback:"A foothold tells you nothing about the destination.",
         distinguishingTest:trail(compare),alternative:`Traverse the ${answer} path.`,
         proof:{evidence:clues,condition:`Cross on the ${answer} path.`,requirements:[[answer],["path","trail"]],result},
         moves:[...positions.map(p=>p===answer ? {at:0,action:step,effect:"advance" as const,response:result} :
           {at:0,action:`Follow the ${p} path`,effect:"test" as const,locksUntilBypass:true as const,
-            attempt:`follows the ${p} path.`,response:`Shale slips on the ${p} path. You scramble back as debris blocks all three paths. Only the backup remains.`}),
+            attempt:`follows the ${p} path.`,response:tiled ?
+              `A tile clicks on the ${p} path. You step back as shutters block all three paths. Only the backup remains.` :
+              `Shale slips on the ${p} path. You scramble back as debris blocks all three paths. Only the backup remains.`}),
           ...positions.map(p=>({at:0,action:`Test the ${p} path`,effect:"test" as const,attempt:`tests the ${p} path.`,
             response:`The first foothold on the ${p} path holds firm. Its far end is out of sight.`})),
           {at:0,action:bypass,effect:"bypass" as const,response:cost}]}};
