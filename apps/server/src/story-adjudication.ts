@@ -2,7 +2,7 @@ import type { CampaignPlan, CampaignProgress, Character, NarrativeMemory, Reques
 import { currentOption, selectedMove } from "./story-options";
 export { selectedTerms } from "./story-options";
 import { benefitError, challengeId, heroStatus, stabilizationTarget } from "./story-benefits";
-import { concernAppeal, inspectionAppeal, passageCheckId, passageId } from "./story-passage";
+import { accessAppeal, inspectionAppeal, passageCheckId, passageId } from "./story-passage";
 import { checkStoryUpdate, puzzlePromptError, uncoveredActions, type StoryUpdate, type viewpoint } from "./story-memory";
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { aidRequest, command, inspectionKey } from "./story-intent";
@@ -90,7 +90,7 @@ export function storyAdjudication(turn: Turn) {
       for (const o of update.outcomes ?? []) {
         const a=actions[o.action];
         if (!a || o.status!=="success" || a.operation?.kind!=="passage" &&
-            !((inspectionAppeal(a.text) || concernAppeal(a.text)) && round.results.some(r=>r.playerId===a.playerId && r.challengeId?.startsWith("passage:")))) continue;
+            !((inspectionAppeal(a.text) || accessAppeal(a.text)) && round.results.some(r=>r.playerId===a.playerId && r.challengeId?.startsWith("passage:")))) continue;
         const expected=passageReceipt(plan,view.areaId,memory,settled,round,o.action,actors[o.action],view.witnesses);
         if (!expected) return "No matching passage check for this speaker and exit.";
         if (expected!==o.quote) return `Cite the earned permission exactly: ${expected}`;

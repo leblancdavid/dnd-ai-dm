@@ -34,7 +34,12 @@ function echoPuzzle(seed:z.infer<typeof keyBankDraft>,order:number[],reverse:boo
   const consistent=testimony.filter(row=>row.indexOf(order[0])<row.indexOf(order[2]));
   if (testimony.length!==2 || consistent.length!==1 || consistent[0].some((v,i)=>v!==order[i]))
     throw new Error("The two accounts must uniquely resolve the order.");
-  const clues=`The score says the ${first} note came before the ${last} note. The diary says exactly one singer was right: one said the ${opening} note came first, the other said the ${closing} note came last. Both clues are available without a roll.`;
+  const sequence=seed.reasoning==="sequence";
+  const clues=sequence ?
+    `The score says the ${second} note came before the ${last} note. The diary says the ${second} note came after the ${first} note. Both clues are available without a roll.` :
+    `The score says the ${first} note came before the ${last} note. The diary says exactly one singer was right: one said the ${opening} note came first, the other said the ${closing} note came last. Both clues are available without a roll.`;
+  const deduction=sequence ? `The ${second} note needs a note on either side.` :
+    `The diary permits ${testimony.map(row=>row.map(i=>pitches[i]).join(", ")).join(" or ")}.`;
   const steps=[`Ring the ${first} bell`,`Strike the ${last} gong`];
   const moves=["bell","gong"].flatMap((instrument,at)=>{
     const verb=at ? "Strike" : "Ring";
@@ -52,13 +57,15 @@ function echoPuzzle(seed:z.infer<typeof keyBankDraft>,order:number[],reverse:boo
     ];
   });
   return {areaId,title,setup:`A score and a diary lie between the bells and gongs. Each set has low, middle and high pitches. A test sounds just the pitch you name. Backup: ${bypass}. The price: ${cost}`,
-    writtenSources:["score","diary"],clues,solution:`The diary permits ${testimony.map(row=>row.map(i=>pitches[i]).join(", ")).join(" or ")}. Only ${first}, ${second}, ${last} fits the score. ${steps.join(", then ")}.`,
-    fallback:`${bypass}. ${cost}`,hints:{notice:"Compare the score with the diary.",compare:"Try believing each singer in turn. When one is right, the other must be wrong. Which order fits the score?"},
+    writtenSources:["score","diary"],clues,solution:`${deduction} Only ${first}, ${second}, ${last} fits the score and diary. ${steps.join(", then ")}.`,
+    fallback:`${bypass}. ${cost}`,hints:{notice:"Compare the score with the diary.",compare:sequence ?
+      "Which pitch needs room for another note both before it and after it?" :
+      "Try believing each singer in turn. When one is right, the other must be wrong. Which order fits the score?"},
     mechanics:{steps,moves,bypassCost:cost,
       orientation:`To ${purpose.replace(/[.!]$/,"")}, replay only the first and last calls. The tune used each pitch once. Say “test” with a pitch and instrument to listen safely. Ring a bell to commit the first note, then strike a gong for the last. A wrong note locks both sets until bypass.`,
       rule:"The bell commits the opening call. The gong must answer with the final call. Neither can be undone.",
       misconception:"Pitch is not chronological order.",partialFeedback:"The opening call persists until the answer or bypass.",
-      distinguishingTest:"Check the singers’ competing claims against the order in the score.",alternative:`Sound the ${first} bell followed by the ${last} gong.`,
+      distinguishingTest:sequence ? "Check both timing clues against the same tune." : "Check the singers’ competing claims against the order in the score.",alternative:`Sound the ${first} bell followed by the ${last} gong.`,
       proof:{evidence:clues,condition:`Sound the ${first} bell then the ${last} gong.`,requirements:[[last],["gong"]],result}}};
 }
 
@@ -223,11 +230,12 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>, practice=false
 /** Keep the entire physical table fixed while trying a different deduction.
  * Never apply to a custom device or an edited set of moves. */
 export function alternateEvidence(seed:z.infer<typeof keyBankDraft>, current:ReturnType<typeof compileKeyBank>) {
-  if (seed.device==="echoes") return;
-  const layout=(p:typeof current)=>JSON.stringify([p.areaId,p.title,p.setup,p.mechanics.orientation,
-    p.mechanics.steps,p.mechanics.keyBank?.circuits,p.mechanics.moves?.map(m=>[m.action,m.at,m.effect,m.response])]);
+  const layout=(p:typeof current)=>JSON.stringify([p.areaId,p.title,p.setup,p.fallback,p.mechanics.orientation,
+    p.mechanics.steps,p.mechanics.keyBank?.circuits,p.mechanics.moves?.map(m=>
+      [m.action,m.at,m.effect,m.response,m.attempt,m.locksUntilBypass,m.pendingCommand])]);
   const original=compileKeyBank(seed);
   if (layout(original)!==layout(current) || original.clues!==current.clues) return;
+  if(seed.device==="echoes") return {...seed,reasoning:seed.reasoning==="sequence" ? "testimony" as const : "sequence" as const};
   for (const reasoning of ["adjacency","testimony","sequence","traces","elimination"] as const) {
     for (const [other,third] of [[seed.other,seed.third],[seed.third,seed.other]]) {
       const next={...seed,reasoning,other,third};

@@ -70,6 +70,14 @@ where a correct total can still hide the wrong mix of opponents. When
 warning in the edit and retain the literal `{count}` for the active table.
 See the roster substitution test in `story-state.test.ts`.
 
+If listeners disagree about the singers in an unedited generated echo
+puzzle, `alternateEvidence` can replace the competing accounts with two
+ordering clues. An unconstrained rewrite previously produced contradictory
+timing clues during a four-hour trial. The replacement still goes through
+blind review. `story-key-bank.test.ts` enumerates all six tunes and checks
+that each clue permits three orders, the pair permits just the original
+tune, and the physical moves, lockouts and bypass are unchanged.
+
 Two costly redrafts came from details the reviewer could not see:
 
 - `rehearsalPuzzles` now exercises the three direct pin commands against

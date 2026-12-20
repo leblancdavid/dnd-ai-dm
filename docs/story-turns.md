@@ -567,6 +567,11 @@ qualified role such as “canal workers” against the encounter setup.
 `localProposal` requests each speaker's prepared roll in turn. Acknowledging
 a risk does not establish a bargain, payment or attempted rescue.
 
+`nonPossessive` in `story-operations.ts` distinguishes preserving a
+condition (“keeps the mud undisturbed”) from taking custody (“keeps the
+ring”). Check later verbs independently. `story-state.test.ts` covers a
+successful inspection followed by an unauthorized collection.
+
 For a battle with an authored `coverAt` check, `battleApproach` uses the
 matching unspent benefit and its witnesses when describing sheltered access.
 A solved device alone cannot establish that a separate precaution was taken.

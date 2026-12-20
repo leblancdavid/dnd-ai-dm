@@ -293,7 +293,8 @@ async function repairEvidence(draft: Scenario, feedback: string, language: strin
       return parsed;
     }
   }
-  if (selected.length===1 && /\b(trivial|obvious|too easy|excessive)\b/i.test(feedback)) {
+  if (selected.length===1 && (/\b(trivial|obvious|too easy|excessive)\b/i.test(feedback) ||
+      seeds.get(selected[0].clues)?.device==="echoes" && /\bmisinterpretation:/i.test(feedback))) {
     const seed=seeds.get(selected[0].clues);
     const next=seed && alternateEvidence(seed,selected[0]);
     if (next) {
@@ -1299,7 +1300,7 @@ export function oneOffTimingBrief(hours: keyof typeof ONE_OFF_PACING): string {
     "Write requiredBattle.warning for AFTER the device opens by either method. In text use literal {count} with one common visible name for the whole opposition. Describe the danger without assuming cover, possession of unused supplies or any other optional preparation. Copy warning.inspect exactly from an unconditional kind:inspect observation's commands in that area, still possible after opening. Keep it distinct from a skill challenge to earn cover.",
     "A prepared passage already handles the Persuasion check. Never duplicate it in milestone skillChallenges. Give each optional branch a single action with equivalent commands; opposite choices need distinct outcomes.",
     ...(puzzles>1 ? ["Each earlier device must change access to a different place. Name the next area in both the result and paid bypass, e.g. ‘The gate opens to Mill Yard.’ Use a connected path in play order. Give each device different sources, controls, evidence and a different immediate cost. Never spend another device's backup."] : []),
-    ...(hours>=3 ? ["The earlier battle guards an exit after the preceding device opens it. Give the defenders a distinct motive, a visible warning, and a credible way to earn passage. The next puzzle lies beyond that exit. Reserve the main foe for the climax."] : []),
+    ...(hours>=3 ? ["Put the earlier battle in its own area between two device areas. The preceding device opens the way to the defenders. They guard the exit to the next device area, never the controls themselves. Supply encounters[0].prep.passage with to equal to that next area's ID. Give the defenders a distinct motive, a visible warning and a price-free Persuasion alternative. Reserve the main foe for the climax."] : []),
   ].join("\n");
 }
 

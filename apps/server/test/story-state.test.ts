@@ -1023,6 +1023,12 @@ test("deferred and discussed actions cannot change the world through another voi
   assert.equal(transfer("Take the middle trail to the forest"),undefined);
   assert.equal(transfer("Take the trail map from Ben")?.item,"trail map");
   assert.ok(transfer("Keep the ring"));
+  const inspect=(quote:string)=>checkStoryUpdate({outcomes:[{action:0,status:"resolved",quote}]},
+    quote,plan,memory,view,[],party,["Follow the footprints carefully."],["a"]);
+  assert.equal(inspect("Ada follows the footprints and keeps the mud undisturbed."),null);
+  assert.equal(inspect("Ada follows the footprints and keeps the markings untouched."),null);
+  assert.match(inspect("Ada follows the footprints and keeps the ring.")!,/possession/);
+  assert.match(inspect("Ada keeps the mud undisturbed and pockets the ring.")!,/possession/);
   const request = "Ask Dren to show us the fracture and explain his repair plan.";
   const round:SkillCheckRound = {actions:[{text:request,playerId:"a"}],party:true,
     results:[{playerId:"a",skill:"persuasion",success:true,summary:"Dren explains."}]};

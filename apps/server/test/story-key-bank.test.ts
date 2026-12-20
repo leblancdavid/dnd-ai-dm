@@ -375,7 +375,7 @@ test("a future inspection in a passage request earns access without performing t
 
 test("two appeals acknowledging a risk bind to the named defenders and exit",()=>{
   const {plan,index,from,to,witnesses,settled}=guardedRoute();
-  plan.encounters[index].setup="Canal workers guard the crossing.";
+  plan.encounters[index].setup="Canal workers guard the gate.";
   plan.encounters[index].prep!.passage={to,defenders:"workers",motive:"Protect the boats.",boundary:"They stay here.",dc:14};
   const actions=witnesses.map((playerId,i)=>({playerId,characterId:playerId,actionId:`ask${i}`,
     text:`Ask the canal workers for passage${i?" to High Lock Chamber":""}, acknowledging their concern about flooding the docks.`}));
@@ -388,6 +388,10 @@ test("two appeals acknowledging a risk bind to the named defenders and exit",()=
     {kind:"check",check:{...check,characterId:a.characterId}});
   assert.equal(localProposal({...turn,results})?.kind,"decision");
   const directed=actions[1];
+  const through="Ask the workers to let the party pass through the gate.";
+  assert.equal(actionCheckId(plan,from,{...directed,text:through},check),`passage:${index}:ask1`);
+  assert.equal(actionCheckId(plan,from,{...directed,text:through.replace("gate","barricade")},check),null);
+  assert.equal(actionCheckId(plan,from,{...directed,text:through.replace("gate.","gate if we pay.")},check),null);
   for(const text of [directed.text.replace("High Lock Chamber","Warehouse"),directed.text.replace("canal","dock"),
       directed.text.replace("flooding the docks","flooding and promise payment")])
     assert.equal(actionCheckId(plan,from,{...directed,text},check),null);
@@ -1069,6 +1073,33 @@ test("an environmental crossing hides the route until chosen and binds evidence 
   assert.ok(!puzzleActionEvidence(puzzle,move,"Iris",`Iris follows another path. ${move.quote}`));
   assert.match(checkStoryUpdate({},`You should ${step.toLowerCase()}.`,plan,emptyMemory(),
     {areaId:"inn",location:"Fork",witnesses:["a"]},[],[],["Read the plaque"])!,/deduce/);
+});
+
+test("a replacement musical deduction preserves the tune, wrong notes and cost",()=>{
+  const pitches=["low","middle","high"];
+  const orders=pitches.flatMap(a=>pitches.filter(b=>b!==a).map(b=>[a,b,pitches.find(c=>c!==a && c!==b)!]));
+  const seen=new Set<string>();
+  for(let i=0;i<60;i++) {
+    const input={...seed,title:`River signal ${i}`,device:"echoes" as const,reasoning:"testimony" as const};
+    const original=compileKeyBank(input);
+    const next=compileKeyBank(alternateEvidence(input,original)!);
+    assert.equal(puzzlePlanError(next),null);
+    assert.deepEqual(next.mechanics.moves,original.mechanics.moves);
+    assert.deepEqual(next.mechanics.proof,{...original.mechanics.proof,evidence:next.clues});
+    const [before,after]=[...next.clues.matchAll(/the (\w+) note came (before|after) the (\w+) note/g)];
+    const score=orders.filter(o=>o.indexOf(before[1])<o.indexOf(before[3]));
+    const diary=orders.filter(o=>o.indexOf(after[1])>o.indexOf(after[3]));
+    assert.equal(score.length,3);
+    assert.equal(diary.length,3);
+    const matches=score.filter(o=>diary.includes(o));
+    assert.equal(matches.length,1);
+    const [[first,,last]]=matches;
+    seen.add(matches[0].join());
+    assert.deepEqual(next.mechanics.steps,[`Ring the ${first} bell`,`Strike the ${last} gong`]);
+    delete original.mechanics.moves!.find(m=>m.locksUntilBypass)!.locksUntilBypass;
+    assert.equal(alternateEvidence(input,original),undefined);
+  }
+  assert.equal(seen.size,6);
 });
 
 test("a musical exchange commits the first note, persists the second-stage lock and requires payment",()=>{

@@ -125,7 +125,7 @@ export function nonPossessive(verb:string,object:string) {
   if (/^gives?$/.test(verb) && (object==="first aid" || aidRequest(`give ${object}`))) return true;
   if (/^gives?$/.test(verb) && /^(?:their|his|her|my|our|your) names?(?: for [\p{L} ]+)?$/u.test(object)) return true;
   if (/^keeps?$/.test(verb) && /^(?:clear(?: of\b.*)?|[\p{L} -]+ clear of [\p{L} -]+)$/u.test(object)) return true;
-  return /^keeps?$/.test(verb) && /^(?:(?:forcing|trying|moving|working|walking|going|looking|pulling|pushing|watching|asking|searching|attempting)\b|(?:his|her|their|my|our) balance\b|.+ (?:closed|open|intact|safe|quiet|still)$)/.test(object) ||
+  return /^keeps?$/.test(verb) && /^(?:(?:forcing|trying|moving|working|walking|going|looking|pulling|pushing|watching|asking|searching|attempting)\b|(?:his|her|their|my|our) balance\b|.+ (?:closed|open|intact|safe|quiet|still|undisturbed|untouched)$)/.test(object) ||
     /^takes?$/.test(verb) && /^(?:closer look|deep breath|slow breath|careful look|leave of|(?:quiet |brief |short )?moment)\b/.test(object);
 }
 /** A bare label cannot distinguish two prepared objects in the same room,

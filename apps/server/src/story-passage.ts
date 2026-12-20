@@ -60,7 +60,9 @@ export function inspectionAppeal(text:string) {
 
 // Acknowledging a risk is speech, not a promise to remove it. Bind a
 // qualified role only when the encounter actually introduces that role.
-export function concernAppeal(text:string) {
+export function accessAppeal(text:string) {
+  const through=text.trim().match(/^ask the ((?:\p{L}+ )?\p{L}+s) to let (?:us|the party) (?:pass )?through the (gate|door|exit|barricade|passage)[.!]?$/iu);
+  if(through) return {role:through[1].toLowerCase(),barrier:through[2].toLowerCase()};
   const m=text.trim().match(/^ask the ((?:\p{L}+ )?\p{L}+s) for passage(?: to (?:the )?([\p{L} -]+))?, acknowledging their concern about ([\p{L} -]{1,80})[.!]?$/iu);
   if(!m || /\b(?:and|or|then|if|unless|until|only|instead|without|before|after|pay|promise|offer|attack|give|will|not|never|to)\b/i.test(m[3])) return;
   return {role:m[1].toLowerCase(),place:m[2]?.toLowerCase()};
@@ -70,9 +72,10 @@ export function preparedRequest(plan:CampaignPlan,terms:Terms,text:string) {
   const encounter=plan.encounters[terms.encounter];
   if(!encounter.prep?.passage) return false;
   if(inspectionAppeal(text)===terms.defenders) return true;
-  const request=concernAppeal(text);
+  const request=accessAppeal(text);
   if(!request || request.role.split(" ").at(-1)!==terms.defenders ||
       request.place && request.place!==plan.areas.find(a=>a.id===terms.to)?.name.toLowerCase().replace(/^the /,"")) return false;
+  if(request.barrier && !new RegExp(`\\b${request.barrier}\\b`,"iu").test(encounter.setup)) return false;
   return request.role===terms.defenders || new RegExp(`\\b${request.role}\\b`,"iu").test(encounter.setup);
 }
 
@@ -156,7 +159,7 @@ export function passageTarget(plan:CampaignPlan,area:string,text:string,reason:s
   const options = plan.encounters.flatMap((e,i) => {
     const terms = e.areaId === area && passageTerms(plan,i);
     if (!terms) return [];
-    if(inspectionAppeal(text) || concernAppeal(text))
+    if(inspectionAppeal(text) || accessAppeal(text))
       return goal?.[1]===terms.defenders && preparedRequest(plan,terms,text) ? [terms] : [];
     const destination=plan.areas.find(a=>a.id===terms.to);
     // A generic check can accompany a more specific request. Validate
