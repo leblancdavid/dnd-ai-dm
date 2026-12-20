@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { scheduledResults } from "../src/story-comparison";
 import { CAMPAIGN_TEMPLATE_GROUPS } from "@dnd/shared/campaign-templates";
 import { templateFlags, templateTrials, verifyTemplateTrial } from "../src/template-trials";
-import { fillDraftRosters, oneOffTimingBrief } from "../src/scenario";
+import { fillDraftRosters, fillDraftRoute, oneOffTimingBrief } from "../src/scenario";
 import { mockScenario } from "../src/mock-scenario";
 
 test("Christmas generation uses the same nine editable briefs at every supported duration",()=>{
@@ -56,6 +56,24 @@ test("missing draft sizes reuse a smaller proposal for review without changing e
   combat.prep.partyVariants=[eight,eight];
   fillDraftRosters(encounters,partyRange);
   assert.deepEqual(combat.prep.partyVariants,[eight,eight]);
+});
+
+test("an optional opening investigation stays off the two-hour route and ambiguous layouts are left for review",()=>{
+  const draft=mockScenario({length:"one-off",oneOffHours:2,partyRange:{min:2,max:2}}).blueprint;
+  draft.encounters.splice(1,1);
+  draft.encounters[1].areaId=draft.openingAreaId;
+  draft.mainStory.climax.requiredBattle!.afterPuzzle=1;
+  const expected=[{kind:"puzzle",index:0},{kind:"puzzle",index:1},{kind:"combat",index:0}] as const;
+  draft.oneOffRoute=[{kind:"investigation",index:1},...expected];
+  fillDraftRoute(draft,2);
+  assert.deepEqual(draft.oneOffRoute,expected);
+  delete draft.oneOffRoute;
+  fillDraftRoute(draft,2);
+  assert.deepEqual(draft.oneOffRoute,expected);
+  delete draft.oneOffRoute;
+  draft.encounters.push(draft.encounters[0]);
+  fillDraftRoute(draft,2);
+  assert.equal(draft.oneOffRoute,undefined);
 });
 
 test("the author gets duration-specific indices into separate encounter and puzzle arrays",()=>{

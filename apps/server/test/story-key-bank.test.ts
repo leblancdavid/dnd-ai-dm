@@ -861,6 +861,23 @@ test("a public grant or a travelled detour clears only the earlier handoff, neve
   assert.equal(revealedExit(plan,from,1,path,settled),undefined);
 });
 
+test("the private rehearsal binds each exposed pin to the real key press, including wrong presses",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
+  const bank=compileKeyBank({...seed,device:"keys"});
+  plan.preparation!.puzzles=[bank];
+  const m=rehearsalPuzzles(plan)[0].mechanics!;
+  assert.ok("pinCommands" in m);
+  assert.equal(m.pinCommands.length,3);
+  assert.equal(m.pinCommands.filter(row=>row.response===seed.result).length,1);
+  for(const row of m.pinCommands) {
+    assert.equal(bank.mechanics.moves![row.executesMove].action,row.equivalent);
+    assert.equal(preparedMove(plan,bank.areaId,row.command,new Set(),[{index:0,locked:true}]),undefined);
+  }
+  bank.mechanics.moves=bank.mechanics.moves!.filter(move=>move.action!=="Press the left key");
+  assert.throws(()=>rehearsalPuzzles(plan),/verify the left pin/);
+});
+
 test("the private rehearsal shows the actual reset and pull results for every socket",()=>{
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
   const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});

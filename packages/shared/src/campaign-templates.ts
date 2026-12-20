@@ -26,17 +26,17 @@ const templateGroups: { name: string; templates: CampaignTemplateDraft[] }[] = [
       {
         id: "midnight-sleigh-express", name: "The Midnight Sleigh Express",
         setting: "A mountain railway that delivers Christmas parcels by starlight", tone: "Swashbuckling and bold",
-        opening: "On Christmas Eve, the lead sleigh vanishes into a tunnel and its bell rings from the caboose.",
-        causeAndClues: "A retired switch spirit rerouted the train to a village dropped from the delivery map. Old gift tags and fresh runners' marks point to a forgotten siding.",
-        progression: "Find the siding. Break through runaway snowplows guarding the points. Split the load for a risky shortcut or take everyone over the slow pass.",
-        payoff: "Show which parcels arrive and who puts the village back on the map.",
+        opening: "The lead sleigh vanished into a tunnel. Its bell rings in the caboose.",
+        causeAndClues: "A retired switch spirit rang it to flag a village missing from the map. Tags and runner marks lead to a siding where the loaded sleigh waits.",
+        progression: "Fight runaway snowplows at the points. Set the switch to send the driverless sleigh down a shortcut that costs half the load or over the slow pass after dawn.",
+        payoff: "The village sends a receipt by wire. Show who restores the map.",
       },
       {
         id: "gingerbread-uprising", name: "The Gingerbread Uprising",
         setting: "A city square hosting a Christmas gingerbread fair", tone: "Playful and mischievous",
-        opening: "A gingerbread castle rolls off the judging table with the mayor's sash and barricades the ovens.",
+        opening: "A gingerbread castle has fled the judging table with the mayor's sash. It now blocks the ovens.",
         causeAndClues: "Wish sugar brought the exhibits to life. Crumb tracks and the judges' menu show why the gingerbread folk fear the midnight tasting.",
-        progression: "Parley at the drawbridge. Fight the enchanted cutters still following the menu. Give up the fair hall for a permanent home or roll the castle to safety across the snow.",
+        progression: "Parley at the drawbridge. Fight the enchanted cutters still following the menu. At the ovens, give up the fair hall for a permanent home or spend its winter fuel to heat a refuge in the yard.",
         payoff: "Show what replaces the tasting and where the castle spends Christmas morning.",
       },
       {

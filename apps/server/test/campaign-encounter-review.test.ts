@@ -5,8 +5,36 @@ import { encounterLayout } from "@dnd/rules-engine";
 import { BENCHMARK_PARTY, benchmarkParty } from "../src/combat-benchmark-party";
 import { CampaignEncounterReviewError, reviewCampaignEncounters, reviewEncounterRoster } from "../src/campaign-encounter-review";
 import { mockScenario } from "../src/mock-scenario";
+import { rosterPassages } from "../src/scenario";
 
 const layout = encounterLayout("close-quarters");
+
+it("rehearses mixed support when another copy would overshoot the finale safety limit",async()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:6,max:8},levelRange:{min:3,max:3}} as const;
+  const draft=mockScenario(brief);
+  const index=draft.blueprint.mainStory.climax.encounterIndex;
+  const fight=draft.blueprint.encounters[index];
+  const original=["magmin","magmin","magmin"];
+  fight.monsterKeys=original;
+  for(const variant of fight.prep.partyVariants) variant.monsterKeys=original;
+  const plan=CampaignPlanSchema.parse({...draft.blueprint,...brief,ruleset:RULESET});
+  await assert.rejects(reviewCampaignEncounters(plan),error=>{
+    assert.ok(error instanceof CampaignEncounterReviewError);
+    assert.equal(error.replacements.length,3);
+    assert.ok(rosterPassages(draft,error));
+    const encounter=plan.encounters[index];
+    for(const {variantIndex,monsterKeys} of error.replacements) {
+      assert.equal(monsterKeys[0],"magmin");
+      const target=variantIndex===undefined ? encounter : encounter.prep!.partyVariants[variantIndex];
+      target.monsterKeys=monsterKeys;
+    }
+    assert.ok(encounter.monsterKeys.includes("steam_mephit"));
+    assert.ok(encounter.prep!.partyVariants[1].monsterKeys.includes("azer"));
+    return true;
+  });
+  assert.deepEqual((await reviewCampaignEncounters(plan)).encounters,plan.encounters);
+  assert.deepEqual(fight.monsterKeys,original);
+});
 
 it("keeps a reasonable roster and trims a more punishing roster instead of adding enemies to reach an XP target", () => {
   const party = benchmarkParty(4, 5, BENCHMARK_PARTY);

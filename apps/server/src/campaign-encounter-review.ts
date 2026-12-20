@@ -137,7 +137,20 @@ async function weakerRosterOptions(scenario: Scenario, original: MonsterGroup[],
   return options;
 }
 
-// Scale a fragile finale using only creatures already in this encounter.
+export function compatibleSupport(key:string) {
+  if(!isMonsterKey(key)) return [];
+  const lead:Monster=BESTIARY[key];
+  const affinity=lead.damageImmunities?.filter(type=>["acid","cold","fire","lightning","thunder"].includes(type));
+  if(!lead.creatureType || !affinity?.length) return [];
+  return MONSTER_KEYS.filter(other=>{
+    const ally:Monster=BESTIARY[other];
+    return other!==key && ally.creatureType===lead.creatureType && ally.xp<=5*lead.xp &&
+      affinity.some(type=>ally.damageImmunities?.includes(type));
+  }).sort((a,b)=>BESTIARY[a].xp-BESTIARY[b].xp).slice(0,3);
+}
+
+// Prefer more of the established opposition. If another copy is too
+// dangerous, test modest support of the same type and elemental affinity.
 // The XP estimate is not proof: an extra attacker can also make a safe
 // encounter lethal. Only return an exact roster that survived both reviews.
 async function reinforce(scenario:Scenario, keys:string[], deadline?:AbortSignal) {
@@ -152,6 +165,20 @@ async function reinforce(scenario:Scenario, keys:string[], deadline?:AbortSignal
       const trial=reviewEncounterRoster(scenario,groupKeys(roster),{oneOffClimax:true,allowTrim:false});
       if (trial.monsters) return roster;
       if (trial.issue==="unsafe") unsafe.add(kind);
+    }
+  }
+  if(keys.length>=6 || candidates.length!==1 || !unsafe.size) return;
+  for(const kind of compatibleSupport(candidates[0])) {
+    // A sturdier ally replaces a duplicate; keep the original lead.
+    const stronger=BESTIARY[kind].xp>BESTIARY[candidates[0]].xp;
+    const base=stronger && keys.length>1 ? keys.slice(1) : keys;
+    for(let count=1;count<=(stronger ? 1 : 2) && base.length+count<=6;count++) {
+      await setImmediate();
+      deadline?.throwIfAborted();
+      const roster=[...base,...Array<string>(count).fill(kind)];
+      const trial=reviewEncounterRoster(scenario,groupKeys(roster),{oneOffClimax:true,allowTrim:false});
+      if(trial.monsters) return roster;
+      if(trial.issue==="unsafe") break;
     }
   }
 }

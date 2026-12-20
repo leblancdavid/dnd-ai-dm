@@ -49,13 +49,41 @@ appear at a distant finale created unearned journeys. `prepareAftermath`
 supplies both the battle site and the cast locations; the separate
 rehearsal still checks how people move or receive news.
 
+Two costly redrafts came from details the reviewer could not see:
+
+- `rehearsalPuzzles` now exercises the three direct pin commands against
+  `preparedMove` and supplies their verified key move indices to the private
+  rehearsal. A missing or mismatched press fails preparation. Blind listeners
+  never get that mapping. See `story-key-bank.test.ts`.
+- A fragile group can fail the first-round limit, yet another identical
+  enemy can make it unsafe. `reinforce` tries up to three supporting kinds
+  of the same creature type sharing an elemental immunity, retaining the
+  lead. A higher-XP ally can replace one duplicate. The exact new roster
+  must pass both ordinary and opening-burst checks before prose repair.
+  `campaign-encounter-review.test.ts` covers six through eight heroes.
+  These trials select candidates; measure outcomes separately with fresh
+  seeds before drawing conclusions about difficulty.
+
+For the three rosters in that regression, a separate average-policy run
+(seed 48091, level 3, balanced, close quarters, 200 fights per size and
+difficulty) won all 1,800 battles. Standard close-or-deadly shares were
+58%, 50.5% and 38% for six, seven and eight players. Three Standard
+victories included a hero death. The first two shares exceed the 50%
+preparation threshold on this second sample. Single-seed acceptance can
+miss that variation. These results do not meet the intended Standard or
+Challenging victory bands and do not measure a generated story session.
+
 `oneOffTimingBrief` derives the route and index examples from `ONE_OFF_PACING`.
 Investigation and combat share an encounter array. Puzzles use a different
 array. In particular the two-hour finale is encounter zero and follows
 puzzle one. Check `template-trials.test.ts` when changing the pacing table.
 
 The two-hour route has only one main encounter. A separate optional
-exploration satisfies the minimum encounter count. Generated drafts that
+exploration satisfies the minimum encounter count. `fillDraftRoute` can
+restore an omitted route when the arrays and climax match the requested
+layout exactly. It also keeps a leading optional investigation in the
+opening area outside the two-hour budget. The resulting draft still needs
+schema validation and independent rehearsal. Generated drafts that
 omit a larger roster start with the nearest smaller proposal for that
 size. `fillDraftRosters` runs before validation and simulation; it never
 approves a roster or alters a save. Conflicting size entries still fail.
