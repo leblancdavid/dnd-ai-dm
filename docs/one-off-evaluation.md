@@ -43,6 +43,14 @@ averaged 3.5. Reviewers still flagged repetitive device sequences and
 thin endings. These were targeted replays of existing plans and do not
 measure fresh generation reliability.
 
+At `84c6b5f`, three frozen four-hour games (Twelve Nights, Nutcracker
+and Snow Globe) all finished cleanly with verified endings, 66/66 correct
+and valid intentions, 50/50 executable suggestions, 12/12 unaided solves
+and no severe reviews. The Twelve Nights ending included the farewell
+and changed morning routine. Narration averaged 4, coherence and payoff
+3.67 each. Every pacing score was 3. These games used evaluation 15;
+earlier reviews remain separate.
+
 Version 15 retries a ChatGPT transport interruption once within the
 original postgame request deadline. `group.err` records `retryTransport`.
 The first complete result stands, including a low grade or failed solve.
@@ -310,6 +318,13 @@ Because earned check results can be spoken verbatim, `checkProseIssues`
 also flags internal fields like `story.fact` in success or setback prose.
 Rewrite the whole line: a clue can follow the instruction. See the
 sealed letter in `story-state.test.ts`.
+
+`victoryDecision` presents both standard route explanations in one
+question. When rehearsal finds a missing motive, `dependencyPassages`
+can pair the final inventory with an explanation and result. Present
+evidence such as a signed note aloud before choosing. Inventory alone
+cannot answer the mystery. Keep the actual physical consequence in the
+chosen result. See the clapper example in `story-state.test.ts`.
 
 If rehearsal cites `events[i].areaId` for a distant reaction in a valid
 area, `dependencyPassages` can rewrite only the observable change there.

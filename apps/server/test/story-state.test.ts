@@ -193,6 +193,9 @@ test("a rehearsal can repair named passages without rewriting the cast, controls
   assert.equal(dependencyPassages(draft,["story.climax.routes[7].objective.explanation: Duplicate handoff."]),undefined);
   const remote=dependencyPassages(draft,["story.climax.routes[0].objective.result: No signal reaches the far shore."])!;
   const bell=draft.blueprint.areas.findIndex(a=>a.id==="bell");
+  const mystery=dependencyPassages(draft,["spokenFinale[0].result: The public ending never explains why the keeper hid the clapper."])!;
+  assert.deepEqual(mystery.passages.map(p=>p.path),remote.passages.map(p=>p.path));
+  assert.equal(dependencyPassages(draft,["spokenFinale[8].result: Who took the clapper?"]),undefined);
   assert.deepEqual(remote.passages.map(p=>p.path),["story.climax.routes[0].objective.result",
     "story.climax.routes[0].objective.explanation",`areas[${bell}].objects`]);
   const connected=remote.apply(["The bell rings and the far buoy answers.",

@@ -812,7 +812,10 @@ An explicit discovery such as “Inspect the ledger: a torn page bears
 a date” also lets a player qualify “Examine the torn page” with “in
 the ledger”. An exact single-action trigger such as “A hero studies
 the faint marks on the torn ledger page” can also identify a unique
-local investigation with a matching command verb. Two owners, a different object or an extra action cannot
+local investigation with a matching command verb. For tracks, require
+the same material in the prepared command and trigger, and the surface
+in both the trigger and check reason. Two owners, a different object or
+an extra action cannot
 inherit that check. See the ledger and cargo bench cases
 in `story-key-bank.test.ts`.
 

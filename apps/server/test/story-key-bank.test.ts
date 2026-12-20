@@ -859,6 +859,22 @@ test("an inspection can name the unique owner of an authored part",()=>{
   assert.ok(!bind(complete));
 });
 
+test("following tracks by inspection requires the authored material and surface",()=>{
+  const {plan,from}=guardedRoute();
+  const check={skill:"investigation" as const,dc:10,reason:"Separate the prints on the deck."};
+  const task={check,areaId:from,commands:["Follow the clay prints","Trace the clay marks"],
+    trigger:"Overlapping clay prints and a dragging rope cross the deck.",
+    success:"You find a sheltered route by the mast.",setback:"The wind scatters the dust."};
+  plan.mainStory.milestones[0].skillChallenges=[task];
+  const bind=(text:string)=>actionCheckId(plan,from,{playerId:"a",text},check);
+  const request="Examine the clay prints on the deck.";
+  assert.equal(bind(request),"check:0:0");
+  for(const text of [request.replace("clay","salt"),request.replace("deck","pier"),
+    request.replace("Examine","Clean"),request.replace("deck.","deck if safe.")]) assert.ok(!bind(text));
+  task.trigger="Clay prints cross the pier.";
+  assert.ok(!bind(request));
+});
+
 test("a qualified search needs both the prepared surface and the named landmark",()=>{
   const {plan,from,to}=guardedRoute();
   const check={skill:"investigation" as const,dc:10,reason:"Look carefully beneath the cargo bench"};

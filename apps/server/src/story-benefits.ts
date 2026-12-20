@@ -126,6 +126,22 @@ export function investigationChallenge(plan:CampaignPlan,area:string,text:string
       c.commands?.some(label=>command(label).startsWith(`${verb} `)));
     if(triggered.length) return triggered.length===1 ? triggered[0] : undefined;
   }
+  // A trace can name both its material and its surface. Require the same
+  // marks in the task, trigger and reason before binding the location.
+  const marks=target.match(/^(\p{L}+) (marks|prints|tracks) on (\p{L}+)$/u);
+  if(marks && /^(?:examine|study|trace|investigate)$/.test(verb) &&
+      command(text)===`${verb} ${target}` && /^[\p{L} ]+[.!]?$/u.test(text.trim())) {
+    const [,material,kind,surface]=marks;
+    const traces=local.filter(c=>!c.coverAt &&
+      c.commands?.some(label=>command(label)===`follow ${material} ${kind}`) &&
+      command(c.check.reason).endsWith(` ${kind} on ${surface}`) &&
+      c.trigger.split(/[.!?;]/).some(line=>{
+        const description=command(line);
+        return ` ${description} `.includes(` ${material} ${kind} `) &&
+          ["cross","cover","mark"].some(v=>description.endsWith(` ${v} ${surface}`));
+      }));
+    if(traces.length===1) return traces[0];
+  }
   // "Inspect the ledger: a torn page ..." can ground a suggestion to
   // examine that page in the ledger. Never infer ownership from proximity.
   const part=target.match(/^(\p{L}+ \p{L}+) in (\p{L}+)$/u);
