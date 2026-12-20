@@ -721,6 +721,9 @@ spoken permission following an unrelated social success on that guarded
 route. Permission still needs the specific passage roll and receipt.
 `purposeAppeal` also handles a stated preparation goal or an intention
 to avoid frightening others. It does not establish anyone's reaction.
+“Let us pass carefully” requests entry without guaranteeing safety.
+“Let us pass to the lock so we can help repair the wheel” requires the
+named exit and grants no repair, payment or second action.
 The canal test checks both simultaneous requests and added conditions.
 
 `guardedMenu` in `story-options.ts` gives a checked appeal alongside

@@ -654,11 +654,17 @@ test("two appeals acknowledging a risk bind to the named defenders and exit",()=
   const bind=(text:string)=>actionCheckId(plan,from,{...directed,text},check);
   for(const text of [investigate,investigate.replace(" into the High Lock Chamber",""),
       investigate.replace("pass into","pass quietly into"),
+      "Ask the workers to let us pass carefully.",
+      "Ask the workers to let the party pass safely.",
+      "Ask the workers to let us pass to High Lock Chamber so we can help repair the sluice.",
       "Ask the workers to let the party pass calmly to the High Lock Chamber.",
       "Ask the workers to let the party pass to High Lock Chamber for free."])
     assert.equal(bind(text),`passage:${index}:ask1`);
   for(const text of [investigate.replace("pier","pier and pay"),investigate.replace("High Lock Chamber","South Dock"),
       "Ask the workers to let the party pass calmly to the South Dock.",
+      "Ask the workers to let us pass safely if they promise protection.",
+      "Ask the workers to let us pass to South Dock so we can help repair the sluice.",
+      "Ask the workers to let us pass so we can help repair the sluice and pay.",
       "Ask the workers to let the party pass quietly to High Lock Chamber and take their tools.",
       investigate.replace("canal","dock"),"Ask the workers to let the party pass to High Lock Chamber for gold.",
       "Tell the workers about the boat and ask permission to pass to the river."])

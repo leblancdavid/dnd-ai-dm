@@ -34,6 +34,11 @@ listener trials. Narration averaged 3.4, coherence 4, pacing 2.8 and
 payoff 3.2. Gingerbread scored 2 on pacing. This is a reminder to check
 severe reviews independently even when every game ends cleanly.
 
+Version 13 recognizes a direct request to pass carefully and a stated
+purpose such as “so we can help repair the wheel”. Require the prepared
+defenders and check, and match any named destination. The concession
+grants only passage. Keep earlier evaluations on their original rules.
+
 Version 12 supplies the simulation's confrontation narrator with local
 hazard limits. Passage verification still follows version 9. Keep
 comparisons with earlier versions unpaired.

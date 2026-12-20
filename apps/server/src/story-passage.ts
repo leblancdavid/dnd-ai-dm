@@ -70,11 +70,21 @@ export function purposeAppeal(text:string) {
 
 // Acknowledging a risk is speech, not a promise to remove it. Bind a
 // qualified role only when the encounter actually introduces that role.
-export function accessAppeal(text:string,version:7|8|9=9):{role:string;place?:string;barrier?:string}|undefined {
+type PassageVersion=7|8|9|13;
+export function accessAppeal(text:string,version:PassageVersion=13):{role:string;place?:string;barrier?:string}|undefined {
   const role=purposeAppeal(text);
   if(role) return {role};
-  if(version===9)
+  if(version>=9)
     text=text.replace(/^(ask the (?:\p{L}+ )?\p{L}+s to let (?:us|everyone|the party) pass) (?:calmly|quietly|carefully|safely)(?= (?:to|towards?|into|through) )/iu,"$1");
+  if(version>=13) {
+    // A request for careful passage grants no protection. A stated purpose
+    // likewise does not perform the work or commit anyone to it.
+    const simple=text.trim().match(/^ask the ((?:\p{L}+ )?\p{L}+s) to let (?:us|everyone|the party) pass (?:calmly|quietly|carefully|safely)[.!]?$/iu);
+    if(simple) return {role:simple[1].toLowerCase()};
+    const help=text.trim().match(/^ask the ((?:\p{L}+ )?\p{L}+s) to let (?:us|the party) pass(?: to (?:the )?([\p{L} -]+?))? so we can help (?:restore|repair|rebuild|rescue|protect) the ([\p{L}-]+(?: [\p{L}-]+){0,2})[.!]?$/iu);
+    if(help && !/\b(?:and|or|then|only|if|unless|until|before|after|without|pay|promise|offer|give|attack|to|through|with|for|at|in|from|by)\b/i.test(help[3]))
+      return {role:help[1].toLowerCase(),place:help[2]?.toLowerCase()};
+  }
   if(version>=8) {
     const extra=extendedAppeal(text);
     if(extra) return extra;
@@ -118,11 +128,11 @@ export function preparedRequest(plan:CampaignPlan,terms:Terms,text:string) {
   const encounter=plan.encounters[terms.encounter];
   if(!encounter.prep?.passage) return false;
   const destination=plan.areas.find(a=>a.id===terms.to);
-  return !!destination && matchesPreparedRequest(text,terms.defenders,destination.name,encounter.setup,9,
+  return !!destination && matchesPreparedRequest(text,terms.defenders,destination.name,encounter.setup,13,
     plan.areas.find(a=>a.id===terms.from)?.description);
 }
 
-export function matchesPreparedRequest(text:string,defenders:string,destination:string,setup:string,version:7|8|9=9,area="") {
+export function matchesPreparedRequest(text:string,defenders:string,destination:string,setup:string,version:PassageVersion=13,area="") {
   if(inspectionAppeal(text)===defenders) return true;
   if(version>=8 && /\broped-off exit\b/i.test(text) && !/\broped-off exit\b/i.test(`${setup} ${area}`)) return false;
   const request=accessAppeal(text,version);

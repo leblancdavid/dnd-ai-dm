@@ -234,7 +234,7 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
           // Listener orientation, healing and terrain context leave passage rules unchanged.
           const evaluation=start.evaluation?.version;
           const version=evaluation===10 || evaluation===11 || evaluation===12 ? 9 : evaluation;
-          if ((version===7 || version===8 || version===9) && terms?.preparedSetup &&
+          if ((version===7 || version===8 || version===9 || version===13) && terms?.preparedSetup &&
               (accessAppeal(intent,version) || inspectionAppeal(intent))) {
             const actor=start.heroes[start.seats.indexOf(grant.playerId)];
             if (!bound || !actor || !matchesPreparedRequest(intent,terms.defenders,destination.name,terms.preparedSetup,version,terms.approach) ||
