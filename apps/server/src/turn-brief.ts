@@ -6,7 +6,7 @@ import { atWillInvocationSpells, bookRituals, characterSpells, hasEyesOfTheRuneK
 import { z } from "zod";
 import { openingContacts, priorReadings, recallScene, viewpoint } from "./story-memory";
 import type { StoryUpdate } from "./story-memory";
-import { availableRoutes, openAction, pendingRelease, superseded, unverifiedEnding } from "./story-state";
+import { availableRoutes, liveRouteImage, openAction, pendingRelease, superseded, unverifiedEnding } from "./story-state";
 import { finaleHere, progressionQuestion, settledPuzzles, storyProgression, waitingFor } from "./story-progression";
 import { climaxArea, direct, directorBrief, localContacts, publicAnswers, puzzleLead, puzzleReturn, readingFollowUps, recalledAnswers, witnessedTerms } from "./story-director";
 import { command, directRequest, inspectionKey, interpret, objectiveCommand } from "./story-intent";
@@ -465,8 +465,10 @@ export function publicPayoff(plan:CampaignPlan,areaId:string,memory:NarrativeMem
           line.startsWith(n.name+" ") ? n.name.length+1 : first.length+1))));
     return seen ? [first] : [];
   });
+  const image=liveRouteImage(plan,memory);
   return JSON.stringify({
     location,defeated,opening:openingAccount(memory,seats),
+    ...(image && {publicAftermath:{image,direction:"This is the chosen route's public consequence. Include its personal exchange and changed routine in the separate closing paragraph. Respect witnessed changes and costs first. Keep unrelated promises separate and unresolved unless fulfilled."}}),
     releases:work.flatMap(a=>a.release ? [{location:a.location,evidence:a.evidence,
       lastLocation:memory.world?.find(f=>shared(f.witnesses) && command(f.subject)===`${command(a.release!.target)} location` &&
         !superseded(memory,f.quote))?.quote,

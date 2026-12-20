@@ -161,6 +161,26 @@ test("live victory narration sees the earned consequence and shared receipts wit
   objective.aftermath="The unbroken windows shine at sunset.";
   plan.mainStory.climax!.routes![1].consequence="The crowd celebrates the other choice.";
   const packet=()=>publicPayoff(plan,areaId!,memory,party);
+  const image=`${first} thanks the crew for the crossing. Later, ${first} sets out a cup for each sailor.`;
+  objective.aftermath=image;
+  assert.equal(JSON.parse(packet()!).publicAftermath,undefined);
+  const savedStations=memory.mechanisms;
+  memory.mechanisms=[];
+  memory.relationships=[{npc:1,facet:"promise",quote:"The mason promises to mend the roof.",witnesses}];
+  assert.equal(JSON.parse(packet()!).publicAftermath,undefined);
+  const battle=plan.mainStory.climax!.requiredBattle!;
+  const identities=battle.identities;
+  battle.identities=["Clockwork sentinels"];
+  assert.equal(JSON.parse(packet()!).publicAftermath.image,image);
+  memory.relationships[0].npc=0;
+  assert.equal(JSON.parse(packet()!).publicAftermath,undefined);
+  memory.relationships=[];
+  proof.witnesses=["a"];
+  assert.equal(packet(),undefined);
+  proof.witnesses=witnesses;
+  battle.identities=identities;
+  memory.mechanisms=savedStations;
+  objective.aftermath="The unbroken windows shine at sunset.";
   const reply="The ferry keeper says, “Thank you for saying goodbye.”";
   const acceptance="Ben shares the invitation. A sailor replies, “We accept.”";
   memory.scenes=[{location:"Dock",witnesses,facts:[],recent:[reply]},

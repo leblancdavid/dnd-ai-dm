@@ -432,6 +432,34 @@ function recalledHelp(plan:CampaignPlan,memory:NarrativeMemory,witnesses:string[
 
 /** Only a public one-shot with a saved proof and a speakable prepared coda
  * can close immediately. Leave instructions and conditional costs to the DM. */
+// Both the prepared ending and a live coda must respect later changes to
+// locations and custody, including items mentioned by the other route.
+function compatibleImage(plan:CampaignPlan,narrative:NarrativeMemory,epilogue:string) {
+  if (unverifiedEnding(epilogue) || superseded(narrative,epilogue) ||
+      narrative.actions?.some(a=>a.release)) return false;
+  if (plan.mainStory.climax?.routes?.some(r=>r.objective?.commands.some(label=>{
+    const remote=remoteHandoff(plan,narrative,label);
+    return remote && wordsIn(epilogue,remote.item);
+  }))) return false;
+  return !narrative.relationships?.some(r=>["availability","location"].includes(r.facet) &&
+      plan.npcs[r.npc] && wordsIn(epilogue,plan.npcs[r.npc].name.split(" ")[0]));
+}
+
+// A separate promise can require live narration without displacing the
+// public consequence of the proven choice. Never supply private endings.
+export function liveRouteImage(plan:CampaignPlan,memory:NarrativeMemory) {
+  const finale=memory.finale;
+  if (!finale?.proof || memory.mechanisms?.some(m=>m.outcome==="bypassed" || m.cost) ||
+      memory.transports?.length || memory.actions?.some(a=>a.conflict)) return;
+  const image=publicAftermath(plan,finale.route);
+  if (!image?.later || !compatibleImage(plan,memory,image.text)) return;
+  if (plan.mainStory.climax?.requiredBattle?.identities?.some(label=>
+      wordsIn(image.text,label.split(",")[0].trim().split(" ")[0]))) return;
+  if (memory.relationships?.some(r=>["promise","broken","grievance","trade","fulfilled"].includes(r.facet) &&
+      plan.npcs[r.npc] && wordsIn(image.text,plan.npcs[r.npc].name.split(" ")[0]))) return;
+  return image.text;
+}
+
 export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, stages:(StoryStage|null)[],
   won:boolean, witnesses:string[],party:Character[]=[]) {
   const {plan,narrative} = play;
@@ -460,20 +488,10 @@ export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, sta
   if(help && !ending?.later) return;
   const callback=ending?.later && [help,branchCoda(plan,narrative,witnesses),celebration].filter(Boolean).join(" ");
   const epilogue=callback && ending?.later ? ending.text.replace(ending.later,`${callback} ${ending.later}`) : ending?.text;
-  if (narrative.actions?.some(a=>a.release)) return;
-  if (epilogue && plan.mainStory.climax.routes?.some(r=>{
-    return r.objective?.commands.some(label=>{
-      const remote=remoteHandoff(plan,narrative,label);
-      return remote && wordsIn(epilogue,remote.item);
-    });
-  })) return;
-  if (narrative.relationships?.some(r=>["availability","location"].includes(r.facet) &&
-      epilogue && plan.npcs[r.npc] && wordsIn(epilogue,plan.npcs[r.npc].name.split(" ")[0]))) return;
   if (!objective || !epilogue || !source?.witnesses?.includes(source.playerId) ||
       source.location !== plan.areas.find(a => a.id === progress.currentAreaId)?.name ||
       !witnesses.every(id => source.witnesses!.includes(id)) ||
-      unverifiedEnding(epilogue) ||
-      superseded(narrative,epilogue) || endingError(play,progress,stages,"completed",finale.route,objective.result,won)) return;
+      !compatibleImage(plan,narrative,epilogue) || endingError(play,progress,stages,"completed",finale.route,objective.result,won)) return;
   // A victory can still cost a life. Only the current public party sheet
   // can distinguish death from a knockdown or a subsequent revival.
   const fallen=party.filter(h=>h.playerId && witnesses.includes(h.playerId) && heroStatus(h)==="dead")

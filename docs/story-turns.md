@@ -702,6 +702,13 @@ failed roll could erase an established direction. The ferry tracks test
 in `story-state.test.ts` checks that the full setback survives and a
 different surface or a second action cannot inherit the result.
 
+In `turn-brief.ts`, `publicPayoff` can include the selected public
+aftermath after a witnessed victory even when an unrelated promise
+requires live narration. Keep the exchange and changed routine separate
+from any outstanding obligation. `liveRouteImage` withholds the image
+after paid routes, transport or a conflicting relationship. See the
+ferry and roof promise in `story-endurance.test.ts`.
+
 `openingGreeting` in `story-local.ts` resolves identical first greetings
 with one shared public introduction. The speaker must be unique and
 identified by a witnessed role or a description repeated in the finding
