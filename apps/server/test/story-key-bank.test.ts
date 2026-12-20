@@ -485,7 +485,7 @@ test("joint greetings use only the unique visible speaker's unconditional introd
     question:"What do you ask the pilot?",suggestions:["Ask Rae about the rope","Inspect the ferry"]}];
   const party=witnesses.map(playerId=>({playerId,id:playerId,name:playerId==="a"?"Ada":"Ben",hp:10})) as Character[];
   const memory=emptyMemory();
-  memory.openingAccount={text:"The pilot waves. The person in the green cap smiles.",witnesses};
+  memory.openingAccount={text:"The pilot waves. The person in the green cap smiles. The woman with a green cap nods.",witnesses};
   const greet=(text:string)=>{
     const actions=witnesses.map(playerId=>({playerId,characterId:playerId,actionId:playerId,text}));
     memory.actions=actions.map(({playerId,actionId})=>({playerId,actionId,intent:text,location:area.name,
@@ -493,7 +493,7 @@ test("joint greetings use only the unique visible speaker's unconditional introd
     return localProposal({plan,area,party,settled,memory,actions,results:[],puzzleScene:false,battleWon:false});
   };
   const request="Talk to the pilot.";
-  for(const text of [request,"Talk to the person in the green cap."]) {
+  for(const text of [request,"Talk to the person in the green cap.","Speak to the woman with the green cap."]) {
     const answer=greet(text);
     assert.equal(answer?.kind,"decision");
     if(answer?.kind==="decision") {
@@ -1941,6 +1941,13 @@ test("a shared opening does not imply a paid bypass or a pending effect",()=>{
   assert.match(check(`The shutter opens with a snap. ${intro()}`)!,/recorded move/);
   warning.text="The gate opens. {count} sentries raise their shields.";
   assert.match(intro(),/^The gate opens/);
+  warning.text="The shutter opens and {count} sentries raise their shields.";
+  const advance=puzzle.mechanics.moves!.find(m=>m.effect==="advance" && m.at===1)!;
+  advance.response="The console opens its shutter and a lamp glows.";
+  assert.match(intro(),/^\d+ sentries/);
+  advance.response="The console opens its hatch.";
+  assert.match(intro(),/^The shutter opens and/);
+  advance.response="The shutter opens quietly.";
   const wait="Ada waits. The trigger never occurs.";
   assert.match(checkStoryUpdate({outcomes:[{action:0,status:"pending-effect",quote:wait}]},wait,
     plan,memory,view,[],[hero],["Wait for an attack."],["a"])!,/paid bypass/);

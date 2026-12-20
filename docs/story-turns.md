@@ -721,6 +721,12 @@ group, offering to take the guide alone can strand the group. Resolve
 assembly first if needed. The prepared group tests in `story-state.test.ts`
 check that a different exit or missing passengers cannot replace the request.
 
+`battleWarning` checks every final move before removing a redundant
+opening. “The console opens its shutter” and “The shutter opens” can
+establish the same change. Repeating it before the opponent count can
+look like a second, unpaid move. The shared opening test checks that a
+different hatch never qualifies.
+
 The device compiler announces names in alphabetical order separately
 from physical positions. A rehearsal interpreted two parallel lists as
 a left-to-right mapping. `story-puzzles.ts` reads both the new list and

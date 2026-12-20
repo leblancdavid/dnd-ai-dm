@@ -44,7 +44,7 @@ function freshRequests(memory:NarrativeMemory,area:LocalRound["area"],actions:Ac
 // Before a name has been spoken, a role or visible description can identify
 // the sole opening speaker. Never infer a private answer from that identity.
 function openingGreeting({plan,area,memory,actions,results}:LocalRound,names:string[],witnesses:string[]) {
-  const request=actions[0].text.trim().match(/^(?:talk|speak) to the (\p{L}+|person in the [\p{L}-]+ [\p{L}-]+)[.!]?$/iu);
+  const request=actions[0].text.trim().match(/^(?:talk|speak) to the (\p{L}+|(?:person|woman|man) (?:in|with) the [\p{L}-]+ [\p{L}-]+)[.!]?$/iu);
   if(!request || !memory?.openingAccount || memory.finale || results.length || actions.length>2 ||
       plan.openingAreaId!==area.id || !freshRequests(memory,area,actions,witnesses) ||
       memory.actions?.length!==actions.length ||
@@ -61,7 +61,7 @@ function openingGreeting({plan,area,memory,actions,results}:LocalRound,names:str
       memory.relationships?.some(r=>r.npc===contacts[0].index && r.facet!=="objective") ||
       !publicAccount(entry.finding,contacts[0].names) || superseded(memory,entry.finding) ||
       unverifiedEnding(entry.finding)) return;
-  const detail=label.match(/^person in (.+)$/)?.[1];
+  const detail=label.match(/^(?:person|woman|man) (?:in|with) (.+)$/)?.[1];
   if(detail ? !` ${command(entry.finding)} `.includes(` ${detail} `) :
       command(speakers[0].role).split(" ").at(-1)!==label) return;
   const quote=`${names.join(" and ")} ${names.length===1?"talks":"talk"} to the ${request[1]}. ${entry.finding}`;

@@ -36,15 +36,16 @@ export function battleWarning(plan:CampaignPlan,areaId:string,station:number,siz
   const count=rosterView(plan,climax.encounterIndex,size).opponentCount;
   if (!count || !warning.text.includes("{count}")) return;
   // A second "The screen opens" can read as an unrecorded paid move.
-  // Drop only a standalone repeat guaranteed by every way through the device.
+  // Drop only a repeated opening guaranteed by every way through the device.
+  // A joined warning must still begin with the actual roster count.
   let announcement=warning.text;
-  const opening=announcement.match(/^The ([a-z]+) opens(?: with a (?:snap|click|clack))?\.\s+/i);
+  const opening=announcement.match(/^The ([a-z]+) opens(?: with a (?:snap|click|clack))?(?:\.\s+| and (?=\{count\} ))/i);
   if(opening) {
     const mechanics=plan.preparation.puzzles[station].mechanics;
     const last=(mechanics?.steps?.length ?? 0)-1;
     const exits=mechanics?.moves?.filter(m=>m.effect==="bypass" ||
       m.effect==="advance" && m.at===last);
-    const repeated=new RegExp(`^The (?:[a-z-]+ )?${opening[1]} opens\\b`,"i");
+    const repeated=new RegExp(`^The (?:(?:[a-z-]+ )?${opening[1]} opens|[a-z-]+ opens its ${opening[1]})\\b`,"i");
     if(exits?.some(m=>m.effect==="advance") && exits.every(m=>repeated.test(m.response)))
       announcement=announcement.slice(opening[0].length);
   }
