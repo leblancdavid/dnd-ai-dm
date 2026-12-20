@@ -154,6 +154,14 @@ possible homes in the hall and gives each a different community cost.
 Three-hour Nutcracker verified but failed a listener trial. Preserve
 that failure even though the spring test now resolves.
 
+At `809a8e7` the fresh four-hour Missing Star and Gingerbread games
+finished cleanly (32/32 valid intentions, 30/30 executable suggestions).
+Snow Globe prepared in 291 seconds but exhausted the decision budget
+with three open requests and a severe review. Two heroes taking the
+same stairs triggered a false custody dispute. Test both `conflict`
+and `checkStoryUpdate` when adding movement language: resolving the
+request alone can still leave its narrated outcome inadmissible.
+
 Version 15 retries a ChatGPT transport interruption once within the
 original postgame request deadline. `group.err` records `retryTransport`.
 The first complete result stands, including a low grade or failed solve.

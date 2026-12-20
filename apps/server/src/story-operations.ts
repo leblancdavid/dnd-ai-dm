@@ -289,6 +289,14 @@ export function openingHandoff(text:string) {
     return {recipient:command(match[1]),item:command(match[2]),action:`Hand the ${match[2]} to ${match[1]}`};
 }
 
+// "Take" can describe movement along a shared route. Keep explicit
+// collections from a holder and portable items such as a trail map.
+export function takingRoute({verb,object,from}:ReturnType<typeof interpret>) {
+  return verb==="take" && !from &&
+    (/^(?:(?:left|right)(?: hand)? |(?:middle|center|centre) )?(?:(?:screened|tile|tiled) )?(?:path|trail|route|road)(?: through screened fork| across)?$/.test(object) ||
+     /^(?:(?:near|far|left|right|main|stone|wooden|spiral) )?(?:stairs|staircase|steps)(?: up| down)?$/.test(object));
+}
+
 export function transfer(text:string) {
   if (interception(text) || /^give /i.test(text) && aidRequest(text)) return;
   const handoff=openingHandoff(text);
@@ -305,11 +313,10 @@ export function transfer(text:string) {
     .replace(/^((?:take|collect|receive|accept|retrieve) .+?) for delivery(?: with [\p{L} ]+)?$/u,"$1")
     .replace(/^take (?:charge|control) of /,"hold ").replace(/^take possession of /,"take ")
     .replace(/^(?:pick up|take hold of) /,"take ").replace(/^hand over /,"hand ");
-  const {verb, object, from, destination} = interpret(normalized);
+  const operation=interpret(normalized);
+  const {verb, object, from, destination} = operation;
   if ((!inbound.test(verb) && !outbound.test(verb)) || !object) return;
-  // Taking a route is movement. Keep physical items such as a trail map
-  // and explicit collections from another holder in the custody pipeline.
-  if (verb==="take" && !from && /^(?:(?:left|right)(?: hand)? |(?:middle|center|centre) )?(?:(?:screened|tile|tiled) )?(?:path|trail|route|road)(?: through screened fork| across)?$/.test(object)) return;
+  if (takingRoute(operation) && !/^(?:pick up|take (?:hold|possession) of) /.test(command(direct))) return;
   const raw = object.replace(/^(?:promised|offered|available) /,"");
   const label = raw.replace(/^(?:all (?:of )?(?:my )?(?:remaining )?|remaining |rest of )/,"");
   const whole = label !== raw;
@@ -581,10 +588,12 @@ export function conflict(actions:SkillCheckRound["actions"],actors?:string[]): s
     }
     return;
   }
-  const [a,b] = actions.map(a => interpret(a.text));
+  const [a,b] = actions.map(a => interpret(a.text.replace(/^pick up /i,"take ")));
+  const [first,second] = actions.map(a => transfer(a.text));
+  if(!first && !second && takingRoute(a) && takingRoute(b) && a.object===b.object && a.destination===b.destination &&
+      !a.clarify && !b.clarify) return;
   if (reciprocal(actions[0].text,actions[1].text,actors?.[0],actors?.[1]) ||
       reciprocal(actions[1].text,actions[0].text,actors?.[1],actors?.[0])) return;
-  const [first,second] = actions.map(a => transfer(a.text));
   if (first && second && first.item === second.item && [first.mode,second.mode].includes("handoff") &&
       [first,second].some(t => t.whole || /^(?:lend|borrow|sell|buy)$/.test(t.verb))) return first.item;
   const settings = actions.map(({text}) => command(text).match(/^(?:select |choose |(?:move|turn|set) selector to )(\p{L}+)(?: (\p{L}+))?$/u));

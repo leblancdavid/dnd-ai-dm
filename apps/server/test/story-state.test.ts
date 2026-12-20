@@ -2335,6 +2335,32 @@ test("matching hospitality requests require one witnessed gift, not a conflict o
   assert.ok(conflict(actions.map(a=>({...a,text:"Give Mara a silver key."}))));
 });
 
+test("matching stair descents are movement and cannot open a custody dispute",()=>{
+  const {memory}=fixture();
+  for(const text of ["Take the near stairs down to look more closely at the benches.",
+      "Take the spiral staircase up to the observatory.","Take the left screened path.","Take the road to town."]) {
+    const actions=["a","b"].map(playerId=>({playerId,actionId:playerId,text}));
+    assert.equal(transfer(text),undefined);
+    assert.equal(conflict(actions),undefined);
+    trackActions(memory,"Inn",{actions,party:true,results:[]},undefined,undefined,false,false,["a","b"],["Ada","Ben"]);
+    assert.ok(memory.actions?.every(a=>!a.conflict));
+  }
+  for(const text of ["Take the trail map.","Take the wooden steps from Ben.","Take the staircase model.","Pick up the wooden steps."]) {
+    assert.ok(transfer(text));
+    assert.ok(conflict(["a","b"].map(playerId=>({playerId,text}))));
+  }
+  const view={areaId:"inn",location:"Inn",witnesses:["a","b"]};
+  const party=["Ada","Ben"].map((name,i)=>({name,playerId:view.witnesses[i],hp:10})) as Character[];
+  const intents=party.map(()=>"Take the near stairs down to inspect the beams.");
+  const outcomes=party.map(({name},action)=>({action,status:"resolved" as const,
+    quote:`${name} takes the near stairs down and inspects the beams. The wood is dry.`}));
+  const check=()=>checkStoryUpdate({outcomes},outcomes.map(o=>o.quote).join("\n\n"),fixture().plan,
+    emptyMemory(),view,[],party,intents,view.witnesses);
+  assert.equal(check(),null);
+  outcomes[0].quote+=" Ada takes the staircase model.";
+  assert.ok(check());
+});
+
 test("conflicting plans stay open until their owners withdraw; unrelated controls do not conflict", () => {
   for (const pair of [["Cut the rope","Keep the rope intact"],["Untie the boat","Tie the boat"],
     ["Take the ring and inspect the inscription","Take the ring"],["Select north","Select south"],

@@ -15,7 +15,7 @@ import { pulledClear } from "./moving-items";
 import type { InspectionProof } from "./story-round";
 import { unavailableCover } from "./story-roster";
 import { accessInspection, equipmentOffer, namedTool, openingHandoff, permissionFor, permissionRequest, promisedCollection, witnessedOffer } from "./story-operations";
-import { ambiguousCustody, clauses, conflict, custodyLabel, interception, narratedTransfer, nonPossessive, permitsTransfer, receivedFrom, reciprocal, sharedServing, transfer, transferEvidence, witnessedInterception } from "./story-operations";
+import { ambiguousCustody, clauses, conflict, custodyLabel, interception, narratedTransfer, nonPossessive, permitsTransfer, receivedFrom, reciprocal, sharedServing, takingRoute, transfer, transferEvidence, witnessedInterception } from "./story-operations";
 
 import { groupEvidence, groupTravelSchema, preservesPassengers, saveGroup } from "./story-transport";
 const quote = z.string().trim().min(1).max(400);
@@ -450,6 +450,7 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
       if (!acts(prefix,name) || /\b(?:may|would|could|might|can|to|cannot|never|not|will|won['’]t|doesn['’]t)$/i.test(prefix)) continue;
       const object = line.slice(match.index+match[0].length).split(/\s+(?:and|then|but|while|as)\s+|[;,.!?]/i)[0].trim();
       if (nonPossessive(match[1].trim().toLowerCase(),command(object))) continue;
+      if (/^takes?$/i.test(match[1]) && takingRoute(interpret(`take ${object}`))) continue;
       if (!object || /^(?:an? |the )?(?:look|step|moment|breath|time|turn|lead|shelter|cover|hold|care|chance|arm|hand|warning|nod|answer|directions?|notice|watch|pace|distance|place|word|reply|response|news|advice|footing|balance|way)\b/i.test(object)) continue;
       if (/^takes?$/i.test(match[1]) && (/^(?:a |the )?seat\b/i.test(object) ||
           /^(?:[\p{L}'’-]+ ){0,4}(?:stool|chair|bench|seat)(?: (?:beside|by|near|next to|at) .+)?$/iu.test(object) &&

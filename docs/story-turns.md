@@ -1050,6 +1050,9 @@ description only at the tiled fork. Following it commits; testing the
 footing does not. “Take the right-hand tile path” is movement, while
 “take the right-hand path map” is a custody request. `checkStoryUpdate`
 rejects a narrated shutter drop without the wrong move that caused it.
+`takingRoute` also keeps identical stair descents out of `conflict`.
+Two heroes taking the same stairs can still need travel or hazard
+checks; neither acquires the stairs. See `story-state.test.ts`.
 “The screen opens a path to the mill” names the same exit as “The
 path opens to the mill”. `openedDestination` binds both the gate and
 the travel suggestion, even when the proof notes an unused supply.
