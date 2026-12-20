@@ -146,11 +146,19 @@ const normalize=(s:string)=>s.trim().replace(/[.!]$/,"").replace(/’/g,"'").toL
 
 // This changes narration guidance only. Each seat still needs a validated
 // receipt, and independent checks must retain their individual results.
-export function sharedRequest(actions:SkillCheckRound["actions"],results:SkillCheckRound["results"]) {
+export function sharedRequest(actions:SkillCheckRound["actions"],results:SkillCheckRound["results"],location?:string) {
   if (actions.length!==2 || results.length || actions.some(a=>a.plannedCheck || a.operation) ||
       actions[0].playerId===actions[1].playerId) return false;
   const [first,second]=actions.map(a=>a.text.trim().replace(/’/g,"'").replace(/[.!]$/,""));
-  return first===second && /^(?:ask|help|assist|inspect|examine|read|study|lift|raise)\b/i.test(first);
+  if (first===second && /^(?:ask|help|assist|inspect|examine|read|study|lift|raise)\b/i.test(first)) return true;
+  const [short,long]=first.length<=second.length ? [first,second] : [second,first];
+  if (!/^[\p{L} ’'-]+$/u.test(long) || /\b(?:my|mine|your|own|if|unless|instead|then|before|after|without|or)\b/i.test(long)) return false;
+  if (first===second) return /^(?:look (?:closely )?at the .+|show the .+ to the others)$/i.test(first);
+  // The room qualifier must name this exact scene. Never treat a different
+  // vantage point or an extra inspected object as a shared observation.
+  return !!location && /^(?:inspect|examine|study|look (?:closely )?at) the /i.test(short) &&
+    long.startsWith(`${short} at `) &&
+    normalize(long.slice(short.length+4)).replace(/^the /,"")===normalize(location).replace(/^the /,"");
 }
 function inspectionParts(text:string) {
   const parts=normalize(text).match(/^(lift|raise) (the [\p{L} '-]+) (?:and|to) (inspect|examine|check) ([\p{L} '-]+)$/u);

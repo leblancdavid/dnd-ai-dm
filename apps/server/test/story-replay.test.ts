@@ -647,6 +647,17 @@ test("shared narration tolerates apostrophe typography but preserves separate ch
   assert.equal(sharedRequest([actions[0],actions[0]],[]),false);
   for (const text of ["Lift the boat's loose hatch?","Lift the boat's aft hatch","Lift the boat's loose hatch if safe"])
     assert.equal(sharedRequest([actions[0],{playerId:"b",text}],[]),false);
+  const joint=(text:string,other=text)=>sharedRequest([{playerId:"a",text},{playerId:"b",text:other}],[],"The Outer Dock");
+  assert.ok(joint("Look closely at the cracked hull."));
+  assert.ok(joint("Show the split seam to the others."));
+  assert.ok(!joint("Show my map to the others."));
+  assert.ok(!joint("Look closely at the cracked hull if safe."));
+  const look="Examine the rope and shreds of cloth";
+  assert.ok(joint(look,`${look} at the outer dock.`));
+  assert.ok(joint(`${look} at Outer Dock.`,look));
+  assert.ok(!joint(look,`${look} at the inner dock.`));
+  assert.ok(!joint(look,`${look} and the mast at the outer dock.`));
+  assert.ok(!joint("Lift the rope","Lift the rope at the outer dock."));
 });
 
 test("two heroes inspect an exterior and lift its part once, with independent authored evidence",()=>{

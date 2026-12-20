@@ -872,7 +872,10 @@ contains both findings in order. `inspectionProof` verifies that paragraph
 against each submission before both heroes receive credit. A locked hatch,
 an outstanding check or a missing standalone lift leaves adjudication to
 the DM. `sharedRequest` also guides narration when apostrophe typography
-differs, without combining independent rolls. See the fishing boat and
+differs, or one inspector adds the exact current room to an otherwise
+identical search. A joint look or showing a visible detail to the others
+can use one paragraph. Each seat still needs a validated outcome, and
+independent rolls stay separate. See the fishing boat and
 shared narration cases in `story-replay.test.ts`.
 
 For a directed passage request, `passageRequest` distinguishes the stated
