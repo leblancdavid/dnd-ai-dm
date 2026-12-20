@@ -156,10 +156,16 @@ export function dependencyPassages(draft:Scenario,blockers:string[],seeds?:Draft
     }
     // A distant development can leave a trace the party discovers later.
     // Keep its clock and area fixed; return is not a first-arrival trigger.
-    const event=path.match(/^events\[(\d+)\]\.trigger$/);
+    const event=path.match(/^events\[(\d+)\]\.(trigger|areaId)$/);
     if(event) {
       const change=revision.blueprint.preparation.developments?.[Number(event[1])];
+      // A reviewer can cite the location when the prose depicts activity
+      // elsewhere. Only a valid local event can be repaired in place.
+      if(event[2]==="areaId" && change && areas.some(a=>a.id===change.areaId) &&
+          /\b(?:witness\w*|arrival|arrive\w*|offstage|elsewhere|distant|remote\w*)\b/i.test(b))
+        return [path.replace(/\.areaId$/,".change")];
       if(change?.trigger==="puzzle" && change.puzzle!==undefined &&
+          event[2]==="trigger" &&
           revision.blueprint.preparation.puzzles[change.puzzle]?.areaId!==change.areaId &&
           /\b(?:witness\w*|arrival|arrive\w*|before the party|offstage|elsewhere)\b/i.test(b))
         return [path.replace(/\.trigger$/,".change")];

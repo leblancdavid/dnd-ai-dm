@@ -291,6 +291,11 @@ of a hero earning shelter before play, blocking otherwise actionable
 repairs. A later setback that cancels earned shelter still needs review.
 Check the rehearsal instructions in `chatgpt.integration.test.ts`.
 
+If rehearsal cites `events[i].areaId` for a distant reaction in a valid
+area, `dependencyPassages` can rewrite only the observable change there.
+It cannot relocate the event or change its trigger. Unknown locations
+still require structural correction. See the boatmen in `story-state.test.ts`.
+
 Check the shortest legal path when editing a template. For example,
 preparing a flight board does not establish that the pilot agreed to
 rest stops or that anyone selected them. Make activating the stops part

@@ -254,6 +254,12 @@ test("a rehearsal can repair named passages without rewriting the cast, controls
   assert.deepEqual(trace.apply([change]).blueprint.preparation.developments![1],{...events[1],change});
   events[1].areaId=draft.blueprint.preparation.puzzles[0].areaId;
   assert.equal(dependencyPassages(draft,[issue]),undefined);
+  const remoteReaction="events[1].areaId: The boatmen are elsewhere. Show their reaction on arrival at the pier.";
+  const local=dependencyPassages(draft,[remoteReaction])!;
+  assert.deepEqual(local.passages.map(p=>p.path),["events[1].change"]);
+  assert.deepEqual(local.apply([change]).blueprint.preparation.developments![1],{...events[1],change});
+  events[1].areaId="unknown-harbor";
+  assert.equal(dependencyPassages(draft,[remoteReaction]),undefined);
 });
 
 test("rehearsal groups and quoted area IDs select only existing prose",()=>{
