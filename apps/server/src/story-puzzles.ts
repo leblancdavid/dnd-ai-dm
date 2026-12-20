@@ -701,7 +701,7 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
     (!restated[4] || restated[4]===selectorTerms(puzzle).destination) &&
     /\bselector\b/i.test(`${puzzle.setup} ${puzzle.mechanics?.orientation}`);
   if (label==="pull handle" && puzzle.mechanics?.socketBoard?.commit==="handle" &&
-      /^pull handle (?:to commit peg s (?:current )?(?:selection|setting)|to commit(?: (?:current|selected|active) (?:setting|selection|socket|position))?|with peg in (?:its )?current (?:socket|position))$/.test(command(request)))
+      /^pull handle (?:to commit peg s (?:current )?(?:selection|setting)|to commit(?: (?:current|selected|active) (?:setting|selection|socket|position))?|with peg (?:where it is|in (?:its )?current (?:socket|position)))$/.test(command(request)))
     return !!socketPreview(puzzle,setting);
   if (label === "pull handle" && (puzzle.mechanics?.socketBoard || /\bchannel\b/i.test(puzzle.mechanics?.orientation ?? ""))) {
     const commitSetting = command(request).match(/^pull handle to commit (left|middle|right) (?:setting|socket)$/);
@@ -993,7 +993,7 @@ export function writtenClue(puzzle:Puzzle,intent:string,actor:string) {
     const title=command(puzzle.title);
     const device=read[3] && puzzle.writtenSources && /\b(?:beside|at|near)\b/.test(request) &&
       (title===read[3] || title.split(" ").at(-1)===read[3] ||
-        `${title.split(" ").at(-1)} station`===read[3] || tune && read[3]==="instruments" &&
+        `${title.split(" ").at(-1)} station`===read[3] || tune && ["instruments","controls"].includes(read[3]) &&
         /\bbells and gongs\b/i.test(puzzle.setup));
     if (read[3] && !device && !setup.includes(` ${read[3]} `) || purpose &&
         !command(puzzle.mechanics?.orientation ?? "").includes(`press ${purpose} key`)) return;

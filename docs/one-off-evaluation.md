@@ -284,6 +284,15 @@ reviews and five failed listener trials out of 381. Narration averaged
 3.52, coherence 3.40, pacing 2.80 and payoff 3.16. Median preparation
 was 247 seconds for successes and 271 seconds for failures.
 
+At `516cb24` (evaluation 7), 25/36 prepared, 24 verified and 17
+finished cleanly. Prepared/verified/clean by duration: 9/9/8, 7/6/5,
+6/6/2, 3/3/2. There were 455/475 correct and valid intentions,
+372/372 executable suggestions, three severe reviews and four failed
+listener trials out of 362. Narration averaged 3.76, coherence 3.88,
+pacing 3.28 and payoff 3.72. Median preparation was 225 seconds for
+successes and 311 for failures. The different versions and fresh plans
+make this a separate observation, not a paired comparison.
+
 `preparationGuide` in `dm-guide.ts` covers possible consequences.
 Only the live guide should ask for a roll receipt in `story.fact` or
 assembly in `story.groupTravel`. Rehearsal previously demanded evidence

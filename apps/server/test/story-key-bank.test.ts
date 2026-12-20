@@ -1522,6 +1522,8 @@ test("a musical exchange commits the first note, persists the second-stage lock 
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
   const draft=mockScenario(brief).blueprint;
   const puzzle=compileKeyBank({...seed,device:"echoes"});
+  assert.deepEqual(writtenClue(puzzle,"Read the diary at the controls.","Ada"),writtenClue(puzzle,"Read the diary","Ada"));
+  assert.equal(writtenClue(puzzle,"Read the diary at the other controls.","Ada"),undefined);
   assert.equal(writtenClue(puzzle,"Read the score and diary for the lost tune's pitch order.","Ada")?.second,"diary");
   draft.preparation.puzzles=[puzzle];
   const plan=CampaignPlanSchema.parse({...draft,...brief,ruleset:RULESET});
@@ -1540,6 +1542,11 @@ test("a musical exchange commits the first note, persists the second-stage lock 
     memory=JSON.parse(JSON.stringify(rememberScene(memory,view,quote,update,[],plan)));
   }
   const [first,last]=puzzle.mechanics.steps!;
+  const prompt=(question:string,suggestions:string[])=>puzzlePromptError(plan,"inn",memory,[],question,suggestions);
+  assert.ok(prompt("Do you want to try “Test the high pitch on the gong” or take a different approach?",[]));
+  assert.ok(prompt("What next?",["Test the low bell","Test the middle gong","Test the high gong"]));
+  assert.equal(prompt("Which pitch do you want to hear?",["low","middle","high"].map(p=>`Test the ${p} gong`)),undefined);
+  assert.equal(prompt("That was a test of the high gong. Which bell will you ring: low, middle or high?",[]),undefined);
   const unrecorded="Iris strikes the bell. The first note hangs in the air, then the bells fall silent. The gongs are ready for the last call.";
   assert.match(checkStoryUpdate({},unrecorded,plan,memory,view,[],[hero],[first],["a"])!,/recorded move/);
   for (const pitch of ["low","middle","high"]) {
@@ -1976,6 +1983,8 @@ test("socket selections survive reload and a wrong demonstration cannot borrow t
   const wrong=positions.find(s=>!right.includes(s))!;
   assert.equal(move("Pull the handle"),undefined);
   const commit="Pull the handle to commit the current setting.";
+  const inPlace="Pull the handle with the peg where it is.";
+  assert.equal(move(inPlace),undefined);
   assert.equal(move(commit),undefined);
   play(`${right} to preview the light.`);
   const linked=structuredClone(plan);
@@ -2005,6 +2014,8 @@ test("socket selections survive reload and a wrong demonstration cannot borrow t
   assert.equal(preparedMove(linked,"inn",pull,new Set([1]),memory.mechanisms)?.kind,"solved");
   assert.ok(preparedMove(linked,"inn","Lift the peg",new Set(),memory.mechanisms));
   assert.deepEqual(move("Pull the handle to commit."),move(commit));
+  assert.deepEqual(move(inPlace),move(commit));
+  assert.equal(move("Pull the handle with the peg where it is if safe."),undefined);
   assert.deepEqual(move("Lift the peg to reset it."),move("Lift the peg"));
   assert.equal(move(`Pull the handle to commit the ${wrong} socket.`),undefined);
   assert.ok(puzzlePromptError(plan,"inn",memory,[],"What next?",[`Pull the handle with the peg in the ${right.split(" ")[5]} socket`]));
@@ -2019,6 +2030,7 @@ test("socket selections survive reload and a wrong demonstration cannot borrow t
   play(`Move the peg to the ${wrong} socket to preview the intake light.`);
   assert.deepEqual(blockedInput(),stop);
   assert.equal(socketPreview(puzzle,memory.mechanisms![0].setting)?.position,wrong);
+  assert.deepEqual(move(inPlace),move(commit));
   assert.deepEqual(move(`Pull the handle to commit the peg in the ${wrong} socket.`),move(commit));
   assert.deepEqual(move(`Pull the handle to commit the ${wrong} socket.`),move(commit));
   const chain=move(`${right}, then pull the handle.`)!;

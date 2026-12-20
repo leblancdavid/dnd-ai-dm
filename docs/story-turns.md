@@ -998,6 +998,13 @@ keeps the remote dispute open. A local conflict, a move that locks the
 crossing, or a commitment to follow a path gets no exception. Verify
 the crossing cases in `story-key-bank.test.ts`.
 
+`puzzlePromptError` checks pitch recommendations for each instrument
+even before the first call. Offering a single safe gong test can hint
+at the last note. A report of a test already made is still allowed.
+For sockets, “pull the handle with the peg where it is” commits only
+a recognized saved preview and incurs the normal wrong-pull cost.
+See the musical exchange and socket tests in `story-key-bank.test.ts`.
+
 For a socket puzzle, put public labels and the requested function in
 `socketBoard.vocabulary` so the read-aloud orientation can vary. Labels
 carry no positional meaning. `story-puzzles.ts` still reads the old

@@ -611,6 +611,17 @@ export function puzzlePromptError(plan:CampaignPlan|null|undefined,area:string|n
         return "Ask the players which option they choose. Do not recommend a specific position.";
     }
     const label=command(answer.action);
+    // A listening test can single out the last note even before the first
+    // has been played. Check each instrument separately, independent of key.
+    if (/^(?:ring (?:low|middle|high) bell|strike (?:low|middle|high) gong)$/.test(label)) {
+      const options=[question,...suggestions].map(command);
+      for(const instrument of ["bell","gong"]) {
+        const offered=["low","middle","high"].filter(pitch=>options.some(option=>
+          new RegExp(`\\b(?:test|ring|strike|play|sound) ${pitch}(?: (?:pitch|note)(?: on)?)? ${instrument}\\b`).test(option)));
+        if(offered.length && offered.length<3)
+          return "Offer all three pitches for that instrument or ask which pitch to try without suggesting one.";
+      }
+    }
     if (/^follow (left|middle|right) path$/.test(label)) {
       const options=[question,...suggestions].map(command);
       const offers=options.filter(s=>/\b(?:take|follow|traverse|walk along|cross on|commit to)\b/.test(s));
