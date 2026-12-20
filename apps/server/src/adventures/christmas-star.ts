@@ -244,7 +244,7 @@ export default {
   rosters:{1:{
     2:{2:[wing,wing,wing],3:[blade,wing,wing],4:[blade,blade],5:[blade,blade],6:[guard,blade],7:[blade,blade,blade],8:[guard,guard]},
     3:{2:[wing,wing,wing],3:[blade,blade],4:[guard,blade],5:[blade,blade,blade,blade],6:[guard,blade,blade],7:[guard,blade,blade],8:[guard,blade,blade]},
-    4:{2:[blade,wing,wing],3:[guard,blade],4:[guard,guard],5:[guard,blade,blade,blade],6:[guard,blade,blade,blade],7:[guard,guard,guard],8:[guard,guard,guard,blade]},
+    4:{2:[blade,wing],3:[guard,blade],4:[guard,guard],5:[guard,blade,blade,blade],6:[guard,blade,blade,blade],7:[guard,guard,guard],8:[guard,guard,guard,blade]},
     5:{2:[blade,blade],3:[guard,guard],4:[guard,guard,guard],5:[guard,guard,guard,guard],6:[guard,guard,guard,blade,blade,blade],7:[guard,guard,guard,guard,blade],8:[guard,guard,guard,guard,guard]},
   }},
   settings:[{label:"Snowy mountains",detail:"The echoes of sleigh bells bounce from peak to peak."},{label:"Northern forest",detail:"Fir trees bow under caps of fresh snow."}],

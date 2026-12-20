@@ -50,6 +50,21 @@ to 14% in a separate seven-seat fighter/rogue covered sample. Keep the
 gentler lineup and recommend healing. The Standard victory rate remains
 above target. Check timing at [rehearsal](christmas-rehearsal.md).
 
+The separate level-4 duo comparison removed one of two homunculi beside
+the flying sword. With the same 241224 design (1,200 battles per lineup
+per difficulty), Standard hero-death incidence fell from 6.75% to 1.75%,
+both-seat opportunities rose from 92.5% to 97.83%, and rounds fell from
+7.01 to 5.18. Close fights also fell from 15.08% to 6.58%. Prefer fewer
+lost turns here. The smaller 1729 sample still contains venom timeouts;
+keep those in the denominator. Levels 2–3 remain risky for duos, especially
+without reliable healing. Rehearse those groups on Story first.
+
+Across six to eight seats at level 3, seed 1729 (900 battles per difficulty,
+both cover states), everyone had an action opportunity in 99.56% on Story
+and Standard and 99.33% on Challenging. The march played in 83.33%, 74%
+and 67.44% respectively. All 2,700 ended in party victory, including three
+Standard and seven Challenging battles with at least one hero death.
+
 ## Difficulty and close victories
 
 `metrics.verifiedGameEndings` checks game receipts independently of the

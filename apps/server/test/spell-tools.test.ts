@@ -307,7 +307,7 @@ it("keeps named foes, separate groups and per-group limits during prepared roste
   }
 });
 
-for(const [level,sizes] of [[3,[4,6,7,8]],[4,[8]],[5,[2,6,7,8]]] as const)
+for(const [level,sizes] of [[3,[4,6,7,8]],[4,[2,8]],[5,[2,6,7,8]]] as const)
 it(`starts level ${level} Christmas combat with the advertised guards and earned cover`,async()=>{
   const {generateScenario}=await import("../src/scenario");
   const {plan}=await generateScenario(NewCampaignSchema.parse({preparedAdventure:"christmas-star",
