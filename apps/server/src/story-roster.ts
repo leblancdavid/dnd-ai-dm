@@ -4,8 +4,19 @@ import { availableCover } from "./story-benefits";
 
 const numbers=["zero","one","two","three","four","five","six","seven","eight"];
 
-export function teamBonus(encounter:CampaignPlan["encounters"][number],players:number) {
+// Protect reads final HP. Legacy prose can accidentally promise an audit
+// of every round, contradicting the record of a fall followed by healing.
+export function challengeAtVictory(encounter:CampaignPlan["encounters"][number]) {
   const challenge=encounter.prep?.challenge;
+  if(challenge?.kind!=="protect" || !/\b(?:standing through(?:out)?|throughout|never falls?|remains? standing|keeping (?:all|every)|without (?:falling|losing|anyone)|no one (?:falls|fell))\b/i
+    .test(`${challenge.goal} ${challenge.success} ${challenge.failure}`)) return challenge;
+  return {...challenge,goal:"Finish with everyone on their feet.",
+    success:"Everyone is on their feet when the fight ends.",
+    failure:"At least one hero is down when the fight ends."};
+}
+
+export function teamBonus(encounter:CampaignPlan["encounters"][number],players:number) {
+  const challenge=challengeAtVictory(encounter);
   const bonus=challenge?.teamBonus;
   if(challenge?.kind!=="protect" || !bonus || players<bonus.minPlayers) return;
   const reward=bonus.reward[0].toUpperCase()+bonus.reward.slice(1);

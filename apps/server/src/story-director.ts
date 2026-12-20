@@ -8,7 +8,7 @@ import { freeEvidence, witnessClue, witnessReply, writtenClue } from "./story-pu
 import { servingQuote, sharedServing } from "./story-operations";
 import { groupInspection, helpCommand } from "./moving-items";
 import { inspectedGroupResult, preparedBenefits } from "./story-benefits";
-import { battleWarning, earnedTeamBonus, teamBonus } from "./story-roster";
+import { battleWarning, challengeAtVictory, earnedTeamBonus, teamBonus } from "./story-roster";
 
 type View = { areaId?: string | null; location: string; witnesses: string[] };
 type Entry = NonNullable<NarrativeMemory["ledger"]>[number];
@@ -1005,11 +1005,11 @@ export function combatChallenge(plan: CampaignPlan, progress: CampaignProgress, 
   const index = state.storyClimax ? plan.mainStory.climax?.encounterIndex : state.storyEncounter;
   if (index === undefined) return;
   const bound = plan.encounters[index];
-  const challenge = bound?.prep?.challenge;
+  const challenge = bound && challengeAtVictory(bound);
   if (!challenge) return;
   const heroes = state.combatants.filter(f => f.kind === "pc");
   if (!heroes.length) return;
-  // Protect is scored through victory. Its authored failure may describe
+  // Protect is scored at victory. Its authored failure may describe
   // winning with casualties, which is not evidence of what happened on a loss.
   if (challenge.kind==="protect" && end!=="victory") {
     if (end!=="defeat") return;

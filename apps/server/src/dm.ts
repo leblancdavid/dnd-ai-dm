@@ -57,7 +57,7 @@ import { bypassConsent, bypassDecision, clueDecision, compareHeardClues, compari
 import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, sharedServing, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
 import { climaxArea, confrontationMenu, heardPuzzleFacts, localContacts, preparedObservation, puzzleLead, questionLead, requestedServing, witnessedReplies } from "./story-director";
 import { deferredOutcomes, interruptedExchange, sharedRequest, unansweredRound } from "./story-round";
-import { rosterView } from "./story-roster";
+import { challengeAtVictory, rosterView } from "./story-roster";
 import { guardedMenu } from "./story-options";
 import { unavailableStations } from "./story-route";
 import { inputDecision } from "./story-puzzles";
@@ -1924,7 +1924,7 @@ function campaignBlueprint(plan: CampaignPlan, partySize: number, progress?: Cam
             prep: encounter.prep && {
               act: encounter.prep.act,
               trigger: encounter.prep.trigger,
-              challenge: encounter.prep.challenge,
+              challenge: challengeAtVictory(encounter),
               aftermath: encounter.prep.aftermath,
             },
           };

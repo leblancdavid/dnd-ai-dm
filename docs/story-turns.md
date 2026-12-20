@@ -103,6 +103,12 @@ witnessed being bypassed at its exact price. That choice is no longer
 available even after healing. Preserve the cost and block the stale move;
 see the downed hero test in `story-key-bank.test.ts`.
 
+`combatChallenge` scores protection from each hero's hit points at victory.
+Healing a fallen hero before the last blow can earn it. `challengeAtVictory`
+corrects older claims about standing throughout combat for the narrator
+and the receipt, including the team bonus, without rewriting a saved plan.
+See the secondary combat objective test in `story-state.test.ts`.
+
 If the narrator cites just the first sentence of a checked action followed
 by an inspection, `expandEvidence` can recover the unique complete actor
 paragraph. It must pass the usual validation. If the response ends with

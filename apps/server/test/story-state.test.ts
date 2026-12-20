@@ -2990,6 +2990,14 @@ test("a secondary combat objective can succeed independently of the final battle
   const earned=combatChallenge(plan,progress,combat,"victory")!;
   assert.equal(earned.earned,true);
   assert.match(earned.quote,/The ferry bell rings twice/);
+  const original={...challenge};
+  challenge.goal="Keep every hero standing through the battle.";
+  challenge.success="No one falls as the sentries scatter.";
+  const recovered=combatChallenge(plan,progress,combat,"victory")!;
+  assert.match(recovered.quote,/when the fight ends.*The ferry bell rings twice/);
+  assert.doesNotMatch(recovered.quote,/no one falls/i);
+  assert.equal(challenge.success,"No one falls as the sentries scatter.");
+  Object.assign(challenge,original);
   combat.combatants[0].withdrawn=true;
   assert.equal(combatChallenge(plan,progress,combat,"victory")!.earned,false);
   combat.combatants[0].withdrawn=false;

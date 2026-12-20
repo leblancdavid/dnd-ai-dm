@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { interruptedRequest } from "./provider-interruption";
+import { challengeAtVictory } from "./story-roster";
 import { openai } from "@ai-sdk/openai";
 import { generateObject, NoObjectGeneratedError, TypeValidationError } from "ai";
 import {
@@ -1088,7 +1089,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
       "Give each bypass a distinct cost. Put its expendable supply in that station's geography.objects. Never spend, destroy or surrender anything needed by a later action. Write objective.result as ONE affirmative sentence under 180 characters that holds even after every applicable bypass. Join cause and outcome with 'and', e.g. ‘The capstan turns and the stranded fishing boats reach the quay.’ Include the actual fate of those at risk even if the ordinary aftermath cannot be used."] : []),
     "Prepare branches for major decisions: areaId, unique subject, exact commands including a negotiation, minutes since start (positive integer, minimum 1), and five differing consequences (success/failure/delay/negotiation/detour) changing a later area affects. Prepare mysteries with three independent accessible leads from distinct sources and explain conflicting testimony.",
     "Include preparation.developments and at least two distinct climax routes. Omit puzzle and blockedByEvent on at least one route. Do not attach optional requirements to both endings.",
-    "Give combat prep a secondary challenge: hold for N rounds or win sooner, protect all heroes through victory, or escape with all heroes conscious. Set rounds (1–20 for hold, 1 for protect or escape), goal, success and failure. Omit challenge outside combat. Each ending route needs objective with unique condition, commands (short imperative variants after opposition is resolved) and exact affirmative spoken result.",
+    "Give combat prep a secondary challenge: hold for N rounds or win sooner, finish victory with every hero above zero HP, or escape with all heroes conscious. Protect checks only the moment of victory. A hero can fall and recover; describe only the final state in goal, success and failure. Set rounds (1–20 for hold, 1 for protect or escape), goal, success and failure. Omit challenge outside combat. Each ending route needs objective with unique condition, commands (short imperative variants after opposition is resolved) and exact affirmative spoken result.",
     "Prepare 3–6 natural imperative paraphrases per objective. Use a single verb and object per command. No and, or, then, without, conditions or explanations in commands. Each must produce the same physical outcome. Distinct approaches trade time, safety, obligations or resources. No dominant option. For courier promises include requestAreas and dispatch with commands and an exact observable departure result. Arrival in affects fulfills the dispatch. Include one ask observation with requires copied verbatim from a prior inspection and a repeatable factual answer.",
     input.length==="one-off" ? `Start the first command of every finale objective with one of these executable verbs: ${objectiveVerbs.join(", ")}. Design the physical action accordingly. ${finaleControls}` : "",
     "For full-format puzzles vary reasoning: elimination, ordering dependencies, conflicting testimony, or a reversible cause-and-effect experiment. A blind solver receives only spoken observations, not labels. Put the distinguishing observation in clues. Each puzzle proof needs a physical condition, requirements (at least two groups of interchangeable single words identifying necessary physical elements of creative solutions), and exact observable result. Use short clear imperative move labels. For each reversible test supply attempt: third-person verb phrase ending in a period, e.g. 'turns the dial left.'",
@@ -1374,6 +1375,10 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
     reportProgress?.("checking");
     try {
       const prepared = preparePlan(input, scenario);
+      if(compact) for(const encounter of prepared.plan.encounters) {
+        const challenge=challengeAtVictory(encounter);
+        if(challenge && encounter.prep) encounter.prep.challenge=challenge;
+      }
       const changedReplacement = replacements.find((replacement) => {
         const keys = rosterEntry(prepared.scenario, replacement)?.monsterKeys;
         return keys?.length !== replacement.monsterKeys.length ||
