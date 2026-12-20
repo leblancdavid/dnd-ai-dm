@@ -146,6 +146,20 @@ defenders and that the concession belongs to the next exit.
 
 ### Generated results and targeted retests
 
+The full `723c1b8` sweep prepared 17/36, verified 15/36 and finished
+9/36 clean. Nine played sessions had serious findings. It recorded
+363/408 correct and valid intentions and 289/293 executable suggestions.
+All three played four-hour games had disputed passage after a successful
+social roll. At `b1c57f1`, the one-hour lane prepared 6/9 and finished
+5/9 clean; the two-hour lane prepared 5/9 and finished 4/9 clean.
+Together those lanes had 109 listener trials without a failure.
+
+Rehearsal reports public sighting contradictions under `opening` and
+`hook`. `dependencyPassages` maps these to the read-aloud fields. A
+window may reveal a boat beyond a gate without making it reachable.
+Recheck the opening area and decision on the revised draft. The boat
+example in `story-state.test.ts` protects the decision and check bindings.
+
 At `0fdcfd8`, version 6, three frozen-plan retests verified all three
 endings, 46/46 correct and valid intentions and 36/36 executable
 suggestions. Gift of Thaw (one hour) finished clean. Twelve Nights

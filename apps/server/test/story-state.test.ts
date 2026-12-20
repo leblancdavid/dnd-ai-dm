@@ -172,6 +172,11 @@ test("a rehearsal can repair named passages without rewriting the cast, controls
   assert.equal(dependencyPassages(draft,["branches[0].followUps[0].condition: change route"]),undefined);
   assert.deepEqual(updated,before);
   assert.equal(dependencyPassages(draft,["story.endings[0]: edit","story.climax.routes[0].objective.commands: replace"]),undefined);
+  const opening=dependencyPassages(draft,["opening: The boat is beyond the lock.",
+    "openingScene: Duplicate sighting.","openingHook: Keep the pilot at the landing."])!;
+  const openingScene="Through the lock gate you see the boat.",openingHook="A pilot waves from the landing.";
+  assert.deepEqual(opening.apply([openingScene,openingHook]),{...draft,openingScene,openingHook});
+  assert.equal(dependencyPassages(draft,["openingDecision.suggestions: Replace the offered action."]),undefined);
 });
 
 test("rehearsal groups and quoted area IDs select only existing prose",()=>{
