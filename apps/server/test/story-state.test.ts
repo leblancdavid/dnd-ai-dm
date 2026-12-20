@@ -7,6 +7,7 @@ import { achieved, applyFollowUps, branchEffects, combatChallenge, directorBrief
 import { arrivalBrief, obstacleDecision, sceneBlueprint, scenePacket, witnessedCast } from "../src/turn-brief";
 import { activePlayMs, oneOffDirection, restoredClock, setPlayClock } from "../src/one-off";
 import { consequenceRepair, dependencyPassages, finaleRehearsal, rosterPassages } from "../src/scenario";
+import { preservesPassengers } from "../src/story-transport";
 import { CampaignEncounterReviewError } from "../src/campaign-encounter-review";
 import { comparisonQuestion, inspectControls, inspectPreview, witnessClue } from "../src/story-puzzles";
 import { assertedEvidence, causalResult, checkSetback, completedIntent, followThrough, helpExchange, inspectionResult, matchesAction, prematureEndingClaim, repeatedState } from "../src/story-intent";
@@ -28,6 +29,15 @@ import { moveCargo, travelParty } from "../src/story-route";
 import { contradictsRoster, rosterText, rosterView } from "../src/story-roster";
 import { applyProgressCommand } from "../src/campaign-progress";
 import { recoverAfterRound } from "../src/story-adjudication";
+
+test("a crossing describes the route, while additional travelers must remain in the invitation",()=>{
+  const leg={person:"Mira",destination:"South Dock"};
+  assert.ok(preservesPassengers("Ask Mira to accompany us across the river to assess the families’ skiff.",leg));
+  assert.ok(preservesPassengers("Ask Mira to lead the party across the ridge to inspect the beacon.",leg));
+  assert.ok(!preservesPassengers("Ask Mira to lead the party and the hikers across the ridge to South Dock.",leg));
+  assert.ok(!preservesPassengers("Ask Mira and the hikers to come to South Dock.",leg));
+  assert.ok(preservesPassengers("Ask Mira to lead the party and the hikers across the ridge to South Dock.",{...leg,passengers:"hikers"}));
+});
 
 test("checkpoint citations retain narrated punctuation and never invent an outcome",()=>{
   const line="The captain’s crew calls, “The ice has closed the pass.”";

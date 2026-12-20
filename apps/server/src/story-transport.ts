@@ -89,7 +89,7 @@ export function groupInvitation(person:string,destination:string,m:Group) {
 export function preservesPassengers(intent:string,leg:{person:string;passengers?:string;destination:string}) {
   const text=command(intent);
   const joint=text.match(/^(?:ask|invite) (\p{L}+) and (.+?) to (?:go|come|travel|accompany|join|depart)\b/u);
-  const guided=text.match(/^(?:ask|invite) (\p{L}+) to (?:bring|lead|guide|escort|accompany|take) (.+?) (?:from|to|with)\b/u);
+  const guided=text.match(/^(?:ask|invite) (\p{L}+) to (?:bring|lead|guide|escort|accompany|take) (.+?) (?:from|to|with|across(?= \p{L}+ to ))\b/u);
   if(!joint && !guided) return !leg.passengers || mentions(intent,leg.passengers);
   const [,guide,group]=(joint ?? guided)!;
   if(guide!==command(leg.person)) return false;

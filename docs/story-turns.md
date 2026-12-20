@@ -729,6 +729,12 @@ The saved-selector test in `story-key-bank.test.ts` checks the cost and
 saved position on all three paths. In new preparation, `repairEvidence`
 keeps compiled socket and key controls intact during clue revisions.
 
+`preservesPassengers` treats “across the ridge” in “lead us across the
+ridge to inspect the beacon” as route information. Keep additional
+travelers before that phrase in the proposed group. A clarification
+still records no consent or departure. See the crossing example in
+`story-state.test.ts` and the historical replay comparison.
+
 `preservesPassengers` filters both the DM's proposed journey options
 and the saved clarification. When a player asks a guide to bring a
 group, offering to take the guide alone can strand the group. Resolve
