@@ -124,6 +124,12 @@ retains each first valid name, then checks the full seed before compilation.
 An edit colliding with a retained name still fails. The ordinary listener
 and dependency reviews see the compiled version.
 
+Snow Globe drafts sometimes omitted a starting area for a remote speaker.
+`missingCastLocations` requests only omitted IDs in cast order, restricted
+to the draft's existing areas. A radio exchange alone is insufficient to
+place a speaker with the heroes. Explicit placements remain unchanged and
+the shared cast schema is required before rehearsal.
+
 Two costly redrafts came from details the reviewer could not see:
 
 - `rehearsalPuzzles` now exercises the three direct pin commands against

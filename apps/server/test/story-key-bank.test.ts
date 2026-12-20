@@ -4,7 +4,7 @@ import { CampaignPlanSchema, CampaignPlaySchema, RULESET, type Character, type C
 import { applyProgressCommand } from "../src/campaign-progress";
 import { battleHandoff, blockedStations, guardedExit, missingStationInput, nextBattle, passageGate, preparedPassageGrant, recordPassage, recordDetour, travelObstacle } from "../src/story-route";
 import { mockScenario } from "../src/mock-scenario";
-import { dependencyPassages, rehearsalPuzzles } from "../src/scenario";
+import { dependencyPassages, missingCastLocations, rehearsalPuzzles } from "../src/scenario";
 import { alternateEvidence, compileKeyBank, keyBankDraft, proposedBank, validatedBank } from "../src/story-key-bank";
 import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions } from "../src/story-memory";
 import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, stationRequest, unnamedControl, writtenClue } from "../src/story-puzzles";
@@ -28,6 +28,19 @@ const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third
   purpose:"fill the reservoir",result:"The water climbs to the brass rim.",
   bypass:"Use the spare tank",cost:"The last tank of clean water empties."};
 const positions = ["left","middle","right"];
+
+test("fill missing cast locations in order without relocating a known witness",()=>{
+  const {npcs,areas}=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}}).blueprint;
+  const cast=[{...npcs[0],name:"Tess",areaId:undefined},npcs[0],{...npcs[0],name:"Kit",areaId:undefined}];
+  const edit=missingCastLocations(cast,areas)!;
+  assert.deepEqual(edit.missing.map(m=>m.index),[0,2]);
+  assert.throws(()=>edit.apply({locations:[areas[0].id]}));
+  assert.throws(()=>edit.apply({locations:[areas[0].id,"absent-area"]}));
+  const fixed=edit.apply({locations:[areas[1].id,areas[0].id]});
+  assert.deepEqual(fixed.map(n=>n.areaId),[areas[1].id,npcs[0].areaId,areas[0].id]);
+  assert.equal(cast[0].areaId,undefined);
+  assert.equal(missingCastLocations(fixed,areas),undefined);
+});
 
 test("label repairs retain valid circuits and the fixed draft before compilation",()=>{
   for(const third of ["left","vent","drain pipe","DRAIN"]) {
