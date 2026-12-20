@@ -586,7 +586,7 @@ export async function runDmTurn(args: SkillActions & {
         const result=compareResult && device?.progress && device.witnesses && audience.every(id=>device.witnesses!.includes(id)) &&
           !superseded(args.memory,device.progress) && device.progress;
         const compare=!compareResult && /^compare /i.test(solo.text.trim());
-        const contrast=compare && compareHeardClues(facts);
+        const contrast=result ? compareHeardClues(facts,result) : compare && compareHeardClues(facts);
         const reading=`${characterNarrationName(hero,context.party)} ${result ? `compares the result with the clues. ${result}` : compare ? "compares the clues." : "reviews the clues."} ${facts.join(" ")}`;
         const quote=contrast && reading.length+1+contrast.length<=400 ? `${reading} ${contrast}` : reading;
         if (source && (!compareResult || result) && facts.length >= 2 && quote.length <= 400) {

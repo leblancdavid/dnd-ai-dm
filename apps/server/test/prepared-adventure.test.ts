@@ -330,6 +330,17 @@ test("a plural catch and inspection needs the group check and cannot grant indiv
 });
 
 test("comparison contrasts heard evidence without naming a remaining option",()=>{
+  const test="The middle spring gives a little. Its pin stays still.";
+  const keys=["The sign says the middle key serves drum.","The tag says the right key cannot serve bells."];
+  assert.match(compareHeardClues(keys,test)!,/spring works/);
+  assert.equal(compareHeardClues(keys.slice(0,1),test),undefined);
+  assert.equal(compareHeardClues(keys,test+" A blue light reveals a circuit."),undefined);
+  const foothold="The first foothold on the left path holds firm. Its far end is out of sight.";
+  assert.equal(compareHeardClues(keys,foothold),undefined);
+  const paths=["The marker says the right path leads to town.","The map says the middle path cannot lead to sea."];
+  const guidance=compareHeardClues(paths,foothold)!;
+  assert.match(guidance,/footing/);
+  assert.doesNotMatch(guidance,/left|middle|right|town|sea/);
   for(const [device,yes,no] of [["socket","plays","cannot play"],["key","serves","cannot serve"]]) {
     const first=`The book says the left ${device} ${yes} the drum.`;
     const second=`The tag says the middle ${device} ${no} the bells.`;

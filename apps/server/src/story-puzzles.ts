@@ -200,8 +200,17 @@ export function puzzleQuestion(puzzle:Puzzle,step=0) {
 
 // Explain the contrast between an assignment and an exclusion without
 // supplying the remaining assignment. Only use the facts heard at the table.
-export function compareHeardClues(facts:string[]) {
+export function compareHeardClues(facts:string[],result?:string) {
   if(facts.length!==2) return;
+  if(result!==undefined) {
+    if(/^The (left|middle|right) spring gives a little\. Its pin stays still\.$/.test(result) &&
+        facts.every(f=>/\bkeys?\b/.test(f)))
+      return "The test tells you the spring works. Only the clues tell you what the key controls.";
+    if(/^The first foothold on the (left|middle|right) path holds firm\. Its far end is out of sight\.$/.test(result) &&
+        facts.every(f=>/\bpaths?\b/.test(f)))
+      return "The footing tells you where you can stand. The clues tell you where the paths lead.";
+    return;
+  }
   const clauses=facts.map(f=>f.match(/^The [\p{L} -]+ says the (left|middle|right) (socket|key) (plays|serves|cannot play|cannot serve) (?:the )?[\p{L}-]+\.$/u));
   const [a,b]=clauses;
   if(!a || !b || a[1]===b[1] || a[2]!==b[2] || a[3].startsWith("cannot")===b[3].startsWith("cannot")) return;

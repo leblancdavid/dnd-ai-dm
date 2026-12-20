@@ -653,6 +653,12 @@ simulation use this check. Throwing away the whole warning previously
 let a replacement narration award unearned cover. See the tower notice
 test in `prepared-adventure.test.ts` for gated and collection exclusions.
 
+When comparing a witnessed spring or foothold test with two heard clues,
+`compareHeardClues` distinguishes physical feedback from the mapping the
+players must deduce. Only the exact non-informative test qualifies; a
+custom preview may actually identify a circuit. Never name the winning
+position in the comparison.
+
 “Lift the peg, place it in the middle socket, and pull the handle” is a
 single submission on a board with a free lift and a seated peg. Check the
 prior setting before evaluating the placement and pull. Apply the same rule
