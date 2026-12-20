@@ -1,6 +1,44 @@
-import type { OneOffHours, Scenario } from "@dnd/shared";
+import type { CampaignPlan, OneOffHours, Scenario } from "@dnd/shared";
 import { draftPacing } from "./one-off";
 import { compileKeyBank, keyBankDraft } from "./story-key-bank";
+import { battleHandoff, travelObstacle } from "./story-route";
+import { emptyMemory } from "./story-state";
+
+// The schema checks map connectivity with every edge open. Walk the
+// advertised itinerary with only earlier obstacles cleared. This private
+// rehearsal must never grant victories or discoveries to a real table.
+export function routeProblem(plan:CampaignPlan) {
+  if(plan.length!=="one-off" || !plan.oneOffRoute) return;
+  let current=plan.openingAreaId;
+  const settled=new Set<number>();
+  const memory=emptyMemory();
+  memory.defeatedEncounters=[];
+  for(const {kind,index} of plan.oneOffRoute) {
+    const target=kind==="puzzle" ? plan.preparation!.puzzles[index].areaId : plan.encounters[index].areaId;
+    const reachable=new Set([current]);
+    for(const area of reachable) {
+      if(reachable.has(target)) break;
+      for(const edge of plan.routes) {
+        const next=edge.from===area ? edge.to : edge.to===area ? edge.from : undefined;
+        if(next && !reachable.has(next) && !travelObstacle(plan,area,next,memory,settled)) reachable.add(next);
+      }
+    }
+    if(!reachable.has(target))
+      return `Provide an open path from ${current} to ${target} before ${kind} ${index}. Check for a gate whose controls are on the far side.`;
+    current=target;
+    if(kind==="puzzle") settled.add(index);
+    if(kind==="combat") {
+      const prerequisite=plan.mainStory.climax?.encounterIndex===index
+        ? plan.mainStory.climax.requiredBattle?.afterPuzzle : undefined;
+      if(prerequisite!==undefined && !settled.has(prerequisite))
+        return `Combat ${index} requires puzzle ${prerequisite} outside the preceding main route.`;
+      const pending=battleHandoff(plan,memory,settled,current);
+      if(pending?.index===index && pending.waiting)
+        return `Combat ${index} depends on ${pending.waiting.title} before the party can complete it.`;
+      memory.defeatedEncounters.push(index);
+    }
+  }
+}
 
 type Choice = [lever:string, price:string, result:string, aftermath:string];
 type Speaker = [name:string, role:string, account:string];

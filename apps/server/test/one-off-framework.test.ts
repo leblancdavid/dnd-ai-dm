@@ -9,6 +9,7 @@ import { passageTerms } from "../src/story-passage";
 import { travelObstacle } from "../src/story-route";
 import { objectivePassage } from "../src/story-intent";
 import { stories } from "../src/adventures/christmas-stories";
+import { routeProblem } from "../src/one-off-framework";
 
 const family={storyLanguage:"children",partyRange:{min:2,max:8},levelRange:{min:3,max:3}};
 
@@ -17,6 +18,21 @@ test("alternate arrangements only apply to flexible prepared adventures",()=>{
     assert.equal(NewCampaignSchema.safeParse({...family,oneOffHours:1,preparedAdventure,
       scenarioPrompt:preparedAdventure ? undefined : "Find the fox.",alternatePuzzles:true}).success,false);
   assert.equal(CHRISTMAS_ADVENTURES.length,9);
+});
+
+test("a connected map can still put its opening puzzle behind its own gate",async()=>{
+  const {plan}=await generateScenario(NewCampaignSchema.parse({...family,preparedAdventure:"remembered-glass",
+    oneOffHours:1,storyLanguage:"adult",partyRange:{min:2,max:4}}));
+  const station=plan.preparation!.puzzles[0].areaId;
+  const start=plan.openingAreaId;
+  assert.notEqual(station,start);
+  const blocked=structuredClone(plan);
+  blocked.routes=blocked.routes.filter(r=>r.from!==station && r.to!==station);
+  blocked.routes.push({from:start,to:station,partyTravelMinutes:1,description:"The bridge opens only after puzzle 0 is solved or bypassed."});
+  assert.match(routeProblem(blocked)!,/open path/);
+  blocked.routes.push({from:station,to:plan.encounters[0].areaId,partyTravelMinutes:2,description:"A ferry crosses both ways."});
+  assert.equal(routeProblem(blocked),undefined);
+  assert.equal(routeProblem(plan),undefined);
 });
 
 for(const entry of CHRISTMAS_ADVENTURES) for(const hours of entry.supportedHours)

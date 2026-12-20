@@ -28,7 +28,13 @@ measure actual play time or prove that a human listener finds a clue fair.
 
 User-written briefs still use the live writer and independent rehearsals.
 Both paths pass through `preparePlan` and `readyScenario` before persistence.
-The latter checks the final spoken outcomes after repairs and builds the
+`routeProblem` checks for an accessible path to each advertised beat using
+the same `travelObstacle` rules as live play. A connected map can still
+put a bridge control across its own locked bridge. The test uses the glass
+workshop and checks that a second, accessible path fixes the problem.
+The rehearsal assumes success at each earlier beat and discards its
+temporary state. It does not require players to follow that itinerary.
+`readyScenario` checks the final spoken outcomes after repairs and builds the
 interaction and puzzle vocabularies. A checked custom lobby can be reused via
 the private backup workflow below. It does not become a public catalog entry.
 
