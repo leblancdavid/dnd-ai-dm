@@ -4,7 +4,7 @@ import { localContacts, preparedObservation } from "./story-director";
 import { aidRequest, command, fasteningPassage, interpret, matchesAction, witnessedResult, words } from "./story-intent";
 import { checkStoryUpdate, uncoveredActions, type StoryUpdate } from "./story-memory";
 import { characterNarrationName } from "./story-narration";
-import { caughtItemQuote, groupInspection, movingRequest, openingQuestionsOnly } from "./moving-items";
+import { caughtItemQuote, groupInspection, helpCommand, movingRequest, openingQuestionsOnly } from "./moving-items";
 import { clauses, equipmentOffer, namedTool, openingHandoff, permissionFor } from "./story-operations";
 import { puzzleQuestion, socketDecision, writtenClue } from "./story-puzzles";
 import { informationRound, proofFor, type InspectionProof } from "./story-round";
@@ -62,7 +62,8 @@ function requestCatch({plan,area,memory,actions,results}:LocalRound,names:string
   let request="",warning=-1;
   for(const [i,a] of actions.entries()) {
     const text=a.text.trim().replace(/[.!]$/,"");
-    const match=text.match(/^ask ([\p{L} ’'-]+) to (catch|stop|safely stop|warn people away from) the (.+)$/iu);
+    const canonical=helpCommand(items,text);
+    const match=canonical.match(/^ask ([\p{L} ’'-]+) to (catch|stop|safely stop|warn people away from) the (.+)$/iu);
     const targets=[items.plural,`${items.plural} sliding toward ${items.destination}`,
       `${items.plural} before they reach ${items.destination}`];
     if(items.hazard) targets.push(`${items.plural} before they reach the ${items.hazard.split(" ").at(-1)}`);
@@ -77,7 +78,7 @@ function requestCatch({plan,area,memory,actions,results}:LocalRound,names:string
           superseded(memory,branch.warning.result) || unverifiedEnding(branch.warning.result)) return;
       warning=i;
     } else {
-      if(!branch.commands.some(c=>c.toLowerCase()===text.toLowerCase())) return;
+      if(!branch.commands.some(c=>c.toLowerCase()===canonical)) return;
       if(text.length-4>request.length) request=text.slice(4);
     }
   }
@@ -132,7 +133,11 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
   const motionReaders=parsed.filter(p=>p && "motion" in p && p.motion);
   const sharedExterior=parsed.length===2 && parsed.every(p=>p?.kind==="observe") && motionReaders.length===1;
   const details=items.motion?.split(/(?<=[.!?])\s+/) ?? [];
-  const motion=(index:number)=>motionReaders.length===2 && actions.length===2 && details.length===2 ? details[index] : items.motion;
+  const route=parsed.length===2 && parsed.every(p=>p?.kind==="observe" && p.motion) &&
+    parsed.filter(p=>p?.kind==="observe" && p.destination).length===1 ?
+    parsed.findIndex(p=>p?.kind==="observe" && p.destination) : -1;
+  const motion=(index:number)=>route!==-1 ? (index===route ? items.motion : undefined) :
+    motionReaders.length===2 && actions.length===2 && details.length===2 ? details[index] : items.motion;
   const exteriorSeen=parsed.some((p,i)=>p?.kind==="catch" && p.verb && p.verb!=="open" &&
     results.some(r=>r.playerId===actions[i].playerId && r.success));
   const outcomes:NonNullable<StoryUpdate["outcomes"]>=[];
@@ -150,10 +155,10 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
     }
     if(request.kind!=="catch") {
       const quote=request.kind==="follow" ?
-        `${hero} follows the ${request.trail?`${direction} trail of sliding ${plural}`:`sliding ${plural} ${direction}`}${request.visual?" by sight":""} to ${destination}${request.inspection ? ` and inspects ${request.inspection}` : ""}. ${request.motion?motion(action):items.arrival}` :
+        `${hero} follows the ${request.trail?`${direction} trail of sliding ${plural}`:`sliding ${plural} ${direction}`}${request.visual?" by sight":""} to ${destination}${request.inspection ? ` and inspects ${request.inspection}` : ""}. ${request.motion?motion(action):items.arrival}${request.inspection==="them" && !exteriorSeen ? ` ${items.outside}` : ""}` :
         request.kind==="source" ? `${hero} follows the trail of ${plural} back to their source: ${items.source}.` :
         [`${hero} inspects the ${plural} sliding ${direction}.`,request.source && `They come from ${items.source}.`,
-          request.destination && `They are headed for ${destination}.`,!((sharedExterior || exteriorSeen) && request.motion) && items.outside,request.motion && !caughtMotion && motion(action),
+          request.destination && `They are headed for ${destination}.`,action!==route && !((sharedExterior || exteriorSeen) && request.motion) && items.outside,request.motion && !caughtMotion && motion(action),
           request.contents && items.concealed].filter(Boolean).join(" ");
       outcomes.push({action,status:"resolved",quote});
       continue;

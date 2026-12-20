@@ -1462,6 +1462,17 @@ listener solves. This is one synthetic schedule; custom adjudication
 remains below 98%. The extra authored cleanup commands change the plan
 hash for subsequent rehearsals.
 
+Batch 31 (`3b91b9f`, version 5) retained the mixed schedule and used
+seeds 211 and 419 for custom. All 30 games reached verified endings and
+all children exited zero. Only 27 were clean. Mixed: 19/20 clean, 215/216
+correct and valid, 196/196 selected suggestions executable. One listener
+spent four attempts on travel before testing the mechanism. Custom: 8/10
+clean, 102/122 correct and valid, narration 3.9, payoff 4.5 and p95
+11.18 s. Both adverse reviews were on seed 419. One invented a moving
+object's destination. One contradicted an earlier opening and inspection
+after several deferrals. Keep the latter as a severe finding even though
+the final quest proof was valid.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,

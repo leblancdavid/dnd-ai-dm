@@ -481,6 +481,29 @@ test("distinct moving objects get separate checks without awarding the whole res
       `Inspect the ${plural} sliding ${direction} for a cause or clue.`]).propose()?.kind,"decision");
     const topic=area.movingItems!.topics![0];
     const chase=`Follow the ${direction}-sliding ${plural} and inspect what is pulling them.`;
+    const follow=`Follow the sliding ${plural} ${direction} and inspect them.`;
+    const route=`Examine the ${direction}-moving ${plural} for their destination and what is pulling them.`;
+    const clue=`Examine the ${plural} sliding ${direction} for a clue.`;
+    assert.equal(batch([follow.replace("them.","them if safe."),second]).propose(),undefined);
+    assert.equal(batch([route.replace("pulling them","inside them"),clue]).propose(),undefined);
+    for(const requests of [[follow,second],[route,clue],[clue,route]]) {
+      const {round,memory,propose}=batch(requests);
+      if(requests[0]===follow) round.results.push({playerId:witnesses[1],skill:"sleightOfHand",
+        success:false,challengeId:null,summary:"Missed."});
+      const p=propose();
+      assert.ok(p?.kind==="decision");
+      const items=area.movingItems!;
+      assert.equal(p.text.split(items.outside).length,2);
+      assert.ok(p.text.includes(items.destination));
+      assert.ok(!p.text.includes(items.inside));
+      if(requests.includes(route)) assert.ok(p.prompt.story.outcomes?.find(o=>o.action===requests.indexOf(route))?.quote.includes(items.motion!));
+      const turn={plan,progress,memory,party,view,round,stages:[],victory:false,privateTurn:false,
+        text:p.text,update:p.prompt.story,question:p.prompt.question};
+      assert.ok(assessTurn(turn).accepted);
+      const saved=commitTurn(turn,true);
+      assert.equal(saved.custody?.length ?? 0,0);
+      assert.equal(saved.actions?.filter(a=>a.status==="resolved").length,2-round.results.length);
+    }
     const examine=`Examine the ${direction}-sliding ${plural} for their destination and any clue to ${topic}.`;
     assert.equal(batch([chase,examine]).propose()?.kind,"decision");
     assert.equal(batch([chase,examine.replace(topic,"a secret doorway")]).propose(),undefined);
@@ -737,7 +760,8 @@ test("an opening witness can answer custom questions and attempt a requested cat
     const warn=branch.warning!.command,stop=branch.commands.find(c=>c.includes("safely stop"))!;
     const deadline=`Ask ${helper} to stop the ${plural} before they reach ${destination}.`;
     const other=helper==="Jo"?deadline:`Ask ${helper} to stop the ${plural} before they reach the icing.`;
-    for(const texts of [[deadline,other],[other,other]]) {
+    const sliding=deadline.replace(`the ${plural}`,`the sliding ${plural}`);
+    for(const texts of [[deadline,other],[other,other],[other,sliding],[sliding,sliding]]) {
       const {memory,round,proposal}=prepare(2,destination,emptyMemory(),texts);
       assert.ok(proposal?.kind==="decision");
       const turn={plan,progress,memory,party,view,round,stages:[],victory:false,privateTurn:false,

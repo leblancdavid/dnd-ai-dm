@@ -10,6 +10,15 @@ type Request=
 
 const normalize=(s:string)=>s.trim().replace(/[.!]$/,"").replace(/’/g,"'").toLowerCase();
 
+// The moving supply is already sliding. Preserve the exact helper, action
+// and deadline when comparing the submission with an authored command.
+export function helpCommand(items:Supply|undefined,text:string) {
+  const line=normalize(text);
+  if(!items || !/^ask [\p{L} ’'-]+ to stop the sliding /u.test(line)) return line;
+  return line.replace(` to stop the sliding ${items.plural} before they reach `,
+    ` to stop the ${items.plural} before they reach `);
+}
+
 // A plural interception needs the plan's group check. Never treat a
 // successful individual roll as evidence for the whole moving supply.
 export function groupInspection(area:Area|undefined,text:string) {
@@ -134,6 +143,7 @@ export function movingRequest(items:Supply,location:string,input:string):Request
       const inspect=tail.match(/^ and (?:inspect|examine) (their (?:destination|path|route)|where they lead)$/);
       if(inspect) return {kind:"follow",visual,inspection:inspect[1]};
       if(visual) continue;
+      if(/^ and (?:inspect|examine) them$/.test(tail)) return {kind:"follow",inspection:"them"};
       if(/^ and (?:inspect|examine) them for (?:a clue|clues)$/.test(tail))
         return {kind:"follow",inspection:"them for clues",motion:!!items.motion};
       const motion=tail.match(/^ and (?:inspect|examine) (what is (?:moving|pulling|pushing) them)$/);
@@ -149,6 +159,8 @@ export function movingRequest(items:Supply,location:string,input:string):Request
     if(/^ for (?:a clue|clues) (?:to|about) (?:their movement|what is (?:moving|pulling|pushing) (?:it|them))$/.test(tail) && items.motion)
       return {kind:"observe",motion:true};
     if(purposes.includes(tail)) return {kind:"observe",motion:!!tail && !!items.motion};
+    if(items.motion && /^ for their destination and what is (?:moving|pulling|pushing) them$/.test(tail))
+      return {kind:"observe",destination:true,motion:true};
     const route=tail.match(/^ for their (source|destination)( and (?:any )?(?:unusual )?contents)?$/);
     if(route && (route[1]!=="source" || source) && (!route[2] || items.concealed))
       return {kind:"observe",source:route[1]==="source",destination:route[1]==="destination",contents:!!route[2]};

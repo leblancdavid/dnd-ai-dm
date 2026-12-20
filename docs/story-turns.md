@@ -262,6 +262,14 @@ and the surface names identify the same channel. A request assigning the
 repair to another hero does not authorize that hero's part. Check both
 world facts and both action records in the compatible cleanup test.
 
+For moving supplies, a local pursuit with “inspect them” can reveal the
+authored destination and exterior beside a failed catch. It establishes
+neither possession nor an opened object. When two investigators ask for
+a clue and a destination plus cause, keep the full motion evidence with
+the route question. The distinct moving objects test checks both seat
+orders. `helpCommand` preserves the named helper and deadline when
+matching “stop the sliding …” to a prepared intervention.
+
 `visibleObservation` in `story-director.ts` binds a hands-off look or a
 room-qualified reading only to a unique unconditional arrival observation
 with a matching command. Secondary discoveries use the same subject lookup
