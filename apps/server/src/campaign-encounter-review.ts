@@ -1,8 +1,8 @@
 import { setImmediate } from "node:timers/promises";
 import {
-  DEFAULT_CAMPAIGN_DIFFICULTY, campaignActLevel, type CampaignPlan,
+  DEFAULT_CAMPAIGN_DIFFICULTY, campaignActLevel, encounterMonsters, type CampaignPlan,
 } from "@dnd/shared";
-import { BESTIARY, MONSTER_KEYS, encounterLayout, isMonsterKey, type Monster, type MonsterGroup, type MonsterKey } from "@dnd/rules-engine";
+import { BESTIARY, MAX_ENCOUNTER_GROUPS, MAX_MONSTERS_PER_GROUP, MONSTER_KEYS, encounterLayout, isMonsterKey, type Monster, type MonsterGroup, type MonsterKey } from "@dnd/rules-engine";
 import { BENCHMARK_PARTY, benchmarkParty } from "./combat-benchmark-party";
 import { simulateMatchup, type SimulationScenario } from "./combat-simulation";
 import { ENCOUNTER_TARGETS } from "./encounter-selection";
@@ -37,7 +37,7 @@ export class CampaignEncounterReviewError extends Error {
 
 /** Try the original first, then trim reinforcements without changing the opposition's identities. */
 export function reviewEncounterRoster(
-  scenario: Scenario, proposed: readonly NamedMonsterGroup[], { oneOffClimax = false, allowTrim = true } = {},
+  scenario: Scenario, proposed: readonly NamedMonsterGroup[], { oneOffClimax = false, allowTrim = true, afterBattle=false } = {},
 ): RosterReview {
   const party = scenario.party.filter(({ hp }) => hp > 0);
   if (!party.length || !proposed.length) {
@@ -56,13 +56,18 @@ export function reviewEncounterRoster(
       if (oneOffClimax) {
         // Keep unusual low-XP rosters that still play well, but require more consistent pressure from them.
         const easyLimit = result.xpBand === "trivial" ? 1 / 3 : maximumEasyRate;
-        // Safety uses ordinary play; the fresh one-off party can spend its strongest resources up front.
-        const firstRoundWinRate = result.firstRoundWinRate > maximumFirstRoundWinRate || result.ratings.easy > easyLimit
+        // Spending a surge in the patrol makes it impossible to spend it
+        // again. For depleted parties also recognize sustained resistance.
+        // Keep all safety checks and both first-round burst limits.
+        const sustained=afterBattle && result.meanRounds>=2.5 && party.some(h=>
+          h.hp<h.maxHp || h.supplies?.actionSurgeSpent || h.supplies?.secondWindSpent);
+        const tooEasy=result.ratings.easy>easyLimit && !sustained;
+        const firstRoundWinRate = result.firstRoundWinRate > maximumFirstRoundWinRate || tooEasy
           ? result.firstRoundWinRate
           : Math.max(result.firstRoundWinRate, simulateMatchup({
             ...scenario, party, monsters, spendResourcesEarly: true,
           }, "smart", TRIALS, SEED).firstRoundWinRate);
-        if (firstRoundWinRate > maximumFirstRoundWinRate || result.ratings.easy > easyLimit) {
+        if (firstRoundWinRate > maximumFirstRoundWinRate || tooEasy) {
           return {
             monsters: null,
             issue: "too-easy",
@@ -91,6 +96,31 @@ export function reviewEncounterRoster(
       .filter(({ count }) => count > 0);
   }
   return { monsters: null, reason, issue: "unsafe" };
+}
+
+// The public warning has already established the size of this force.
+// A different table's variant, a named foe or an arbitrary proposal cannot
+// authorize a swap. Every candidate must pass both normal review gates.
+export function reviewPreparedRoster(scenario:Scenario,proposed:readonly NamedMonsterGroup[],oneOffClimax:boolean,
+    encounter?:CampaignPlan["encounters"][number],afterBattle=false):RosterReview {
+  const size=scenario.party.length;
+  const options=oneOffClimax && encounter?.prep?.reserveRosters?.filter(r=>r.players===size);
+  if(!options || !options.length || !encounter) return reviewEncounterRoster(scenario,proposed,{oneOffClimax});
+  const keys=proposed.flatMap(g=>Array<string>(g.count).fill(g.kind));
+  if(proposed.some(g=>g.name || g.ghostKey) ||
+      keys.sort().join(",")!==[...encounterMonsters(encounter,size)].sort().join(","))
+    return reviewEncounterRoster(scenario,proposed,{oneOffClimax,allowTrim:false});
+  const review=(groups:readonly NamedMonsterGroup[])=>reviewEncounterRoster(scenario,groups,{oneOffClimax,allowTrim:false,afterBattle});
+  const original=review(proposed);
+  if(original.monsters || original.issue!=="unsafe") return original;
+  for(const {monsterKeys} of options) {
+    if(monsterKeys.length!==keys.length || !monsterKeys.every(isMonsterKey)) continue;
+    const groups=groupKeys(monsterKeys);
+    if(groups.length>MAX_ENCOUNTER_GROUPS || groups.some(g=>g.count>MAX_MONSTERS_PER_GROUP)) continue;
+    const result=review(groups);
+    if(result.monsters) return result;
+  }
+  return original;
 }
 
 function groupKeys(keys: readonly string[]): MonsterGroup[] {

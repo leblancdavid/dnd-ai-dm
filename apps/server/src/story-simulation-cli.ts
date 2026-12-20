@@ -32,6 +32,7 @@ import { advanceDevelopments, blockAfterDeath, currentFact, decisionKey, emptyMe
 import { arrive, firstArrival } from "./story-journey";
 import { applyProgressCommand } from "./campaign-progress";
 import { simulateBattle } from "./combat-simulation";
+import { reviewPreparedRoster } from "./campaign-encounter-review";
 import { closingTurn, pendingRelease, releaseDecision, unfinishedReminder } from "./story-state";
 import { blockedStations, earlierVictoryNotice, earlierBattles, localStation, travelObstacle, summonedAfter, travelParty } from "./story-route";
 import { passageTerms } from "./story-passage";
@@ -59,7 +60,7 @@ const inputMode=inputModeSchema.parse(process.env.STORY_INPUT_MODE ?? "mixed");
 const live = !(prepareOnly && preparedAdventure) && (process.argv.includes("--live") || autonomous);
 const grade = process.argv.includes("--grade") || process.argv.includes("--benchmark");
 const intentAudit=process.argv.includes("--intent-audit");
-const evaluationVersion=17;
+const evaluationVersion=18;
 const repeatGrade=process.argv.includes("--repeat-grade");
 if(repeatGrade && (!grade || !autonomous)) throw new Error("--repeat-grade requires an autonomous graded game.");
 if(intentAudit && (!grade || !autonomous)) throw new Error("--intent-audit requires an autonomous graded game.");
@@ -350,6 +351,7 @@ let reachedEnding = false;
 let automaticCoda:ReturnType<typeof preparedEnding>;
 let defeat = false;
 let combatTimeout = false;
+let rejectedRoster=false;
 let ending: "completed" | "failed" | "partial" | "abandoned" | undefined;
 let host: string | undefined;
 const closingCommands = { abandoned: "Abandon the quest", failed: "End the quest in failure", partial: "End the quest with partial success" };
@@ -634,12 +636,21 @@ async function* playtest(): AsyncGenerator<Beat> {
         handoff = "Will you commit your resources early, conserve them, prepare first or withdraw? Explain your choice.";
         continue;
       }
-      const monsters = encounterMonsters(encounter,party.length).filter(isMonsterKey).map(kind => ({ kind, count: 1 }));
+      const proposed = encounterMonsters(encounter,party.length).map(kind => {
+        if(!isMonsterKey(kind)) throw Error(`Unknown combat creature: ${kind}`);
+        return { kind, count: 1 };
+      });
       const layout = encounterLayout(encounter.prep?.layout ?? "close-quarters");
-      if (cover) {
-        layout.zones.find(z => z.id === layout.partyStart)!.halfCover = true;
-        cover.spent = true;
+      if (cover) layout.zones.find(z => z.id === layout.partyStart)!.halfCover = true;
+      const reviewed=reviewPreparedRoster({party,difficulty,layout},proposed,early===undefined,encounter,
+        earlierBattles(plan).some(i=>memory.defeatedEncounters?.includes(i)));
+      if(!reviewed.monsters || party.some(h=>h.hp<=0)) {
+        rejectedRoster=true;
+        emit({encounterIndex,blockedRoster:reviewed.reason ?? "Simulation requires a conscious party."});
+        break;
       }
+      const monsters=reviewed.monsters;
+      if(cover) cover.spent=true;
       const turns: {hero:string; round:number; changes:string[];canAct:boolean;conditions?:readonly string[]}[] = [];
       const exchanges:string[] = [];
       const transitions:{actor:string;target:string;before:number;after:number;reaction:boolean}[]=[];
@@ -681,7 +692,7 @@ async function* playtest(): AsyncGenerator<Beat> {
         record(memory,view,"combat",challenge.subject,challenge.quote);
         append(challenge.quote);
       }
-      const evidence = {contributions,exchanges,transitions,turns,challenge,slotsSpent:battle.slotsSpent,actionSurgesSpent:battle.actionSurgesSpent,
+      const evidence = {monsters,contributions,exchanges,transitions,turns,challenge,slotsSpent:battle.slotsSpent,actionSurgesSpent:battle.actionSurgesSpent,
         secondWindsSpent:battle.secondWindsSpent};
       for (const c of contributions) {
         const passage = `${c.hero} ${c.condition === "standing" ? "is still standing" : `is ${c.condition}`} after the fight.`;
@@ -1454,7 +1465,7 @@ emit({ turns: sequence, endingBranches: autonomous ? 0 : 4, failures, gradingErr
     targetMinutes:plan.oneOffHours && plan.oneOffHours*60,
     withinBudget:plan.oneOffHours && reachedEnding && elapsedSessionMs <= plan.oneOffHours*3600000,
     termination: reachedEnding ? defeat ? "defeat" : ending : ending ? "checkpoint-rejected" :
-      consecutiveBlockedFights >= 2 ? "blocked-fight-loop" : combatTimeout ? "combat-timeout" : unresolved ? "invalid-turn" : "unfinished",
+      rejectedRoster ? "blocked-roster" : consecutiveBlockedFights >= 2 ? "blocked-fight-loop" : combatTimeout ? "combat-timeout" : unresolved ? "invalid-turn" : "unfinished",
     areasVisited: play.progress!.visitedAreaIds, puzzles: memory.mechanisms?.map(m => m.outcome) }),
   ...(live && { performance: {
     medianAllMs:median(durations),p90Ms:percentile(.9),p95Ms:percentile(.95),worstMs:percentile(1),

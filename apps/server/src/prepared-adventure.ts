@@ -19,8 +19,19 @@ const library={
 
 // Keep the original adventure's reviewed tables independent. At level two
 // a second support creature made three-hero wins unusually lethal.
+const heavier=["animated_armor","animated_armor","flying_sword"];
 const finaleRosters={...closeQuartersRosters,2:{...closeQuartersRosters[2],
-  3:["flying_sword","homunculus"]}};
+  3:["flying_sword","homunculus"]},3:{...closeQuartersRosters[3],8:heavier}};
+// Each option still represents three of the same story foes. Only the
+// server can select one, after reviewing the actual party and earned cover.
+const lighter=["animated_armor","flying_sword","homunculus"];
+const blades=["flying_sword","flying_sword","flying_sword"];
+const lightest=["flying_sword","flying_sword","homunculus"];
+const reserves:Record<number,string[][]>={
+  6:[lighter,blades,lightest],
+  7:[lighter,blades,lightest],
+  8:[closeQuartersRosters[3][8],lighter,blades],
+};
 // Save the largest threat for the finale. A patrol can be passed by
 // persuasion and never receives the finale's reinforcement requirement.
 const patrolRosters=Object.fromEntries(Object.entries(closeQuartersRosters).map(([level,bySize])=>[
@@ -61,6 +72,11 @@ export async function loadAdventure(input:Brief,choose?:ChooseFlavor) {
     };
     e.monsterKeys=roster(min);
     e.prep.partyVariants=Array.from({length:max-min},(_,i)=>({players:min+i+1,monsterKeys:roster(min+i+1)}));
+    if("storyId" in entry && input.levelRange.min===3 && scenario.blueprint.mainStory.climax?.encounterIndex===index) {
+      const options=Array.from({length:max-min+1},(_,i)=>min+i).flatMap(players=>
+        (reserves[players] ?? []).map(monsterKeys=>({players,monsterKeys})));
+      if(options.length) e.prep.reserveRosters=options;
+    }
   }
   if (input.flavor && choose) {
     // The model sees only public labels. No returned prose enters a save.

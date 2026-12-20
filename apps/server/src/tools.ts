@@ -60,6 +60,7 @@ import {
   type Ability,
   type Campaign,
   type CampaignDifficulty,
+  type CampaignPlan,
   type Character,
   type Combatant,
   type CombatState,
@@ -454,6 +455,8 @@ export function buildTools(
     storyEncounter?: (rosterKey: string) => number | undefined;
     storyPosition?: (key:string, finale:boolean) => {layout?:z.infer<typeof EncounterPresetSchema>; cover:boolean};
     climaxRosters?: readonly (readonly string[])[];
+    climaxEncounter?: CampaignPlan["encounters"][number];
+    afterBattle?:boolean;
     climaxBlocked?: string;
     storyMemory?: boolean;
     outgoingProse?: () => string;
@@ -1076,8 +1079,9 @@ export function buildTools(
         }
         const checkPrepared = !fixedRoster && !bystander && (checkClimax || preparedRoster || preparedRosters.has(rosterKey));
         const reviewed = checkPrepared
-          ? (await import("./campaign-encounter-review")).reviewEncounterRoster(
-              { party: combatParty, difficulty: ctx.difficulty, layout: position }, roster, { oneOffClimax: checkClimax },
+          ? (await import("./campaign-encounter-review")).reviewPreparedRoster(
+              { party: combatParty, difficulty: ctx.difficulty, layout: position }, roster, checkClimax,
+              oneOffClimax && climaxRosters.has(rosterKey) ? options?.climaxEncounter : undefined,options?.afterBattle,
             )
           : null;
         if (reviewed && ctx.combat?.active) return fail("Combat is already active.");

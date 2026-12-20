@@ -111,6 +111,7 @@ starting seed, level, party sizes and optionally a flexible adventure ID:
 ```sh
 node --import tsx src/route-combat-cli.ts 50 75301 3 6,7,8 > ../../../route-large.jsonl
 node --import tsx src/route-combat-cli.ts 100 91207 2 3,4 > ../../../route-small.jsonl
+node --import tsx src/route-combat-cli.ts 10 37810 3 6,7,8 --review > ../../../route-reviewed.jsonl
 ```
 
 `routeCombat` runs the three-hour plan with balanced heroes and average
@@ -121,6 +122,38 @@ without resting, travel effects or discretionary healing. Report patrol
 casualties and recovery stops separately from defeats. A stop before the
 finale appears in both cover branches; these are paired cases. Count deaths
 even on wins. `allActed` means everyone had an action opportunity.
+
+Use `--review` to run the live roster check before each fight. This is
+slower because it rehearses each proposal against the party's current HP,
+resources and earned cover. Without the flag, the benchmark measures the
+authored opposition directly. Retain `blocked-roster` as a distinct
+outcome. Story simulations from evaluation version **18** also review
+before initiative, log the selected monsters and stop on an unresolved
+roster or unconscious party member. Keep these separate from version 17.
+
+For six to eight level-3 heroes the flexible adventures provide same-count
+alternatives for unnamed foes. `reviewPreparedRoster` tries them only if
+the selected party's original roster fails safety. After an earlier
+victory an injured party or one that spent Action Surge or Second Wind
+may face a fight averaging at least 2.5 rounds even when many simulations
+are rated easy: a spent ability cannot be spent twice. The safety limits
+and average/smart first-round limits still apply. See `route-combat.test.ts`
+and the announced-count test in `spell-tools.test.ts`.
+
+In 360 reviewed routes (10 seeds starting at 37810, balanced, level 3,
+6–8 seats, both cover and patrol branches), all reached victory, without
+deaths. Close finales: 18/120 Story, 50/120 Standard, 81/120 Challenging.
+356/360 finales and 126/180 patrols gave every hero an action opportunity.
+These paired cases share seeds. They do not establish the requested
+80–90% Standard or 65–80% Challenging victory rates.
+
+At eight seats the level-3 finale now uses two animated armor profiles
+and a flying sword. On 600 Standard fights per roster (100 seeds from
+138140, two cover states, balanced/offense/support), close fights rose
+from 19.3% to 34.2% and mean rounds from 2.82 to 3.25. Everyone had
+an action opportunity. Four wins with hero deaths occurred in the offense
+profile, up from zero. Keep a healer in the recommended family group.
+The following earlier samples predate these changes.
 
 Level 3, six to eight seats, 50 seeds per size: Standard had 97 close
 finales in 300 direct attempts and 144 in 298 after combat with the

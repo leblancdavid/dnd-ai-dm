@@ -2330,6 +2330,8 @@ async function runTurnChain(
         preparedRosters: play.plan?.encounters.flatMap(({ kind, monsterKeys, prep }) =>
           kind === "combat" ? [monsterKeys, ...(prep?.partyVariants ?? []).map((variant) => variant.monsterKeys)] : []),
         climaxBlocked: progression ? climaxBlock(progression) : undefined,
+        climaxEncounter:climax?.areaId===view.areaId ? climax : undefined,
+        afterBattle:!!play.plan && earlierBattles(play.plan).some(i=>play.narrative?.defeatedEncounters?.includes(i)),
         climaxRosters: climax?.kind === "combat" && climax.areaId === view.areaId
           ? [climax.monsterKeys, ...(climax.prep?.partyVariants ?? []).map(({ monsterKeys }) => monsterKeys)] : undefined,
         redirectDisruptiveActions: play.session.disruptiveActions === "redirect" && Boolean(decisionScope),

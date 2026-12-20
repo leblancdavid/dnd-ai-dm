@@ -176,6 +176,8 @@ function harness(
     redirectDisruptiveActions?: boolean;
     preparedRosters?: string[][];
     climaxRosters?: string[][];
+    climaxEncounter?: NonNullable<Parameters<typeof buildTools>[3]>["climaxEncounter"];
+    afterBattle?: boolean;
     storyPosition?: NonNullable<Parameters<typeof buildTools>[3]>["storyPosition"];
     freePlayCasterIds?: string[];
   } = {},
@@ -216,6 +218,8 @@ function harness(
       redirectDisruptiveActions: options.redirectDisruptiveActions,
       preparedRosters: options.preparedRosters,
       climaxRosters: options.climaxRosters,
+      climaxEncounter:options.climaxEncounter,
+      afterBattle:options.afterBattle,
       storyPosition: options.storyPosition,
       freePlayCasterIds: options.freePlayCasterIds,
       stageSkillCheck: options.stageSkillCheck,
@@ -305,6 +309,35 @@ it("keeps named foes, separate groups and per-group limits during prepared roste
     assert.match(result.error ?? "",/at most 3 groups/);
     assert.ok(!combat());
   }
+});
+
+it("keeps the announced count after a patrol and never silently replaces a named opponent",async()=>{
+  const {generateScenario}=await import("../src/scenario");
+  const {simulateBattle}=await import("../src/combat-simulation");
+  const {plan}=await generateScenario(NewCampaignSchema.parse({preparedAdventure:"ready-snow-globe-heist",
+    storyLanguage:"children",oneOffHours:3,levelRange:{min:3,max:3},partyRange:{min:6,max:8}}));
+  const finale=plan.encounters[plan.mainStory.climax!.encounterIndex];
+  const keys=encounterMonsters(finale,7);
+  const party=benchmarkParty(7,3,BENCHMARK_PARTY);
+  let injured:Character[]=[];
+  simulateBattle({party,layout:encounterLayout("close-quarters"),difficulty:"standard",
+    monsters:[{kind:"flying_sword",count:2}],observeEnd(heroes){injured=[...heroes];}},
+    "average",(75303+0x9e3779b9)>>>0);
+  const table=()=>harness(injured,{difficulty:"standard",afterBattle:true,climaxRosters:[keys],
+    climaxEncounter:finale,storyPosition:()=>({layout:"close-quarters",cover:false})});
+  const fight=async(named:boolean)=>{
+    const game=table();
+    const result=await run(game.tools,"start_combat",{reason:finale.objective,preparedRoster:true,oneOffClimax:true,
+      monsters:keys.map((kind,i)=>({kind,count:1,...(named && !i && {name:"Captain"})}))});
+    return {result,state:game.combat()};
+  };
+  const {result,state}=await fight(false);
+  assert.ok(result.ok,result.error);
+  assert.deepEqual(state!.combatants.flatMap(c=>c.monsterKind?[c.monsterKind]:[]),Array(3).fill("flying_sword"));
+  assert.equal((await fight(true)).state,null);
+  finale.prep!.reserveRosters=[{players:6,monsterKeys:Array(3).fill("flying_sword")},
+    {players:7,monsterKeys:["flying_sword"]},{players:7,monsterKeys:Array(3).fill("ogre")}];
+  assert.equal((await fight(false)).result.code,"encounter_replan");
 });
 
 for(const [level,sizes] of [[3,[4,6,7,8]],[4,[2,8]],[5,[2,6,7,8]]] as const)
