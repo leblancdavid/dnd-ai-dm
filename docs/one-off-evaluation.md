@@ -58,7 +58,13 @@ frozen schedules before drawing conclusions about consistency.
 Exit 76 stops the matrix and catalog after a recognized provider transport
 failure escapes the allowed retries. The failed child remains in the log
 with `provider-interruption`; report all unstarted cells as missing.
-Exit 75 remains the sign-in stop. Preserve interrupted runs and use a
+Exit 75 remains the sign-in stop. Exit 77 means the ChatGPT plan usage
+limit was reached. Check ChatGPT Settings → Usage before running again.
+An HTTP 200 event stream can carry `error.error.code` before the final
+`response.failed` event. `chatgpt-responses.ts` must recognize the first
+event so the runner never retries a known quota failure. The integration
+fixture in `chatgpt.integration.test.ts` exercises that order.
+Preserve interrupted runs and use a
 fresh output root for a later attempt.
 
 ### Second two-arrangement sweep (`b2d2956`, evaluation 17)

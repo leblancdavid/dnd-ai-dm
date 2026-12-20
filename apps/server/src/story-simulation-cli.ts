@@ -7,7 +7,7 @@ import { generateObject } from "ai";
 import { openai } from "@ai-sdk/openai";
 import { generateWithChatGpt } from "./chatgpt-responses";
 import { decisionOrder, inputModeSchema, partyTravelCommand, playerMenu, requestPlayerChoice, requestSimulationDraft } from "./story-player-choice";
-import { auditRequest, interruptedRequest, transportExit } from "./provider-interruption";
+import { auditRequest, interruptedRequest, ProviderQuotaError, quotaExit, transportExit } from "./provider-interruption";
 import { ChatGptSignInRequired, chatGptStatus } from "./chatgpt-auth";
 import { CampaignDifficultySchema, DEFAULT_CAMPAIGN_DIFFICULTY, CampaignPlanSchema, CampaignPlaySchema, campaignConclusion, campaignStoryStages, NewCampaignSchema, RULESET, ScenarioSchema, type CampaignPlay, type ChatMessage, type CombatState,
   PREPARED_ADVENTURES, StoryLanguageSchema, STORY_STAGE_PERCENT, encounterMonsters, type Player, type RequestDecisionInput, type SkillCheckRound } from "@dnd/shared";
@@ -77,6 +77,10 @@ function disconnected():never {
 // Stop this child on mid-game sign-out before starting another profile.
 function liveFailure(error:unknown):never {
   if(error instanceof ChatGptSignInRequired) disconnected();
+  if(error instanceof ProviderQuotaError) {
+    console.error(error.message);
+    process.exit(quotaExit);
+  }
   if(interruptedRequest(error)) {
     console.error(error);
     process.exit(transportExit);
@@ -180,7 +184,7 @@ if (matrix) {
     const dirty=run.dirty || after.status!==0 || !!after.stdout || revision.status!==0 || revision.stdout.trim()!==run.revision;
     console.log(JSON.stringify({matrixRun:{...run,dirty,elapsedMs:Date.now()-started,status:result.status,
       signal:result.signal,error:result.error?.message}}));
-    if (result.status===75 || result.status===transportExit) process.exit(result.status);
+    if (result.status===75 || result.status===transportExit || result.status===quotaExit) process.exit(result.status);
     if (result.status !== 0) failed++;
   }
   console.log(JSON.stringify({profiles:new Set(schedule.map(s=>s.personality)).size,scheduled:schedule.length,
@@ -1277,6 +1281,7 @@ const elapsedSessionMs = Math.round(performance.now()-sessionStart);
 if (autonomous) emit({sessionEndMs:elapsedSessionMs,openIds:memory.actions?.filter(openAction).map(a=>a.actionId) ?? []});
 let gradingError:string|undefined;
 let interruptedAudit=false;
+let quotaReached=false;
 let gradingStage="story_review";
 if (grade) try {
   const score = z.number().int().min(1).max(5);
@@ -1300,7 +1305,10 @@ if (grade) try {
   if(repeatGrade) try {
     // Same immutable prompt; the second judgment never replaces the first.
     emit({repeatReview:await gradeTranscript()});
-  } catch(error) { emit({repeatReviewError:error instanceof Error ? error.name : "unknown"}); }
+  } catch(error) {
+    if(error instanceof ProviderQuotaError) throw error;
+    emit({repeatReviewError:error instanceof Error ? error.name : "unknown"});
+  }
   if (benchmark && (review.criticalContinuityErrors.length || review.unpaidPromises.length || review.spoilers.length || review.unsupportedFacts.length)) failures++;
   if (benchmark && [review.narration,review.coherence,review.npcConsistency,review.pacing,review.clarity,review.continuity,review.agency,review.fairness,review.intent,
        review.engagement,review.participation,review.uncertainty,review.payoff,review.spokenSolvability].some(n => n < 4)) failures++;
@@ -1405,10 +1413,11 @@ if (grade) try {
   failures++;
   gradingError = error instanceof Error ? error.name : "unknown";
   interruptedAudit=interruptedRequest(error);
+  quotaReached=error instanceof ProviderQuotaError;
   console.error(JSON.stringify({gradingError,gradingStage}));
 }
 // Keep optional independent diagnostics outside the existing release grade.
-if(intentAudit) try {
+if(intentAudit && !quotaReached) try {
   let beat=0;
   const turns=transcript.map(row=>{
     if(!("intents" in row) || !Array.isArray(row.intents)) return row;
@@ -1425,6 +1434,7 @@ if(intentAudit) try {
 } catch(error) {
   emit({intentAuditError:error instanceof Error ? error.name : "unknown"});
   interruptedAudit ||= interruptedRequest(error);
+  quotaReached=error instanceof ProviderQuotaError;
 }
 const durations = samples.map(s => s.durationMs).sort((a,b) => a-b);
 const percentile = (p:number) => durations[Math.ceil(p*durations.length)-1] ?? null;
@@ -1467,7 +1477,8 @@ emit({ turns: sequence, endingBranches: autonomous ? 0 : 4, failures, gradingErr
     medianProviderTurnMs: median(samples.flatMap(s => s.requests ? s.validated ?? [] : [])),
   } }),
   model: live ? (env.dmMode === "chatgpt" ? env.chatGptModel || "ChatGPT default" : env.model) : "scripted" });
-if (interruptedAudit) process.exitCode=transportExit;
+if (quotaReached) process.exitCode=quotaExit;
+else if (interruptedAudit) process.exitCode=transportExit;
 else if (failures) process.exitCode = 1;
 if (process.argv.includes("--table")) {
   // Run the full HTTP + event-stream scenario in its isolated test database.

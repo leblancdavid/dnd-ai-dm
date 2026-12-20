@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { catalogChecks, preparationTiming, templateFlags, templateTrials, verifyReadyScenario, verifyTemplateBrief, verifyTemplateTrial } from "./template-trials";
 import { scheduledResults } from "./story-comparison";
 import { storyReport } from "./story-report";
-import { interruptedRequest, transportExit } from "./provider-interruption";
+import { interruptedRequest, ProviderQuotaError, quotaExit, transportExit } from "./provider-interruption";
 
 const [action,path,group="Christmas",duration,id]=process.argv.slice(2);
 if(!path || !["run","report","list"].includes(action)) throw Error("Use list|run|report DIRECTORY [GROUP [HOURS [ID]]]");
@@ -117,6 +117,7 @@ for(const cell of cells) {
     const message=String(error);
     save(join(dir,"failed.json"),{ms:Date.now()-start,message});
     console.error(JSON.stringify({id,hours,message:message.slice(0,500)}));
+    if(error instanceof ProviderQuotaError) process.exit(quotaExit);
     if(interruptedRequest(error)) process.exit(transportExit);
     failed++;
     continue;
@@ -134,7 +135,7 @@ for(const cell of cells) {
   closeSync(out);
   closeSync(err);
   console.log(JSON.stringify({id,hours,ms,status:result.status}));
-  if(result.status===75 || result.status===transportExit) process.exit(result.status);
+  if(result.status===75 || result.status===transportExit || result.status===quotaExit) process.exit(result.status);
   if(result.status!==0) failed++;
 }
 process.exitCode=failed ? 1 : 0;

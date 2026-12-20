@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { interruptedRequest } from "./provider-interruption";
+import { interruptedRequest, ProviderQuotaError } from "./provider-interruption";
 import { challengeAtVictory } from "./story-roster";
 import { openai } from "@ai-sdk/openai";
 import { generateObject, NoObjectGeneratedError, TypeValidationError } from "ai";
@@ -1594,7 +1594,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
         commandRepairs,puzzleRepairs,payoffRepairs,formatRetries,durationMs:Math.round(performance.now()-generationStart)}));
       return ready;
     } catch (error) {
-      if (compact && (deadline?.aborted || interruptedRequest(error))) throw error;
+      if (error instanceof ProviderQuotaError || compact && (deadline?.aborted || interruptedRequest(error))) throw error;
       feedback = error instanceof z.ZodError ? describeIssues(error) : String(error);
       if (/^Error: (?:Repair spoken evidence: redesign|Route \d+:)/.test(feedback)) draftToRepair = scenario;
       if (process.env.STORY_AUDIT_METRICS === "1") console.warn(JSON.stringify({ draftAttempts,repairAttempts,feedback }));

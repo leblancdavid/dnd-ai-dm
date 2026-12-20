@@ -1,6 +1,10 @@
 // Keep the failed child in its schedule, but stop starting new games
 // when the provider is unavailable even after the allowed retry.
 export const transportExit=76;
+export const quotaExit=77;
+export class ProviderQuotaError extends Error {
+  override name="ProviderQuotaError";
+}
 
 // Only for requests whose result has not been applied. A rejected plan,
 // a valid low score, authentication failures and rate limits are final.

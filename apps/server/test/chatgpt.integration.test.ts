@@ -790,6 +790,10 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         assert.equal(body.store, false);
         assert.equal(body.stream, true);
         assert.equal(body.temperature, undefined);
+        if(body.text?.format.name==="quota_fixture") {
+          const error={code:"subscription_sharing_usage_limit_exceeded",message:"private provider detail"};
+          return events({type:"error",error},{type:"response.failed",response:{error}});
+        }
         if (body.text?.format.name==="adventure_flavor") {
           flavorRequests++;
           const input=JSON.parse(body.input[0].content);
@@ -1624,6 +1628,17 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     assert.equal(memory.actions?.length,1);
     assert.equal(memory.actions?.[0].proposedJourney,undefined);
     assert.ok(!memory.relationships.some(r=>r.facet==="location"));
+  });
+  await t.test("the first nested stream error stops evaluation on quota without leaking provider text",async()=>{
+    const {generateWithChatGpt}=await import("../src/chatgpt-responses");
+    const {auditRequest,ProviderQuotaError}=await import("../src/provider-interruption");
+    let calls=0;
+    await assert.rejects(auditRequest("fixture",10000,async signal=>{
+      calls++;
+      return generateWithChatGpt("fixture","test",z.object({}),{schemaName:"quota_fixture",signal});
+    }),error=>error instanceof ProviderQuotaError && error.message.includes("plan limit") &&
+      !error.message.includes("private provider detail"));
+    assert.equal(calls,1);
   });
   await t.test("a gateway failure retries only the current packet once and preserves the roll",async()=>{
     const {streamWithChatGpt}=await import("../src/chatgpt-responses");

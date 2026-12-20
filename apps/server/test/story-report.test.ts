@@ -40,6 +40,8 @@ test("paired comparisons keep unstarted and failed children and reject changed s
   const outage=scheduledResults([trial],JSON.stringify({matrixRun:{...trial,status:76,dirty:false,revision:"b".repeat(40)}}));
   assert.deepEqual(outage.rows[0].diagnosis?.reasons,["missing-summary","provider-interruption"]);
   assert.equal(outage.rows[0].diagnosis?.gameVerified,false);
+  const quota=scheduledResults([trial],JSON.stringify({matrixRun:{...trial,status:77,dirty:false,revision:"b".repeat(40)}}));
+  assert.deepEqual(quota.rows[0].diagnosis?.reasons,["missing-summary","provider-quota"]);
   assert.throws(()=>compareScheduled(baseline,baseline),/Unmatched/);
   assert.throws(()=>compareScheduled(baseline,scheduledResults([{...other,seed:"53"}],"")),/Unmatched/);
   assert.throws(()=>compareScheduled(baseline,scheduledResults([{...other,evaluationVersion:4}],"")),/Unmatched/);

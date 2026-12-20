@@ -4,6 +4,7 @@ import { EventSourceParserStream } from "eventsource-parser/stream";
 import { z } from "zod";
 import { chatGptAccess, chatGptResource } from "./chatgpt-auth";
 import { env } from "./env";
+import { ProviderQuotaError } from "./provider-interruption";
 
 type Message = { role: "user" | "assistant"; content: string };
 type Item = Record<string, unknown>;
@@ -100,7 +101,8 @@ function providerFailure(code: unknown, status?: number, requestId?: string | nu
     typeof code === "string" && /^[\w-]{1,100}$/.test(code) && code,
     requestId && /^[\w-]{1,100}$/.test(requestId) && requestId,
   ].filter(Boolean).join(", ");
-  return new Error(details ? `${message} (${details})` : message);
+  const Failure=code==="subscription_sharing_usage_limit_exceeded" ? ProviderQuotaError : Error;
+  return new Failure(details ? `${message} (${details})` : message);
 }
 
 async function requestFailure(response: Response) {
@@ -163,7 +165,7 @@ async function* responseEvents(connection: { token: string; model: string }, bod
           return;
         case "response.failed":
         case "error":
-          throw providerFailure(event.response?.error?.code ?? event.code, undefined, requestId);
+          throw providerFailure(event.response?.error?.code ?? event.error?.code ?? event.code, undefined, requestId);
         case "response.incomplete":
           throw new Error("ChatGPT returned an incomplete response.");
       }
