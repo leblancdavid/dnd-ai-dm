@@ -392,6 +392,18 @@ test("two appeals acknowledging a risk bind to the named defenders and exit",()=
   assert.equal(actionCheckId(plan,from,{...directed,text:through},check),`passage:${index}:ask1`);
   assert.equal(actionCheckId(plan,from,{...directed,text:through.replace("gate","barricade")},check),null);
   assert.equal(actionCheckId(plan,from,{...directed,text:through.replace("gate.","gate if we pay.")},check),null);
+  const requests=["Ask the workers to let the party pass carefully through the gate.",
+    "Ask the workers to let the party pass safely toward the High Lock Chamber."];
+  const careful=actions.map((a,i)=>({...a,text:requests[i]}));
+  const mixed=careful.map((a,i)=>({...results[i],success:i===1,challengeId:actionCheckId(plan,from,a,check)}));
+  assert.deepEqual(localProposal({...turn,actions:careful,results:mixed.slice(0,1)}),
+    {kind:"check",check:{...check,characterId:careful[1].characterId}});
+  const result=localProposal({...turn,actions:careful,results:mixed});
+  assert.equal(result?.kind,"decision");
+  if(result?.kind==="decision") assert.match(result.text,/agree to let the party through/);
+  for(const text of [requests[1].replace("High Lock Chamber","Warehouse Towpath"),
+      requests[0].replace("gate.","gate toward the dock."),requests[1].replace("pass safely","pass if we pay")])
+    assert.equal(actionCheckId(plan,from,{...directed,text},check),null);
   for(const text of [directed.text.replace("High Lock Chamber","Warehouse"),directed.text.replace("canal","dock"),
       directed.text.replace("flooding the docks","flooding and promise payment")])
     assert.equal(actionCheckId(plan,from,{...directed,text},check),null);

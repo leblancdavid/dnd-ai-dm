@@ -61,8 +61,10 @@ export function inspectionAppeal(text:string) {
 // Acknowledging a risk is speech, not a promise to remove it. Bind a
 // qualified role only when the encounter actually introduces that role.
 export function accessAppeal(text:string) {
-  const through=text.trim().match(/^ask the ((?:\p{L}+ )?\p{L}+s) to let (?:us|the party) (?:pass )?through the (gate|door|exit|barricade|passage)[.!]?$/iu);
-  if(through) return {role:through[1].toLowerCase(),barrier:through[2].toLowerCase()};
+  const through=text.trim().match(/^ask the ((?:\p{L}+ )?\p{L}+s) to let (?:us|everyone|the party) (?:pass (?:safely |carefully )?)?through the (gate|door|exit|barricade|passage)(?: (?:to|towards?) (?:the )?([\p{L} -]+))?[.!]?$/iu);
+  if(through) return {role:through[1].toLowerCase(),barrier:through[2].toLowerCase(),place:through[3]?.toLowerCase()};
+  const directed=text.trim().match(/^ask the ((?:\p{L}+ )?\p{L}+s) (?:to let (?:us|everyone|the party) pass(?: safely| carefully)?|for (?:safe )?passage) (?:to|towards?) (?:the )?([\p{L} -]+)[.!]?$/iu);
+  if(directed) return {role:directed[1].toLowerCase(),place:directed[2].toLowerCase()};
   const m=text.trim().match(/^ask the ((?:\p{L}+ )?\p{L}+s) for passage(?: to (?:the )?([\p{L} -]+))?, acknowledging their concern about ([\p{L} -]{1,80})[.!]?$/iu);
   if(!m || /\b(?:and|or|then|if|unless|until|only|instead|without|before|after|pay|promise|offer|attack|give|will|not|never|to)\b/i.test(m[3])) return;
   return {role:m[1].toLowerCase(),place:m[2]?.toLowerCase()};

@@ -621,6 +621,10 @@ commit without suggesting that the chosen side serves the target circuit.
 For pitch puzzles “ring the bell for the high note” uses the same committed
 move as “ring the high bell”, including any lockout. A conditional request
 still needs clarification. See `story-key-bank.test.ts`.
+After a test note, `dm.ts` checks `puzzleLead` before offering comparison.
+With only a score in shared memory, offer the unread diary. Otherwise a
+request to compare can remain unfinished all the way to the ending.
+`chatgpt.integration.test.ts` exercises this through the local music turn.
 
 “Lift the peg, place it in the middle socket, and pull the handle” is a
 single submission on a board with a free lift and a seated peg. Check the

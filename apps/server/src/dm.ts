@@ -807,7 +807,7 @@ export async function runDmTurn(args: SkillActions & {
           mechanic.moves.some(m => m.at === 1 && command(m.action)==="lift peg");
         const selector = !solved && /^select \w+$/i.test(boundMove.action) && /\bsignal lever\b/i.test(puzzle.setup+" "+mechanic.orientation);
         const music=noteDecision(puzzle,test,args.memory?.mechanisms?.find(m=>m.index===test.index)?.completedSteps);
-        const next = !music && !solved && !test.reset ? leadFor(test.index,passage) : undefined;
+        const next = !solved && !test.reset ? leadFor(test.index,passage) : undefined;
         const notice = (test.kind === "test" || test.kind === "progress") && !test.reset &&
           !args.memory?.puzzles.some(p => p.index === test.index && p.clues.length &&
             (args.scene?.playerIds ?? [solo.playerId]).every(id => p.witnesses.includes(id))) &&
@@ -832,7 +832,7 @@ export async function runDmTurn(args: SkillActions & {
           suggestions:warning ? warning.suggestions : backup ? backup.suggestions : onward ? [`Travel to ${onward.name}`,"Look around"] :
             remaining ? remaining.suggestions :
             solved ? ["Look around","Discuss the next step"] :
-            music ? ["Compare the clues","Ask for a hint"] :
+            music ? [next?.suggestion ?? "Compare the clues","Ask for a hint"] :
             next ? [next.suggestion,selector ? "Pull the signal lever" : socket ? "Pull the handle" : "Inspect the controls"] :
             choice ? choice.suggestions :
             socket ? ["Pull the handle","Lift the peg"] : selector ? ["Pull the signal lever","Inspect the selector"] :

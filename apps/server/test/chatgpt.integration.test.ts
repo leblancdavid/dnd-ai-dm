@@ -416,8 +416,10 @@ test("a prepared inspection and eligible post-battle command open validated deci
   }
   memory=emptyMemory();
   plan.preparation!.puzzles=[tune];
+  memory.puzzles=[{index:0,witnesses:view.witnesses,attempts:[],clues:[tune.clues.split(". ")[0]+"."]}];
   let previous="";
   const musicTools=buildTools(context,(input,_,update)=>{
+    if(!previous) assert.equal(input.suggestions[0],"Read the diary");
     assert.notEqual(decisionKey(input.question),previous);
     previous=decisionKey(input.question);
     assert.deepEqual(uncoveredActions(actions,party,draft,update),[]);
