@@ -53,6 +53,41 @@ These checks cover one party profile. They cannot certify harder combat,
 novel actions, repeatability or real play duration. Repeat the same
 frozen schedules before drawing conclusions about consistency.
 
+### Patrol and finale together
+
+From `apps/server`, run the offline benchmark with trials per branch,
+starting seed, level, party sizes and optionally a flexible adventure ID:
+
+```sh
+node --import tsx src/route-combat-cli.ts 50 75301 3 6,7,8 > ../../../route-large.jsonl
+node --import tsx src/route-combat-cli.ts 100 91207 2 3,4 > ../../../route-small.jsonl
+```
+
+`routeCombat` runs the three-hour plan with balanced heroes and average
+tactics. Both long durations share rosters. Pair each finale seed across
+patrol fought/skipped and cover earned/forfeited at all three difficulties.
+Use a different seed for the patrol. Carry HP and spent resources forward
+without resting, travel effects or discretionary healing. Report patrol
+casualties and recovery stops separately from defeats. A stop before the
+finale appears in both cover branches; these are paired cases. Count deaths
+even on wins. `allActed` means everyone had an action opportunity.
+
+Level 3, six to eight seats, 50 seeds per size: Standard had 97 close
+finales in 300 direct attempts and 144 in 298 after combat with the
+patrol (two recovery stops). All played finales ended in victory. Six
+seats saw 73/100 close fights after the patrol; eight saw 30/100.
+Uniformly adding reinforcements risks concentrating harm on smaller groups.
+
+At level 2 the old four-seat patrol duplicated the entire finale. The new
+patrol uses three lighter defenders. For three seats the finale loses one
+support creature. On 100 separate validation seeds starting at 91207, each
+with both cover states, Standard four-seat recovery stops fell from 20/200
+to zero and routes with deaths from nine to three. Full patrol participation
+fell from 198 to 158; full finale participation rose from 180 to 200.
+Three-seat Standard deaths fell from seven routes to two, but Story deaths
+rose from one to three. These samples leave residual risk even on Story.
+The original prepared adventure keeps its own roster.
+
 ### First standard arrangement sweep (`f45cd8f`)
 
 All 36 plans loaded, using level 3, balanced parties of 6–8, Standard,

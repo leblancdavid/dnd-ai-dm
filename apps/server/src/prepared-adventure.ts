@@ -17,17 +17,23 @@ const library={
   "remembered-glass":glass,"christmas-star":star,
 };
 
+// Keep the original adventure's reviewed tables independent. At level two
+// a second support creature made three-hero wins unusually lethal.
+const finaleRosters={...closeQuartersRosters,2:{...closeQuartersRosters[2],
+  3:["flying_sword","homunculus"]}};
 // Save the largest threat for the finale. A patrol can be passed by
 // persuasion and never receives the finale's reinforcement requirement.
 const patrolRosters=Object.fromEntries(Object.entries(closeQuartersRosters).map(([level,bySize])=>[
   level,Object.fromEntries(Object.entries(bySize).map(([size,keys])=>[size,keys.slice(-Math.max(2,keys.length-1))]))
 ]));
+// Two swords twice in succession left four-hero tables short of healing.
+patrolRosters[2][4]=["homunculus","homunculus","homunculus"];
 
 function definition(entry:typeof PREPARED_ADVENTURES[number],input:Brief):Definition {
   if(!("storyId" in entry)) return library[entry.id];
   const {setting,tone}=CHRISTMAS_STORIES.find(t=>t.id===entry.storyId)!;
   return {...buildOneOff({title:entry.title,setting,tone,hours:input.oneOffHours ?? entry.hours,
-    alternate:input.alternatePuzzles,story:stories[entry.storyId],finalRoster:closeQuartersRosters,patrolRoster:patrolRosters}),
+    alternate:input.alternatePuzzles,story:stories[entry.storyId],finalRoster:finaleRosters,patrolRoster:patrolRosters}),
     settings:star.settings,moods:star.moods};
 }
 
