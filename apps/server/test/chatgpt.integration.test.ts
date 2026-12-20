@@ -912,6 +912,14 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             endings:mockScenario(brief).blueprint.mainStory.endings.slice(0,3),
           })},{type:"response.completed",response:{output:[]}});
         }
+        if (body.text?.format.name === "shorten_endings") {
+          const {long}=JSON.parse(body.input[0].content);
+          assert.deepEqual(long.map((e:{index:number})=>e.index),[0]);
+          assert.ok(long[0].text.length>1000);
+          return events({type:"response.output_text.delta",delta:JSON.stringify({
+            endings:[mockScenario(brief).blueprint.mainStory.endings[0]]})},
+            {type:"response.completed",response:{output:[]}});
+        }
         if (body.text?.format.name === "guarded_exit") {
           assert.equal(JSON.parse(body.input[0].content).to,"marsh");
           return events({type:"response.output_text.delta",delta:JSON.stringify({eligible:true,
@@ -946,6 +954,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           const {passages}=JSON.parse(body.input[0].content);
           assert.equal(passages.length,1);
           if (passages[0].path==="story.endings[2]") {
+            assert.equal(passages[0].maxCharacters,1000);
             return events({type:"response.output_text.delta",delta:JSON.stringify({[passages[0].key]:loss})},
               {type:"response.completed",response:{output:[]}});
           }
@@ -1005,6 +1014,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
            const duration = "scenarioPrompt" in expectedBrief ? 1 : brief.oneOffHours;
             assert.match(body.input[0].content, new RegExp(`Target table time: ${duration * 60} minutes`));
             const draft = mockScenario({ ...brief, oneOffHours: duration });
+            if(duration===1) draft.blueprint.mainStory.endings[0]+=" The tide turns.".repeat(68);
             if(duration===3) Object.assign(draft.blueprint.encounters[3],{areaId:"inn",
               setup:"Scouts guard the exit to the marsh.",alternatives:"The scouts can grant passage on Persuasion alone."});
             draft.blueprint.encounters[0]!.monsterKeys = ["zombie"];

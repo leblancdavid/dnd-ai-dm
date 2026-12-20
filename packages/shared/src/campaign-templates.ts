@@ -50,10 +50,10 @@ const templateGroups: { name: string; templates: CampaignTemplateDraft[] }[] = [
       {
         id: "reindeer-on-strike", name: "The Reindeer Are on Strike",
         setting: "A flying reindeer depot above a snow-covered forest", tone: "Fast and funny",
-        opening: "Minutes before launch, the reindeer lock the runway gates and start dueling with gift ribbons.",
-        causeAndClues: "A new route removed their rest stops. The flight chart and half-frozen feed buckets show which old stops can still be used.",
-        progression: "Negotiate rest stops. Fight the manager's runaway clockwork substitutes before they fly into a squall. Give the rested team one clear flight to the islands or the hills.",
-        payoff: "Show the first safe landing and the changes posted to next year's flight board.",
+        opening: "The depot radio crackles. “The reindeer locked the runway! Now they're dueling with ribbons!”",
+        causeAndClues: "The new route cut every rest stop. A flight chart and icy feed buckets reveal which stops are safe.",
+        progression: "The team, pilot and loaded sleigh await at the runway. Settle rest stops there. Fight runaway clockwork substitutes. Before the squall, send the pilot to deliver gifts to either the islands or the hills.",
+        payoff: "Show who waits, the pilot's radio report and next year's flight board.",
       },
       {
         id: "gift-of-thaw", name: "The Gift of the Thaw",

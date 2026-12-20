@@ -29,6 +29,17 @@ const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third
   bypass:"Use the spare tank",cost:"The last tank of clean water empties."};
 const positions = ["left","middle","right"];
 
+test("loss revisions use the complete ending budget without enlarging spoken receipts",()=>{
+  const scenario=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}});
+  const edit=dependencyPassages(scenario,["story.endings[2]: Account for the retreat."])!;
+  const line0="The fleet stays at anchor until the storm ends. ".repeat(16).trim();
+  assert.ok(line0.length>600);
+  assert.equal(edit.apply([edit.schema.parse({line0}).line0]).blueprint.mainStory.endings[2],line0);
+  assert.equal(edit.schema.safeParse({line0:line0.repeat(2)}).success,false);
+  const receipt=dependencyPassages(scenario,["story.climax.routes[0].objective.result: Record the helm."])!;
+  assert.equal(receipt.passages[0].maxCharacters,180);
+});
+
 test("a remote backup supply can be placed locally without rewriting payment or mechanism",()=>{
   const scenario=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}});
   const p=compileKeyBank({...seed,device:"sockets"});

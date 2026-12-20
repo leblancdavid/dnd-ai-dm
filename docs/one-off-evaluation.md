@@ -91,6 +91,14 @@ rehearsal. Reject a shared destination or a bargain instead of silently
 moving the guard to a later exit. `template-trials.test.ts` covers this
 boundary. Existing saves retain their original routes.
 
+Private `story.endings` entries use the shared schema's 1,000-character
+limit. A separate 600-character repair cap rejected valid loss summaries
+that needed to cover retreat before and after combat. `scenario.ts` now
+uses the shared limit on revisions. Only the intermediate author draft
+can exceed it; `shorten_endings` condenses just those entries before
+schema validation and rehearsal. The provider integration test exercises
+both the oversized initial draft and the repair limit.
+
 Two costly redrafts came from details the reviewer could not see:
 
 - `rehearsalPuzzles` now exercises the three direct pin commands against
