@@ -658,7 +658,9 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
   if (placement) return !setting && !!socketPreview(puzzle,action) && selected(action,placement,puzzle);
   const request = namedControl(operation(intent,puzzle),puzzle);
   if (puzzle.mechanics?.keyBank) {
-    const safe=request.match(/^(?:safely )?light[ -]test (?:the )?(left|middle|right) (?:spring )?key[.!]?$/i) ??
+    const spring=request.match(/^test (?:the )?(left|middle|right) key['’]s spring(?: for (?:the )?(\p{L}+))?[.!]?$/iu);
+    if(spring?.[2] && !circuits(puzzle)?.includes(spring[2].toLowerCase())) return false;
+    const safe=spring ?? request.match(/^(?:safely )?light[ -]test (?:the )?(left|middle|right) (?:spring )?key[.!]?$/i) ??
       request.match(/^test (?:the )?(left|middle|right) (?:spring )?key['’]s light without pressing it[.!]?$/i) ??
       (puzzle.mechanics.keyBank.directPins ? request.match(/^(?:lightly )?test (?:the )?(left|middle|right) (?:spring )?key without (?:engaging|moving|depressing) (?:its|the) pin[.!]?$/i) : null) ??
       request.match(/^(?:lightly )?test (?:the )?(left|middle|right) (?:spring )?key (?:with a light (?:press|touch)|without pressing it (?:fully|down))[.!]?$/i) ??

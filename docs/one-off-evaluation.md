@@ -143,6 +143,17 @@ Globe failed preparation. The reviewer had imposed the result's
 communication even on routes without a channel. `spokenPayoff` now
 distinguishes those limits and scopes promised exchanges to their route.
 
+At `bbea461`, four-hour Gingerbread prepared in 255 seconds and
+finished cleanly with 20/20 valid intentions and 19/19 executable
+suggestions. Its three shorter drafts failed, including a suggestion
+to inspect an object that had already left. `dependencyPassages` can
+repair a cited individual opening suggestion only when its check is
+explicitly null. The rest of the decision and checked options stay
+fixed. See `story-state.test.ts`. The revised template keeps both
+possible homes in the hall and gives each a different community cost.
+Three-hour Nutcracker verified but failed a listener trial. Preserve
+that failure even though the spring test now resolves.
+
 Version 15 retries a ChatGPT transport interruption once within the
 original postgame request deadline. `group.err` records `retryTransport`.
 The first complete result stands, including a low grade or failed solve.

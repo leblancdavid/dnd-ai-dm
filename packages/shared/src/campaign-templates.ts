@@ -34,9 +34,9 @@ const templateGroups: { name: string; templates: CampaignTemplateDraft[] }[] = [
       {
         id: "gingerbread-uprising", name: "The Gingerbread Uprising",
         setting: "A city square hosting a Christmas gingerbread fair", tone: "Playful and mischievous",
-        opening: "A gingerbread castle sprouts legs and flees the judges. It blocks the ovens.",
+        opening: "From the square, hear a gingerbread castle stomping in the fair hall. It blocks the ovens!",
         causeAndClues: "Wish sugar woke the exhibits. Crumbs and the judges' menu show why the gingerbread folk fear the midnight tasting.",
-        progression: "Parley at the drawbridge. Fight enchanted cutters in the fair hall beside the castle. The mayor replaces tasting with a parade and offers the hall as a home or its winter fuel for one warm night.",
+        progression: "Fight enchanted cutters in the hall. The mayor replaces tasting with a parade. House the castle on the dance floor, losing winter dances, or on the bakery tables here, losing the pie fair.",
         payoff: "Later, show the castle leading the parade every Christmas morning.",
       },
       {

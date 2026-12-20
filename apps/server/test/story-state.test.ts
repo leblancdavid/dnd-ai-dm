@@ -287,6 +287,12 @@ test("a rehearsal can repair named passages without rewriting the cast, controls
   const openingScene="Through the lock gate you see the boat.",openingHook="A pilot waves from the landing.";
   assert.deepEqual(opening.apply([openingScene,openingHook]),{...draft,openingScene,openingHook});
   assert.equal(dependencyPassages(draft,["openingDecision.suggestions: Replace the offered action."]),undefined);
+  const option=dependencyPassages(draft,["openingDecision.suggestions[2]: The boat has left. Inspect the dock instead."])!;
+  const alternate=option.apply(["Inspect the dock."]);
+  assert.deepEqual(alternate.openingDecision,{...draft.openingDecision,
+    suggestions:[...draft.openingDecision!.suggestions.slice(0,2),"Inspect the dock."]});
+  assert.equal(dependencyPassages(draft,["openingDecision.suggestions[1]: Replace a checked action."]),undefined);
+  assert.equal(dependencyPassages(draft,["openingDecision.suggestions[5]: Add another option."]),undefined);
   const audible=dependencyPassages(draft,["spokenFinale[0].noBypassImage: Missing reply.",
     "story.climax.routes[0].objective.aftermath: Missing reply.","spokenFinale[1].result: No delivery."])!;
   assert.deepEqual(audible.passages.map(p=>p.path),["story.climax.routes[0].objective.aftermath",

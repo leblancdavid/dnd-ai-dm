@@ -1077,7 +1077,9 @@ For sockets, “pull the handle with the peg where it is” commits only
 a recognized saved preview and incurs the normal wrong-pull cost.
 For a safe path preview, a named destination is a hypothesis. Require
 the side and a listed destination when one is supplied. Never confirm
-the far end in the response. A greeting can use the first occupation
+the far end in the response. The same rule applies to testing a key's
+spring for a named circuit. A spring test never presses the pin or
+confirms the circuit. A greeting can use the first occupation
 in a compound role if the opening and public introduction both name it.
 `compareHeardClues` can relate two matching marks, a fixed destination
 and an exclusion, or a note with an earlier and later neighbor. It uses

@@ -93,10 +93,15 @@ export function dependencyPassages(draft:Scenario,blockers:string[],seeds?:Draft
     if (owner && typeof text==="string") fields.set(path,{text,replace:line=>Reflect.set(owner,key,line)});
   };
   const {areas,encounters,mainStory:story}=revision.blueprint;
-  // Rehearsal uses the short names below. Keep the public decision and
-  // its check bindings immutable when correcting the sightline.
+  // Keep checked suggestions and all check bindings immutable. A named
+  // roll-free option can be redirected to evidence still in view.
   add("opening",revision,"openingScene");
   add("hook",revision,"openingHook");
+  const decision=revision.openingDecision;
+  decision?.suggestions.forEach((text,i)=>{
+    if(decision.suggestionChecks?.[i]===null)
+      fields.set(`openingDecision.suggestions[${i}]`,{text,budget:120,replace:line=>decision.suggestions[i]=line});
+  });
   areas.forEach(({scene,arrivals,geography},i)=>{
     add(`areas[${i}].description`,areas[i],"description");
     add(`areas[${i}].objects`,geography,"objects");
@@ -1219,6 +1224,8 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
               {causality:"Keep the existing inventory and local supplies. Establish the missing physical connection in the finale's objects and make it audible in the explanation before the choice. The existing command itself must cause the result, even if no one delivered a message or joined the party. Keep people at their recorded posts. For communication show both sides actually exchanging words, not just opening a channel. No new required actions, extra helpers or automatic consent."}),
             ...(passages.passages.some(p=>p.path==="opening" || p.path==="hook") &&
               {publicOpening:`${storyLanguageGuidance(input.storyLanguage)} Correct only the conflicting detail. Keep the same starting place, visible descriptions, and all opening suggestions executable. Respect locked routes. Never reveal private knowledge, name an unknown speaker, narrate a hero's actions or add a clue. The opening ends before introductions; the hook follows them.`}),
+            ...(passages.passages.some(p=>p.path.startsWith("openingDecision.suggestions[")) &&
+              {openingOption:"Replace only the cited roll-free suggestion with a short, distinct inspection of a visible, reachable detail still present after the hook. No checks, secrets, discoveries, conditions or extra actions."}),
             ...(passages.passages.some(p=>p.path.endsWith(".additionalBypassResult")) &&
               {additionalBypassResult:"Append one short sentence giving only the missing immediate progress on payment. The existing cost and result remain verbatim. Do not repeat them or award optional benefits."}),
             guidance:"Aim for half the character limit. For a missing supply, place a dedicated expendable at its station without duplicating a unique object. For a missing handoff, identify who acts, where and when. Preserve the milestone objective; supply a local way to achieve it even after a paid bypass. Offstage plans must respect recorded locations. For varied rosters use a shared visible warning and role, with no fixed count or promise of a particular helper. Keep payoff under 100 words.",

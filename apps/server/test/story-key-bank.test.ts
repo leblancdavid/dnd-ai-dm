@@ -2604,6 +2604,11 @@ test("reversible tests, near miss, paid bypass and final press use the normal sa
     assert.equal(move(`Test the ${side} key with a light touch and press it.`),undefined);
     assert.deepEqual(move(`Use a safe light test on the ${side} key to identify its service.`),tap);
     assert.deepEqual(move(`Safely light-test the ${side} key.`),tap);
+    assert.deepEqual(move(`Test the ${side} key’s spring.`),tap);
+    for(const circuit of [seed.target,seed.other,seed.third])
+      assert.deepEqual(move(`Test the ${side} key's spring for ${circuit}.`),tap);
+    assert.equal(move(`Test the ${side} key's spring for unlisted.`),undefined);
+    assert.equal(move(`Test the ${side} key's spring and press it.`),undefined);
     assert.deepEqual(move(`Lightly test the ${side} key without engaging its pin.`),tap);
     assert.equal(move(`Lightly test the ${side} key without engaging its pin, then press it.`),undefined);
     assert.equal(move(`Safely light-test the ${side} key and press it.`),undefined);
