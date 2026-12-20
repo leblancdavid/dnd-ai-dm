@@ -13,7 +13,7 @@ const puzzle={
     socketBoard:{reset:"free",commit:"handle",wrongCommit:"lock",previews:["blue","amber","green"],
       vocabulary:{labels:["pipe","bells","drum"],target:"bells"}},
     proof:{evidence:clues,condition:"Pull the handle with the peg in the right socket.",result,requirements:[["handle"],["pull"]]},
-    orientation:"You’re at the singing clock in Star Tower. Ring the bells to open the stair. Three sockets: left, middle, right. Each plays a different sound: pipe, bells or drum. Place the peg to see a light. Lift it to reset. Pull the handle to play. A wrong pull locks the board until you break the clock.",
+    orientation:"You’re at the singing clock in Star Tower. To open the stair, ring the bells. Three sockets: left, middle, right. Each plays a different sound: pipe, bells or drum. Place the peg to see a light. Lift it to reset. Pull the handle to play. A wrong pull locks the board until you break the clock.",
     moves:[
       {at:0,action:"Test the left socket",response:"A blue line appears while the peg rests there.",effect:"test"},
       {at:0,action:"Test the middle socket",response:"An amber line appears while the peg rests there.",effect:"test"},
@@ -104,7 +104,7 @@ const shop={
     {kind:"inspect",onArrival:true,subjects:["blue tube","tube","feathers at the mouth of the blue tube"],
       commands:["Inspect the blue tube","Examine the tube","Inspect the blue tube and the feathers at its mouth",
         "Inspect the blue tube and watch what happens to the feathers"],
-      finding:"A cool draft tugs at your sleeves. A feather shoots up the blue tube. High above, the star sneezes. Whoosh! A spark flies after the feather. A label on the tube reads: Release trapped light at the top of Star Tower.",
+      finding:"The blue tube has a label that reads: Release trapped light at the top of Star Tower. A cool draft tugs at your sleeves. A feather shoots up the tube. High above, the star sneezes. Whoosh! A spark flies after the feather.",
       question:"Do you go to the tower or talk to Nell first?",suggestions:["Travel to Star Tower","Ask Nell about the goose"]},
     {kind:"read",onArrival:true,subjects:["toy manual","manual"],commands:["Read the toy manual","Read the manual"],
       finding:"The toy manual warns that a sneeze winds up the tin guards. The guards protect the light switches until their springs run down in battle.",

@@ -715,7 +715,12 @@ For a socket puzzle, put public labels and the requested function in
 `socketBoard.vocabulary` so the read-aloud orientation can vary. Labels
 carry no positional meaning. `story-puzzles.ts` still reads the old
 “find the … socket” and “serve …, one each” wording for saved plans
-without vocabulary. A target outside the labels must not produce a menu.
+without vocabulary. Named previews and reading requests must use the same
+target as the menu. A target outside the labels must not produce a menu.
+For inspections with a color qualifier, keep the color, object and a
+concrete finding in one sentence. “A draft tugs at your sleeves” alone
+cannot establish which tube was examined. Check every authored alias with
+the public receipt test in `prepared-adventure.test.ts`.
 See the greenhouse example in `prepared-adventure.test.ts`.
 
 Several heroes may choose the same physical rescue. One miss cannot destroy

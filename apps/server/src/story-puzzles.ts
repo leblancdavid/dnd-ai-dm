@@ -23,8 +23,11 @@ function circuits(puzzle:Puzzle) {
     puzzle.mechanics?.orientation?.match(/\bserve ([\p{L}, ]+?), one each/iu)?.[1].split(/,\s*/);
 }
 function socketTarget(puzzle:Puzzle) {
-  return puzzle.mechanics?.socketBoard?.vocabulary?.target ??
-    puzzle.mechanics?.orientation?.match(/\bfind the ([\p{L} -]+) socket\./iu)?.[1];
+  const vocabulary=puzzle.mechanics?.socketBoard?.vocabulary;
+  if(vocabulary) return vocabulary.labels.includes(vocabulary.target) ? vocabulary.target : undefined;
+  const orientation=puzzle.mechanics?.orientation ?? "";
+  return orientation.match(/\bfind the ([\p{L} -]+) socket\./iu)?.[1] ??
+    command(orientation).match(/\bfind (\p{L}+) socket\b/u)?.[1];
 }
 function directPin(text:string) {
   if (interpret(text).clarify || /[.!]\s*\S/.test(text)) return;
@@ -693,7 +696,7 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
       puzzle.mechanics?.moves?.some(m => !m.at && m.action === setting &&
         ["test","advance"].includes(m.effect) && command(setting).endsWith(`${active} socket`)) === true &&
       freeReset(puzzle) && selected(action,`Move peg to ${shift[2]} socket`,puzzle);
-    const goal=command(puzzle.mechanics?.orientation ?? "").match(/\bfind (\p{L}+) socket\b/u)?.[1];
+    const goal=socketTarget(puzzle);
     const placementRequest=puzzle.mechanics?.socketBoard ? command(request)
       .replace(/^(?:choose|select) (left|middle|right) socket to preview$/,"place peg in $1 socket")
       .replace(/ socket to preview ([\p{L} ]+ (?:strip|display|indicator|gauge))$/u,(suffix,display)=>
@@ -915,7 +918,7 @@ export function writtenClue(puzzle:Puzzle,intent:string,actor:string) {
     if (!puzzle.writtenSources || interpret(cautious[1]).clarify || interpret(cautious[2]).clarify) return;
     intent=cautious[1];
   }
-  const socket=puzzle.mechanics?.socketBoard && command(puzzle.mechanics.orientation ?? "").match(/\bfind (\p{L}+) socket\b/u)?.[1];
+  const socket=puzzle.mechanics?.socketBoard && socketTarget(puzzle);
   const tune=puzzle.writtenSources && /\b(?:tune|pitch)\b/i.test(puzzle.mechanics?.orientation ?? "") &&
     puzzle.mechanics?.moves?.some(m=>/^ring (?:low|middle|high) bell$/.test(command(m.action)));
   const request = command(intent).replace(/ for (?:(?:lost )?tune s )?(?:pitch|note|call) order$/u,
