@@ -1966,6 +1966,21 @@ test("separate trade receipts survive a simultaneous turn and do not imply colle
   assert.equal(next.custody?.length ?? 0,0);
 });
 
+test("two investigators can show a visible object and hear one uncertain reply",()=>{
+  const show="Show Mai the copper seal", ask="ask why the stamp is missing from the ledger";
+  const reply=`Ada and Ben show Mai the copper seal and ${ask}. Mai replies, “I do not know.”`;
+  assert.match(followThrough(`${show} and ${ask}.`)!,/HERO shows Mai/);
+  for(const part of [show,ask]) {
+    for(const name of ["Ada","Ben"]) assert.ok(completedIntent(part,reply,name));
+    assert.ok(completedIntent(part,reply.replace("Ada and Ben show","Ada shows").replace("and ask ","and asks "),"Ada"));
+    for(const other of ["Cal","Mai"]) assert.ok(!completedIntent(part,reply,other));
+    assert.ok(!completedIntent(part,reply.replace("Mai replies","Lee replies"),"Ada"));
+    assert.ok(!completedIntent(part,reply.replace("and ask ","and Lee asks "),"Ada"));
+  }
+  assert.ok(!completedIntent(show,reply.replace("copper","silver"),"Ada"));
+  assert.ok(!completedIntent(ask,reply.replace("ledger","manifest"),"Ben"));
+});
+
 test("a negative witness reply does not undo the approach or the question",()=>{
   const reply='Ben approaches the workers and asks about the missing families. Over the creak of the wheel, a worker answers, “Haven’t seen them. We guard the stair, not the cottages.”';
   const ask="Ask whether they have seen the missing families.";

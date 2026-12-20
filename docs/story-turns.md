@@ -175,6 +175,11 @@ The steadying action is optional. A plain reading follows the observation's
 own prerequisites.
 
 Keep a speaker's `conversation.knows` consistent with their public replies.
+For “show Mai the copper seal and ask why the stamp is missing,”
+`followThrough` and `completedIntent` use the same two verbs in order,
+the same recipient replying, and the actual actor or pair of actors.
+An uncertain reply still completes the conversation. Showing an object
+does not give it away. See the copper seal test in `story-state.test.ts`.
 For direct custom questions, `publicAnswers` gives the narrator the
 unconditional account and the relevant action indices, including questions
 beside another hero's inspection. It grants no automatic delivery. A

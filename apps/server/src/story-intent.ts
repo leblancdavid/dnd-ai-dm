@@ -350,6 +350,9 @@ export function helpExchange(intent:string,quote:string,actor?:string) {
 }
 
 export function followThrough(text: string) {
+  const exhibit=text.match(/^(?:I )?show (\p{L}+) (the [\p{L} -]+?) and ask ((?:what|why|where|who|how|when) [\p{L} -]+)[.!?]?$/iu);
+  if (exhibit && !interpret(text).excluded && !interpret(text).condition && !/\band\b/i.test(`${exhibit[2]} ${exhibit[3]}`))
+    return `If present and visible, show both steps in one paragraph: HERO shows ${exhibit[1]} ${exhibit[2]} and asks ${exhibit[3]}. ${exhibit[1]} says, “[reply]” For a joint request use both names with “show” and “ask”. Showing does not transfer ownership. Keep the reply within the speaker's knowledge.`;
   const conversation=text.match(/^(?:I )?((?:approach|listen to) [\p{L} ’'-]+?) and ask ((?:what|whether|why|where|who|how|when) [\p{L} ’'-]+)[.!?]?$/iu);
   if (conversation && !interpret(text).excluded && !interpret(text).condition && !/\band\b/i.test(`${conversation[1]} ${conversation[2]}`))
     return `Show both steps in one paragraph. HERO ${conversation[1].replace(/^approach/i,"approaches").replace(/^listen/i,"listens")}. HERO asks ${conversation[2]}. Name the speaker and give a direct quoted reply. Use the acting hero's name. If blocked, state which step failed.`;
@@ -809,6 +812,13 @@ export function completedIntent(intent: string, quote: string, actor: string) {
     const request=command(intent);
     const name=command(actor);
     if (!thwarted(lead) && !nonEvent(lead) && !/[“”"]/.test(lead)) {
+      // Credit an exact display and question even when the witness replies
+      // negatively. Neither step claims a transfer or proves the answer.
+      const display=lead.trim().match(/^(\p{L}+)(?: and (\p{L}+))? (shows?) (\p{L}+) (the [\p{L} -]+?) and (asks?) ((?:what|why|where|who|how|when) [\p{L} -]+)\. \4 (?:says|answers|replies),$/iu);
+      if (display && [display[1],display[2]].some(n=>n && keyOf(n)===keyOf(actor)) &&
+          keyOf(display[3])===(display[2] ? "show" : "shows") && keyOf(display[6])===(display[2] ? "ask" : "asks") &&
+          !/\b(?:and|then|instead|before|unless|if)\b/i.test(`${display[5]} ${display[7]}`) &&
+          (request===command(`show ${display[4]} ${display[5]}`) || request===command(`ask ${display[7]}`))) return true;
       const [opening,question,...extra]=command(lead).split(" asks ");
       const subject=opening.endsWith(" and") ? opening.slice(0,-4) :
         opening.endsWith(` ${name}`) ? opening.slice(0,-name.length-1) : "";
