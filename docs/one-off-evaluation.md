@@ -5,6 +5,14 @@ boundaries and how to turn a live failure into a regression test.
 
 ## Generated Christmas templates
 
+Evaluation version 7 records the prepared defenders' setup in the
+offline trace. Version 6 rejected a successful “pass safely to Bell
+Walk” appeal at ordinal 54 of a four-hour Reindeer trial. For a prepared
+request the verifier now checks the destination and setup, bound roll,
+acting seat and exact public receipt. See the Old Mill case in
+`story-report.test.ts`. Keep the original game unverified and its
+failed listener trial separate. Compare only within an evaluation version.
+
 The nine Christmas briefs in `@dnd/shared/campaign-templates` are the same
 ones the host edits. Each is generated afresh. The prepared adventure below
 is a separate source. From a clean checkout in `apps/server`, with a live

@@ -83,12 +83,17 @@ export function accessAppeal(text:string) {
 export function preparedRequest(plan:CampaignPlan,terms:Terms,text:string) {
   const encounter=plan.encounters[terms.encounter];
   if(!encounter.prep?.passage) return false;
-  if(inspectionAppeal(text)===terms.defenders) return true;
+  const destination=plan.areas.find(a=>a.id===terms.to);
+  return !!destination && matchesPreparedRequest(text,terms.defenders,destination.name,encounter.setup);
+}
+
+export function matchesPreparedRequest(text:string,defenders:string,destination:string,setup:string) {
+  if(inspectionAppeal(text)===defenders) return true;
   const request=accessAppeal(text);
-  if(!request || request.role.split(" ").at(-1)!==terms.defenders ||
-      request.place && request.place!==plan.areas.find(a=>a.id===terms.to)?.name.toLowerCase().replace(/^the /,"")) return false;
-  if(request.barrier && !new RegExp(`\\b${request.barrier}\\b`,"iu").test(encounter.setup)) return false;
-  return request.role===terms.defenders || new RegExp(`\\b${request.role}\\b`,"iu").test(encounter.setup);
+  if(!request || request.role.split(" ").at(-1)!==defenders ||
+      request.place && request.place!==destination.toLowerCase().replace(/^the /,"")) return false;
+  if(request.barrier && !new RegExp(`\\b${request.barrier}\\b`,"iu").test(setup)) return false;
+  return request.role===defenders || new RegExp(`\\b${request.role}\\b`,"iu").test(setup);
 }
 
 // The warning supports a single request for access. Keep the recipient and

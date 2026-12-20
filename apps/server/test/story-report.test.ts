@@ -483,6 +483,30 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
   assert.equal(verifyGrant(),0);
   negotiated[0].start.map.passageTerms=[{...path,encounter:3,defenders:"guards"}];
   assert.equal(verifyGrant(),1);
+  {
+    const prepared=structuredClone(negotiated);
+    const start=prepared[0].start;
+    start.map.passageTerms[0].preparedSetup="The guards stand at the gate.";
+    const request="Ask the guards to let the party pass safely to Old Mill.";
+    const setRequest=(s:string)=>prepared[6].player.action=prepared[7].submissions[0].text=s;
+    setRequest(request);
+    const receipt=`${start.heroes[0]} asks the guards for passage. The guards agree to let the party through.`;
+    prepared[7].text=prepared[7].outcomes[0].quote=prepared[7].passage.grant.quote=prepared[8].speech.content=receipt;
+    const verify=()=>storyReport([prepared.map((r,ordinal)=>JSON.stringify({...r,ordinal,
+      runId:prepared[0].runId,planHash:prepared[0].planHash})).join("\n")]).metrics.cleanEndings;
+    start.evaluation={version:6};
+    assert.equal(verify(),0);
+    start.evaluation.version=7;
+    assert.equal(verify(),1);
+    setRequest(request.replace("Old Mill","New Mill"));
+    assert.equal(verify(),0);
+    setRequest(request);
+    prepared[7].checks[0].challenge="passage:3:other";
+    assert.equal(verify(),0);
+    prepared[7].checks[0].challenge="passage:3:pass";
+    start.heroes[0]="Someone else";
+    assert.equal(verify(),0);
+  }
   negotiated[7].checks[0].challenge="passage:3:other";
   assert.equal(verifyGrant(),0);
   delete negotiated[7].checks[0].challenge;
