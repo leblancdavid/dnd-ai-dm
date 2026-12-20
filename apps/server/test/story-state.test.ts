@@ -6,7 +6,7 @@ import { checkStoryUpdate, decisionStorySchema, expandEvidence, openingContacts,
 import { achieved, applyFollowUps, branchEffects, combatChallenge, directorBrief, preparedObservation, puzzleLead, puzzleReturn } from "../src/story-director";
 import { arrivalBrief, obstacleDecision, sceneBlueprint, scenePacket, witnessedCast } from "../src/turn-brief";
 import { activePlayMs, oneOffDirection, restoredClock, setPlayClock } from "../src/one-off";
-import { checkProseIssues, consequenceRepair, dependencyPassages, finaleRehearsal, rosterPassages } from "../src/scenario";
+import { checkProseIssues, consequenceRepair, dependencyPassages, finaleRehearsal, nameTransferActors, rosterPassages } from "../src/scenario";
 import { preservesPassengers } from "../src/story-transport";
 import { CampaignEncounterReviewError } from "../src/campaign-encounter-review";
 import { comparisonQuestion, inspectControls, inspectPreview, witnessClue } from "../src/story-puzzles";
@@ -889,6 +889,25 @@ test("repeated travel and fruitless turns redirect only the participating audien
   assert.equal(oneOffDirection(plan,after,view.witnesses,0,false,true,false)?.tempo,"redirect");
   assert.equal(after.finale,undefined);
   assert.equal(after.mechanisms,undefined);
+});
+
+test("an NPC courier and a hero can share a first name without authorizing a hero handoff",()=>{
+  const {plan}=fixture();
+  const cast=[{name:"Mara Finch"}];
+  plan.npcs=[{...plan.npcs[0],name:cast[0].name,areaId:"bell"}];
+  const result="The gate opens and Mara delivers the medicine to the clinic.";
+  const named=nameTransferActors(result,cast);
+  assert.equal(named,result.replace("Mara","Mara Finch"));
+  assert.equal(nameTransferActors(named,[...cast,{name:"Finch Lake"}]),named);
+  assert.equal(nameTransferActors(result,[...cast,{name:"Mara Lake"}]),result);
+  const long=result.padStart(180,"x");
+  assert.equal(nameTransferActors(long,cast),long);
+  const view={location:"Quay",areaId:"bell",witnesses:["a","b"]};
+  const party=[{name:"Ada",playerId:"a"},{name:"Mara",playerId:"b"}] as Character[];
+  const check=(line:string)=>checkStoryUpdate({},`Ada pulls the lever. ${line}`,plan,emptyMemory(),view,[],party,["Pull the lever"],["a"]);
+  assert.match(check(result)!,/authorized handoff/);
+  assert.equal(check(named),null);
+  assert.match(check(`${named} Mara takes the coins.`)!,/authorized handoff/);
 });
 
 test("opening the final choice requires an executable and unambiguous prepared command", () => {

@@ -875,6 +875,18 @@ function readyScenario(scenario:Scenario,plan:CampaignPlan) {
   return {scenario,plan};
 }
 
+// A later player can share a first name with the cast. In an authored
+// result, identify the NPC performing a transfer before freezing the text
+// used for both spoken narration and the objective receipt.
+export function nameTransferActors(result:string,cast:readonly {name:string}[]) {
+  const named=result.replace(/(?<=^|[;,:] | and | while )\p{Lu}[\p{L}'’-]+(?= (?:delivers|hands|gives|takes|passes|collects|accepts|receives|returns|picks up|retrieves|lends|sells|buys|borrows|transfers) )/gu,first=>{
+    const matches=cast.filter(n=>n.name.split(" ")[0]===first);
+    if(matches.length!==1 || !/^\p{Lu}[\p{L}'’-]+(?: \p{Lu}[\p{L}'’-]+)+$/u.test(matches[0].name)) return first;
+    return matches[0].name;
+  });
+  return named.length<=180 && validResult(named) ? named : result;
+}
+
 function preparePlan(input: CampaignBrief, scenario: Scenario) {
   if (!scenario.openingDecision?.suggestionChecks?.length) {
     throw new Error("Provide an opening decision with a skill check plan for each suggestion.");
@@ -919,6 +931,8 @@ function preparePlan(input: CampaignBrief, scenario: Scenario) {
     const pending = new Set(plan.preparation?.puzzles.flatMap(p=>p.mechanics?.moves?.map(m=>m.pendingCommand) ?? []));
     for (const [i,{objective}] of routes.entries()) {
       if (!objective) continue;
+      objective.result=nameTransferActors(objective.result,plan.npcs);
+      scenario.blueprint.mainStory.climax.routes![i].objective!.result=objective.result;
       const commands = objective.commands.filter((text,j)=>!j || pending.has(text) ||
         routes.some(r=>r.objective && objectiveCommand(text,r.objective)));
       if (commands.length === objective.commands.length) continue;

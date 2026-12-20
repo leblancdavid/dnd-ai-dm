@@ -50,6 +50,16 @@ The named-recipient test in `prepared-adventure.test.ts` covers this
 boundary. An imperative such as “Accept the gift” has no explicit actor;
 the narrator must target a personal offer separately from public ones.
 
+An NPC and a hero may share a first name. Before freezing a new one-off,
+`preparePlan` uses `nameTransferActors` to expand a unique cast first
+name in a direct transfer clause such as “Mara delivers the medicine”.
+The blueprint and plan must agree because the exact result is used as
+evidence. Keep the original for ambiguous names, unrecognized wording
+or a result that would exceed 180 characters. Existing saves and exact
+full-name collisions remain possible sources of ambiguity. The NPC
+courier regression in `story-state.test.ts` also verifies that an
+additional unauthorized player pickup still fails.
+
 `story-journey.ts` handles a shared move only on a one-off route with
 `partyTravelMinutes`. Every standing seat must name the same adjacent destination
 or explicitly follow a leader who does. Silence, conflicting plans, split scenes

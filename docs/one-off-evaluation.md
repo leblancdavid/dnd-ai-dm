@@ -162,6 +162,19 @@ complete intent judgments (28 unclear in the four-hour Gingerbread
 version 6 example). Preserve historical counts. Only a resolved
 checkpoint with evidence can certify an ending; see `story-report.test.ts`.
 
+At `9c2efaf` the generated Christmas sweep prepared 25/36, verified
+23/36 and finished 19/36 cleanly. Counts by duration were 8/7/6,
+5/5/4, 7/7/6 and 5/4/3. Median successful preparation was 249 seconds.
+Listeners passed 414/415 trials. Auditors counted 360/363 executable
+suggestions and 373/434 correct and valid intentions. Two severe games
+ended on invalid turns: one-hour Twelve Nights stopped at the opening,
+and four-hour Reindeer made 88 decisions, accounting for 44 of the 61
+incorrect intentions. Its courier shared a first name with a hero. The
+exact prepared delivery failed custody checks, and partial narrations
+repeatedly reopened the final choice. Reconstructing the first disputed
+delivery with the courier's full name passed adjudication. The original
+game remains a failure; this replay checks one turn only.
+
 Version 16 adds Spare the Dying to the single public spell requests
 handled by `simulationHealing`. The live resolver checks known cantrips
 including class defaults. A stable hero remains unconscious at zero HP;
