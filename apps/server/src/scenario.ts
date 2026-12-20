@@ -24,7 +24,7 @@ import { env } from "./env";
 import { controlVocabulary, locksBoard, preparedMove, puzzlePlanError, writtenClue } from "./story-puzzles";
 import { accessChallenge } from "./story-benefits";
 import { interactions } from "./story-operations";
-import { actionKey, nonEvent, objectiveCommand, objectivePassage, objectiveVerbs, witnessedResult } from "./story-intent";
+import { actionKey, command, nonEvent, objectiveCommand, objectivePassage, objectiveVerbs, witnessedResult } from "./story-intent";
 import { mockScenario } from "./mock-scenario";
 import { inspectAftermath, publicAftermath } from "./one-off";
 import { preparationGuide } from "./dm-guide";
@@ -78,9 +78,26 @@ type Writer=ReturnType<typeof preparationWriter>;
 // These lines may be read verbatim after a roll. Never truncate at a
 // bookkeeping instruction: the rest of the line may contain an earned clue.
 export function checkProseIssues(plan:CampaignPlan) {
-  return plan.mainStory.milestones.flatMap((m,i)=>m.skillChallenges?.flatMap((c,j)=>
+  const issues=plan.mainStory.milestones.flatMap((m,i)=>m.skillChallenges?.flatMap((c,j)=>
     (["success","setback"] as const).flatMap(field=>/\bstory\.(?:fact|groupTravel|outcomes|puzzle)\b/i.test(c[field])
       ? [`story.milestones[${i}].skillChallenges[${j}].${field}: Replace internal recording instructions with spoken consequences. Keep every earned detail, loss and limitation.`] : [])) ?? []);
+  // A first greeting can run before any travel. Check only distinct
+  // inventory labels, never a generic noun or an inquiry about an item.
+  plan.areas.forEach((area,i)=>{
+    if(area.id!==plan.openingAreaId || !area.geography?.objects) return;
+    area.observations?.forEach((entry,j)=>{
+      if(!entry.publicIntroduction || entry.requires) return;
+      entry.suggestions.forEach((text,k)=>{
+        const item=command(text).match(/^(?:look at|inspect|examine|read) ([\p{L}-]+(?: [\p{L}-]+){1,3})$/u)?.[1];
+        if(!item || ` ${command(`${area.description} ${area.geography?.objects}`)} `.includes(` ${item} `) ||
+            new RegExp(`\\b(?:inspecting|examining|reading|inspect|examine|read) ${item}\\b`,"u").test(command(area.discovery ?? ""))) return;
+        const sites=plan.areas.filter(a=>a.geography?.objects.split(/[,;.]/).some(part=>command(part).replace(/^and /,"")===item));
+        if(sites.length===1 && sites[0]!==area)
+          issues.push(`areas[${i}].observations[${j}].suggestions[${k}]: "${item}" is listed only at ${sites[0].name}. Offer a distinct no-roll inspection of a visible local detail that fits the question. Keep the finding and other suggestion unchanged.`);
+      });
+    });
+  });
+  return issues;
 }
 
 // The reviewer can name fields, but never supplies a writable object path.
@@ -105,6 +122,10 @@ export function dependencyPassages(draft:Scenario,blockers:string[],seeds?:Draft
   areas.forEach(({scene,arrivals,geography},i)=>{
     add(`areas[${i}].description`,areas[i],"description");
     if (areas[i].id===revision.blueprint.openingAreaId) add(`areas[${i}].discovery`,areas[i],"discovery");
+    if (areas[i].id===revision.blueprint.openingAreaId) areas[i].observations?.forEach((entry,j)=>{
+      if(entry.publicIntroduction && !entry.requires) entry.suggestions.forEach((text,k)=>
+        fields.set(`areas[${i}].observations[${j}].suggestions[${k}]`,{text,budget:120,replace:line=>entry.suggestions[k]=line}));
+    });
     add(`areas[${i}].objects`,geography,"objects");
     for (const key of ["first","peaceful","urgent","setback","changed"])
       add(`areas[${i}].arrivals.${key}`,arrivals,key);

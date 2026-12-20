@@ -172,6 +172,30 @@ test("internal bookkeeping in spoken check results requires a targeted rewrite",
   assert.deepEqual(fixed.blueprint.mainStory.milestones[0].skillChallenges![0].check,check.check);
 });
 
+test("opening introductions cannot offer a direct inspection of a distinct remote item",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const draft=structuredClone(mockScenario(brief));
+  const [dock,tower]=draft.blueprint.areas;
+  dock.geography!.objects="A brass compass, a chart and a net.";
+  tower.geography!.objects="A lantern, silver compass, and a wheel.";
+  const entry=dock.observations![0];
+  entry.publicIntroduction=true;
+  delete entry.requires;
+  entry.suggestions=["Ask about the silver compass.","Look at the silver compass."];
+  const review=()=>checkProseIssues(CampaignPlanSchema.parse({...draft.blueprint,...brief,ruleset:RULESET}));
+  const issues=review();
+  assert.equal(issues.length,1);
+  const repair=dependencyPassages(draft,issues)!;
+  assert.equal(repair.passages[0].path,"areas[0].observations[0].suggestions[1]");
+  const fixed=repair.apply(["Inspect the brass compass."]);
+  assert.deepEqual(fixed.blueprint.areas[0].observations![0],{...entry,suggestions:[entry.suggestions[0],"Inspect the brass compass."]});
+  dock.discovery="Inspecting the silver compass shows a bent needle.";
+  assert.deepEqual(review(),[]);
+  dock.discovery="The wind blows.";
+  dock.geography!.objects+=" A silver compass hangs on a hook.";
+  assert.deepEqual(review(),[]);
+});
+
 test("a first arrival can foreshadow a hidden threat without exposing its identity",()=>{
   const draft=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}});
   const area=draft.blueprint.areas[0];

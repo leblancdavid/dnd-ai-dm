@@ -225,6 +225,20 @@ at a crossing when “Take the middle path toward the gate” was deferred.
 The recorded request now resolves and passes evidence validation in
 isolation. Keep the incomplete game in the historical count.
 
+The `d2d7266` matrix (version 9) prepared 25/36, verified 22/36
+and finished 16/36 cleanly. Counts by duration were 8/7/5, 7/7/5,
+4/4/3 and 6/4/3. Ten reviews were severe, five of 406 listener
+trials failed, 465/497 intentions were correct and valid and 391/396
+suggestions were executable (two unavailable and three unknown).
+Successful and failed preparations had medians of 259 and 337 seconds.
+Both unavailable suggestions came from the same public introduction:
+inspect an old hymnbook kept in a different room. `checkProseIssues`
+checks direct inspections against distinct multiword inventory entries
+before play. It leaves questions, explicitly local inspection leads and
+conditional observations alone. The regression in `story-state.test.ts`
+uses two different compasses. This check cannot establish general
+reachability or account for later movement.
+
 Version 15 retries a ChatGPT transport interruption once within the
 original postgame request deadline. `group.err` records `retryTransport`.
 The first complete result stands, including a low grade or failed solve.
