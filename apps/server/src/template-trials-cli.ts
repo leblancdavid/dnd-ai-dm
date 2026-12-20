@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { templateFlags, templateTrials, verifyTemplateTrial } from "./template-trials";
+import { preparationTiming, templateFlags, templateTrials, verifyTemplateBrief, verifyTemplateTrial } from "./template-trials";
 import { scheduledResults } from "./story-comparison";
 import { storyReport } from "./story-report";
 
@@ -19,19 +19,30 @@ if(action==="list") {
 if(action==="report") {
   const logs:string[]=[];
   const versions=new Set<string>();
+  let batchRevision:string|undefined;
+  const successfulMs:number[]=[],failedMs:number[]=[];
   let prepared=0,clean=0,failed=0;
   for(const cell of cells) {
     const {id,hours}=cell;
     const dir=join(root,`${id}-${hours}`);
     const plan=join(dir,"plan.json"),manifest=join(dir,"schedule.json"),log=join(dir,"group.jsonl");
     const failure=join(dir,"failed.json"),timing=join(dir,"prepared.json");
+    const brief=existsSync(dir) ? JSON.parse(read(join(dir,"brief.json"))) : undefined;
+    if(existsSync(dir)) batchRevision=verifyTemplateBrief(cell,brief,batchRevision);
     if(existsSync(failure)) {
+      if(existsSync(plan) || existsSync(timing) || existsSync(manifest) || existsSync(log))
+        throw Error(`Conflicting preparation records for ${id}-${hours}`);
       failed++;
-      console.log(JSON.stringify({id,hours,status:"preparation-failed",ms:JSON.parse(read(failure)).ms}));
+      const {ms}=JSON.parse(read(failure));
+      failedMs.push(ms);
+      console.log(JSON.stringify({id,hours,status:"preparation-failed",ms}));
       continue;
     }
     const ms=existsSync(timing) ? JSON.parse(read(timing)).ms : undefined;
-    if(existsSync(plan) && ms!==undefined) prepared++;
+    if(existsSync(plan) && ms!==undefined) {
+      prepared++;
+      successfulMs.push(ms);
+    } else if(existsSync(manifest) || existsSync(log)) throw Error(`Missing preparation record for ${id}-${hours}`);
     if(!existsSync(manifest) || !existsSync(log)) {
       console.log(JSON.stringify({id,hours,ms,status:existsSync(plan)?"unplayed":existsSync(dir)?"preparation-incomplete":"missing"}));
       continue;
@@ -39,7 +50,7 @@ if(action==="report") {
     const text=read(log);
     const result=scheduledResults(JSON.parse(read(manifest)),text);
     const {revision,rows}=result;
-    verifyTemplateTrial(cell,JSON.parse(read(join(dir,"brief.json"))),JSON.parse(read(plan)),result);
+    verifyTemplateTrial(cell,brief,JSON.parse(read(plan)),result);
     if(revision) versions.add(`${revision}:${rows[0].trial.evaluationVersion}`);
     if(versions.size>1) throw Error("Mixed revisions or evaluation versions across template games");
     const diagnosis=rows[0]?.diagnosis;
@@ -49,6 +60,7 @@ if(action==="report") {
   }
   const m=logs.length ? storyReport(logs).metrics : undefined;
   console.log(JSON.stringify({scheduled:cells.length,prepared,failed,clean,verified:m?.verifiedGameEndings,independent:m?.independent,
+    revision:batchRevision,preparation:{successful:preparationTiming(successfulMs),failed:preparationTiming(failedMs)},
     severe:m?.consistency.severe,continuity:m?.continuity,listenerTrials:m?.listenerTrials,failedTrials:m?.failedTrials,
     narration:m?.narration,coherence:m?.coherence,agency:m?.agency,payoff:m?.payoff,participation:m?.participation,
     fairness:m?.fairness,engagement:m?.engagement,pacing:m?.pacing,unaidedSolveRate:m?.unaidedSolveRate}));

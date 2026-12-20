@@ -4,9 +4,22 @@ import { CampaignPlanSchema, ONE_OFF_PACING, RULESET, ScenarioSchema } from "@dn
 import { createHash, randomUUID } from "node:crypto";
 import { scheduledResults } from "../src/story-comparison";
 import { CAMPAIGN_TEMPLATE_GROUPS } from "@dnd/shared/campaign-templates";
-import { templateFlags, templateTrials, verifyTemplateTrial } from "../src/template-trials";
+import { preparationTiming, templateFlags, templateTrials, verifyTemplateBrief, verifyTemplateTrial } from "../src/template-trials";
 import { draftGuard, fillDraftRosters, fillDraftRoute, guardedExitSchema, oneOffTimingBrief } from "../src/scenario";
 import { mockScenario } from "../src/mock-scenario";
+
+test("failed preparations retain their brief and revision and have separate timing samples",()=>{
+  const [cell,other]=templateTrials("Christmas",4);
+  const brief={...cell,revision:"f".repeat(40)};
+  assert.equal(verifyTemplateBrief(cell,brief),brief.revision);
+  assert.throws(()=>verifyTemplateBrief(other,brief));
+  assert.throws(()=>verifyTemplateBrief(cell,brief,"a".repeat(40)));
+  assert.deepEqual(preparationTiming([600000,300000,200000,400000]),{n:4,medianMs:350000,p90Ms:null,maxMs:600000,
+    overFiveMinutes:2,atLeastTenMinutes:1});
+  assert.equal(preparationTiming([10,1,2,3,4,5,6,7,8,9]).p90Ms,9);
+  assert.deepEqual(preparationTiming([]),{n:0});
+  assert.throws(()=>preparationTiming([-1]));
+});
 
 test("guard repairs bind one plural role from the actual encounter setup",()=>{
   const schema=guardedExitSchema("Two canal workers guard the lock.");

@@ -12,6 +12,12 @@ investigation can earn entry only. An investigation, travel or a separate
 bargain still needs its own evidence. Version 7 retains its earlier request
 matching; keep the two sets of results separate.
 
+The template report checks the recorded brief and revision even when
+preparation failed. Read `preparation.successful` and `preparation.failed`
+separately: an early failure must not improve the successful median.
+Both include wall time, counts over five minutes and counts at or above
+ten minutes. The report gives p90 only with at least ten samples.
+
 Evaluation version 7 records the prepared defenders' setup in the
 offline trace. Version 6 rejected a successful “pass safely to Bell
 Walk” appeal at ordinal 54 of a four-hour Reindeer trial. For a prepared
