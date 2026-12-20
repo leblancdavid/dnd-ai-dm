@@ -1450,6 +1450,18 @@ that the matrix records its status and does not launch a fresh profile.
 Keep the partial log and manifest; reconnect in the Lorekeeper host
 console and use a new output directory for any replacement schedule.
 
+Batch 30 (`26b8083`, version 5): all 30 scheduled games finished clean
+with no severe reviews. Four level-3 mixed heroes on Standard, five
+profiles each, mixed input on seeds 211, 419, 587 and 691; custom input
+twice on 211. Mixed: 212/212 correct and valid, 194/194 selected
+suggestions executable, narration 4.65, payoff 4.95, pacing 4.7 and
+p95 82 ms. Custom: 103/107 correct and valid, narration 4.8, payoff 4.8,
+pacing 4.5 and p95 6.7 s. All four incorrect judgments came from a
+single shared cleanup and its retry. Both modes reached 100% unaided
+listener solves. This is one synthetic schedule; custom adjudication
+remains below 98%. The extra authored cleanup commands change the plan
+hash for subsequent rehearsals.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,

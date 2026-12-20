@@ -256,6 +256,12 @@ fail to persist. The opening witness test checks both the branch and
 the saved world fact. An NPC stopping the supply grants no individual
 custody or player check success.
 
+`jointCleanup` can resolve two complete “brush … and plug …” requests
+together when both match authored commands, the debris and repair agree,
+and the surface names identify the same channel. A request assigning the
+repair to another hero does not authorize that hero's part. Check both
+world facts and both action records in the compatible cleanup test.
+
 `visibleObservation` in `story-director.ts` binds a hands-off look or a
 room-qualified reading only to a unique unconditional arrival observation
 with a matching command. Secondary discoveries use the same subject lookup

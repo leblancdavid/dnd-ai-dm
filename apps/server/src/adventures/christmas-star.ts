@@ -84,6 +84,8 @@ const shop={
   jointCleanup:{
     clearFirst:{clear:"Brush the loose feather away from the blue tube",seal:"seal the torn sack with the paper twist"},
     commands:["Seal the torn feather sack and clear loose feathers from the blue tube",
+      "Brush the feather away from the tube and plug the sack’s rip with the paper twist",
+      "Brush the feather away from the blue tube and plug the sack’s rip with the paper twist",
       "Seal the torn sack and clear loose feathers from the blue tube",
       "Plug the torn sack and clear loose feathers from the blue tube"],
     changes:[{subject:"torn sack",result:"seal the torn feather sack with a plug of folded paper."},

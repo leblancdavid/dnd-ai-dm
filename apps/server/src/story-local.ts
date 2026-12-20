@@ -179,9 +179,18 @@ function jointCleanup({plan,area,memory,actions,results}:LocalRound,names:string
       new Set(names.map(command)).size!==2 || !freshRequests(memory,area,actions,witnesses) ||
       plan.preparation?.puzzles.some(p=>p.areaId===area.id) ||
       memory.developments?.some(d=>!d.shown && plan.preparation?.developments?.[d.index]?.areaId===area.id)) return;
-  const normalize=(s:string)=>s.trim().replace(/[.!]$/,"").toLowerCase();
+  const normalize=(s:string)=>s.trim().replace(/[.!]$/,"").replace(/’/g,"'").toLowerCase();
   const split=task.clearFirst;
   const requests=actions.map(a=>normalize(a.text));
+  // Two full requests can share both steps. Require authored commands
+  // agreeing on the debris, repair and tool; only the surface alias varies.
+  const brushes=requests.map(t=>t.match(/^brush the ([\p{L} -]+) away from the ([\p{L} -]+) and (plug the [\p{L} '-]+ with the [\p{L} -]+)$/u));
+  const surface=normalize(task.changes[1].subject);
+  const full=brushes[0];
+  const together=full && brushes.every((m,i)=>m && m[1]===full[1] && m[3]===full[3] &&
+    (m[2]===surface || surface.endsWith(` ${m[2]}`)) &&
+    !/\b(?:and|or|then|if|unless|without|before|after|not|while)\b/.test(m.slice(1).join(" ")) &&
+    task.commands.some(c=>normalize(c)===requests[i]));
   const finisher=split ? requests.indexOf(normalize(`${split.clear} and ${split.seal}`)) : -1;
   const separate=split && finisher!==-1 && requests[1-finisher]===normalize(split.clear) &&
     /^brush the [\p{L} -]+ away from the [\p{L} -]+$/u.test(normalize(split.clear)) &&
@@ -190,7 +199,7 @@ function jointCleanup({plan,area,memory,actions,results}:LocalRound,names:string
     normalize(split.seal).startsWith(`seal the ${normalize(task.changes[0].subject)} with the `) &&
     !/\b(?:and|or|then|if|unless|without|before|after|not)\b/i.test(`${split.clear} ${split.seal}`);
   for(const a of actions) {
-    if(!separate && (!task.commands.some(c=>normalize(c)===normalize(a.text)) ||
+    if(!separate && !together && (!task.commands.some(c=>normalize(c)===normalize(a.text)) ||
         !/^(?:seal|plug) the [\p{L} -]+ and clear [\p{L} -]+ from the [\p{L} -]+$/u.test(normalize(a.text)) ||
         interpret(a.text).condition || interpret(a.text).excluded)) return;
     const parts=separate ? [split.clear,split.seal] : clauses(a.text);
@@ -200,7 +209,10 @@ function jointCleanup({plan,area,memory,actions,results}:LocalRound,names:string
   const touched=new Set(task.changes.flatMap(c=>[...words(c.subject),...words(c.result).filter(w=>w.length>3)]));
   const changed=(s:string)=>words(s).some(w=>touched.has(w));
   if(memory.world?.some(f=>changed(f.subject)) || memory.custody?.some(c=>changed(c.item))) return;
-  const world=separate ? [
+  const world=full && together ? [
+    {subject:task.changes[1].subject,quote:`${names.join(" and ")} brush the ${full[1]} away from the ${surface}.`},
+    {subject:task.changes[0].subject,quote:`They ${full[3]}.`},
+  ] : separate ? [
     {subject:task.changes[1].subject,quote:`${names.join(" and ")} ${normalize(split.clear)}.`},
     {subject:task.changes[0].subject,quote:`${names[finisher]} ${normalize(split.seal).replace(/^seal /,"seals ")}.`},
   ] : task.changes.map(({subject,result},i)=>({subject,quote:`${i?"They":names.join(" and ")} ${result}`}));

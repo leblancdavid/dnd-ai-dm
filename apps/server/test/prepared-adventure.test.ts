@@ -845,6 +845,22 @@ test("compatible cleanup saves both changes and leaves conflicting uses for adju
     assert.equal(prepare(`Plug the ${channel} with the ${container}.`).proposal,undefined);
     assert.equal(prepare(task.commands[0]+" if safe").proposal,undefined);
     const other=task.commands.at(-1)!;
+    if(channel==="mill race") task.commands.push(...["race","mill race"].map(label=>
+      `Brush the wood chips away from the ${label} and plug the barrel’s hole with the cork`));
+    const [short,long]=task.commands.filter(c=>c.startsWith("Brush "));
+    for(const [a,b] of [[short,long],[long,short],[short,short]]) {
+      const {proposal:p,round,memory}=prepare(b.replace("’","'"),emptyMemory(),a);
+      assert.ok(p?.kind==="decision");
+      const turn={plan,progress,memory,party,view,round,stages:[],victory:false,privateTurn:false,
+        text:p.text,update:p.prompt.story,question:p.prompt.question};
+      assert.ok(assessTurn(turn).accepted);
+      const saved=commitTurn(turn,true);
+      assert.equal(saved.actions?.filter(r=>r.status==="resolved").length,2);
+      assert.deepEqual(saved.world?.map(f=>f.subject).sort(),[container,channel].sort());
+      assert.equal(prepare(b,saved,a).proposal,undefined);
+    }
+    assert.equal(prepare(long+" if safe",emptyMemory(),short).proposal,undefined);
+    assert.equal(prepare(long.replace("and plug","while Ada plugs"),emptyMemory(),short).proposal,undefined);
     const {proposal,round,memory}=prepare(other);
     assert.ok(proposal?.kind==="decision",container);
     const turn={plan,progress,memory,party,view,round,stages:[],victory:false,privateTurn:false,
