@@ -5,8 +5,19 @@ import { createHash, randomUUID } from "node:crypto";
 import { scheduledResults } from "../src/story-comparison";
 import { CAMPAIGN_TEMPLATE_GROUPS } from "@dnd/shared/campaign-templates";
 import { templateFlags, templateTrials, verifyTemplateTrial } from "../src/template-trials";
-import { draftGuard, fillDraftRosters, fillDraftRoute, oneOffTimingBrief } from "../src/scenario";
+import { draftGuard, fillDraftRosters, fillDraftRoute, guardedExitSchema, oneOffTimingBrief } from "../src/scenario";
 import { mockScenario } from "../src/mock-scenario";
+
+test("guard repairs bind one plural role from the actual encounter setup",()=>{
+  const schema=guardedExitSchema("Two canal workers guard the lock.");
+  const request=(defenders:string)=>schema.parse({eligible:true,terms:{defenders,dc:12,
+    motive:"Keep the canal safe.",boundary:"The workers remain at the lock."}});
+  assert.equal(request("Workers").terms?.defenders,"workers");
+  assert.throws(()=>request("guards"));
+  assert.throws(()=>request("canal workers"));
+  assert.throws(()=>guardedExitSchema("A lone keeper at the lock."));
+  assert.equal(schema.parse({eligible:false}).terms,undefined);
+});
 
 test("Christmas generation uses the same nine editable briefs at every supported duration",()=>{
   const all=templateTrials("Christmas");

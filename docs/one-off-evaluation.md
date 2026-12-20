@@ -130,6 +130,12 @@ to the draft's existing areas. A radio exchange alone is insufficient to
 place a speaker with the heroes. Explicit placements remain unchanged and
 the shared cast schema is required before rehearsal.
 
+In the `17713bb` Reindeer sweep, two three-hour drafts failed on the
+plural role during `guarded_exit`. `guardedExitSchema` restricts that
+repair to one word in the encounter setup and normalizes capitalization.
+The independent rehearsal must still check that the noun names actual
+defenders and that the concession belongs to the next exit.
+
 Two costly redrafts came from details the reviewer could not see:
 
 - `rehearsalPuzzles` now exercises the three direct pin commands against
