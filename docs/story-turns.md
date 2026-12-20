@@ -639,6 +639,13 @@ An extra opening claim, a different station or an unaccepted cost still
 requires its own proof. See the paid backup regression in
 `story-key-bank.test.ts`.
 
+Compact scene packets omit side stories and detour guidance. An inspection
+can therefore miss a visible detail mentioned only in a hook. `turnBrief`
+retrieves relevant local notes as private `inspectionContext`, separate
+from unconditional findings. Keep timing clauses intact and apply current
+state before describing anything. This lookup does not grant a discovery.
+See the folded flag and whistle cases in `story-endurance.test.ts`.
+
 “Lift the peg, place it in the middle socket, and pull the handle” is a
 single submission on a board with a free lift and a seated peg. Check the
 prior setting before evaluating the placement and pull. Apply the same rule

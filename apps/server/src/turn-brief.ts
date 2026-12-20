@@ -555,6 +555,21 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   const focus=!scene && battleWon===false && routeFocus(plan,memory,view,step);
   const settledHere = [...settled].some(i => plan.preparation?.puzzles[i]?.areaId === view.areaId);
   const stations=direction && witnessedStations(plan,memory,view.witnesses,party);
+  // Compact scene packets omit optional hooks and detour notes. Retrieve
+  // matching local context privately; unlike an observation it may be gated.
+  const targets=actions.flatMap(a=>{
+    const text=directRequest(a.text);
+    if(interpret(text).clarify || /[.!]\s*\S/.test(text)) return [];
+    const target=command(text).match(/^(?:inspect|examine|study|check|look (?:closely )?at) (.+?)(?: (?:above|below|beside|by|in|on|for|under) .+)?$/)?.[1];
+    return target && target.length>=3 ? [target] : [];
+  });
+  const context=compact && area && targets.length && !scene && !battleWon && !memory?.finale ?
+    [...plan.sideStories.filter(s=>s.areaId===area.id).map(s=>s.hook),
+      ...(plan.detourGuidance ?? "").split(/(?<=[.!?])\s+/).filter(s=>
+        command(s).startsWith(`at ${command(area.name)} `) &&
+        !plan.areas.some(other=>other.id!==area.id && ` ${command(s)} `.includes(` ${command(other.name)} `)))]
+      .filter(s=>!superseded(memory,s) && targets.some(t=>` ${command(s)} `.includes(` ${t} `)))
+      .slice(0,3) : [];
   // Supply the authored finding for a descriptive request without treating
   // a partial noun match as authority to resolve the player's action.
   const findings = area?.observations?.flatMap(o => {
@@ -668,6 +683,8 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
           followUp:pressure ? "Honor existing concessions. A fixed limit stays fixed. Do not repeat gestures or invite another version of the same request." :
           "Honor the specific answer already given. Do not ask again for settled consent or extend it to another offer. An agreement does not move an object. If nothing changed, identify who can help or what evidence would change their mind."} : undefined,
       visibleFindingsIfExamined: findings?.length ? findings : undefined,
+      inspectionContext:context.length ? {notes:context,
+        guidance:"Private setup only. Check timing, visibility and later changes first. Describe the requested visible detail to everyone examining it. Do not reveal hidden causes or complete optional tasks."} : undefined,
       requestedTests:findings?.length && actions.some(a=>/\band (?:test|check|measure)\b/i.test(a.text)) ?
         "If a hero asks to inspect and test, describe the test they actually perform and its observable result. Watching alone does not perform a test. If unsafe or impossible, explain why and leave that step open." : undefined,
       openingItems,

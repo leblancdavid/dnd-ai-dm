@@ -44,6 +44,25 @@ test("a private physical setback cautions a later attempt without sharing its hi
   assert.equal(packet("Secure the cart").changedOpportunity,undefined);
 });
 
+test("compact inspections retrieve only relevant local hooks and keep timing conditions intact",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,ruleset:RULESET,...brief});
+  const area=plan.areas[0];
+  const hook="A folded flag on the shelf has a torn edge.";
+  const note=`At the ${area.name}, examining the whistle after it sounds reveals salt.`;
+  plan.sideStories=[{...plan.sideStories[0],areaId:area.id,hook},
+    {...plan.sideStories[0],areaId:plan.areas[1].id,hook:"A folded flag hides a secret."}];
+  plan.detourGuidance=`${note} At the pier, the whistle is missing.`;
+  const progress={currentAreaId:area.id,quests:[],revision:0,areas:[],paths:[],elapsedMinutes:0,exploration:[]};
+  const read=(text:string)=>JSON.parse(turnBrief(plan,progress,undefined,emptyMemory(),
+    [{name:"Ada",playerId:"a"}] as Character[],false,[{playerId:"a",actionId:"inspect",text}],true)
+    .split("\n").at(-1)!).inspectionContext?.notes;
+  assert.deepEqual(read("Look closely at the folded flag beside the map."),[hook]);
+  assert.deepEqual(read("Examine the whistle above the shelf."),[note]);
+  assert.deepEqual(read("Examine the shelf beside the whistle."),[hook]);
+  assert.equal(read("Examine the whistle if the door opens."),undefined);
+});
+
 test("a distant investigation recalls the public opening without turning hearsay into a fact",()=>{
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
   const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,ruleset:RULESET,...brief});
