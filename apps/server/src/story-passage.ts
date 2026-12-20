@@ -70,10 +70,12 @@ export function purposeAppeal(text:string) {
 
 // Acknowledging a risk is speech, not a promise to remove it. Bind a
 // qualified role only when the encounter actually introduces that role.
-export function accessAppeal(text:string,version:7|8=8):{role:string;place?:string;barrier?:string}|undefined {
+export function accessAppeal(text:string,version:7|8|9=9):{role:string;place?:string;barrier?:string}|undefined {
   const role=purposeAppeal(text);
   if(role) return {role};
-  if(version===8) {
+  if(version===9)
+    text=text.replace(/^(ask the (?:\p{L}+ )?\p{L}+s to let (?:us|everyone|the party) pass) (?:calmly|quietly|carefully|safely)(?= (?:to|towards?|into|through) )/iu,"$1");
+  if(version>=8) {
     const extra=extendedAppeal(text);
     if(extra) return extra;
     if (/\bpass (?:safely |carefully )?to [\p{L} -]+ for free[.!]?$/iu.test(text))
@@ -116,13 +118,13 @@ export function preparedRequest(plan:CampaignPlan,terms:Terms,text:string) {
   const encounter=plan.encounters[terms.encounter];
   if(!encounter.prep?.passage) return false;
   const destination=plan.areas.find(a=>a.id===terms.to);
-  return !!destination && matchesPreparedRequest(text,terms.defenders,destination.name,encounter.setup,8,
+  return !!destination && matchesPreparedRequest(text,terms.defenders,destination.name,encounter.setup,9,
     plan.areas.find(a=>a.id===terms.from)?.description);
 }
 
-export function matchesPreparedRequest(text:string,defenders:string,destination:string,setup:string,version:7|8=8,area="") {
+export function matchesPreparedRequest(text:string,defenders:string,destination:string,setup:string,version:7|8|9=9,area="") {
   if(inspectionAppeal(text)===defenders) return true;
-  if(version===8 && /\broped-off exit\b/i.test(text) && !/\broped-off exit\b/i.test(`${setup} ${area}`)) return false;
+  if(version>=8 && /\broped-off exit\b/i.test(text) && !/\broped-off exit\b/i.test(`${setup} ${area}`)) return false;
   const request=accessAppeal(text,version);
   if(!request || request.role.split(" ").at(-1)!==defenders ||
       request.place && request.place!==destination.toLowerCase().replace(/^the /,"")) return false;

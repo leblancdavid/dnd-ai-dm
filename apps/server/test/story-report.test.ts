@@ -507,6 +507,10 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
     assert.equal(verify(),0);
     start.map.passageTerms[0].approach="A roped-off exit leads to the mill.";
     assert.equal(verify(),1);
+    setRequest(request.replace("safely","calmly"));
+    assert.equal(verify(),0);
+    start.evaluation.version=9;
+    assert.equal(verify(),1);
     setRequest(request.replace("Old Mill","New Mill"));
     assert.equal(verify(),0);
     setRequest(request);

@@ -12,6 +12,12 @@ investigation can earn entry only. An investigation, travel or a separate
 bargain still needs its own evidence. Version 7 retains its earlier request
 matching; keep the two sets of results separate.
 
+Version 9 recognizes a manner of passing (“calmly” or “quietly”) before
+a named route. A three-hour retest had two simultaneous appeals; the
+successful hero used “calmly” and only the failed check was bound.
+Verify the precise destination and the successful speaker independently.
+The Old Mill regression keeps versions 7 and 8 reproducible.
+
 The template report checks the recorded brief and revision even when
 preparation failed. Read `preparation.successful` and `preparation.failed`
 separately: an early failure must not improve the successful median.

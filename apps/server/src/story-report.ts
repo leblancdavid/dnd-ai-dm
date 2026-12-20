@@ -232,7 +232,7 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
           const bound=roll.challenge===`passage:${index}:${grant.actionId}`;
           const terms=map.passageTerms?.find(t=>t.encounter===index && t.from===from && t.to===to);
           const version=start.evaluation?.version;
-          if ((version===7 || version===8) && terms?.preparedSetup &&
+          if ((version===7 || version===8 || version===9) && terms?.preparedSetup &&
               (accessAppeal(intent,version) || inspectionAppeal(intent))) {
             const actor=start.heroes[start.seats.indexOf(grant.playerId)];
             if (!bound || !actor || !matchesPreparedRequest(intent,terms.defenders,destination.name,terms.preparedSetup,version,terms.approach) ||
