@@ -114,10 +114,10 @@ export function storyAdjudication(turn: Turn) {
   }
   function permissionError(text:string) {
     if (!plan || !view.areaId || !round?.results.some(r=>r.skill==="persuasion" && r.success) ||
-        !/[“"](?:All right(?:, [\p{L}’-]+)?[.!] )?You (?:may|can) (?:pass|go through|go into|enter|come through)\b/iu.test(text)) return;
+        !/[“"](?:All right(?:, [\p{L}’-]+)?[.!] )?You (?:may|can) (?:all )?(?:pass|go through|go into|enter|come through|take the (?:path|road|exit) to)\b/iu.test(text)) return;
     const option=passageOption({plan,here:view.areaId,memory,settled});
     if (!option?.prepared || !actions.some(a=>` ${command(a.text)} `.includes(` ${option.terms.defenders} `) &&
-        /\b(?:pass|passage|through|enter|entry|access)\b/i.test(a.text))) return;
+        /\b(?:pass|passage|through|enter|entry|access|exit)\b/i.test(a.text))) return;
     if (!actions.some(({actionId,playerId})=>actionId && round.results.some(r=>r.playerId===playerId && r.success &&
         r.skill==="persuasion" && r.challengeId===passageId(option.terms.encounter,actionId))))
       return `This roll did not grant passage. Describe what the conversation earned without allowing entry. Offer “${option.text}” as a separate choice.`;

@@ -38,7 +38,7 @@ const trace=z.array(z.object({runId:z.uuid(),planHash:z.string().regex(/^[a-f0-9
   start:z.object({difficulty:CampaignDifficultySchema.optional(),scenario:line,seats:heard,heroes:heard,revision:line,combatSeed:count,profile:line,composition:line,
     evaluation:z.object({version:count.optional()}).optional(),
     map:z.object({opening:line,areas:z.array(z.object({id:line,name:line})),routes:z.array(edge),encounters:heard,
-       passageTerms:z.array(edge.extend({encounter:count,defenders:line,preparedSetup:line.optional()})).optional(),
+       passageTerms:z.array(edge.extend({encounter:count,defenders:line,preparedSetup:line.optional(),approach:line.optional()})).optional(),
        localStations:z.array(z.object({encounter:count,station:count,prerequisite:count})).optional(),
       summons:z.array(z.object({encounter:count,station:count})).optional()}).optional(),
     encounters:z.array(count).min(1).optional(),hours:count.min(1).max(4),level:count.min(1).max(20)}).optional(),
@@ -231,10 +231,11 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
           const intent=r.submissions![j].text;
           const bound=roll.challenge===`passage:${index}:${grant.actionId}`;
           const terms=map.passageTerms?.find(t=>t.encounter===index && t.from===from && t.to===to);
-          if (start.evaluation?.version===7 && terms?.preparedSetup &&
-              (accessAppeal(intent) || inspectionAppeal(intent))) {
+          const version=start.evaluation?.version;
+          if ((version===7 || version===8) && terms?.preparedSetup &&
+              (accessAppeal(intent,version) || inspectionAppeal(intent))) {
             const actor=start.heroes[start.seats.indexOf(grant.playerId)];
-            if (!bound || !actor || !matchesPreparedRequest(intent,terms.defenders,destination.name,terms.preparedSetup) ||
+            if (!bound || !actor || !matchesPreparedRequest(intent,terms.defenders,destination.name,terms.preparedSetup,version,terms.approach) ||
                 grant.quote!==`${actor} asks the ${terms.defenders} for passage. The ${terms.defenders} agree to let the party through.`) return;
           } else {
             const role=passageGrant(intent,grant.quote,destination.name,bound);

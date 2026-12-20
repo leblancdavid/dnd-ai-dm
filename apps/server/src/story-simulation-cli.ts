@@ -57,7 +57,7 @@ const inputMode=inputModeSchema.parse(process.env.STORY_INPUT_MODE ?? "mixed");
 const live = !(prepareOnly && preparedAdventure) && (process.argv.includes("--live") || autonomous);
 const grade = process.argv.includes("--grade") || process.argv.includes("--benchmark");
 const intentAudit=process.argv.includes("--intent-audit");
-const evaluationVersion=7;
+const evaluationVersion=8;
 const repeatGrade=process.argv.includes("--repeat-grade");
 if(repeatGrade && (!grade || !autonomous)) throw new Error("--repeat-grade requires an autonomous graded game.");
 if(intentAudit && (!grade || !autonomous)) throw new Error("--intent-audit requires an autonomous graded game.");
@@ -207,7 +207,8 @@ if (autonomous) emit({start:{inputMode,difficulty,goal,scenarioHash:generated ? 
     encounters:plan.encounters.map(e=>e.areaId),passageTerms:earlierBattles(plan).flatMap(i=>{
       const terms=passageTerms(plan,i);
       const encounter=plan.encounters[i];
-      return terms ? [{...terms,preparedSetup:encounter.prep?.passage ? encounter.setup : undefined}] : [];
+      return terms ? [{...terms,preparedSetup:encounter.prep?.passage ? encounter.setup : undefined,
+        approach:encounter.prep?.passage ? plan.areas.find(a=>a.id===terms.from)?.description : undefined}] : [];
     }),
     localStations:earlierBattles(plan).flatMap(encounter=>{
       const local=localStation(plan,encounter);

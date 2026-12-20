@@ -5,6 +5,13 @@ boundaries and how to turn a live failure into a regression test.
 
 ## Generated Christmas templates
 
+Version 8 includes the approach description for a prepared guard encounter.
+Both live play and verification check a named barrier against the scene.
+Asking for free passage to the exact destination or explaining a future
+investigation can earn entry only. An investigation, travel or a separate
+bargain still needs its own evidence. Version 7 retains its earlier request
+matching; keep the two sets of results separate.
+
 Evaluation version 7 records the prepared defenders' setup in the
 offline trace. Version 6 rejected a successful “pass safely to Bell
 Walk” appeal at ordinal 54 of a four-hour Reindeer trial. For a prepared

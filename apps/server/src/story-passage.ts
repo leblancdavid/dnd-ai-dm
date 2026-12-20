@@ -70,9 +70,29 @@ export function purposeAppeal(text:string) {
 
 // Acknowledging a risk is speech, not a promise to remove it. Bind a
 // qualified role only when the encounter actually introduces that role.
-export function accessAppeal(text:string) {
+export function accessAppeal(text:string,version:7|8=8):{role:string;place?:string;barrier?:string}|undefined {
   const role=purposeAppeal(text);
   if(role) return {role};
+  if(version===8) {
+    const extra=extendedAppeal(text);
+    if(extra) return extra;
+    if (/\bpass (?:safely |carefully )?to [\p{L} -]+ for free[.!]?$/iu.test(text))
+      text=text.replace(/ for free[.!]?$/i,"");
+  }
+  return standardAppeal(text);
+}
+
+function extendedAppeal(text:string) {
+  // The immediate destination is separate from the subject of a future
+  // investigation. Neither an inspection nor a discovery is recorded.
+  const search=text.trim().match(/^ask the ((?:\p{L}+ )?\p{L}+s) to let (?:us|the party) pass(?: (?:into|to) (?:the )?([\p{L} -]+?))? to investigate the ([\p{L}-]+(?: [\p{L}-]+){0,2})(?: (?:beneath|under) the ([\p{L}-]+(?: [\p{L}-]+){0,2}))?[.!]?$/iu);
+  if(search && !/\b(?:and|or|if|then|unless|until|after|before|only|without|pay|give|promise|offer|attack|to|in|at|from|for|with|by|through|into)\b/i.test(`${search[3]} ${search[4] ?? ""}`))
+    return {role:search[1].toLowerCase(),place:search[2]?.toLowerCase()};
+  const clear=text.trim().match(/^ask the (\p{L}+s) to clear the (?:roped-off )?exit (?:for the party|so the party can pass(?: safely)?(?: before the (?:storm|deadline|tide))?)[.!]?$/iu);
+  if(clear) return {role:clear[1].toLowerCase(),barrier:"exit"};
+}
+
+function standardAppeal(text:string) {
   // A declared search is the purpose of entry, not a second action or
   // evidence that the party found anything. Keep named exits intact.
   const purpose=text.match(/ through the (?:gate|door|exit|barricade|passage)( to (?:find|investigate|locate) the [\p{L}-]+(?: [\p{L}-]+){0,3}(?: for the [\p{L}-]+)?)[.!]?$/iu);
@@ -96,12 +116,14 @@ export function preparedRequest(plan:CampaignPlan,terms:Terms,text:string) {
   const encounter=plan.encounters[terms.encounter];
   if(!encounter.prep?.passage) return false;
   const destination=plan.areas.find(a=>a.id===terms.to);
-  return !!destination && matchesPreparedRequest(text,terms.defenders,destination.name,encounter.setup);
+  return !!destination && matchesPreparedRequest(text,terms.defenders,destination.name,encounter.setup,8,
+    plan.areas.find(a=>a.id===terms.from)?.description);
 }
 
-export function matchesPreparedRequest(text:string,defenders:string,destination:string,setup:string) {
+export function matchesPreparedRequest(text:string,defenders:string,destination:string,setup:string,version:7|8=8,area="") {
   if(inspectionAppeal(text)===defenders) return true;
-  const request=accessAppeal(text);
+  if(version===8 && /\broped-off exit\b/i.test(text) && !/\broped-off exit\b/i.test(`${setup} ${area}`)) return false;
+  const request=accessAppeal(text,version);
   if(!request || request.role.split(" ").at(-1)!==defenders ||
       request.place && request.place!==destination.toLowerCase().replace(/^the /,"")) return false;
   if(request.barrier && !new RegExp(`\\b${request.barrier}\\b`,"iu").test(setup)) return false;

@@ -620,6 +620,26 @@ test("two appeals acknowledging a risk bind to the named defenders and exit",()=
     round:{party:true,actions:[aid],results:[{...results[1],challengeId:null}]}});
   const quote='Ben asks the workers for passage. A worker says, “You may go into High Lock Chamber.”';
   assert.match(unbound.assess(quote,{outcomes:[{action:0,status:"success",quote}]}).error ?? "",/did not grant passage/);
+  for(const permission of ["You may all pass.","You may all go through once.","You may take the path to the lock."]) {
+    const line=quote.replace("You may go into High Lock Chamber.",permission);
+    assert.match(unbound.assess(line,{outcomes:[{action:0,status:"success",quote:line}]}).error ?? "",/did not grant passage/);
+  }
+  const investigate="Ask the canal workers to let the party pass into the High Lock Chamber to investigate the damage beneath the pier.";
+  const bind=(text:string)=>actionCheckId(plan,from,{...directed,text},check);
+  for(const text of [investigate,investigate.replace(" into the High Lock Chamber",""),
+      "Ask the workers to let the party pass to High Lock Chamber for free."])
+    assert.equal(bind(text),`passage:${index}:ask1`);
+  for(const text of [investigate.replace("pier","pier and pay"),investigate.replace("High Lock Chamber","South Dock"),
+      investigate.replace("canal","dock"),"Ask the workers to let the party pass to High Lock Chamber for gold.",
+      "Tell the workers about the boat and ask permission to pass to the river."])
+    assert.equal(bind(text),null);
+  const clear="Ask the workers to clear the roped-off exit for the party.";
+  assert.equal(bind(clear),null);
+  plan.encounters[index].setup+=" They block the exit.";
+  assert.equal(bind(clear),null);
+  turn.area.description="A roped-off exit leads to the lock.";
+  assert.equal(bind(clear),`passage:${index}:ask1`);
+  assert.equal(bind(clear.replace("for the party","so the party can pass safely before the tide")),`passage:${index}:ask1`);
   for(const extra of ["lock and pay","lock then attack","lock if allowed","lock at sea"])
     assert.equal(actionCheckId(plan,from,{...aid,text:aid.text.replace("canal lock",extra)},check),null);
   const peaceful=actions.map((a,i)=>({...a,text:`Ask the workers to let the party pass calmly ${i ?
