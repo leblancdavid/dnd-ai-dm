@@ -78,9 +78,12 @@ type Writer=ReturnType<typeof preparationWriter>;
 // These lines may be read verbatim after a roll. Never truncate at a
 // bookkeeping instruction: the rest of the line may contain an earned clue.
 export function checkProseIssues(plan:CampaignPlan) {
-  const issues=plan.mainStory.milestones.flatMap((m,i)=>m.skillChallenges?.flatMap((c,j)=>
-    (["success","setback"] as const).flatMap(field=>/\bstory\.(?:fact|groupTravel|outcomes|puzzle)\b/i.test(c[field])
-      ? [`story.milestones[${i}].skillChallenges[${j}].${field}: Replace internal recording instructions with spoken consequences. Keep every earned detail, loss and limitation.`] : [])) ?? []);
+  const issues=plan.mainStory.milestones.flatMap((m,i)=>m.skillChallenges?.flatMap((c,j)=>{
+    const fields=["success","setback"] as const;
+    const conditional=fields.some(field=>/\b(?:recorded (?:state|outcome)|outcome is (?:still )?unresolved|branch must|preserve (?:any |the )?(?:prior|earlier|previous) (?:result|outcome|success))\b/i.test(c[field]));
+    return fields.flatMap(field=>conditional || /\bstory\.(?:fact|groupTravel|outcomes|puzzle)\b/i.test(c[field])
+      ? [`story.milestones[${i}].skillChallenges[${j}].${field}: Replace internal instructions with spoken consequences. Keep earned details and costs. Focus on this task's own physical effects so both lines work even if another task already succeeded or failed.`] : []);
+  }) ?? []);
   // A first greeting can run before any travel. Check only distinct
   // inventory labels, never a generic noun or an inquiry about an item.
   plan.areas.forEach((area,i)=>{

@@ -151,6 +151,8 @@ export function sharedRequest(actions:SkillCheckRound["actions"],results:SkillCh
       actions[0].playerId===actions[1].playerId) return false;
   const [first,second]=actions.map(a=>a.text.trim().replace(/’/g,"'").replace(/[.!]$/,""));
   if (first===second && /^(?:ask|help|assist|inspect|examine|read|study|lift|raise)\b/i.test(first)) return true;
+  if (first===second && /^go to the (?:[\p{L}-]+ ){1,3}(?:entrance|door|window|counter|bench) and (?:examine|inspect|study) the (?:[\p{L}-]+ ){0,3}[\p{L}-]+$/iu.test(first) &&
+      !/\b(?:and .+ and|then|after|before|if|unless|or|without|my|your|own)\b/i.test(first)) return true;
   const [short,long]=first.length<=second.length ? [first,second] : [second,first];
   if (!/^[\p{L} ’'-]+$/u.test(long) || /\b(?:my|mine|your|own|if|unless|instead|then|before|after|without|or)\b/i.test(long)) return false;
   if (first===second) return !!approachedSpeaker(first) || /^(?:look (?:closely )?at the .+|show the .+ to the others)$/i.test(first);

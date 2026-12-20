@@ -66,10 +66,10 @@ const templateGroups: { name: string; templates: CampaignTemplateDraft[] }[] = [
       {
         id: "snow-globe-heist", name: "The Snow Globe Heist",
         setting: "A Christmas market tucked inside a giant snow globe", tone: "Pulpy and fast-paced",
-        opening: "The market tilts, the gates vanish under drifting snow, and a huge hand reaches for the globe.",
+        opening: "A huge hand lifts the globe. The market tilts. Snow buries the fountain but leaves paths clear.",
         causeAndClues: "A collector stole the globe. Snow traces a crack in its base. A label names the seal keeping the market inside.",
-        progression: "Fight wind-up guards. The key's last turn levels the globe or opens a voice tube while tilted. Only by tube can the mayor offer a song for return and hear the collector agree.",
-        payoff: "Show where the market settles and whether it opens on Christmas morning.",
+        progression: "Fight wind-up guards. The key levels the globe in captivity or opens a voice tube. Through it the mayor trades a song for return; the collector agrees and sets it level back home.",
+        payoff: "Show where the market opens on Christmas morning and who visits.",
       },
       {
         id: "twelve-nights-of-christmas", name: "The Twelve Nights That Wouldn't End",

@@ -239,6 +239,16 @@ conditional observations alone. The regression in `story-state.test.ts`
 uses two different compasses. This check cannot establish general
 reachability or account for later movement.
 
+At `692503d` Snow Globe prepared and verified one, three and four
+hours. Two hours failed preparation. None were clean (61/64 valid
+intentions, 59/59 executable suggestions, one severe review). A buried
+gate contradicted later travel or reopening. The new brief keeps the
+paths clear. Four hours spoke a private instruction to preserve a
+previous outcome. Since skill results are spoken verbatim, `checkProseIssues`
+requests both possible outcomes again when either depends on interpreting
+prior state. This is a preparation safeguard for new plans. It does
+not rewrite stored outcomes. See `story-state.test.ts`.
+
 Version 15 retries a ChatGPT transport interruption once within the
 original postgame request deadline. `group.err` records `retryTransport`.
 The first complete result stands, including a low grade or failed solve.

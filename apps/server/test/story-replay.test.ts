@@ -650,6 +650,9 @@ test("shared narration tolerates apostrophe typography but preserves separate ch
   const joint=(text:string,other=text)=>sharedRequest([{playerId:"a",text},{playerId:"b",text:other}],[],"The Outer Dock");
   assert.ok(joint("Look closely at the cracked hull."));
   assert.ok(joint("Go to Mara by the dock and ask about the tide."));
+  assert.ok(joint("Go to the workshop entrance and inspect the brass latch."));
+  assert.ok(!joint("Go to the workshop entrance and inspect the latch and turn it."));
+  assert.ok(!joint("Go to the workshop entrance and inspect the latch if safe."));
   assert.ok(!joint("Go to Mara by the dock and ask about the tide and take the boat."));
   assert.ok(joint("Show the split seam to the others."));
   assert.ok(!joint("Show my map to the others."));

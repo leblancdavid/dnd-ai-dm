@@ -170,6 +170,11 @@ test("internal bookkeeping in spoken check results requires a targeted rewrite",
   const fixed=edit.apply(["The seal opens. The letter names the pilot.","The wax cracks."]);
   assert.deepEqual(review(fixed),[]);
   assert.deepEqual(fixed.blueprint.mainStory.milestones[0].skillChallenges![0].check,check.check);
+  check.success="The sail rises and the cargo stays dry.";
+  check.setback="The rope slips. Wet the cargo only if its outcome is still unresolved; otherwise preserve its recorded state.";
+  const paired=dependencyPassages(draft,review(draft))!;
+  assert.deepEqual(paired.passages.map(p=>p.path),edit.passages.map(p=>p.path));
+  assert.deepEqual(review(paired.apply(["The sail rises and catches the wind.","The rope slips and the loose sail rattles."])),[]);
 });
 
 test("opening introductions cannot offer a direct inspection of a distinct remote item",()=>{
