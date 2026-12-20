@@ -307,6 +307,17 @@ Six sessions had severe reviews, including two clean one-hour games
 with poor pacing. All three severe four-hour games stopped before the
 ending. Their low payoff grades count toward the overall 3.66/5.
 
+At `c83d3a5` (version 15), all 29 prepared games verified, 21/36
+finished cleanly and seven failed preparation. Counts by duration were
+8/8/5, 7/7/6, 8/8/6 and 6/6/4. Two of 489 listener trials failed.
+There were 513/548 correct and valid intentions, 412/413 executable
+suggestions and one unknown. All six severe reviews scored pacing 2,
+including three Twelve Nights games. In three-hour Frostgate, repeated
+requests to show a line and ask about it led to later withdrawals.
+`followThrough` now gives the same narration guidance for “show …,
+then ask” and “show … and ask”. A reconstructed exchange passed the
+existing evidence checks; live narration can still omit a step.
+
 Version 14 uses `earlierVictoryNotice` after simulated guard combat.
 An aftermath note beginning “After a concession” previously announced
 a bargain even after two failed appeals and a fight. Only a recorded

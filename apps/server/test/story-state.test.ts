@@ -368,6 +368,16 @@ test("rehearsal groups and quoted area IDs select only existing prose",()=>{
     assert.equal(dependencyPassages(draft,[path]),undefined);
 });
 
+test("showing a chart then asking about it needs the whole exchange",()=>{
+  const guide=followThrough("Show Mara the chart and ask what it means.");
+  assert.match(guide!,/HERO shows Mara the chart and asks what it means/);
+  assert.equal(followThrough("Show Mara the chart, then ask what it means."),guide);
+  assert.equal(followThrough("Show Mara the chart then ask what it means."),guide);
+  for(const text of ["Show Mara the chart, then ask what it means if safe.",
+    "Show Mara the chart then take it then ask what it means.","Show Mara the chart, then ask what it means and leave."])
+    assert.doesNotMatch(followThrough(text) ?? "",/HERO shows/);
+});
+
 test("a search for two record entries differs from inspecting two objects or taking one",()=>{
   for (const source of ["the dock ledger","the yard's copy of the tally"])
     assert.match(followThrough(`Check ${source} for the cart and its owner.`)!,/one written source/);
