@@ -21,7 +21,7 @@ function bankSide(puzzle:Puzzle) {
 function circuits(puzzle:Puzzle) {
   return puzzle.mechanics?.keyBank?.circuits ??
     puzzle.mechanics?.socketBoard?.vocabulary?.labels ??
-    puzzle.mechanics?.orientation?.match(/\bNames in alphabetical order: ([a-z]+, [a-z]+, [a-z]+)\./)?.[1].split(", ") ??
+    puzzle.mechanics?.orientation?.match(/\bNames in (?:alphabetical|ABC) order: ([a-z]+, [a-z]+, [a-z]+)\./)?.[1].split(", ") ??
     puzzle.mechanics?.orientation?.match(/\bserve ([\p{L}, ]+?), one each/iu)?.[1].split(/,\s*/);
 }
 function socketTarget(puzzle:Puzzle) {

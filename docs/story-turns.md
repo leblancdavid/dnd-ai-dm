@@ -869,10 +869,11 @@ establish the same change. Repeating it before the opponent count can
 look like a second, unpaid move. The shared opening test checks that a
 different hatch never qualifies.
 
-The device compiler announces names in alphabetical order separately
-from physical positions. A rehearsal interpreted two parallel lists as
-a left-to-right mapping. `story-puzzles.ts` reads both the new list and
-older socket descriptions so existing saves keep their control vocabulary.
+The device compiler announces names in ABC order and explicitly asks
+players to match them to positions. A reviewer interpreted two parallel
+lists as a left-to-right mapping. `story-puzzles.ts` also reads the older
+alphabetical phrasing. `story-key-bank.test.ts` checks the 360-character
+spoken limit with three 16-letter labels and a 70-character purpose.
 
 When comparing a witnessed spring or foothold test with two heard clues,
 `compareHeardClues` distinguishes physical feedback from the mapping the

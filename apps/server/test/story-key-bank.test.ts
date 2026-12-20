@@ -78,7 +78,10 @@ test("a saved socket selector accepts physical placements and charges only an ex
 test("spoken circuit lists identify their ordering independently of physical positions",()=>{
   for(const device of ["keys","sockets","crossing"] as const) {
     const orientation=compileKeyBank({...seed,device}).mechanics!.orientation!;
-    assert.match(orientation,/Names in alphabetical order: drain, intake, vent\./);
+    assert.match(orientation,/Names in ABC order: drain, intake, vent\. (?:Which goes where\?|Match one to each: left, middle, right\.)/);
+    const longest=compileKeyBank({...seed,device,sources:"testimony",purpose:"x".repeat(70),
+      target:"a".repeat(16),other:"b".repeat(16),third:"c".repeat(16)}).mechanics!.orientation!;
+    assert.ok(longest.length<=360,`${device}: ${longest.length}`);
     assert.doesNotMatch(orientation,/right (?:serve|paths lead to) drain/);
   }
 });

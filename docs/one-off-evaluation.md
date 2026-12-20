@@ -204,6 +204,17 @@ speaker's reply needed its own channel attribution. Four hours used
 a mayor whose arrival existed only in optional notes. Keep the mayor
 in the hall from the outset and the costs tied to the two sites.
 
+The historical matrix at `599b96f` (version 11) prepared 22/36,
+verified 21/36 and finished 16/36 cleanly. By duration the respective
+counts were 7/7/5, 7/7/6, 6/5/3 and 2/2/2. Successful preparation
+had a 241-second median; failures had a 262-second median. Four
+failures rejected commands ending in “once”. The 22 played games
+had 444/470 correct and valid intentions, 368/368 executable suggestions
+and five severe reviews. Narration averaged 3.68, coherence 3.77,
+pacing 3.18 and payoff 3.86. All 328 listener trials passed, yet one
+reviewer took the alphabetical list for the socket order. Retain both
+signals when evaluating spoken clarity.
+
 Version 15 retries a ChatGPT transport interruption once within the
 original postgame request deadline. `group.err` records `retryTransport`.
 The first complete result stands, including a low grade or failed solve.

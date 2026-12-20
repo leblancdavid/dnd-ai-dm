@@ -95,8 +95,8 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>, practice=false
   const {areaId,title,target,other,third,purpose,result,bypass,cost} = seed;
   const hash = createHash("sha256").update(JSON.stringify([areaId,title,target,other,third])).digest();
   const circuits = [target,other,third];
-  const inventory=`Names in alphabetical order: ${[...circuits].sort().join(", ")}.`;
-  const positionsBrief=`Left, middle and right each have a different hidden name. ${inventory}`;
+  const inventory=`Names in ABC order: ${[...circuits].sort().join(", ")}.`;
+  const positionsBrief=`${inventory} Match one to each: left, middle, right.`;
   const sources=seed.sources ?? (seed.device==="crossing" ? "survey" : "workshop");
   const [one,two]={
     workshop:["plaque","logbook"],testimony:["deposition","witness statement"],
@@ -190,7 +190,7 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>, practice=false
       solution:`${trail(deduction)} ${step}.`,fallback:`${bypass}. ${cost}`,
       hints:{notice:`Compare the ${one} with the ${two}.`,compare:trail(compare)},
       mechanics:{steps:[step],bypassCost:cost,
-        orientation:`To ${purpose.replace(/[.!]$/,"")}, reach the ${target}. The left, middle and right paths each lead somewhere different. ${inventory} Test the footing safely from here. ${risk} Only the backup remains then.`,
+        orientation:`To ${purpose.replace(/[.!]$/,"")}, reach the ${target}. The left, middle and right paths lead to different places. ${inventory} Which goes where? Test the footing safely from here. ${risk} Only the backup works.`,
         rule:`Testing the ${tiled ? "first tile" : "shale"} is safe. Following a path commits the crossing.`,
         misconception:"The destinations are not listed in path order.",
         partialFeedback:"A foothold tells you nothing about the destination.",
