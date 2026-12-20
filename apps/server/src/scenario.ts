@@ -132,7 +132,7 @@ export function dependencyPassages(draft:Scenario,blockers:string[],seeds?:Draft
   add("story.climax.decision",story.climax,"decision");
   const updates:DraftSeeds=new Map();
   const paths=[...new Set(blockers.flatMap(b=>{
-    const path=b.split(/[:\s]/,1)[0].replace(/^mainStory\./,"story.")
+    const path=finaleCitation(b).split(/[:\s]/,1)[0].replace(/^mainStory\./,"story.")
       .replace(/^openingScene$/,"opening").replace(/^openingHook$/,"hook")
       .replace(/^story\.branches\[/,"branches[")
       .replace(/^(branches\[\d+\]\.followUps\[\d+\])$/,"$1.change")
@@ -704,7 +704,13 @@ async function repairRoute(draft:Scenario, index:number, feedback:string, write:
 /** A failed payoff review cannot change a command, cost, trigger or clue. */
 // Match preparedEnding: a paid bypass always needs live adjudication.
 const aftermathScope="objective.aftermath is spoken only after a victory with NO bypass. Show that route's inherent price there. After any bypass the DM replaces that image using the objective result and actual paid costs. Check that each paid route remains possible and its result respects those losses; flag contradictions in the result, not the absence of conditional variants in the no-bypass image.";
-const spokenPayoff="Players can go directly from the warning to battle, then hear the two objective explanations, choose a command, hear its result and see the aftermath. Private payoff, encounter aftermath and story.endings notes are not read aloud. Put every indispensable action in the result, including use of any prepared safety measure. Show the central personal exchange in the spoken ending if one is promised. Make the last image a new recurring habit caused by the choice.";
+// The read-aloud view duplicates route fields. Never edit commands through it.
+function finaleCitation(issue:string) {
+  return issue.replace(/^spokenFinale\[(\d+)\]\.(explanation|result|noBypassImage)(?=[:\s]|$)/,
+    (_,index,field)=>`story.climax.routes[${index}].objective.${field==="noBypassImage" ? "aftermath" : field}`);
+}
+
+const spokenPayoff="Players can go directly from the warning to battle, then hear the two objective explanations, choose a command, hear its result and see the aftermath. Private payoff, encounter aftermath and story.endings notes are not read aloud. Put every indispensable action in the result, including use of any prepared safety measure. In objective.aftermath use two sentences without quotation marks. For a promised personal exchange give the specific message and reply in indirect speech in sentence one, for example: Mina thanks Jo for saving the last crossing and Jo promises to keep a seat for her. Direct quotes are forbidden; accept specific indirect speech. Begin sentence two with Later, and show a new recurring habit caused by the choice.";
 
 const endingLimit=mainStory.shape.endings.element.maxLength!;
 const lossScope="Cover defeat and retreat both before and after the enemies fall, before the final choice. State what happens to everyone at risk, what stays lost and one changed routine. Use consequences of the unresolved danger that hold even without surviving enemies. Account for earlier warnings, rescues and spending without assuming optional help or undoing it.";
@@ -733,7 +739,7 @@ async function prepareAftermath(scenario:Scenario, plan:CampaignPlan, write:Writ
     const instructions = system+" Use fewer than 100 characters per phrase. Explicitly resolve the opening stakes. Show the people reaching safety or what they lost, not merely a signal or an invitation. Establish a reunion or report if the witness could be elsewhere. Never assume a promise was kept."+feedback;
     let images:z.output<typeof schema>["images"];
     try {
-      ({images}=await write("ending_images",`${instructions} ${aftermathScope}`,prompt,schema));
+      ({images}=await write("ending_images",`${instructions} ${aftermathScope} ${spokenPayoff} Return just the two phrases; the name and Later, are added automatically.`,prompt,schema));
     } catch (error) {
       if (!(error instanceof z.ZodError || error instanceof SyntaxError || NoObjectGeneratedError.isInstance(error))) throw error;
       feedback=" Return exactly one pair per route. Limit each phrase to 5–115 characters. Use only valid cast indices.";
@@ -1343,7 +1349,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
         const controls="For key banks, pinCommands are verified aliases of the indexed moves. For socket boards, positions shows actual engine results. Lift and pull are alternative actions from that selection, including wrong positions. Check these consequences against the spoken rules, story and paid bypass. Omit resolved doubts, consistent results and confirmations from blockers. For passage verify the named defenders guard that exit, can grant passage without a price, and still uphold their boundary. Flag contradictions with alternatives or a required battle.";
         const continuity="Check that opening and hook establish the visible targets of the opening decision at openingArea. Visibility through a window does not imply access. Track unique objects and people from their initial locations through each required handover. A route explanation saying an object is nearby does not move it. Defeating guards or gaining access is not a release, evacuation or delivery. If every victory requires one, establish who actually performs it and how, even when the party goes straight from combat to the final command. Flag missing transitions at the relevant arrival, encounters[i].aftermath or objective.explanation. Prefer a witnessed delivery by an authorized NPC or a locally executable choice. Never assume the heroes moved an object or accepted a bargain.";
         const audit=await review("adventure_rehearsal",`${instructions} ${preparationGuide} ${aftermathScope} ${controls} ${continuity} ${spokenPayoff} Rehearse spokenFinale separately from private notes. Ready controls alone do not prove their use. Cite missing essential actions at story.climax.routes[i].objective.result and missing personal exchanges at story.climax.routes[i].objective.aftermath. For loss coverage check: ${lossScope} Identify individual story.endings[i] by zero-based index.`,prompt,schema,120_000);
-        return audit.blockers;
+        return audit.blockers.map(finaleCitation);
       };
       // Keep hints and correct labels out of the blind solve. Only the second
       // reviewer sees the answer and evaluates how much each hint discloses.

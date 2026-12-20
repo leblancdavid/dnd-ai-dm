@@ -214,6 +214,11 @@ test("a rehearsal can repair named passages without rewriting the cast, controls
   const openingScene="Through the lock gate you see the boat.",openingHook="A pilot waves from the landing.";
   assert.deepEqual(opening.apply([openingScene,openingHook]),{...draft,openingScene,openingHook});
   assert.equal(dependencyPassages(draft,["openingDecision.suggestions: Replace the offered action."]),undefined);
+  const audible=dependencyPassages(draft,["spokenFinale[0].noBypassImage: Missing reply.",
+    "story.climax.routes[0].objective.aftermath: Missing reply.","spokenFinale[1].result: No delivery."])!;
+  assert.deepEqual(audible.passages.map(p=>p.path),["story.climax.routes[0].objective.aftermath",
+    "story.climax.routes[1].objective.result","story.climax.routes[1].objective.explanation","areas[2].objects"]);
+  assert.equal(dependencyPassages(draft,["spokenFinale[0].command: Replace the action."]),undefined);
   const events=draft.blueprint.preparation.developments!;
   const issue="events[1].trigger: A distant party cannot witness this before arrival.";
   assert.equal(dependencyPassages(draft,[issue]),undefined);
@@ -1026,6 +1031,13 @@ test("physical citations cannot drop context; saved objective proof needs its or
 });
 
 test("qualified observations and tool-specific finale commands retain their targets", () => {
+  const wheel="Examine the left wheel closely.";
+  assert.ok(inspectionResult(wheel,"Ada and Ben examine the left wheel closely. Its rim has a dent."));
+  for(const quote of ["Ada examines the left wheel beside the cart. Its rim has a dent.",
+    "Ada examines the left wheel. The right wheel has a dent.",
+    "Ada examines the left wheel. Its rim might have a dent.",
+    "Ada examines the left wheel. Its rim is perhaps broken."])
+    assert.ok(!inspectionResult(wheel,quote),quote);
   assert.ok(inspectionResult("Inspect the fountain’s upper glass.","Ben finds the upper glass on the fountain intact."));
   assert.ok(!inspectionResult("Inspect the fountain’s upper glass.","Ben finds the upper glass on the lantern intact."));
   assert.ok(inspectionResult("Inspect the fountain’s upper glass.","Ben examines the fountain's dry upper glass. The fountain’s upper glass bears old pale color stains."));

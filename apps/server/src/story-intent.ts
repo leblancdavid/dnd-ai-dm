@@ -68,7 +68,7 @@ export function directRequest(text:string) {
 export function inspectionKey(text:string) {
   if (interpret(text).clarify || /[.!]\s*\S/.test(text)) return;
   const match=command(directRequest(text)).match(/^(read|inspect|examine|study|look at|check) (.+)$/);
-  if (match) return {kind:match[1]==="read" ? "read" : "inspect",subject:match[2]};
+  if (match) return {kind:match[1]==="read" ? "read" : "inspect",subject:match[2].replace(/ (?:more )?(?:closely|carefully)$/,"")};
 }
 
 /** Check the whole draft for an execution of a merely discussed action.
@@ -688,6 +688,15 @@ export function inspectionResult(intent: string, quote: string): boolean {
       if (quote.split(/[.!?;,]/).some(line => (feature.test(command(line)) || observed.test(command(line))) &&
           !/\b(?:could|might|may|would|whether|if|imagine|imagines|perhaps)\b/i.test(line))) return true;
     }
+    // A simple inspection immediately followed by "Its rim ..." has
+    // exactly one referent. Keep comparisons and nearby objects separate.
+    const pair=quote.match(/^([\p{L} ’'-]+)\. +(Its [\p{L} ’'-]+)[.!]$/u);
+    if (pair && !interpret(intent).clarify && !nonEvent(quote) && !thwarted(pair[1]) &&
+        !/\b(?:perhaps|may|might|could|would|if|seems?|appears?|but|while|beside|near|and|or)\b/i.test(pair[2]) &&
+        /^(?:inspect|examine|check|study) [\p{L} -]+$/u.test(command(intent)) &&
+        !/\b(?:and|or|beside|near|with|for|before|after|on|under|by)\b/.test(target) &&
+        command(pair[1]).match(/^\p{L}+(?: and \p{L}+)? (?:examines?|inspects?|checks?|study|studies) (.+?)(?: (?:more )?(?:closely|carefully))?$/u)?.[1]===target &&
+        /^Its [\p{L}-]+ (?:has|bears|shows|is) [\p{L} -]+$/u.test(pair[2])) return true;
     const relevant = quote.split(/(?<=[.!?;])\s+|,\s*(?:but|while|whereas)\s+/i)
       .filter(line => {
         const claim = ` ${command(line)} `;

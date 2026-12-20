@@ -754,6 +754,11 @@ one paragraph. The correction identifies the action and missing step.
 steadies a cart while another loses their grip, preserve both results
 and describe one final state for the cart. This advice awards no check.
 
+`inspectionResult` accepts an immediate part description such as
+“Ada examines the left wheel. Its rim has a dent.” The first sentence
+must isolate that target. With two objects in view, name the owner of
+the finding explicitly. See the wheel cases in `story-state.test.ts`.
+
 `preservesPassengers` filters both the DM's proposed journey options
 and the saved clarification. When a player asks a guide to bring a
 group, offering to take the guide alone can strand the group. Resolve

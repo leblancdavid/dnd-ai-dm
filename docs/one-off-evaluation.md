@@ -202,6 +202,22 @@ but scored 3/5 on payoff in both: the personal goodbye stayed in the
 notes. The provider integration test checks each route's read-aloud
 fields. No private ending text is copied into live narration.
 
+`inspectAftermath` allows two plain sentences without quotation marks.
+For a promised farewell, give the substance of the message and reply in
+indirect speech, then the changed routine. Requiring quoted dialogue in
+rehearsal can trap preparation in repeated prose repairs. `finaleCitation`
+maps findings about the spoken preview back to their editable route fields;
+commands remain fixed.
+
+Historical Christmas sweep at `b1c57f1` (one cooperative table per
+cell): 25/36 prepared, 22 verified endings, 11 clean. Clean counts by
+hour were 5, 4, 2 and 0. Independent review found 605/643 correct and
+valid intentions, 441/443 executable suggestions (two unknown), and
+14 severe reviews among 25 games. Narration averaged 3.48, coherence
+3.28, pacing 2.44 and payoff 3.04. Four of six four-hour games reported
+blocked travel after apparent permission. This predates the guarded
+menu and the spoken finale rehearsal; keep retests separate.
+
 `advanceDevelopments` can record a distant change privately. A return
 trigger requires a previous visit. If rehearsal expects the players to
 see a remote puzzle event when it happens, `dependencyPassages` can
