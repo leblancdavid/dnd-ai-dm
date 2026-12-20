@@ -26,6 +26,16 @@ history, seven attempts, reversible test, commitment and independent
 deduction checks. No station name, solution or clue boundary is supplied.
 Passage verification follows version 9. Do not pair across versions.
 
+Version 11 exposes the live `cast_spell` resolver for a single public
+“Cast Cure Wounds on Gia” or “Use Healing Word on Gia” request. Earlier
+simulations could offer healing but only exposed checks and decisions.
+The two-hour Gift of Thaw regression included eight deferred requests.
+`simulationHealing` binds the seat, named patient and base spell, and
+keeps one successful receipt per round across narration retries. Check
+the receipt and post-cast condition alongside the independent review.
+Upcasting, multiple simultaneous requests and other exploration spells
+remain outside this simulation adapter. See `story-simulation-healing.test.ts`.
+
 The template report checks the recorded brief and revision even when
 preparation failed. Read `preparation.successful` and `preparation.failed`
 separately: an early failure must not improve the successful median.

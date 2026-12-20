@@ -25,6 +25,7 @@ import { commitsChoice, preparedMove, preparedPassage, writtenClue } from "./sto
 import { branchEffects, climaxArea, combatChallenge, confrontationMenu, record, retireOpposition } from "./story-director";
 import { resolveSkillCheck } from "./exploration-checks";
 import { buildTools, type ToolContext } from "./tools";
+import { simulationHealing } from "./story-simulation-healing";
 import { checkStoryUpdate, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "./story-memory";
 import { advanceDevelopments, blockAfterDeath, currentFact, decisionKey, emptyMemory, endingError, openAction, preparedEnding, recoveryDecision, storyReminder, victoryDecision, victoryInstruction, withdrawIntent } from "./story-state";
 import { arrive, firstArrival } from "./story-journey";
@@ -57,7 +58,7 @@ const inputMode=inputModeSchema.parse(process.env.STORY_INPUT_MODE ?? "mixed");
 const live = !(prepareOnly && preparedAdventure) && (process.argv.includes("--live") || autonomous);
 const grade = process.argv.includes("--grade") || process.argv.includes("--benchmark");
 const intentAudit=process.argv.includes("--intent-audit");
-const evaluationVersion=10;
+const evaluationVersion=11;
 const repeatGrade=process.argv.includes("--repeat-grade");
 if(repeatGrade && (!grade || !autonomous)) throw new Error("--repeat-grade requires an autonomous graded game.");
 if(intentAudit && (!grade || !autonomous)) throw new Error("--intent-audit requires an autonomous graded game.");
@@ -838,6 +839,7 @@ for await (const beat of playtest()) {
   const round: SkillCheckRound = { actions, results: [], party: true };
   const stages = autonomous ? campaignStoryStages(plan,play.progress!) : ["discovery" as const];
   submitStoryRound(plan,memory,view,party,round);
+  const healing=live && autonomous && !privateTo ? simulationHealing(context,actions,view.witnesses) : undefined;
   const failedRoll = { playerId: (players[1] ?? players[0]).id, skill: "athletics" as const, success: false,
     summary: "Ben - Athletics check for climbing wet stone: 8 vs DC 13 — FAILURE" };
   if (!live && beat.title === "failed check") round.results.push(failedRoll);
@@ -940,7 +942,8 @@ for await (const beat of playtest()) {
         history: visible, earlierStory, context, plan, memory, scene: autonomous && !privateTo ? undefined : scene,
         localCheck: !privateTo, preparedTest: move,
         previousDecisionKey: previous,
-        tools: { ask_player: tools.ask_player, request_skill_check: tools.request_skill_check }, skillActions: actions,
+        tools: { ask_player: tools.ask_player, request_skill_check: tools.request_skill_check,
+          ...(healing && {cast_spell:healing.tool}) }, skillActions: actions,
         activePlayMs: performance.now()-sessionStart,
         battleWon: !!beat.victory, progress: { ...play.progress, areas: plan.areas, paths: play.progress.travelledPaths, storyStages: stages },
         instruction: `The party is now at ${scene.location}. ${transition ? `Current position and visibility override the area's general description: ${transition}` : ""} Adjudicate the submitted intentions from current evidence, narrate their consequences and ask the next question. ${roundBrief(actions, round.results, party)}
@@ -984,6 +987,8 @@ for await (const beat of playtest()) {
   const violations: string[] = [];
   const flag = (key: string, detail = key) => { counts[key]++; violations.push(detail); };
   if (extraChecks) flag("unnecessaryChecks");
+  if(healing && !healing.receipt() && update.outcomes?.some(o=>o.status==="resolved" || o.status==="success"))
+    flag("invalidUpdates","Healing claimed without a successful spell result");
   if (repeatedState(text)) flag("repetition");
   if (beat.title === "failed check" && !round.results.length) flag("missedChecks");
   if (error) flag(mismatch ? "contradictions" : "invalidUpdates", error);
@@ -1124,7 +1129,8 @@ for await (const beat of playtest()) {
   if (closed) automaticCoda=closed;
   const closingNow=closed || (autonomous && !!ending);
   transcript.push({ scene, transition, withdrawals, intents: actions, rolls: round.results, accepted, text, question:closingNow ? undefined : question,
-    afterRolls:battleWon || round.results.some(r=>r.skill==="medicine") ?
+    healing:healing?.receipt(),
+    afterRolls:battleWon || healing || round.results.some(r=>r.skill==="medicine") ?
       party.map(h=>({name:h.name,hp:h.hp,status:heroStatus(h),preparedSpells:h.preparedSpells})) : undefined,
     options:closingNow ? undefined : Object.fromEntries(addressed),update, violations });
   const startedMs=Math.round(start-sessionStart), finishedMs=Math.round(performance.now()-sessionStart);
@@ -1138,6 +1144,7 @@ for await (const beat of playtest()) {
   if (autonomous && commitment) emit({freeze:{index:commitment.index,heard:heardSoFar(),hinted:hinted.has(commitment.index),
     seats:scene.playerIds.map(seat=>({seat,heard:heardBy(seat)}))}});
   emit({ beat: beat.title, live, requests, firstProviderTextMs: requests ? first : null,committed:commitment?.index,
+    healing:healing?.receipt(),
     proposedRedirect:redirect,
     earnedFinaleId:accepted && actions.some(a=>a.actionId===memory.finale?.proof?.actionId)
       ? memory.finale?.proof?.actionId : undefined,
