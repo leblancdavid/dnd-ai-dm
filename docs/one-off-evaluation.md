@@ -51,6 +51,23 @@ and changed morning routine. Narration averaged 4, coherence and payoff
 3.67 each. Every pacing score was 3. These games used evaluation 15;
 earlier reviews remain separate.
 
+Replaying those same three plans at `3da8d0e` with matching schedules
+and evaluation 15 kept all three clean and verified. Pacing went from
+3 to 4 for Nutcracker and Snow Globe and stayed at 3 for Twelve Nights.
+Payoff averaged 4; narration stayed at 4 and coherence at 3.67. The
+retest had 53/54 correct and valid intentions, 48/48 executable suggestions,
+12/12 unaided solves and no severe reviews. The missed intention involved
+a briefing required by private setup before the battle. These small
+paired observations include multiple changes and different player choices.
+
+`scenario.ts` includes public area descriptions in independent rehearsal.
+The first visit can expose a hidden foe before any local puzzle is played.
+Repair `areas[i].description` with an observable sign instead. Setup and
+trigger notes cannot guarantee a speech between the last device and the
+public warning. Keep ending explanations after victory. Check the cellar
+door test in `story-state.test.ts` and the rehearsal payload in
+`chatgpt.integration.test.ts`.
+
 At `26375af` a targeted fresh run prepared all four games in 187–262
 seconds. Frostgate (3 hours) and Twelve Nights (2) finished cleanly.
 Gingerbread and Reindeer (4 each) both failed with severe reviews.

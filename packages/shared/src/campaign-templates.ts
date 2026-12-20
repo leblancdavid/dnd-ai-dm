@@ -84,7 +84,7 @@ const templateGroups: { name: string; templates: CampaignTemplateDraft[] }[] = [
         setting: "A toy workshop where carved figures wake at midnight on Christmas Eve", tone: "Heroic and hopeful",
         opening: "Nutcrackers sound the alarm. The last bundle is gone! Something scratches inside the wall.",
         causeAndClues: "Soot and slips lead to a mail chute. A note there says mice took the bundle to draw attention to their stranded gifts.",
-        progression: "Fight rogue sweepers there. Show the note before choosing. Spend the last spring to bag both loads and lose the alarm or power the alarm while two local sorters bag both by dawn.",
+        progression: "Fight rogue sweepers. Give the note’s message aloud in the first option. Spend the last spring to bag both loads and lose the alarm or power the alarm while two sorters here bag both by dawn.",
         payoff: "Show the cost and who shares the next watch.",
       },
     ],

@@ -984,6 +984,11 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           assert.match(body.instructions,/onSuccessfulPassage only after a successful bound Persuasion check/);
           assert.match(body.instructions,/retreat or defeat at either stage/);
           assert.match(body.instructions,/cast\.knows and cast\.suspects/);
+          assert.match(body.instructions,/description is public on first arrival/);
+          assert.match(body.instructions,/Encounter setup and trigger are private/);
+          assert.equal(draft.areas[0].description,mockScenario(brief).blueprint.areas[0].description);
+          const finalArea=draft.encounters[draft.story.climax.encounterIndex].areaId;
+          assert.deepEqual(draft.areas.filter((a:{optionalDiscovery?:string})=>a.optionalDiscovery).map((a:{id:string})=>a.id),[finalArea]);
           const witness=mockScenario(brief).blueprint.npcs[0];
           assert.equal(draft.cast[0].role,witness.role);
           assert.equal(draft.cast[0].knows,witness.conversation!.knows);

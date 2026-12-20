@@ -172,6 +172,19 @@ test("internal bookkeeping in spoken check results requires a targeted rewrite",
   assert.deepEqual(fixed.blueprint.mainStory.milestones[0].skillChallenges![0].check,check.check);
 });
 
+test("a first arrival can foreshadow a hidden threat without exposing its identity",()=>{
+  const draft=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}});
+  const area=draft.blueprint.areas[0];
+  area.description="Two smugglers hide behind the closed cellar door.";
+  const issue="areas[0].description: The closed door hides the smugglers until the cellar opens.";
+  const edit=dependencyPassages(draft,[issue])!;
+  const description="A boot scrapes the stone behind the closed cellar door.";
+  const fixed=edit.apply([description]);
+  assert.deepEqual(fixed.blueprint.areas[0],{...area,description});
+  assert.deepEqual(fixed.blueprint.encounters,draft.blueprint.encounters);
+  assert.equal(dependencyPassages(draft,[issue.replace("areas[0]","areas[999]")]),undefined);
+});
+
 test("a rehearsal can repair named passages without rewriting the cast, controls or outcomes",()=>{
   const draft=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}});
   const handoff=dependencyPassages(draft,["story.climax.routes[0].objective.explanation: The equipment is elsewhere."])!;
