@@ -56,6 +56,30 @@ test("dependency repairs can clarify a fallback and offstage plan without changi
   assert.equal(dependencyPassages(scenario,["cast[0].areaId: Move the keeper."]),undefined);
 });
 
+test("a paid path can add missing progress without replacing a compiled device",()=>{
+  for(const device of ["sockets","keys","crossing","echoes"] as const) {
+    const scenario=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}});
+    const original={...seed,device};
+    const station=compileKeyBank(original);
+    scenario.blueprint.preparation.puzzles=[station];
+    const seeds=new Map([[station.clues,original]]);
+    const problems=["puzzles[0].mechanics.bypasses: Payment never fills the reservoir.",
+      "story.endings[2]: Preserve the price."];
+    const edit=dependencyPassages(scenario,problems,seeds)!;
+    const line0="The reservoir fills.",line1="The spent tank remains empty.";
+    assert.equal(edit.schema.safeParse({line0:line0.repeat(8),line1}).success,false);
+    const fixed=edit.apply([line0,line1]).blueprint;
+    const next={...original,cost:`${seed.cost} ${line0}`};
+    assert.deepEqual(fixed.preparation.puzzles[0],compileKeyBank(next));
+    assert.equal(fixed.mainStory.endings[2],line1);
+    assert.deepEqual(seeds.get(station.clues),next);
+    assert.equal(dependencyPassages(scenario,problems,seeds),undefined);
+    seeds.set(station.clues,original);
+    station.setup+=" A custom tool appears.";
+    assert.equal(dependencyPassages(scenario,problems,seeds),undefined);
+  }
+});
+
 test("a remote backup supply can be placed locally without rewriting payment or mechanism",()=>{
   const scenario=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}});
   const p=compileKeyBank({...seed,device:"sockets"});

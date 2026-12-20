@@ -109,6 +109,15 @@ where the choice occurs and provide a reachable fallback on paid paths.
 or a development's wording, leaving actor locations and triggers intact.
 Development and follow-up changes must fit the shared 400-character limit.
 
+In a one-hour Reindeer trial both listeners solved the board, but paying
+opened the gate without restoring a required plan. A full rewrite lost
+the reversible socket selection. `dependencyPassages` can now append
+missing progress to a compiler-owned bypass alongside ending edits. The
+original charge stays verbatim within the 150-character receipt. The
+compiler updates all payment states and the independent checks run again.
+`story-key-bank.test.ts` covers all four devices and rejects stale seeds
+and custom boards for this repair.
+
 Two costly redrafts came from details the reviewer could not see:
 
 - `rehearsalPuzzles` now exercises the three direct pin commands against
