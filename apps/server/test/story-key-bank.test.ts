@@ -18,7 +18,7 @@ import { localProposal } from "../src/story-local";
 import { clauses } from "../src/story-operations";
 import { dmGuide } from "../src/dm-guide";
 import { firstArrival } from "../src/story-journey";
-import { battleApproach } from "../src/story-roster";
+import { battleApproach, battleWarning } from "../src/story-roster";
 import { passageDecision, passageTerms } from "../src/story-passage";
 import { heardPuzzleFacts, preparedObservation, puzzleLead } from "../src/story-director";
 import { arrivalBrief, obstacleDecision, revealedExit, routeFocus, stalledDecision, turnBrief } from "../src/turn-brief";
@@ -1812,6 +1812,21 @@ test("a shared opening does not imply a paid bypass or a pending effect",()=>{
   const update={puzzle:event,outcomes:[{action:0,status:"resolved" as const,quote}]};
   assert.equal(checkStoryUpdate(update,quote,plan,memory,view,[],[hero],[intent],["a"]),null);
   assert.match(checkStoryUpdate({}, "The shutter opens.",plan,memory,view,[])!,/recorded move/);
+  const climax=plan.mainStory.climax!;
+  plan.encounters[climax.encounterIndex].areaId="inn";
+  const warning={text:"The shutter opens with a snap. {count} sentries raise their shields.",
+    question:"How do you respond?",confront:"Face the sentries",inspect:"Read the sign"};
+  climax.requiredBattle={identities:["sentries"],afterPuzzle:0,warning,
+    opposition:"The sentries hold the door.",leverage:"The steps are narrow.",escalation:"They advance."};
+  plan.areas.find(a=>a.id==="inn")!.observations=[{kind:"read",commands:[warning.inspect],subjects:["sign"],
+    finding:"The sign lists the hours.",question:"What do you inspect next?",suggestions:["Look around"]}];
+  const intro=()=>battleWarning(plan,"inn",0,2)!.warning;
+  assert.match(intro(),/^\d+ sentries/);
+  const check=(line:string)=>checkStoryUpdate(update,`${quote}\n\n${line}`,plan,memory,view,[],[hero],[intent],["a"]);
+  assert.equal(check(intro()),null);
+  assert.match(check(`The shutter opens with a snap. ${intro()}`)!,/recorded move/);
+  warning.text="The gate opens. {count} sentries raise their shields.";
+  assert.match(intro(),/^The gate opens/);
   const wait="Ada waits. The trigger never occurs.";
   assert.match(checkStoryUpdate({outcomes:[{action:0,status:"pending-effect",quote:wait}]},wait,
     plan,memory,view,[],[hero],["Wait for an attack."],["a"])!,/paid bypass/);

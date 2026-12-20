@@ -35,8 +35,21 @@ export function battleWarning(plan:CampaignPlan,areaId:string,station:number,siz
   if(!inspect) return;
   const count=rosterView(plan,climax.encounterIndex,size).opponentCount;
   if (!count || !warning.text.includes("{count}")) return;
+  // A second "The screen opens" can read as an unrecorded paid move.
+  // Drop only a standalone repeat guaranteed by every way through the device.
+  let announcement=warning.text;
+  const opening=announcement.match(/^The ([a-z]+) opens(?: with a (?:snap|click|clack))?\.\s+/i);
+  if(opening) {
+    const mechanics=plan.preparation.puzzles[station].mechanics;
+    const last=(mechanics?.steps?.length ?? 0)-1;
+    const exits=mechanics?.moves?.filter(m=>m.effect==="bypass" ||
+      m.effect==="advance" && m.at===last);
+    const repeated=new RegExp(`^The (?:[a-z-]+ )?${opening[1]} opens\\b`,"i");
+    if(exits?.some(m=>m.effect==="advance") && exits.every(m=>repeated.test(m.response)))
+      announcement=announcement.slice(opening[0].length);
+  }
   const bonus=teamBonus(plan.encounters[climax.encounterIndex],size);
-  const text=warning.text.replaceAll("{count}",String(count))+
+  const text=announcement.replaceAll("{count}",String(count))+
     (bonus ? ` ${bonus.goal}, and ${bonus.reward}` : "");
   if (contradictsRoster(text,count)) return;
   return {warning:text,question:inspect===warning.inspect ? warning.question : "How do you respond to the threat?",

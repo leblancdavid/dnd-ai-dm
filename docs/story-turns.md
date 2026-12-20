@@ -653,6 +653,13 @@ simulation use this check. Throwing away the whole warning previously
 let a replacement narration award unearned cover. See the tower notice
 test in `prepared-adventure.test.ts` for gated and collection exclusions.
 
+An opening repeated in the next sentence can look like a second unpaid
+operation. `battleWarning` drops a standalone opening sentence when the
+final advance and every backup already report it. Keep the full move
+receipt and the roster warning. The shared shutter test in
+`story-key-bank.test.ts` verifies that an extra opening still fails
+adjudication and an unrelated gate remains in the warning.
+
 When comparing a witnessed spring or foothold test with two heard clues,
 `compareHeardClues` distinguishes physical feedback from the mapping the
 players must deduce. Only the exact non-informative test qualifies; a
