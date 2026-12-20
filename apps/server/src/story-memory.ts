@@ -984,17 +984,24 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
   if (callback?.npc !== undefined && !plan?.npcs[callback.npc]) return "Use an existing NPC index or omit npc.";
   // A move's exact feedback cannot be narrated as mere scenery and
   // disappear on the next visit. Require the corresponding state change.
+  // The exact paid response can include the entire ordinary result. Remove
+  // that one occurrence only when checking this station's advance moves.
+  const paid=puzzle?.kind==="bypassed" && puzzle.moves?.length===1 &&
+    plan?.preparation?.puzzles[puzzle.index]?.mechanics?.moves?.[puzzle.moves[0]];
+  const outsidePayment=paid && paid.effect==="bypass" && paid.response===puzzle?.quote &&
+    puzzle.cost===paid.response ? spoken.replace(paid.response," ") : spoken;
   const unrecorded = plan?.preparation?.puzzles.some((p,index) => p.areaId === view.areaId &&
     !resolved.includes(index) && !memory?.mechanisms?.some(m => m.index === index && m.outcome) &&
     p.mechanics?.moves?.some((move,i) => (move.effect === "advance" || move.locksUntilBypass ||
       lockedKeys(p,move.action) || move.effect === "bypass") &&
       move.at >= (memory?.mechanisms?.find(m => m.index === index)?.completedSteps ?? 0) &&
-       (` ${command(move.effect==="bypass" ? spoken.replace(/“[^”]*”|"[^"]*"/g," ") : spoken)} `.includes(` ${command(move.response)} `) ||
+       (` ${command(move.effect==="bypass" ? spoken.replace(/“[^”]*”|"[^"]*"/g," ") :
+          move.effect==="advance" && puzzle?.index===index ? outsidePayment : spoken)} `.includes(` ${command(move.response)} `) ||
         // Joining sentences with "then" must not let an irreversible
         // transition disappear from the saved state.
         move.effect==="advance" && move.response.split(/(?<=[.!?])\s+/).filter(sentence=>{
           const clause=command(sentence);
-          return clause.split(" ").length>=3 && ` ${command(spoken)} `.includes(` ${clause} `);
+          return clause.split(" ").length>=3 && ` ${command(puzzle?.index===index ? outsidePayment : spoken)} `.includes(` ${clause} `);
         }).length>=2 ||
         // A winning move and its paid bypass can open the same door.
         // Check shortened claims outside the exact recorded response; the

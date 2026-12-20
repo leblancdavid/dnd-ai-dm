@@ -1700,6 +1700,29 @@ test("a proposed mapping is not an instruction to choose or move the peg",()=>{
     assert.equal(socketClarification(puzzle,request,"Ada"),undefined);
 });
 
+test("the paid backup may include the whole ordinary result exactly once",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
+  const result="The hatch opens to the dock.";
+  const cost="The hatch opens to the dock and the spare line snaps.";
+  const puzzle=compileKeyBank({...seed,device:"keys",result,cost,bypass:"Pull the spare line"});
+  plan.preparation!.puzzles=[puzzle];
+  const view={location:"Inn",areaId:"inn",witnesses:["a"]};
+  const hero={name:"Ada",hp:10,playerId:"a"} as Character;
+  const memory=emptyMemory();
+  memory.mechanisms=[{index:0,locked:true,completedSteps:0,witnesses:["a"],
+    progress:puzzle.mechanics.moves!.find(m=>m.locksUntilBypass)!.response}];
+  const intent=`Pull the spare line and accept ${cost}`;
+  const event=preparedMove(plan,"inn",intent,new Set(),memory.mechanisms)!;
+  const quote=preparedPassage(puzzle,event,"Ada")!;
+  const update={puzzle:event,outcomes:[{action:0,status:"resolved" as const,quote}]};
+  const check=(text:string,request=intent)=>checkStoryUpdate(update,text,plan,memory,view,[],[hero],[request],["a"]);
+  assert.equal(check(quote),null);
+  assert.match(check(`${quote} ${result}`)!,/recorded move/);
+  assert.ok(check(quote,"Examine the spare line"));
+  assert.match(checkStoryUpdate({},quote,plan,memory,view,[])!,/recorded move/);
+});
+
 test("a shared opening does not imply a paid bypass or a pending effect",()=>{
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
   const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});

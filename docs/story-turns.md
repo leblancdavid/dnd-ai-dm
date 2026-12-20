@@ -632,6 +632,13 @@ choice to step back. It earns no dialogue, agreement, farewell or travel.
 and compound actions for adjudication. The two-miner regression is in
 `story-key-bank.test.ts`.
 
+A paid bypass may repeat the entire normal result (“The hatch opens to
+the dock and the spare line snaps”). `checkStoryUpdate` excludes one
+exact recorded payment from the same device's ordinary move detection.
+An extra opening claim, a different station or an unaccepted cost still
+requires its own proof. See the paid backup regression in
+`story-key-bank.test.ts`.
+
 “Lift the peg, place it in the middle socket, and pull the handle” is a
 single submission on a board with a free lift and a seated peg. Check the
 prior setting before evaluating the placement and pull. Apply the same rule
