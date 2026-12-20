@@ -666,6 +666,13 @@ its words must be witnessed by the full audience. The narrator still
 checks the authored prerequisite; this grants no dialogue or progress.
 See the harbor pilot case in `story-endurance.test.ts`.
 
+On a guarded approach, `roundBrief` distinguishes a bound passage check
+from success on another social task. `turnBrief` supplies the separate
+request when a negotiation leaves access unresolved. A stated purpose
+such as finding a valve beyond a gate earns no search result. The canal
+workers test in `story-key-bank.test.ts` keeps payments, conditions and
+other destinations outside that shortcut.
+
 When comparing a witnessed spring or foothold test with two heard clues,
 `compareHeardClues` distinguishes physical feedback from the mapping the
 players must deduce. Only the exact non-informative test qualifies; a

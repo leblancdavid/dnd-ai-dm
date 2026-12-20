@@ -21,7 +21,7 @@ import { firstArrival } from "../src/story-journey";
 import { battleApproach, battleWarning } from "../src/story-roster";
 import { passageDecision, passageTerms } from "../src/story-passage";
 import { heardPuzzleFacts, preparedObservation, puzzleLead } from "../src/story-director";
-import { arrivalBrief, obstacleDecision, revealedExit, routeFocus, stalledDecision, turnBrief } from "../src/turn-brief";
+import { arrivalBrief, obstacleDecision, revealedExit, roundBrief, routeFocus, stalledDecision, turnBrief } from "../src/turn-brief";
 import { commitsChoice, inputDecision, inspectControls, keyClarification, lockedDecision, noteClarification, puzzleQuestion, socketClarification } from "../src/story-puzzles";
 
 const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third:"drain",
@@ -485,6 +485,16 @@ test("two appeals acknowledging a risk bind to the named defenders and exit",()=
   const directed=actions[1];
   const through="Ask the workers to let the party pass through the gate.";
   assert.equal(actionCheckId(plan,from,{...directed,text:through},check),`passage:${index}:ask1`);
+  const purpose=through.replace("gate.","gate to find the missing valve for the pump.");
+  assert.equal(actionCheckId(plan,from,{...directed,text:purpose},check),`passage:${index}:ask1`);
+  const grant=(challengeId:string,success=true)=>JSON.parse(roundBrief([directed],
+    [{...results[1],challengeId,success}],party)).actions[0].passageCheck;
+  assert.equal(grant(`passage:${index}:ask1`),true);
+  assert.equal(grant(`passage:${index}:ask1`,false),undefined);
+  assert.equal(grant(`passage:${index}:prior:ask1`),undefined);
+  assert.equal(grant("check:0:1"),undefined);
+  for(const end of ["valve and pay gold","valve in South Dock","valve if allowed","valve then attack"])
+    assert.equal(actionCheckId(plan,from,{...directed,text:through.replace("gate.",`gate to find the ${end}.`)},check),null);
   assert.equal(actionCheckId(plan,from,{...directed,text:through.replace("gate","barricade")},check),null);
   assert.equal(actionCheckId(plan,from,{...directed,text:through.replace("gate.","gate if we pay.")},check),null);
   const requests=["Ask the workers to let the party pass carefully through the gate.",

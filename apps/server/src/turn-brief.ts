@@ -696,6 +696,9 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
       availableLead: source && {lead:source.lead,suggestion:source.suggestion, direction:"After answering, offer this source if still unread or unheard. Never give its answer before the party consults it."},
       transition: priorArea && priorArea !== view.location ? `Bridge from ${priorArea} to ${view.location} with one physical landmark. Account for belongings and unfinished work.` : undefined,
       guardedApproach:guard && {objective:guard.objective,trigger:guard.prep?.trigger,
+        passage:guard.prep?.passage && {request:`Ask the ${guard.prep.passage.defenders} for passage`,
+          limit:guard.prep.passage.boundary,
+          guidance:"Only an action with passageCheck:true grants entry. Other checks may earn information or trust, never permission. If a different appeal leaves entry unresolved, offer the exact request as a separate choice. Until entry is granted do not narrate anyone stepping aside or authorizing travel."},
         direction:"This is a guarded crossing before the climax. Negotiation can reveal motives or improve preparations. Do not promise passage for an invented errand, pledge or check. If refused, offer confrontation, preparation or retreat. Wait for the party to act."},
       unresolvedApproach:focus && focus.observations>=approachThreshold && step.phase==="route-battle" ? {
         trigger:plan.encounters[step.encounter].prep?.trigger, witnessedPlace:focus.place,
@@ -862,6 +865,8 @@ export function roundBrief(
         ...action,
         hero: party.find(({ id }) => id === action.characterId)?.name,
         recordedChecks: checks.map(({ summary }) => summary),
+        passageCheck:checks.some(c=>action.actionId && c.skill==="persuasion" && c.success &&
+          c.challengeId?.match(/^passage:\d+:(.+)$/)?.[1]===action.actionId) || undefined,
         ruling: checks.length ? "Use recorded results; do not reroll"
           : planned ? "Request planned check unless circumstances changed"
           : planned === null ? "Resolve directly unless circumstances changed" : "Adjudicate intent",

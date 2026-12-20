@@ -61,6 +61,11 @@ export function inspectionAppeal(text:string) {
 // Acknowledging a risk is speech, not a promise to remove it. Bind a
 // qualified role only when the encounter actually introduces that role.
 export function accessAppeal(text:string) {
+  // A declared search is the purpose of entry, not a second action or
+  // evidence that the party found anything. Keep named exits intact.
+  const purpose=text.match(/ through the (?:gate|door|exit|barricade|passage)( to (?:find|investigate|locate) the [\p{L}-]+(?: [\p{L}-]+){0,3}(?: for the [\p{L}-]+)?)[.!]?$/iu);
+  if(purpose && !/\b(?:if|and|or|then|only|unless|until|instead|without|before|after|pay|promise|give|offer|attack|will|not|never|through|into|towards?|at|in|from|to)\b/i.test(purpose[1].slice(4)))
+    text=text.slice(0,text.lastIndexOf(purpose[1]));
   const permission=text.trim().match(/^ask the ((?:\p{L}+ )?\p{L}+s) for permission to pass to (?:the )?([\p{L} -]+)(?:, explaining that we are investigating (?:the )?([\p{L}-]+(?: [\p{L}-]+){0,3}))?[.!]?$/iu);
   if(permission && !/\b(?:and|or|then|if|unless|until|only|instead|without|before|after|pay|promise|offer|attack|give|will|not|never|to)\b/i.test(permission[3] ?? ""))
     return {role:permission[1].toLowerCase(),place:permission[2].toLowerCase()};
