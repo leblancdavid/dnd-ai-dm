@@ -22,7 +22,7 @@ import { battleApproach, battleWarning } from "../src/story-roster";
 import { passageDecision, passageTerms } from "../src/story-passage";
 import { heardPuzzleFacts, preparedObservation, puzzleLead } from "../src/story-director";
 import { arrivalBrief, obstacleDecision, revealedExit, roundBrief, routeFocus, stalledDecision, turnBrief } from "../src/turn-brief";
-import { clueDecision, commitsChoice, crossingDecision, inputDecision, inspectControls, keyClarification, lockedDecision, noteClarification, puzzleQuestion, socketClarification } from "../src/story-puzzles";
+import { clueDecision, commitsChoice, crossingDecision, inputDecision, inspectControls, keyClarification, lockedDecision, noteClarification, puzzleQuestion, socketClarification, socketDecision } from "../src/story-puzzles";
 
 const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third:"drain",
   purpose:"fill the reservoir",result:"The water climbs to the brass rim.",
@@ -78,7 +78,7 @@ test("a saved socket selector accepts physical placements and charges only an ex
 test("spoken circuit lists identify their ordering independently of physical positions",()=>{
   for(const device of ["keys","sockets","crossing"] as const) {
     const orientation=compileKeyBank({...seed,device}).mechanics!.orientation!;
-    assert.match(orientation,/Names in ABC order: drain, intake, vent\. (?:Which goes where\?|Match one to each: left, middle, right\.)/);
+    assert.match(orientation,/Names in ABC order: drain, intake, vent\. Use clues for/);
     const longest=compileKeyBank({...seed,device,sources:"testimony",purpose:"x".repeat(70),
       target:"a".repeat(16),other:"b".repeat(16),third:"c".repeat(16)}).mechanics!.orientation!;
     assert.ok(longest.length<=360,`${device}: ${longest.length}`);
@@ -2193,6 +2193,9 @@ test("socket selections survive reload and a wrong demonstration cannot borrow t
   assert.equal(puzzlePromptError(plan,"inn",memory,[],"What next?",["Pull the handle","Lift the peg"]),undefined);
   const repeated=play(`${right} to preview the intake light.`);
   assert.match(preparedPassage(puzzle,repeated,"Ada")!,/peg already seated.*stays lit/);
+  const again=socketDecision(puzzle,right,true)!;
+  assert.notEqual(again.question,socketDecision(puzzle,right)!.question);
+  assert.equal(puzzlePromptError(plan,"inn",memory,[],again.question,again.suggestions),undefined);
   assert.ok(puzzleTransition(puzzle,0,{...repeated},[right]));
   assert.equal(move("Place the peg to preview the intake light."),undefined);
   assert.equal(move(`${right} to preview the unknown light.`),undefined);
@@ -2643,6 +2646,10 @@ test("reversible tests, near miss, paid bypass and final press use the normal sa
     assert.deepEqual(move(`Use a safe light test on the ${side} key to identify its service.`),tap);
     assert.deepEqual(move(`Safely light-test the ${side} key.`),tap);
     assert.deepEqual(move(`Test the ${side} key’s spring.`),tap);
+    assert.deepEqual(move(`Test the ${side} key spring.`),tap);
+    assert.deepEqual(move(`Test the ${side} spring for intake.`),tap);
+    assert.equal(move(`Test the ${side} spring for unlisted.`),undefined);
+    assert.equal(move(`Test the ${side} spring and press it.`),undefined);
     for(const circuit of [seed.target,seed.other,seed.third])
       assert.deepEqual(move(`Test the ${side} key's spring for ${circuit}.`),tap);
     assert.equal(move(`Test the ${side} key's spring for unlisted.`),undefined);

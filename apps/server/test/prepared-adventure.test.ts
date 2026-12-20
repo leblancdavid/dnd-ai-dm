@@ -342,7 +342,8 @@ test("comparison contrasts heard evidence without naming a remaining option",()=
   assert.match(guidance,/footing/);
   assert.doesNotMatch(guidance,/left|middle|right|town|sea/);
   assert.match(compareHeardClues(paths)!,/known destination/);
-  assert.match(compareHeardClues([...paths].reverse())!,/Only the third name fits/);
+  assert.equal(compareHeardClues([...paths].reverse()),compareHeardClues(paths));
+  assert.doesNotMatch(compareHeardClues(paths)!,/third|left|middle|right|town|sea/);
   assert.equal(compareHeardClues([paths[0],paths[1].replace("sea","town")]),undefined);
   const traces=["The sign says only drum and flute bear traces of blue dye.",
     "The map says the middle and right paths bear traces of blue dye, and the right path is not flute."];

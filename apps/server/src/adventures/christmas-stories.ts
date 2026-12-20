@@ -67,7 +67,7 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     trace:"Scratches on the old hymnbook leave a line legible, Call the sails of silver.",
     record:"A rubbing of a sailor’s grave marker adds the next line, Guide the lost ones home.",
     truth:"The missing verse guided the ghost ship home. Its echoes ate the light.",
-    foes:"hungry echoes",threat:"They steal the last word of every shout and fling it back like hail.",loss:"Both crews wait outside the dark harbor.",
+    foes:"hungry echoes",threat:"The last word of every shout rattles back at you like hail.",loss:"Both crews wait outside the dark harbor.",
     choices:[
       ["silver","Guide the ghost ship home and leave the fishing fleet offshore until morning.","The silver lever rises and Silas sings both lines through the silver horn, drawing the ghost ship into port.","Silas bows to the silver sails as the fleet waits beyond the rocks. Later, the choir sings the names of the lost sailors every Christmas."],
       ["copper","Guide the fishing fleet in and leave the ghost ship at sea another year.","The copper lever rises and Silas sings the verse through the copper horn, guiding the fishing boats home.","Silas counts the boats as the ghost ship fades into fog. Later, the choir sings the names of the fishers and keeps a stall empty for the lost crew."]

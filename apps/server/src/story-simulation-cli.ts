@@ -110,7 +110,7 @@ const storyLanguage=PREPARED_ADVENTURES.find(a=>a.id===preparedAdventure)?.langu
 const generated = replay !== undefined ? z.object({scenario:ScenarioSchema,plan:CampaignPlanSchema,storyLanguage:StoryLanguageSchema.optional()})
   .parse(JSON.parse(readFileSync(replay,"utf8"))) :
   autonomous && generate ? await generateScenario(NewCampaignSchema.parse({
-   ...(preparedAdventure ? {preparedAdventure} : {
+    ...(preparedAdventure ? {preparedAdventure,alternatePuzzles:process.env.STORY_ALTERNATE_PUZZLES==="1" ? true : undefined} : {
      scenarioPrompt: process.env.STORY_SEED ?? "A village under a glass mountain must negotiate the cost of restoring daylight."}),
   length: "one-off", oneOffHours: hours, partyRange, levelRange: { min:level, max:level },storyLanguage,
 })).catch(liveFailure) : undefined;

@@ -60,7 +60,7 @@ import { deferredOutcomes, interruptedExchange, sharedRequest, unansweredRound }
 import { challengeAtVictory, rosterView } from "./story-roster";
 import { guardedMenu } from "./story-options";
 import { unavailableStations } from "./story-route";
-import { inputDecision } from "./story-puzzles";
+import { inputDecision, type preparedMove } from "./story-puzzles";
 
 export interface DmTurnResult {
   text: string;
@@ -118,7 +118,7 @@ export async function runDmTurn(args: SkillActions & {
   characterKnowledge?: CampaignPlay["characterKnowledge"];
   recordCharacterKnowledge?: (fact: string, characterIds: string[]) => string[];
   recordOutcomes?: (entries: NonNullable<StoryUpdate["outcomes"]>) => string | null;
-  preparedTest?: NonNullable<StoryUpdate["puzzle"]> & {pin?:string};
+  preparedTest?: ReturnType<typeof preparedMove>;
   localCheck?: boolean;
   previousDecisionKey?: string;
   recordQuestUpdate?: (questId: string, update: QuestUpdate) => { ok: true } | { ok: false; error: string };
@@ -834,7 +834,7 @@ export async function runDmTurn(args: SkillActions & {
         const lifted=test.reset && command(boundMove.action)==="lift peg";
         const single=!next && !notice && !lock && !solved &&
           args.plan?.preparation?.puzzles.filter(p=>p.areaId===local?.id).length===1;
-        const choice=single && (socket || lifted) ? socketDecision(puzzle,lifted ? undefined : boundMove.action) :
+        const choice=single && (socket || lifted) ? socketDecision(puzzle,lifted ? undefined : boundMove.action,test.reposition==="keep") :
           single && music && test.kind==="progress" && local && args.plan && heardPuzzleFacts(args.plan,test.index,args.memory,
             {areaId:local.id,location:local.name,witnesses:args.scene?.playerIds ?? context.party.flatMap(h=>h.playerId ? [h.playerId] : [])},
             history).length===2 ? clueDecision(puzzle,1) : undefined;

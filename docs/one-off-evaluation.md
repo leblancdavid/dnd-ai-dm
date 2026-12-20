@@ -20,6 +20,49 @@ imported into an isolated SQLite database. These are structural checks.
 Score actual play separately, including independent listening, intent
 audits, early disclosures and losses. Use `STORY_ADVENTURE` with the
 `ready-` ID and `STORY_HOURS` for the standard arrangement.
+Set `STORY_ALTERNATE_PUZZLES=1` with a flexible prepared ID to run
+the alternate arrangement. Use a separate output directory and keep
+its plan hash. A changed arrangement is a different plan.
+
+### First standard arrangement sweep (`f45cd8f`)
+
+All 36 plans loaded, using level 3, balanced parties of 6–8, Standard,
+cooperative mixed input, seed 211 and restart checks. Each story used
+the same seat count across durations. One synthetic game per cell
+cannot separate story effects from party size or establish repeatability.
+Scores are out of five, including unfinished games. Listener counts
+show **failures** / attempts. All 395 audited suggestions were executable.
+
+| Story or duration | Verified | Clean | Severe | Valid intents | Suggestions | Listener failures | Narration | Pacing | Payoff |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Missing Star | 4 | 3 | 0 | 43/43 | 38 | 1/60 | 4.00 | 4.75 | 5.00 |
+| Sleigh Express | 4 | 2 | 1 | 47/49 | 45 | 2/70 | 3.75 | 3.50 | 4.50 |
+| Gingerbread | 3 | 1 | 1 | 47/48 | 41 | 1/72 | 4.25 | 4.00 | 4.25 |
+| Frostgate | 2 | 1 | 2 | 54/60 | 53 | 1/60 | 4.00 | 3.25 | 3.25 |
+| Reindeer | 4 | 2 | 0 | 42/42 | 39 | 2/70 | 4.00 | 4.25 | 4.75 |
+| Gift of Thaw | 4 | 3 | 0 | 46/48 | 42 | 2/80 | 4.00 | 4.25 | 5.00 |
+| Snow Globe | 4 | 2 | 0 | 48/48 | 45 | 1/60 | 4.00 | 4.25 | 4.50 |
+| Twelve Nights | 4 | 4 | 0 | 54/58 | 54 | 0/70 | 4.00 | 3.75 | 4.75 |
+| Nutcracker | 3 | 2 | 0 | 43/43 | 38 | 1/80 | 4.00 | 4.25 | 4.50 |
+| 1 hour | 8 | 7 | 2 | 83/88 | 68 | 1/63 | 4.11 | 4.00 | 4.44 |
+| 2 hours | 8 | 3 | 1 | 78/79 | 73 | 5/118 | 4.00 | 4.44 | 4.56 |
+| 3 hours | 8 | 7 | 0 | 121/125 | 116 | 1/189 | 4.00 | 4.00 | 4.67 |
+| 4 hours | 8 | 3 | 1 | 142/147 | 138 | 4/252 | 3.89 | 3.67 | 4.33 |
+| Overall | 32 | 20 | 4 | 424/439 | 395 | 11/622 | 4.00 | 4.03 | 4.50 |
+
+Ten verified games failed listener audits; two more supplied the
+decisive path deduction. Unaided solves were 78/89. Coherence averaged
+4.78, participation 4.86, fairness 4.75 and engagement 3.92. The original
+one-hour benchmark had 26/28 clean games under an earlier evaluation;
+the two populations are unpaired.
+
+Frostgate's warning about echoes stealing words triggered the custody
+guard twice. `one-off-framework.test.ts` now checks the spoken warning
+against `checkStoryUpdate` across the catalog. Gingerbread stalled on a
+repeated socket placement. Preserve the setting and offer a clue comparison
+without repeating the previous decision. Nutcracker's three-hour bypass
+required a live ending; its checkpoint failed and the victory peal went
+unmentioned. Keep that failure in the baseline.
 
 ## Generated Christmas templates
 

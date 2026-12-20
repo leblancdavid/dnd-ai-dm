@@ -96,7 +96,7 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>, practice=false
   const hash = createHash("sha256").update(JSON.stringify([areaId,title,target,other,third])).digest();
   const circuits = [target,other,third];
   const inventory=`Names in ABC order: ${[...circuits].sort().join(", ")}.`;
-  const positionsBrief=`${inventory} Match one to each: left, middle, right.`;
+  const positionsBrief=`${inventory} Use clues for left, middle, right.`;
   const sources=seed.sources ?? (seed.device==="crossing" ? "survey" : "workshop");
   const [one,two]={
     workshop:["plaque","logbook"],testimony:["deposition","witness statement"],
@@ -190,7 +190,7 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>, practice=false
       solution:`${trail(deduction)} ${step}.`,fallback:`${bypass}. ${cost}`,
       hints:{notice:`Compare the ${one} with the ${two}.`,compare:trail(compare)},
       mechanics:{steps:[step],bypassCost:cost,
-        orientation:`To ${purpose.replace(/[.!]$/,"")}, reach the ${target}. The left, middle and right paths lead to different places. ${inventory} Which goes where? Test the footing safely from here. ${risk} Only the backup works.`,
+        orientation:`To ${purpose.replace(/[.!]$/,"")}, reach the ${target}. Left, middle and right paths go to different places. ${inventory} Use clues for order. Test the footing safely from here. ${risk} Only the backup works.`,
         rule:`Testing the ${tiled ? "first tile" : "shale"} is safe. Following a path commits the crossing.`,
         misconception:"The destinations are not listed in path order.",
         partialFeedback:"A foothold tells you nothing about the destination.",
@@ -216,7 +216,7 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>, practice=false
       solution:`${sockets(deduction)} ${select}, then pull the handle.`,
       hints:{notice:`Read both the ${one} and the ${two}.`,compare:sockets(compare)},
       mechanics:{socketBoard:{reset:"free",commit:"handle",previews:[...previews],...(!practice && {wrongCommit:"lock" as const})},
-        orientation:`To ${purpose.replace(/[.!]$/,"")}, find the ${target} socket. ${positionsBrief} Place the peg to preview a light on the glass strip. Lift to reset. Pull the handle to commit. ${practice ? "Wrong pulls allow free retries." : "A wrong pull locks the board until bypass."}`,
+        orientation:`To ${purpose.replace(/[.!]$/,"")}, find the ${target} socket. ${positionsBrief} Place the peg to preview a light on the glass strip. Lift to reset. Read both clues before pulling the handle. ${practice ? "Wrong pulls allow retries." : "Wrong pulls lock until bypass."}`,
         rule:practice ? "Resting the peg previews its channel’s color. A wrong commitment opens the demonstration for that channel and can be reset freely." :
           "The light identifies only the position. Lift the peg freely before pulling. A wrong pull locks the peg and handle until bypass.",
         misconception:"The colors distinguish positions, not their functions.",partialFeedback:"Lift the peg to clear the selection.",
@@ -231,7 +231,7 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>, practice=false
           {at:1,action:"Lift the peg",effect:"test",response:"The peg comes free. No socket is selected."},backup(1)]}};
   }
   const setup = `${pair} sit beside three spring keys. Each key pushes down the exposed pin beneath it. Pressing that pin directly has the same effect. Backup instructions read: “${bypass.replace(/[.!]$/,"")}. The price: ${cost}”`;
-  const orientation = `To ${purpose.replace(/[.!]$/,"")}, press the ${target} key. ${positionsBrief} Light tests are safe. A wrong press locks all keys and pins. Only the backup will work then. Read the ${one} and ${two}.`;
+  const orientation = `To ${purpose.replace(/[.!]$/,"")}, press the ${target} key. ${positionsBrief} Test a key safely to feel its spring. A wrong press locks all keys and pins until bypass. Read the ${one} and ${two}.`;
   const clues = evidence(plaque,book);
   const step = `Press the ${answer} key`;
   return {areaId,title,setup,clues,writtenSources,

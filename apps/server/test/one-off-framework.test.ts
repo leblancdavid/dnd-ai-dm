@@ -7,6 +7,7 @@ import { guardedMenu } from "../src/story-options";
 import { reviewCampaignEncounters, type RosterCache } from "../src/campaign-encounter-review";
 import { checkProseIssues, generateScenario } from "../src/scenario";
 import { battleWarning } from "../src/story-roster";
+import { checkStoryUpdate } from "../src/story-memory";
 import { bypassDecision, preparedMove, writtenClue } from "../src/story-puzzles";
 import { passageTerms } from "../src/story-passage";
 import { travelObstacle } from "../src/story-route";
@@ -90,7 +91,14 @@ test(`${entry.title}, ${hours}h: both arrangements survive storage and enforce t
     }
     const climax=plan.mainStory.climax!;
     const area=plan.encounters[climax.encounterIndex].areaId;
-    for(let size=2;size<=8;size++)assert.ok(battleWarning(plan,area,puzzles.length-1,size));
+    for(let size=2;size<=8;size++){
+      const menu=battleWarning(plan,area,puzzles.length-1,size);
+      assert.ok(menu);
+      // The warning shares the final move's narration. It must not
+      // introduce a second action, such as an unattributed transfer.
+      const view={areaId:area,location:plan.areas.find(a=>a.id===area)!.name,witnesses:["a"]};
+      assert.equal(checkStoryUpdate({},menu.warning,plan,emptyMemory(),view,[],[],["Look around"]),null);
+    }
     const routes=climax.routes!;
     assert.equal(routes.length,2);
     const progress={...play.progress!,currentAreaId:area};

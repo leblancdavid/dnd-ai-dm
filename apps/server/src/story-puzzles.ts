@@ -180,7 +180,7 @@ export function controlVocabulary(puzzle:Puzzle) {
 export function keyClarification(puzzle:Puzzle,intent:string,actor:string) {
   const match=intent.trim().match(/^(?:test|inspect|check) (?:the )?(left|middle|right) (?:spring )?key['’]s light[.!]?$/i);
   const device=puzzle.mechanics;
-  if (!match || !device?.keyBank?.directPins || !/\blight tests are safe\b/i.test(device.orientation ?? "") ||
+  if (!match || !device?.keyBank?.directPins || !/\b(?:light tests are safe|test a key safely to feel its spring)\b/i.test(device.orientation ?? "") ||
       /\b(?:lamp|glow|indicator|lights up)\b/i.test(`${puzzle.setup} ${device.orientation}`) ||
       !sides.every(side=>device.moves?.some(m=>!m.at && !m.locksUntilBypass && m.effect==="test" &&
         command(m.action)===`test ${side} key` && /pin stays still/i.test(m.response)))) return;
@@ -192,7 +192,7 @@ export function keyClarification(puzzle:Puzzle,intent:string,actor:string) {
 // The question describes the choice of action, never a favored setting.
 // Once the players have compared their clues, offer operations in physical
 // order. A test and an advance can both leave the peg seated.
-export function socketDecision(puzzle:Puzzle,setting?:string) {
+export function socketDecision(puzzle:Puzzle,setting?:string,repeated=false) {
   const m=puzzle.mechanics;
   const target=socketTarget(puzzle);
   if (m?.socketBoard?.reset!=="free" || m.socketBoard.commit!=="handle" ||
@@ -206,7 +206,8 @@ export function socketDecision(puzzle:Puzzle,setting?:string) {
   };
   const current=socketPreview(puzzle,setting);
   if (current) return {
-    question:`The peg is in the ${current.position} socket. The light only shows the position.${m.socketBoard.wrongCommit==="lock" ? " A wrong pull locks the board." : ""} Do you pull the handle or move the peg?`,
+    question:repeated ? `The peg is still in the ${current.position} socket.${m.socketBoard.wrongCommit==="lock" ? " A wrong pull locks the board." : ""} Do you want to compare the clues before pulling the handle?` :
+      `The peg is in the ${current.position} socket. The light only shows the position.${m.socketBoard.wrongCommit==="lock" ? " A wrong pull locks the board." : ""} Do you pull the handle or move the peg?`,
     suggestions:["Pull the handle",...sides.filter(s=>s!==current.position).map(s=>`Place the peg in the ${s} socket`)],
   };
 }
@@ -252,7 +253,7 @@ export function compareHeardClues(facts:string[],result?:string) {
   if(!a || !b || a[1]===b[1] || a[2]!==b[2] || a[3].startsWith("cannot")===b[3].startsWith("cannot")) return;
   if(a[2]==="path" && clauses.every(c=>c?.[3].endsWith(" to")))
     return a[4]===b[4] ? undefined :
-      "One path has a known destination. The other path in the clues loses two names: the one already taken and the one ruled out. Only the third name fits.";
+      "Which clue gives a known destination? What does the other clue rule out?";
   const verb=a[2]==="socket" && clauses.every(c=>c?.[3].includes("play")) ? "plays" : "controls";
   return `One clue tells you what a ${a[2]} ${verb}. The other rules out just one possibility for a different ${a[2]}. Try naming what still fits there.`;
 }
@@ -675,7 +676,8 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
   if (placement) return !setting && !!socketPreview(puzzle,action) && selected(action,placement,puzzle);
   const request = namedControl(operation(intent,puzzle),puzzle);
   if (puzzle.mechanics?.keyBank) {
-    const spring=request.match(/^test (?:the )?(left|middle|right) key['’]s spring(?: for (?:the )?(\p{L}+))?[.!]?$/iu);
+    const spring=request.match(/^test (?:the )?(left|middle|right) key['’]s spring(?: for (?:the )?(\p{L}+))?[.!]?$/iu) ??
+      (puzzle.mechanics.keyBank.directPins ? request.match(/^test (?:the )?(left|middle|right) (?:key )?spring(?: for (?:the )?(\p{L}+))?[.!]?$/iu) : null);
     if(spring?.[2] && !circuits(puzzle)?.includes(spring[2].toLowerCase())) return false;
     const safe=spring ?? request.match(/^(?:safely )?light[ -]test (?:the )?(left|middle|right) (?:spring )?key[.!]?$/i) ??
       request.match(/^test (?:the )?(left|middle|right) (?:spring )?key['’]s light without pressing it[.!]?$/i) ??
