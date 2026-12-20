@@ -9,7 +9,7 @@ import { teamBonus } from "./story-roster";
 import { recordDetour, travelObstacle, travelParty } from "./story-route";
 import { preparations,readyRoute } from "./story-readiness";
 import { preparedSequence, command, completed, completedIntent, directRequest, interpret, matchesAction, objectiveCommand, subjectMatch, checkSetback, witnessedResult, confirmsVerb, causalResult, followThrough, helpAndAsk, nonEvent, thwarted } from "./story-intent";
-import { clauses, contestedActions, deliveryTarget, permissionRequest, reciprocal, recordTransfer, servingQuote, sharedServing, stepEvidence, transfer, transferEvidence } from "./story-operations";
+import { clauses, contestedActions, deliveryTarget, gatheredShares, permissionRequest, reciprocal, recordTransfer, servingQuote, sharedServing, stepEvidence, transfer, transferEvidence } from "./story-operations";
 import { applyFollowUps, branchEffects, climaxArea, oppositionAt, witnessedTerms } from "./story-director";
 import { commitsChoice, preparedMove, requestsControl } from "./story-puzzles";
 import { heroStatus } from "./story-benefits";
@@ -1220,11 +1220,12 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
   const contested = contestedActions(round.actions,actors);
   const gift=sharedServing(round.actions.map(a=>a.text));
   if (gift && actors?.length===2 && witnesses && !simulated && !round.results.length &&
+      (!gift.shares || gatheredShares(memory,gift.item,location,witnesses,round.actions.map(a=>a.playerId),actors)) &&
       !memory.custody?.some(c=>c.item===gift.item) && round.actions.every((a,i)=>a.actionId &&
         witnesses.includes(a.playerId) && !records.some(r=>r.actionId===a.actionId && !openAction(r)) &&
         outcomes?.some(o=>o.action===i && o.status==="resolved" && o.together?.includes(1-i) &&
           o.quote===servingQuote(gift,actors)))) {
-    (memory.custody??=[]).unshift({item:gift.item,holder:gift.holder,owner:gift.holder,mode:"handoff",
+    (memory.custody??=[]).unshift({item:gift.item,holder:gift.holder,...(!gift.shares && {owner:gift.holder}),mode:"handoff",
       quote:servingQuote(gift,actors),witnesses,areaId:areaId??undefined});
   }
   for (const [i,a] of round.actions.entries()) if (!records.some(r => r.actionId === a.actionId && r.status!=="pending") &&

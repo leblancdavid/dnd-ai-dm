@@ -1134,7 +1134,7 @@ export async function runDmTurn(args: SkillActions & {
       JSON.stringify(args.skillActions.map(({ characterId, text, playerId, actionId, plannedCheck }, index) => ({
         index, hero: context.party.find(h => h.id === characterId)?.name, text,
         direction: exactObjective ? `For success output ONLY this paragraph verbatim: ${preparedResult} Cite all of it as resolved. Preserve any real physical block. The offered route already defines the action and its price.` :
-          gift ? joint ? `If the serving is available and safe, narrate ONLY “${joint}” once. Resolve both with together:[0,1] citing paragraph 0. Otherwise state the obstacle for each hero.` :
+          gift ? joint ? `If the handoff is available and safe, narrate ONLY “${joint}” once. Resolve both with together:[0,1] citing paragraph 0. Otherwise state the obstacle for each hero.` :
             "Clarify the source and recipient before giving anything. Leave each offer open." :
           interpret(text).verb==="approach" && !interpret(text).clarify ?
           "Describe movement toward the requested target and what is within reach, or the established obstacle. Approaching alone does not take, release or transfer anything." :

@@ -501,10 +501,14 @@ export function recordTransfer(memory:NarrativeMemory, actor:string, text:string
   return event;
 }
 
-// Two identical requests for an indefinite serving can describe one act of
-// hospitality. Never combine unique property, purchases or counted stacks.
+// Candidates for one joint handoff. Validation still requires a witnessed
+// hospitality request or two distinct successful gathering receipts.
 export function sharedServing(intents:string[]) {
   if (intents.length!==2 || intents[0]!==intents[1]) return;
+  const shares=intents[0].trim().match(/^hand the ([\p{L}]+ [\p{L}]+s) you have to (\p{L}+(?: \p{L}+)?)[.!]?$/iu);
+  if(shares && !/(?:ss|us|is)$/i.test(shares[1]) &&
+      !/^(?:all|both|only|last|same|two|three|four|five|six|seven|eight|nine|ten) /i.test(shares[1]))
+    return {item:command(shares[1]),recipient:shares[2],holder:command(shares[2]),shares:true as const};
   const match=intents[0].trim().match(/^give (\p{L}+(?: \p{L}+)?) (a (?:cup|glass|bowl|plate|slice|piece) of [\p{L}]+)[.!]?$/iu);
   const gift=match && transfer(intents[0]);
   if (!match || !gift || gift.destination!==command(match[1]) || gift.item!==command(match[2]) ||
@@ -513,7 +517,38 @@ export function sharedServing(intents:string[]) {
 }
 
 export function servingQuote(gift:NonNullable<ReturnType<typeof sharedServing>>,actors:string[]) {
+  if(gift.shares) return `${actors.join(" and ")} each hand ${gift.recipient} the ${gift.item} they gathered.`;
   return `${actors.join(" and ")} give ${gift.recipient} ${gift.serving} together.`;
+}
+
+// Only the most recent completed work of each giver can establish a
+// separate share. Never infer ownership from another seat's offer.
+export function gatheredShares(memory:NarrativeMemory|undefined,item:string,location:string,
+  witnesses:string[],ids:(string|undefined)[],actors:string[]) {
+  const noun=item.split(" ").at(-1)!;
+  if(!memory || !/^\p{L}+ \p{L}+s$/u.test(item) || ids.length!==2 || new Set(ids).size!==2 ||
+      actors.length!==2 || new Set(actors.map(command)).size!==2 ||
+      memory.custody?.some(c=>c.item.split(" ").some(w=>w===noun || `${w}s`===noun)) ||
+      memory.world?.some(f=>command(f.subject)===item)) return false;
+  const records=ids.map(id=>memory.actions?.find(a=>a.playerId===id && a.status!=="pending"));
+  if(!records[0]?.actionId || records[0].actionId===records[1]?.actionId ||
+      !records.some((a,i)=>command(a?.evidence ?? "").startsWith(`${command(actors[i])} gathers more ${item}`))) return false;
+  return records.every((a,i)=>{
+    if(!a?.actionId || !a.check || a.conflict || a.status!=="success" || a.location!==location ||
+        !witnesses.includes(a.playerId) || !witnesses.every(id=>a.witnesses?.includes(id)) ||
+        ![ `help gather ${item}`,`gather ${item}` ].includes(command(a.intent))) return false;
+    const words=command(a.evidence ?? "");
+    const actor=command(actors[i]);
+    const start=["gathers","gathers more","catches"].map(v=>`${actor} ${v} ${item}`)
+      .find(prefix=>`${words} `.startsWith(`${prefix} `));
+    if(!start) return false;
+    const rest=words.slice(start.length).trim();
+    if(!rest) return true;
+    if(/\b(?:but|except|only|without|drops?|loses?|gives?|returns?|leaves?|spends?|fails?|cannot|not|never|passes|sends?|puts?|sells?|steals?|takes?|hands? (?:over|them|it))\b/.test(rest)) return false;
+    return /^(?:from|off|into|in) [\p{L} -]+$/u.test(rest) &&
+      (rest.endsWith(`in ${actor} s hands`) || rest.split(" ").length<=4) ||
+      /^before [\p{L} -]+ and gathers them (?:from|off|into|in) [\p{L}-]+$/u.test(rest);
+  });
 }
 
 // Match incompatible operations on a shared target before either can commit.

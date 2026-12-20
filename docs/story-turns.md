@@ -103,6 +103,14 @@ witnessed being bypassed at its exact price. That choice is no longer
 available even after healing. Preserve the cost and block the stale move;
 see the downed hero test in `story-key-bank.test.ts`.
 
+For “Hand the ripe apples you have to Mara”, two heroes can each
+contribute a share. `gatheredShares` requires a separate successful,
+witnessed gathering as each giver's latest work at this location.
+`requestedServing` checks the local recipient. `trackActions` records
+one combined handoff with no inferred quantity or change of ownership.
+Keep missing evidence, disputed custody and a unique object out of
+this path. See the harvest regression in `story-state.test.ts`.
+
 `combatChallenge` scores protection from each hero's hit points at victory.
 Healing a fallen hero before the last blow can earn it. `challengeAtVictory`
 corrects older claims about standing throughout combat for the narrator

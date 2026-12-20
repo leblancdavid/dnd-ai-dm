@@ -5,7 +5,7 @@ import { characterNarrationName } from "./story-narration";
 import { actorMention, causalResult, command, completed, confirmsVerb, directRequest, inspectionKey, interpret, matchesAction as matches, objectiveCommand, surveyRequest, thwarted, witnessedResult, words } from "./story-intent";
 import { currentFact, decisionKey, openAction, superseded, unverifiedEnding } from "./story-state";
 import { freeEvidence, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
-import { servingQuote, sharedServing } from "./story-operations";
+import { gatheredShares, servingQuote, sharedServing } from "./story-operations";
 import { groupInspection, helpCommand } from "./moving-items";
 import { inspectedGroupResult, preparedBenefits } from "./story-benefits";
 import { battleWarning, challengeAtVictory, earnedTeamBonus, teamBonus } from "./story-roster";
@@ -677,6 +677,8 @@ export function requestedServing(plan:CampaignPlan,memory:NarrativeMemory|undefi
       !contacts[0].names.includes(gift.holder) || party.some(h=>command(h.name).split(" ")[0]===gift.holder) ||
       memory?.custody?.some(c=>c.item.split(" ").some(w=>gift.item.split(" ").includes(w) && w!=="of"))) return;
   const npc=contacts[0].index;
+  if(gift.shares) return gatheredShares(memory,gift.item,view.location,view.witnesses,actorIds,names)
+    ? servingQuote(gift,names) : undefined;
   const substance=gift.item.split(" ").at(-1)!;
   const request=new RegExp(`^(?:${substance},? please|please (?:bring|give) me ${gift.serving})[.!?]`,"iu");
   const heard=memory?.relationships?.some(r=>r.npc===npc && r.facet==="disclosed" &&

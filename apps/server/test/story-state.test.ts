@@ -17,7 +17,7 @@ import { advanceDevelopments, availableRoutes, checkDisposition, currentFact, de
   storyReminder, trackActions, withdrawCheck, withdrawIntent } from "../src/story-state";
 import { checkpointExcerpt, spokenNames } from "../src/story-narration";
 import { missingSetting, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, resumeOperation, writtenClue } from "../src/story-puzzles";
-import { bindCustody, clauses, conflict, interactions, transfer, waitingHandoff, witnessedPickup } from "../src/story-operations";
+import { bindCustody, clauses, conflict, interactions, sharedServing, transfer, waitingHandoff, witnessedPickup } from "../src/story-operations";
 import { accessChallenge, availableCover, benefitError, challengeId, preparedBenefits, recordedOutcomes, saveBenefits } from "../src/story-benefits";
 import { localContacts, pairedObservations, recalledAnswers, retireOpposition, witnessedReplies, witnessedTerms } from "../src/story-director";
 import { npcPresence } from "../src/story-presence";
@@ -2232,6 +2232,45 @@ test("victory cannot leave an unfinished request waiting for a dead player to wi
   assert.equal(blockAfterDeath(play,party,"victory"),false);
   assert.deepEqual(memory.actions.map(a=>a.status),["blocked","deferred","deferred","pending-effect","awaiting-roll"]);
   assert.equal(memory.actions[0].evidence,"Ada stopped at the cellar door.");
+});
+
+test("two witnessed harvests can be handed over together without duplicating a unique item",()=>{
+  const {plan,memory}=fixture();
+  const view={areaId:"inn",location:"Inn",witnesses:["a","b"]};
+  const names=["Ada","Ben"];
+  const party=names.map((name,i)=>({name,playerId:view.witnesses[i],hp:10})) as Character[];
+  const intents=names.map(()=>"Hand the ripe apples you have to Mara.");
+  const actions=intents.map((text,i)=>({playerId:view.witnesses[i],text,actionId:`give-${i}`}));
+  const round={actions,party:true,results:[]};
+  const quote="Ada and Ben each hand Mara the ripe apples they gathered.";
+  const outcomes=[0,1].map(action=>({action,quote,status:"resolved" as const,together:[0,1]}));
+  const check=()=>checkStoryUpdate({outcomes},quote,plan,memory,view,[],party,intents,view.witnesses);
+  assert.ok(check());
+  memory.actions=names.map((name,i)=>({actionId:`pick-${i}`,playerId:view.witnesses[i],status:"success",
+    intent:"Gather the ripe apples.",evidence:`${name} gathers ripe apples from the grass.`,check:"Successful check",
+    location:view.location,witnesses:view.witnesses}));
+  const second=memory.actions[1];
+  assert.ok(check());
+  second.evidence="Ben gathers more ripe apples.";
+  second.witnesses=["b"];
+  assert.ok(check());
+  second.witnesses=view.witnesses;
+  second.evidence="Ben gathers more ripe apples but drops them.";
+  assert.ok(check());
+  second.evidence="Ben gathers more ripe apples.";
+  memory.custody=[{item:"ripe apples",holder:"cora",mode:"possession",witnesses:view.witnesses,quote:"Cora holds the apples."}];
+  assert.ok(check());
+  memory.custody=[];
+  trackActions(memory,view.location,round,undefined,undefined,false,false,view.witnesses,names,view.areaId);
+  assert.equal(checkDisposition(round,outcomes,names),null);
+  assert.equal(check(),null);
+  trackActions(memory,view.location,round,outcomes,undefined,false,false,view.witnesses,names,view.areaId);
+  assert.equal(memory.custody.length,1);
+  assert.equal(memory.custody[0].holder,"mara");
+  assert.equal(memory.custody[0].owner,undefined);
+  assert.ok(check());
+  assert.ok(conflict(actions.map(a=>({...a,text:"Hand the brass compass you have to Mara."}))));
+  assert.equal(sharedServing(intents.map(t=>t.replace("."," if paid."))),undefined);
 });
 
 test("matching hospitality requests require one witnessed gift, not a conflict or two transfers",()=>{

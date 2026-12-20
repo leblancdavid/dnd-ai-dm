@@ -333,7 +333,8 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
     const line=plan && view && requestedServing(plan,memory,view,gift,party,actorIds);
     if (!line || spoken!==line || update.outcomes.length!==2 || update.outcomes.some(o=>o.status!=="resolved" ||
           o.quote!==line || o.together?.length!==2 || !o.together.includes(0) || !o.together.includes(1)))
-      return "A shared serving needs one witnessed request and one joint handoff. Otherwise clarify the source or recipient.";
+      return gift.shares ? "Require two witnessed gatherings and one joint handoff. Otherwise clarify who holds each share." :
+        "A shared serving needs one witnessed request and one joint handoff. Otherwise clarify the source or recipient.";
     sharedLine=line;
   }
   for (const entry of update.outcomes ?? []) {
