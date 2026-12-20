@@ -115,6 +115,13 @@ in its saved arrival description. Narration, coherence and payoff each
 averaged 4; pacing averaged 3.67. These runs reused plans and cannot
 establish fresh generation reliability.
 
+At `a9ba3cd` (version 17) frozen Reindeer and Gift of Thaw both
+finished cleanly with no severe reviews, 32/33 correct and valid
+intentions, 29/29 executable suggestions and eight unaided solves.
+The Reindeer listener heard a question in place of the requested
+comparison. `compareHeardClues` now explains how the two statements
+narrow the possibilities without naming the answer.
+
 Fresh Nutcracker trials at `da4decf` verified all four durations with
 59/59 correct and valid intentions and 51/51 executable suggestions.
 One, two and four hours were clean. Three hours had a severe review:
