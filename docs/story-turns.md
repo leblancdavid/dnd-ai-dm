@@ -766,6 +766,13 @@ can otherwise leave a party asking fallen guards for permission. Victory
 alone proves neither death nor travel. See the Warehouse Towpath test
 in `story-key-bank.test.ts`.
 
+When a player names a supply and its intended exit, `bypassDecision`
+can quote the prepared pouring action if the cost explicitly spends
+that supply and opens that exit. “Use the bottle of oil to open the
+canal gate” still needs price confirmation. Pouring oil somewhere else
+is a distinct request. See the canal gate regression in
+`story-key-bank.test.ts`.
+
 When “Heal Lin” is deferred for a spell choice, a later public “Cast
 Cure Wounds on Lin” can settle both records. `applyRoundEffects` checks
 the resolver's caster, target, spell and positive recovery. The original
@@ -774,6 +781,14 @@ control state and audience. `finishHealingRequest` links it to the
 specific action so the ending does not demand withdrawal. Replay uses
 the saved spell result; narration alone cannot settle it. See
 `story-simulation-healing.test.ts`.
+
+`openingGreeting` can resolve a joint introduction even when the
+prepared follow-up is generic. `localProposal` grounds that question
+in the visible role before `ask_player` checks it. Keep the original
+suggestions and validate them normally. For a more specific search,
+`investigationChallenge` can combine a prepared surface and the full
+landmark in the same check reason. See the pilot and cargo bench cases
+in `story-key-bank.test.ts`.
 
 `preservesPassengers` filters both the DM's proposed journey options
 and the saved clarification. When a player asks a guide to bring a

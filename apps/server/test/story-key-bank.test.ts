@@ -556,6 +556,11 @@ test("joint greetings use only the unique visible speaker's unconditional introd
     }
   }
   assert.equal(greet("Talk to the person in the red cap."),undefined);
+  area.observations[0].question="What would you like to do?";
+  const generic=greet(request);
+  assert.ok(generic?.kind==="decision");
+  assert.equal(generic.prompt.question,"What do you do after talking to the pilot?");
+  assert.deepEqual(generic.prompt.suggestions,area.observations[0].suggestions);
   assert.equal(greet("Talk to the pilot and take the rope."),undefined);
   memory.openingAccount.witnesses=["a"];
   assert.equal(greet(request),undefined);
@@ -796,6 +801,23 @@ test("an impossible demand can become a separate guarded passage offer without g
     assert.equal(currentOption({...scene,memory:saved},action),!success);
     assert.equal(saved.defeatedEncounters,undefined);
   }
+});
+
+test("a qualified search needs both the prepared surface and the named landmark",()=>{
+  const {plan,from,to}=guardedRoute();
+  const check={skill:"investigation" as const,dc:10,reason:"Look carefully beneath the cargo bench"};
+  const task={check,areaId:from,commands:["Search under the bench","Examine the sand under the bench"],
+    trigger:"The crew searches the sand.",success:"A seal lies in the sand.",setback:"A footprint remains."};
+  plan.mainStory.milestones[0].skillChallenges=[task];
+  const bind=(text:string,place=from)=>actionCheckId(plan,place,{playerId:"a",text},check);
+  const search="Search the sand under the cargo bench.";
+  assert.equal(bind(search),"check:0:0");
+  assert.equal(bind(search,to),null);
+  assert.equal(bind(search.replace("cargo","other")),null);
+  assert.equal(bind(search.replace("sand","box")),null);
+  assert.equal(bind(search+" Take the seal."),null);
+  plan.mainStory.milestones[0].skillChallenges.push({...task});
+  assert.equal(bind(search),null);
 });
 
 test("an unresolved encounter survives detours and discoveries without replacing the party's options",()=>{
@@ -1637,6 +1659,23 @@ test("an abbreviated purpose keeps the chosen position and a guarded alternative
   assert.ok(offer.question.includes(puzzle.mechanics.bypassCost));
   assert.equal(move(offer.suggestions[0])?.kind,"bypassed");
   assert.equal(move("Release the counterweight and accept the ropes snap."),undefined);
+});
+
+test("naming a consumable and its exact gate offers a price without pouring it",()=>{
+  const puzzle=compileKeyBank({...seed,bypass:"Pour the oil into the funnel",
+    cost:"The oil is spent and the canal gate opens to the quay."});
+  const {blueprint}=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}});
+  blueprint.preparation.puzzles=[puzzle];
+  const plan=CampaignPlanSchema.parse({...blueprint,length:"one-off",oneOffHours:1,partyRange:{min:2,max:2},ruleset:RULESET});
+  const request="Use the bottle of oil to open the canal gate.";
+  assert.ok(isControlRequest(plan,"inn",request));
+  assert.equal(preparedMove(plan,"inn",request,new Set()),undefined);
+  const offer=bypassDecision(puzzle,request,"Iris")!;
+  assert.ok(offer.question.includes(puzzle.mechanics.bypassCost));
+  assert.equal(preparedMove(plan,"inn",offer.suggestions[0],new Set())?.kind,"bypassed");
+  for(const other of [request.replace("oil","water"),request.replace("canal","garden"),
+    "Pour the oil onto the stones.","Use the oil to open the canal gate if safe."])
+    assert.equal(bypassDecision(puzzle,other,"Iris"),undefined);
 });
 
 test("a spare named in the bypass cost prompts confirmation without authorizing the damage",()=>{

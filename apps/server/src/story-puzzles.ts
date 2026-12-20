@@ -1085,6 +1085,11 @@ function bypassRequest(intent:string,action:string,cost?:string) {
   const gerund=verb.replace(/e$/,"")+"ing";
   const request=command(intent).replace(/^continue (\p{L}+) /u, (whole,v)=>v===gerund ? `${verb} ` : whole)
     .replace(/^(\p{L}+) marked /u,"$1 ");
+  // A player can name the expendable and intended result without knowing
+  // where to pour it. Offer the actual operation and cost, never execute it.
+  const use=request.match(/^use (?:(?:bag|sack|jar|bottle|bucket) of )?([\p{L}-]+) to open ([\p{L} -]+)$/u);
+  if(use && cost && verb==="pour" && object[0]===use[1] && object[1]==="into" &&
+      command(cost).startsWith(`${use[1]} is spent and ${use[2]} opens `)) return true;
   // A spare identified by the price may prompt a quote, never payment.
   if (cost && ` ${command(cost)} `.includes(` spare ${object.at(-1)} `) &&
       request.replace(/^(\p{L}+) spare /u,"$1 ").split(" to ")[0]===label) return true;
@@ -1430,7 +1435,7 @@ export function requestsControl(p:Puzzle,text:string) {
   return !!(handleRequest(p,text) || keySweep(p,text) || unnamedControl(p,text) || missingSetting(p,text) || p.mechanics?.moves?.some(m => {
       const request = command(namedControl(operation(text,p),p));
       const label = command(m.action);
-      if (m.effect === "bypass") return bypassRequest(request,label) || request===label || request.startsWith(`${label} `);
+      if (m.effect === "bypass") return bypassRequest(request,label,p.mechanics?.bypassCost) || request===label || request.startsWith(`${label} `);
       if (/^pull (?:signal )?lever$/.test(label) && /^pull (?:signal )?lever(?: |$)/.test(request)) return true;
       if (label==="pull lever" && /^leave selector at \w+ and send signal$/.test(request)) return true;
       if (label === "pull handle" && /^pull (?:shutter )?handle(?: |$)/.test(request)) return true;

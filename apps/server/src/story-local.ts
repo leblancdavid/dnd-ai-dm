@@ -68,7 +68,7 @@ function openingGreeting({plan,area,memory,actions,results}:LocalRound,names:str
   if(quote.length>400) return;
   const outcomes=actions.map((_,action)=>({action,quote,status:"resolved" as const,
     ...(actions.length===2 && {together:[0,1]})}));
-  return {quote,outcomes,entry};
+  return {quote,outcomes,entry,description:request[1]};
 }
 
 // Several seats may request the same intervention. The NPC's authored
@@ -455,8 +455,13 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
     ({kind:"decision",text,prompt:{playerId:null,question,suggestions,suggestionChecks:suggestions.map(()=>null),story:{outcomes}}});
 
   const greeting=!danger && !conflict && !battleWon && openingGreeting(turn,names,witnesses);
-  if(greeting && valid(greeting.quote,{outcomes:greeting.outcomes}))
-    return shared(greeting.quote,greeting.entry.question,greeting.entry.suggestions,greeting.outcomes);
+  if(greeting && valid(greeting.quote,{outcomes:greeting.outcomes})) {
+    const {question,suggestions}=greeting.entry;
+    const key=decisionKey(question);
+    return shared(greeting.quote,key && key!==turn.previousDecisionKey ? question :
+      `What do you do after talking to the ${greeting.description}?`,
+      suggestions,greeting.outcomes);
+  }
 
   // Leaving room for a conversation neither starts it nor settles it.
   const space=actions[0].text.trim().match(/^give ([\p{L}’'-]+) and ([\p{L}’'-]+) (?:a quiet moment|some space|space) to talk[.!]?$/iu);

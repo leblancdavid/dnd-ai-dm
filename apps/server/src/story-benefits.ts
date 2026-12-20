@@ -70,6 +70,19 @@ function investigation(text:string) {
 }
 
 export function investigationChallenge(plan:CampaignPlan,area:string,text:string) {
+  // A longer description can identify the surface in one command and
+  // the full landmark in the check reason. Require both on the same task.
+  const search=text.trim().match(/^search the ([\p{L}-]+) (?:under|beneath) the ([\p{L}-]+ [\p{L}-]+)[.!]?$/iu);
+  if(search && !interpret(text).clarify) {
+    const surface=command(search[1]),landmark=command(search[2]);
+    const noun=landmark.split(" ").at(-1);
+    const tasks=plan.mainStory.milestones.flatMap(m=>m.skillChallenges?.filter(c=>
+      c.check.skill==="investigation" && !c.coverAt && challengeArea(plan,m.areaId,c)===area &&
+      ["under","beneath"].some(prep=>command(c.check.reason).endsWith(` ${prep} ${landmark}`)) &&
+      c.commands?.some(s=>command(s)===`search under ${noun}`) &&
+      c.commands.some(s=>["examine","search","inspect"].some(v=>command(s)===`${v} ${surface} under ${noun}`))) ?? []);
+    if(tasks.length===1) return tasks[0];
+  }
   // A comparison can qualify a single authored command with two surfaces.
   // Require the exact pair in the same local trigger, not two independent
   // keyword hits or an additional operation after "and".

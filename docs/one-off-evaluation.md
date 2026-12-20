@@ -26,6 +26,14 @@ history, seven attempts, reversible test, commitment and independent
 deduction checks. No station name, solution or clue boundary is supplied.
 Passage verification follows version 9. Do not pair across versions.
 
+Five targeted frozen games at `b2f0789` (Twelve Nights and Sleigh at
+three hours; Nutcracker, Frostgate and Gingerbread at four) all verified
+and finished cleanly. They had 123/129 valid intentions, 103/103
+executable suggestions, all puzzles solved unaided and no failed
+listener trials. Narration averaged 3.4, coherence 4, pacing 2.8 and
+payoff 3.2. Gingerbread scored 2 on pacing. This is a reminder to check
+severe reviews independently even when every game ends cleanly.
+
 Version 11 exposes the live `cast_spell` resolver for a single public
 “Cast Cure Wounds on Gia” or “Use Healing Word on Gia” request. Earlier
 simulations could offer healing but only exposed checks and decisions.
