@@ -175,6 +175,13 @@ before applying any corrections. Never remove a route condition to make
 a consequence reachable. The mill shelter test in `story-state.test.ts`
 checks that invalid revisions leave the original draft intact.
 
+When a route promises a remote effect, repairing its short result alone
+can leave an unearned delivery. For example, the far buoy can answer a
+bell if a cord connects them. `dependencyPassages` also offers the
+finale inventory and pre-choice explanation for that repair. Rehearse
+the revised cause on both puzzle paths; a communication channel alone
+does not prove that anyone spoke, agreed or traveled.
+
 At `0fdcfd8`, version 6, three frozen-plan retests verified all three
 endings, 46/46 correct and valid intentions and 36/36 executable
 suggestions. Gift of Thaw (one hour) finished clean. Twelve Nights

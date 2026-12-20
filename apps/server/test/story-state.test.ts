@@ -164,6 +164,15 @@ test("a rehearsal can repair named passages without rewriting the cast, controls
   assert.ok(!handoff.schema.safeParse({line0:"a".repeat(211)}).success);
   const fixed=handoff.apply(["Use the winch here to lower the line into the water."]);
   const original=draft.blueprint.mainStory.climax.routes![0].objective!;
+  const remote=dependencyPassages(draft,["story.climax.routes[0].objective.result: No signal reaches the far shore."])!;
+  const bell=draft.blueprint.areas.findIndex(a=>a.id==="bell");
+  assert.deepEqual(remote.passages.map(p=>p.path),["story.climax.routes[0].objective.result",
+    "story.climax.routes[0].objective.explanation",`areas[${bell}].objects`]);
+  const connected=remote.apply(["The bell rings and the far buoy answers.",
+    "The clapper tugs the buoy line as it rings.",draft.blueprint.areas[bell].geography!.objects+" A cord runs to the far buoy."]);
+  assert.deepEqual(connected.blueprint.mainStory.climax.routes![0].objective!.commands,original.commands);
+  assert.deepEqual(connected.blueprint.mainStory.climax.routes![1],draft.blueprint.mainStory.climax.routes![1]);
+  assert.deepEqual(connected.blueprint.npcs,draft.blueprint.npcs);
   const depleted=dependencyPassages(draft,["story.climax.routes[0].objective.result: The bypass already consumed the fuel."])!;
   const result="The winch locks and the line drops into the water.";
   const explanation="The counterweight turns the winch even with an empty fuel tank.";
