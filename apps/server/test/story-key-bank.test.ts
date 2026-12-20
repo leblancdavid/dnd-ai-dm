@@ -1556,6 +1556,7 @@ test("an environmental crossing hides the route until chosen and binds evidence 
   assert.equal(unnamedControl(puzzle,"Test the footing cautiously from the fork.")?.positions.length,3);
   for (const position of positions) {
     const tap=preparedMove(plan,"inn",`Test the footing of the ${position} path from here.`,new Set())!;
+    assert.deepEqual(preparedMove(plan,"inn",`Test the ${position} path’s footing safely.`,new Set()),tap);
     assert.deepEqual(preparedMove(plan,"inn",`Test the footing of the ${position} path safely from here.`,new Set()),tap);
     assert.deepEqual(preparedMove(plan,"inn",`Test the footing on the ${position} path safely from the fork.`,new Set()),tap);
     assert.equal(preparedMove(plan,"inn",`Test the footing on the ${position} path safely from the fork and follow it.`,new Set()),undefined);

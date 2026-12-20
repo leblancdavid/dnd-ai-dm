@@ -1050,6 +1050,10 @@ For a safe path preview, a named destination is a hypothesis. Require
 the side and a listed destination when one is supplied. Never confirm
 the far end in the response. A greeting can use the first occupation
 in a compound role if the opening and public introduction both name it.
+`compareHeardClues` can relate two matching marks, a fixed destination
+and an exclusion, or a note with an earlier and later neighbor. It uses
+only the two heard statements. Keep the position, pitch and final
+deduction out of its guidance. See `prepared-adventure.test.ts`.
 See the musical exchange and socket tests in `story-key-bank.test.ts`.
 
 For a socket puzzle, put public labels and the requested function in

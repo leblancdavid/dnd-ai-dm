@@ -227,9 +227,20 @@ export function compareHeardClues(facts:string[],result?:string) {
       return "The footing tells you where you can stand. The clues tell you where the paths lead.";
     return;
   }
-  const clauses=facts.map(f=>f.match(/^The [\p{L} -]+ says the (left|middle|right) (socket|key) (plays|serves|cannot play|cannot serve) (?:the )?[\p{L}-]+\.$/u));
+  const notes=facts.map(f=>f.match(/^The (?:score|diary) says the (low|middle|high) note came (before|after) the (low|middle|high) note\.$/));
+  const [one,two]=notes;
+  if(one && two && one[1]===two[1] && one[2]!==two[2] && new Set([one[1],one[3],two[3]]).size===3)
+    return "Both clues start with the same note. It needs a note on each side of it. Which note comes before it?";
+  const labels=facts.map(f=>f.match(/^The [\p{L} -]+ says only ([\p{L}-]+) and ([\p{L}-]+) (bear traces of blue dye|gave two clicks in the last bench test|carry a crescent mark)\.$/u)).find(Boolean);
+  const pair=facts.map(f=>f.match(/^The [\p{L} -]+ says the (left|middle|right) and (left|middle|right) (path|key|socket)s (bear traces of blue dye|gave two clicks in the last bench test|carry a crescent mark), and the (left|middle|right) \3 is not ([\p{L}-]+)\.$/u)).find(Boolean);
+  if(labels && pair && labels[3]===pair[4] && labels[1]!==labels[2] && pair[1]!==pair[2] &&
+      [pair[1],pair[2]].includes(pair[5]) && [labels[1],labels[2]].includes(pair[6]))
+    return `You have two names for two ${pair[3]}s. One name is ruled out for one of them. Which name must go there?`;
+  const clauses=facts.map(f=>f.match(/^The [\p{L} -]+ says the (left|middle|right) (socket|key|path) (plays|serves|leads to|cannot lead to|cannot play|cannot serve) (?:the )?[\p{L}-]+\.$/u));
   const [a,b]=clauses;
   if(!a || !b || a[1]===b[1] || a[2]!==b[2] || a[3].startsWith("cannot")===b[3].startsWith("cannot")) return;
+  if(a[2]==="path" && clauses.every(c=>c?.[3].endsWith(" to")))
+    return "One path has a known destination. Set that name aside. Which of the two remaining names does the other clue rule out?";
   const verb=a[2]==="socket" && clauses.every(c=>c?.[3].includes("play")) ? "plays" : "controls";
   return `One clue tells you what a ${a[2]} ${verb}. The other rules out just one possibility for a different ${a[2]}. Try naming what still fits there.`;
 }
@@ -448,7 +459,7 @@ function operation(intent: string, puzzle: Puzzle) {
       intent=`Test the ${preview[1]} path`;
     if (/\b(?:at|mark|marks) the fork\b/i.test(puzzle.setup))
       intent=intent.replace(/^(test [\p{L} ’'-]+) from the fork[.!]?$/iu,"$1 from here");
-    intent=intent.replace(/^test (?:the )?(left|middle|right) path['’]s footing( from here)?[.!]?$/i,"test the footing of the $1 path$2")
+    intent=intent.replace(/^test (?:the )?(left|middle|right) path['’]s footing(?: safely)?( from here)?[.!]?$/i,"test the footing of the $1 path$2")
       .replace(/^test the footing (?:of|on) the (left|middle|right) (path|trail) (?:safely|cautiously) from here[.!]?$/i,"test the footing of the $1 $2 from here")
       .replace(/^test the footing cautiously from here[.!]?$/i,"test the footing safely from here")
       .replace(/^test the footing of the paths( safely)?( from here)?[.!]?$/i,"test footing$1$2");

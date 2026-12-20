@@ -60,6 +60,15 @@ Reindeer, Gift of Thaw and Snow Globe all verified with no severe reviews,
 but only Gift was clean. Reindeer disclosed concealed opponents and Snow
 Globe described a recovered hero as having stayed up the entire battle.
 
+At `6c143b3`, three-hour Sleigh, Gingerbread and Reindeer and four-hour
+Missing Star all prepared in 216–265 seconds and verified. Sleigh and
+Reindeer finished cleanly. The other two each failed one listener trial:
+both listeners explained why the selected move was wrong and then
+committed it. Preserve those failed trials. Across the four games,
+76/77 intentions were correct and valid, 58/58 selected suggestions were
+executable, and no review was severe. Narration, coherence and pacing
+averaged 4, payoff 4.25. This was a targeted run, not a catalog estimate.
+
 Version 15 retries a ChatGPT transport interruption once within the
 original postgame request deadline. `group.err` records `retryTransport`.
 The first complete result stands, including a low grade or failed solve.

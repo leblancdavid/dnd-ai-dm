@@ -341,6 +341,16 @@ test("comparison contrasts heard evidence without naming a remaining option",()=
   const guidance=compareHeardClues(paths,foothold)!;
   assert.match(guidance,/footing/);
   assert.doesNotMatch(guidance,/left|middle|right|town|sea/);
+  assert.match(compareHeardClues(paths)!,/known destination/);
+  const traces=["The sign says only drum and flute bear traces of blue dye.",
+    "The map says the middle and right paths bear traces of blue dye, and the right path is not flute."];
+  assert.match(compareHeardClues(traces)!,/two names for two paths/);
+  assert.equal(compareHeardClues([traces[1],traces[0]]),compareHeardClues(traces));
+  assert.equal(compareHeardClues([traces[0],traces[1].replace("not flute","not harp")]),undefined);
+  const notes=["The diary says the low note came after the high note.","The score says the low note came before the middle note."];
+  assert.match(compareHeardClues(notes)!,/each side/);
+  assert.equal(compareHeardClues([notes[0],notes[1].replace("before","after")]),undefined);
+  for(const pair of [notes,traces,paths]) assert.doesNotMatch(compareHeardClues(pair)!,/\b(left|middle|right|high|low|drum|flute|town|sea)\b/);
   for(const [device,yes,no] of [["socket","plays","cannot play"],["key","serves","cannot serve"]]) {
     const first=`The book says the left ${device} ${yes} the drum.`;
     const second=`The tag says the middle ${device} ${no} the bells.`;
