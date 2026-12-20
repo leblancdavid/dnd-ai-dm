@@ -218,6 +218,17 @@ test("a rehearsal can repair named passages without rewriting the cast, controls
   assert.deepEqual(connected.blueprint.npcs,draft.blueprint.npcs);
   const depleted=dependencyPassages(draft,["story.climax.routes[0].objective.result: The bypass already consumed the fuel."])!;
   const result="The winch locks and the line drops into the water.";
+  const sequence=dependencyPassages(draft,["spokenFinale[0].result: The launch happens before the aftermath's promise to sail."])!;
+  assert.deepEqual(sequence.passages.map(p=>p.path),["story.climax.routes[0].objective.result",
+    "story.climax.routes[0].objective.aftermath"]);
+  const invalidResult=(line0:string)=>{
+    const parsed=depleted.schema.safeParse({line0,line1:"The bell guards the channel."});
+    assert.ok(!parsed.success);
+    return parsed.error.issues[0].message;
+  };
+  assert.match(invalidResult("The ferry docks. The sailors cheer."),/Several sentences/);
+  assert.match(invalidResult("The ferry might sail."),/near .*might/);
+  assert.match(invalidResult("The winch gives way."),/near .*gives way/);
   const explanation="The counterweight turns the winch even with an empty fuel tank.";
   assert.ok(depleted.schema.safeParse({line0:result,line1:explanation}).success);
   for(const line0 of ["The winch locks. The line drops.","The winch fails to turn.","The pilot imagines the line dropping."])

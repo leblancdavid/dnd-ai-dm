@@ -115,6 +115,18 @@ in its saved arrival description. Narration, coherence and payoff each
 averaged 4; pacing averaged 3.67. These runs reused plans and cannot
 establish fresh generation reliability.
 
+Fresh Nutcracker trials at `da4decf` verified all four durations with
+59/59 correct and valid intentions and 51/51 executable suggestions.
+One, two and four hours were clean. Three hours had a severe review:
+the station appeared to be behind its own barrier and a motive lacked
+a witnessed source. Fresh Gingerbread at `205dad0` prepared only the
+one-hour game (clean, 17/17 intentions, 12/12 suggestions). Longer
+drafts exhausted repairs on short objective results, including the
+order of a promise and a future event. `dependencyPassages` can now
+revise the immediate result and later scene together. `resultFeedback`
+distinguishes multiple sentences from a failed physical assertion using
+the runtime verifier. See `story-state.test.ts`.
+
 Version 15 retries a ChatGPT transport interruption once within the
 original postgame request deadline. `group.err` records `retryTransport`.
 The first complete result stands, including a low grade or failed solve.
