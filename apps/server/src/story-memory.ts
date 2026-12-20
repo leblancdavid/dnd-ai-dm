@@ -903,7 +903,7 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
         if(at<0 && index===1 && entry.status==="success" && /^(inspect|examine)$/.test(verb))
           return "After the first step, explicitly name the hero inspecting the same object and give the observable result. Cite the whole paragraph.";
         if (at < 0 && (entry.status !== "partial" || parts.slice(index+1).some(p => hero && confirmsVerb(p,entry.quote,characterNarrationName(hero,party)))))
-          return "Resolve the requested steps in order. Stop at the first unmet prerequisite.";
+          return `Action ${entry.action}, step ${index+1}: the citation is missing “${verb}” in sequence. Name the actor and use each requested verb in order in the same paragraph. Stop at the first unmet prerequisite.`;
         if (at < 0) break;
         if (at >= 0) last = at;
       }

@@ -748,6 +748,12 @@ before excluding the hero's opening attribution from the NPC presence
 check. Keep checking replies and full names. See the two Maras in
 `story-state.test.ts`.
 
+For simultaneous inspections, cite each hero's own ordered verbs in
+one paragraph. The correction identifies the action and missing step.
+`roundBrief` also flags mixed rolls on identical requests: if one hero
+steadies a cart while another loses their grip, preserve both results
+and describe one final state for the cart. This advice awards no check.
+
 `preservesPassengers` filters both the DM's proposed journey options
 and the saved clarification. When a player asks a guide to bring a
 group, offering to take the guide alone can strand the group. Resolve

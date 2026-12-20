@@ -29,6 +29,18 @@ const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third
   bypass:"Use the spare tank",cost:"The last tank of clean water empties."};
 const positions = ["left","middle","right"];
 
+test("simultaneous attempts on one object account for mixed rolls together",()=>{
+  const actions=["a","b"].map(playerId=>({playerId,characterId:playerId,text:"Steady the cart."}));
+  const rolls=actions.map(({playerId},i)=>({playerId,skill:"athletics" as const,summary:"Recorded",success:i===0}));
+  const brief=()=>JSON.parse(roundBrief(actions,rolls,[]));
+  assert.match(brief().sharedResult,/one consistent final state/);
+  actions[1].text="Steady the boat.";
+  assert.equal(brief().sharedResult,undefined);
+  actions[1].text=actions[0].text;
+  rolls[1].success=true;
+  assert.equal(brief().sharedResult,undefined);
+});
+
 test("a saved socket selector accepts physical placements and charges only an explicit failed pull",()=>{
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
   const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});

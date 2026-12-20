@@ -592,7 +592,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   const findings = area?.observations?.flatMap(o => {
     if (o.requires || o.kind && !["inspect","read"].includes(o.kind) || superseded(memory,o.finding)) return [];
     if(memory?.world?.some(f=>o.subjects.some(s=>command(s).split(" and ").includes(command(f.subject))))) return [];
-    return actions.some(a => /^(read|look|inspect|examine|study|check|search)$/.test(interpret(directRequest(a.text)).verb) &&
+    return actions.some(a => /^(read|look|inspect|examine|study|check|search|compare)$/.test(interpret(directRequest(a.text)).verb) &&
       o.subjects.some(s => ` ${command(a.text)} `.includes(` ${command(s)} `))) ? [o.finding] : [];
   });
   // A rejected first draft changes nothing. Preserve visible evidence for
@@ -703,6 +703,8 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
           followUp:pressure ? "Honor existing concessions. A fixed limit stays fixed. Do not repeat gestures or invite another version of the same request." :
           "Honor the specific answer already given. Do not ask again for settled consent or extend it to another offer. An agreement does not move an object. If nothing changed, identify who can help or what evidence would change their mind."} : undefined,
       visibleFindingsIfExamined: findings?.length ? findings : undefined,
+      sharedInspection:findings?.length && actions.length>1 && operations.some(o=>o.ordered) ?
+        "Several heroes may examine the same visible object. Give each a paragraph naming the hero, the objects and each requested verb in order. If someone reads aloud, show what they read. State when a requested detail is absent. Do not ask which step comes first when the order is clear." : undefined,
       inspectionContext:context.length ? {notes:context,
         guidance:"Private setup only. Check timing, visibility and later changes first. Describe the requested visible detail to everyone examining it. Do not reveal hidden causes or complete optional tasks."} : undefined,
       requestedTests:findings?.length && actions.some(a=>/\band (?:test|check|measure)\b/i.test(a.text)) ?
@@ -865,10 +867,14 @@ export function roundBrief(
   party: Character[],
   memory?: NarrativeMemory,
 ) {
+  const mixed=actions.length>1 && actions.every(a=>command(a.text)===command(actions[0].text)) &&
+    actions.every(a=>recordedChecks.some(r=>r.playerId===a.playerId)) &&
+    new Set(recordedChecks.filter(r=>actions.some(a=>a.playerId===r.playerId)).map(r=>r.success)).size>1;
   return JSON.stringify({
     simultaneous: actions.length > 1
       ? "Check for competing uses of one object. Resolve in causal order. Never assume extra material, time or capacity to make both work. If order matters and is unknown, ask before the irreversible step."
       : undefined,
+    sharedResult:mixed ? "The same task has mixed rolls. Keep the individual successes and setbacks. Describe one consistent final state for the shared object. Make clear which part each person saved or lost, without inventing extra objects." : undefined,
     actions: actions.map((action, index) => {
       const previous = memory?.actions?.find((entry) => action.actionId === entry.actionId && !openAction(entry));
       if (previous) return { index, hero: party.find(({ id }) => id === action.characterId)?.name,
