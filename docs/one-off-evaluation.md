@@ -3,6 +3,36 @@
 See [How the server resolves a story turn](story-turns.md) for the runtime
 boundaries and how to turn a live failure into a regression test.
 
+## Generated Christmas templates
+
+The nine Christmas briefs in `@dnd/shared/campaign-templates` are the same
+ones the host edits. Each is generated afresh. The prepared adventure below
+is a separate source. From a clean checkout in `apps/server`, with a live
+provider configured, preview, run and report the schedule:
+
+```sh
+node --import tsx src/template-trials-cli.ts list ../../../christmas-trials
+node --import tsx src/template-trials-cli.ts run ../../../christmas-trials
+node --import tsx src/template-trials-cli.ts report ../../../christmas-trials
+```
+
+Append `Christmas 4` to select four-hour games or `Christmas 4 gift-of-thaw`
+to select one. The full run spends provider calls on 36 generations and one
+graded game per successful generation. Store the private output outside Git.
+Each directory is exclusive; use a new root for retries. Each plan supports
+6–8 level-3 heroes; the trial rotates one of those sizes by template, with
+children's language, mixed input, a balanced cooperative party and Standard
+difficulty, combat seed 211. This is a coverage screen. It cannot establish
+reliability across repeated generations or other levels, sizes and profiles.
+Report generation failures, missing children and unplayed plans separately
+from game scores. Inspect the private plans and actual session time before
+hosting. A passed budget check only establishes an upper bound in simulation.
+
+`oneOffTimingBrief` derives the route and index examples from `ONE_OFF_PACING`.
+Investigation and combat share an encounter array. Puzzles use a different
+array. In particular the two-hour finale is encounter zero and follows
+puzzle one. Check `template-trials.test.ts` when changing the pacing table.
+
 ## Checking the Christmas table
 
 Batch 40 (`2df2d02`, version 6, balanced Standard, mixed input, seed 211)

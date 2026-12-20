@@ -1118,9 +1118,17 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
   throw new Error(`Campaign generation did not produce a valid plan: ${feedback}`);
 }
 
-function oneOffTimingBrief(hours: keyof typeof ONE_OFF_PACING): string {
+export function oneOffTimingBrief(hours: keyof typeof ONE_OFF_PACING): string {
   const { opening, beats, payoff } = ONE_OFF_PACING[hours];
-  return `Target table time: ${hours * 60} minutes (real play, including discussion and combat turns). Budget about ${opening} minutes for the opening, then these main-route beats in order: ${beats.map(({ kind, minutes }) => `${kind} (~${minutes} min)`).join(", ")}. The last combat is the linked climax. Leave about ${payoff} minutes for the payoff. Do not count optional scenes toward the target.`;
+  let puzzles=0,encounters=0;
+  const route=beats.map(({kind})=>({kind,index:kind==="puzzle" ? puzzles++ : encounters++}));
+  return [
+    `Target table time: ${hours * 60} minutes (real play, including discussion and combat turns). Budget about ${opening} minutes for the opening, then these main-route beats in order: ${beats.map(({ kind, minutes }) => `${kind} (~${minutes} min)`).join(", ")}. The last combat is the linked climax. Leave about ${payoff} minutes for the payoff. Do not count optional scenes toward the target.`,
+    `Put the ${puzzles} main puzzles first in preparation.puzzles and the ${encounters} main encounters first in encounters, each in play order. Use oneOffRoute=${JSON.stringify(route)}. climax.encounterIndex=${encounters-1}; requiredBattle.afterPuzzle=${puzzles-1}.`,
+    "Put each device in its own area after the opening. Use short unique place names. Put the last device, final battle and both final actions together. Both solve and bypass expose the same confrontation. Keep the last choice available until victory; give each action its own price.",
+    ...(puzzles>1 ? ["Each earlier device must change access to a different place. Name the next area in both the result and paid bypass, e.g. ‘The gate opens to Mill Yard.’ Use a connected path in play order. Give each device different sources, controls, evidence and a different immediate cost. Never spend another device's backup."] : []),
+    ...(hours>=3 ? ["The earlier battle guards an exit after the preceding device opens it. Give the defenders a distinct motive, a visible warning, and a credible way to earn passage. The next puzzle lies beyond that exit. Reserve the main foe for the climax."] : []),
+  ].join("\n");
 }
 
 function oneOffEncounterBrief(min: number, max: number, level: number): string {
