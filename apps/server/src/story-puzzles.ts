@@ -76,6 +76,7 @@ export function controlVocabulary(puzzle:Puzzle) {
     }
     const pitch=label.match(/^(ring|strike|test) (low|middle|high) (bell|gong)$/);
     if (pitch && /\bpitch\b/.test(description)) {
+      aliases.add(`${pitch[1]} ${pitch[3]} for ${pitch[2]} note`);
       if (pitch[1]==="test" && move.effect==="test" && !move.locksUntilBypass) {
         aliases.add(`test ${pitch[2]} ${pitch[3]} note`);
         aliases.add(`play soft test on ${pitch[2]} ${pitch[3]}`);
@@ -178,7 +179,7 @@ export function socketDecision(puzzle:Puzzle,setting?:string) {
   };
   const current=socketPreview(puzzle,setting);
   if (current) return {
-    question:`The peg is in the ${current.position} socket. Does that fit the clues for ${target}?${m.socketBoard.wrongCommit==="lock" ? " A wrong pull locks the board." : ""} Do you pull the handle or move the peg?`,
+    question:`The peg is in the ${current.position} socket. The light only shows the position.${m.socketBoard.wrongCommit==="lock" ? " A wrong pull locks the board." : ""} Do you pull the handle or move the peg?`,
     suggestions:["Pull the handle",...sides.filter(s=>s!==current.position).map(s=>`Place the peg in the ${s} socket`)],
   };
 }
@@ -1213,12 +1214,16 @@ export function stationRequest(plan:CampaignPlan,index:number,text:string) {
   // The spoken menu asks which socket to preview. Resolve that answer to
   // an authored reversible placement before excluding settled stations.
   const socket=text.trim().replace(surveyPrefix,"").match(previewCommand);
-  if (socket && puzzles && area) {
+  const guess=text.trim().match(/^preview the (\p{L}+) socket on the (left|middle|right)[.!]?$/iu);
+  if ((socket || guess) && puzzles && area) {
     const boards=puzzles.filter(p=>p.areaId===area && p.mechanics?.socketBoard);
     const board=puzzles[index];
     if (boards.length!==1 || boards[0]!==board || board.mechanics?.socketBoard?.reset!=="free") return;
     if (surveyPrefix.test(text.trim())) return inspectionPreview(board,text) ? text : undefined;
-    const side=socket[1].toLowerCase();
+    // A named circuit is a hypothesis. Only the explicit side selects a
+    // reversible preview, and its response establishes no circuit mapping.
+    if(guess && !circuits(board)?.includes(guess[1].toLowerCase())) return;
+    const side=(socket?.[1] ?? guess![2]).toLowerCase();
     const move=board.mechanics.moves?.find(m=>!m.at && !m.locksUntilBypass &&
       socketPreview(board,m.action)?.position===side);
     if (move && (move.effect==="test" || move.effect==="advance" && (board.mechanics.steps?.length ?? 0)>1))

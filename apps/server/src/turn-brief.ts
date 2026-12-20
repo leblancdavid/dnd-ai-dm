@@ -28,7 +28,7 @@ export function confrontationGuidance(difficulty:CampaignDifficulty="standard") 
     standard:"Show a specific danger and what the party risks by rushing in. Give them a chance to use a clue, negotiate or prepare. Let them decide how to use what they learned.",
     challenging:"Show the warning signs and the stakes. Leave the tactical inference to the party.",
   };
-  return `${guidance[difficulty]} Honor earned advantages. Never add obstacles to prolong a fight, hide an irreversible cost or choose for the heroes.`;
+  return `${guidance[difficulty]} Honor earned advantages. Available shelter is not an earned starting position. An unused supply stays where it was unless someone took it. Match the exact mix of opponents in the selected roster using story names; omit counts by role if uncertain. Never add obstacles to prolong a fight, hide an irreversible cost or choose for the heroes.`;
 }
 
 /** Both public travel paths use the same read-aloud material. Never turn an
@@ -291,6 +291,7 @@ export function scenePacket(plan: CampaignPlan, area: CampaignPlan["areas"][numb
   const conversation = mode === "conversation";
   const packet = JSON.stringify({
     mode, location: area.name, description: area.description, discovery: area.discovery,
+    continuity:conversation ? "Keep witnessed reactions and earlier answers true. Someone who reacted to a sound can be unsure of its words or source without denying they heard it." : undefined,
     geography: conversation ? undefined : area.geography,
     people: plan.npcs.flatMap((n,i) => n.areaId === local ?
       [{ index:i, name:n.name, role:n.role, voice:conversation ? n.portrayal : undefined,

@@ -357,8 +357,11 @@ export function liveVictory(play:CampaignPlay,progress:CampaignProgress,stages:(
   return {index:stages.length-1,route:finale.route,evidence:objective.result};
 }
 
-export function victoryInstruction(index:number,route:number,evidence:string) {
-  return `Close the story with record_story_checkpoint, index ${index}, resolved, questStatus completed, route ${route}. Begin the outcome with this exact sentence and cite it as text: ${evidence} Use only public evidence. Keep each action with its actor. If people were waiting in the opening, say what they can do now and what still needs doing. Release does not imply transport or reunion. An open route does not prove a journey. Give a separate personal epilogue and quote it as epilogue.`;
+export function victoryInstruction(index:number,route:number,evidence:string,plan:CampaignPlan,memory:NarrativeMemory) {
+  const proof=memory.finale?.proof;
+  const site=proof?.areaId && plan.areas.find(a=>a.id===proof.areaId);
+  const place=site ? ` The decisive action already happened at ${JSON.stringify(site.name)}. Do not replay it in the epilogue or move its actor to another location.` : "";
+  return `Close the story with record_story_checkpoint, index ${index}, resolved, questStatus completed, route ${route}. Begin the outcome with this exact sentence and cite it as text: ${evidence} Use only public evidence. Keep each action with its actor.${place} If people were waiting in the opening, say what they can do now and what still needs doing. Release does not imply transport or reunion. An open route does not prove a journey. Give a separate personal epilogue and quote it as epilogue.`;
 }
 
 // A private branch result alone cannot supply a public callback. Require the

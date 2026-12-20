@@ -58,6 +58,24 @@ export function inspectionAppeal(text:string) {
   return match[1].toLowerCase();
 }
 
+// Acknowledging a risk is speech, not a promise to remove it. Bind a
+// qualified role only when the encounter actually introduces that role.
+export function concernAppeal(text:string) {
+  const m=text.trim().match(/^ask the ((?:\p{L}+ )?\p{L}+s) for passage(?: to (?:the )?([\p{L} -]+))?, acknowledging their concern about ([\p{L} -]{1,80})[.!]?$/iu);
+  if(!m || /\b(?:and|or|then|if|unless|until|only|instead|without|before|after|pay|promise|offer|attack|give|will|not|never|to)\b/i.test(m[3])) return;
+  return {role:m[1].toLowerCase(),place:m[2]?.toLowerCase()};
+}
+
+export function preparedRequest(plan:CampaignPlan,terms:Terms,text:string) {
+  const encounter=plan.encounters[terms.encounter];
+  if(!encounter.prep?.passage) return false;
+  if(inspectionAppeal(text)===terms.defenders) return true;
+  const request=concernAppeal(text);
+  if(!request || request.role.split(" ").at(-1)!==terms.defenders ||
+      request.place && request.place!==plan.areas.find(a=>a.id===terms.to)?.name.toLowerCase().replace(/^the /,"")) return false;
+  return request.role===terms.defenders || new RegExp(`\\b${request.role}\\b`,"iu").test(encounter.setup);
+}
+
 // The warning supports a single request for access. Keep the recipient and
 // barrier together from check selection through verification of the grant.
 export function warningAppeal(text:string,destination?:string) {
@@ -126,7 +144,7 @@ export function passageCheckId(plan: CampaignPlan, area: string, action: Action,
   if (!action.actionId || plan.length !== "one-off") return;
   const terms=passageTarget(plan,area,action.text,reason);
   if (!terms) return;
-  if(inspectionAppeal(action.text) && plan.encounters[terms.encounter].prep?.passage?.dc!==dc) return;
+  if(preparedRequest(plan,terms,action.text) && plan.encounters[terms.encounter].prep?.passage?.dc!==dc) return;
   const id=passageId(terms.encounter,action.actionId);
   if (id.length<=80) return id;
 }
@@ -138,7 +156,8 @@ export function passageTarget(plan:CampaignPlan,area:string,text:string,reason:s
   const options = plan.encounters.flatMap((e,i) => {
     const terms = e.areaId === area && passageTerms(plan,i);
     if (!terms) return [];
-    if(inspectionAppeal(text) && !e.prep?.passage) return [];
+    if(inspectionAppeal(text) || concernAppeal(text))
+      return goal?.[1]===terms.defenders && preparedRequest(plan,terms,text) ? [terms] : [];
     const destination=plan.areas.find(a=>a.id===terms.to);
     // A generic check can accompany a more specific request. Validate
     // the player's destination against the same edge used at resolution.
@@ -150,7 +169,7 @@ export function passageTarget(plan:CampaignPlan,area:string,text:string,reason:s
   if (options.length===1) return options[0];
 }
 
-export function passageDecision(terms: Terms, round: SkillCheckRound, actors: string[], witnesses: string[],destination?:string) {
+export function passageDecision(terms: Terms, round: SkillCheckRound, actors: string[], witnesses: string[],destination?:string,plan?:CampaignPlan) {
   const {actions,results} = round;
   const rolls=new Map(results.map(r=>[r.playerId,r]));
   const winners=results.filter(r=>r.success);
@@ -158,9 +177,9 @@ export function passageDecision(terms: Terms, round: SkillCheckRound, actors: st
   const bound=actions.length>0 && actions.every(a=>a.operation?.kind==="passage" && a.suggestionIndex!==undefined &&
     a.operation.encounter===terms.encounter && a.operation.from===terms.from && a.operation.to===terms.to &&
     a.operation.defenders===terms.defenders && a.plannedCheck?.skill==="persuasion");
-  const inspection=actions.every(a=>inspectionAppeal(a.text)===terms.defenders);
-  if (!round.party && !((bound || inspection) && actions.length===1) || !actions.length || round.followers?.length ||
-      rolls.size!==results.length || winners.length>1 && !bound && !inspection ||
+  const prepared=plan && actions.every(a=>preparedRequest(plan,terms,a.text));
+  if (!round.party && !((bound || prepared) && actions.length===1) || !actions.length || round.followers?.length ||
+      rolls.size!==results.length || winners.length>1 && !bound && !prepared ||
       (refused || results.length>1) && results.length!==actions.length ||
       results.some(r=>r.skill!=="persuasion" || typeof r.success!=="boolean" ||
         !actions.some(a=>a.playerId===r.playerId && a.actionId && r.challengeId===passageId(terms.encounter,a.actionId))) ||
@@ -168,7 +187,8 @@ export function passageDecision(terms: Terms, round: SkillCheckRound, actors: st
   const outcomes = [];
   for (const [action, entry] of actions.entries()) {
     const roll=rolls.get(entry.playerId);
-    const attempt = appeal(entry.text, terms.defenders,refused,destination);
+    const attempt = plan && preparedRequest(plan,terms,entry.text) ? `asks the ${terms.defenders} for passage` :
+      appeal(entry.text, terms.defenders,refused,destination);
     if (!entry.actionId || !actors[action] || !witnesses.includes(entry.playerId) || !attempt ||
         entry.plannedCheck && (!roll || entry.plannedCheck.skill !== "persuasion")) return;
     const response = !roll ? "hear the request" : roll.success ? "agree to let the party through" :

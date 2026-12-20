@@ -582,10 +582,12 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
     }
   }
   if (!battleWon && !conflict) {
-    if (solo?.actionId && solo.suggestionIndex===undefined && solo.plannedCheck===undefined && !results.length &&
-        !memory?.actions?.some(a=>a.actionId===solo.actionId && (a.check || !openAction(a)))) {
-      const check=preparedAppeal({plan,here:area.id,memory,settled},solo.text);
-      if (check) return {kind:"check",check:{...check,characterId:solo.characterId}};
+    if (actions.length && actions.every(a=>a.actionId && a.suggestionIndex===undefined && a.plannedCheck===undefined) &&
+        results.every(r=>r.challengeId?.startsWith("passage:"))) {
+      const checks=actions.map(a=>preparedAppeal({plan,here:area.id,memory,settled},a.text));
+      const i=actions.findIndex(a=>!results.some(r=>r.playerId===a.playerId) &&
+        !memory?.actions?.some(m=>m.actionId===a.actionId && (m.check || !openAction(m))));
+      if (checks.every(Boolean) && checks[i]) return {kind:"check",check:{...checks[i],characterId:actions[i].characterId}};
     }
     if (actions.every(a=>a.operation?.kind==="passage")) {
       const pending=actions.find(a=>!results.some(r=>r.playerId===a.playerId) &&

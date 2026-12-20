@@ -561,6 +561,12 @@ payment or attack is resolved by the appeal. An unrelated roll and a spoken
 invitation alone leave the guard in place. Test the mixed rolls in
 `story-key-bank.test.ts` and check travel after the turn commits.
 
+Two players can also acknowledge a danger when asking for the same exit.
+`preparedRequest` checks any named destination against the exit and a
+qualified role such as “canal workers” against the encounter setup.
+`localProposal` requests each speaker's prepared roll in turn. Acknowledging
+a risk does not establish a bargain, payment or attempted rescue.
+
 For a battle with an authored `coverAt` check, `battleApproach` uses the
 matching unspent benefit and its witnesses when describing sheltered access.
 A solved device alone cannot establish that a separate precaution was taken.
@@ -590,6 +596,14 @@ order. When seated, offer the handle and the other positions. Players can
 still lift the peg separately, request a hint or review a clue. Withdrawing
 an unresolved request leaves the device unchanged. `story-local.ts` may
 resume its prompt only when the setting is shared with the entire audience.
+
+“Preview the sail socket on the right” identifies the right position even
+if the sailor's theory is wrong. Require a known label, a unique board
+and a reversible move. Describe the preview and ask whether to move or
+commit without suggesting that the chosen side serves the target circuit.
+For pitch puzzles “ring the bell for the high note” uses the same committed
+move as “ring the high bell”, including any lockout. A conditional request
+still needs clarification. See `story-key-bank.test.ts`.
 
 “Lift the peg, place it in the middle socket, and pull the handle” is a
 single submission on a board with a free lift and a seated peg. Check the

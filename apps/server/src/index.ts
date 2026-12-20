@@ -2591,7 +2591,7 @@ async function runTurnChain(
                 context,plan:play.plan,memory:nextMemory,battleWon,progress:turn.progress,
                 storyDetail:turn.storyDetail,storyLanguage:turn.storyLanguage,
                 history:[...history.filter(m=>!m.privateTo),dmMessage(campaignId,finalResult.text)],
-                tools:{},onEvent(){},instruction:victoryInstruction(live.index,live.route,live.evidence),
+                tools:{},onEvent(){},instruction:victoryInstruction(live.index,live.route,live.evidence,play.plan!,nextMemory),
                 recordStoryCheckpoint(index,stage,status,route,evidence) {
                   verified=index===live.index && stage==="resolved" && status==="completed" &&
                     route===live.route && evidence===live.evidence;

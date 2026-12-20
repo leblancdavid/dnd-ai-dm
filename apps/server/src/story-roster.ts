@@ -84,7 +84,7 @@ export function battleApproach(plan:CampaignPlan,index:number,memory:NarrativeMe
     }
     // A possible source of advice isn't evidence the party consulted them.
     if (/^[\p{L} -]+['’]s (?:advice|guidance|directions|warning)\b/iu.test(s)) return [];
-    if(coverChecks.length && !/^(?:solving|bypassing)\b/i.test(s) && /\b(?:cover|shelter(?:ed)?|protected approach)\b/i.test(s))
+    if(coverChecks.length && !/^(?:solving|bypassing)\b/i.test(s) && /\b(?:cover|shelter(?:s|ed)?|protected approach)\b/i.test(s))
       return cover && coverChecks.includes(cover.id) ? [cover.consequence] : [];
     return (!/^solving\b/i.test(s) || outcome==="solved") && (!/^bypassing\b/i.test(s) || outcome==="bypassed") ? [s] : [];
   }).join(" ");

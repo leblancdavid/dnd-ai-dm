@@ -373,6 +373,26 @@ test("a future inspection in a passage request earns access without performing t
   assert.equal(memory.defeatedEncounters,undefined);
 });
 
+test("two appeals acknowledging a risk bind to the named defenders and exit",()=>{
+  const {plan,index,from,to,witnesses,settled}=guardedRoute();
+  plan.encounters[index].setup="Canal workers guard the crossing.";
+  plan.encounters[index].prep!.passage={to,defenders:"workers",motive:"Protect the boats.",boundary:"They stay here.",dc:14};
+  const actions=witnesses.map((playerId,i)=>({playerId,characterId:playerId,actionId:`ask${i}`,
+    text:`Ask the canal workers for passage${i?" to High Lock Chamber":""}, acknowledging their concern about flooding the docks.`}));
+  const party=witnesses.map(playerId=>({playerId,id:playerId,name:playerId==="a"?"Ada":"Ben",hp:10})) as Character[];
+  const turn={plan,area:plan.areas[0],party,actions,memory:emptyMemory(),settled,puzzleScene:false,battleWon:false};
+  const check={skill:"persuasion" as const,dc:14,reason:"Convince the workers to allow passage."};
+  const results=actions.map(a=>({playerId:a.playerId,skill:check.skill,success:true,summary:"Passed",
+    challengeId:actionCheckId(plan,from,a,check)}));
+  for(const [i,a] of actions.entries()) assert.deepEqual(localProposal({...turn,results:results.slice(0,i)}),
+    {kind:"check",check:{...check,characterId:a.characterId}});
+  assert.equal(localProposal({...turn,results})?.kind,"decision");
+  const directed=actions[1];
+  for(const text of [directed.text.replace("High Lock Chamber","Warehouse"),directed.text.replace("canal","dock"),
+      directed.text.replace("flooding the docks","flooding and promise payment")])
+    assert.equal(actionCheckId(plan,from,{...directed,text},check),null);
+});
+
 test("a solved device does not imply a separate sheltered approach was earned",()=>{
   const {plan,final,from,to,witnesses}=guardedRoute();
   const battle=plan.mainStory.climax!.requiredBattle!;
@@ -1105,6 +1125,9 @@ test("a musical exchange commits the first note, persists the second-stage lock 
   assert.equal(move('Say "ring low bell."'),undefined);
   assert.equal(writtenClue(puzzle,"Read the diary beside the instruments.","Iris")?.target,"diary");
   for (const pitch of ["high","low","middle"]) {
+    assert.ok(move(`Ring the ${pitch} bell`));
+    assert.deepEqual(move(`Ring the bell for the ${pitch} note`),move(`Ring the ${pitch} bell`));
+    assert.equal(move(`Ring the bell for the ${pitch} note if safe`),undefined);
     const intent=`Test the ${pitch} gong`;
     const tap=move(intent)!;
     assert.match(preparedPassage(puzzle,tap,"Iris")!,/Iris tests the .* gong/);
@@ -1371,7 +1394,8 @@ test("cautious source readings and a later named socket keep their actor and phy
   for (const side of positions) {
     const expected=preparedMove(plan,"inn",`Place the peg in the ${side} socket`,new Set())!;
     assert.equal(commitsChoice(puzzle,expected),false);
-    for (const intent of [`Preview the ${side} socket with the peg.`,`Preview ${side} socket`]) {
+    for (const intent of [`Preview the ${side} socket with the peg.`,`Preview ${side} socket`,
+        `Preview the ${seed.target} socket on the ${side}`]) {
       assert.deepEqual(preparedMove(plan,"inn",intent,new Set()),expected);
       const quote=preparedPassage(puzzle,expected,"Ada")!;
       assert.equal(checkStoryUpdate({puzzle:expected,outcomes:[{action:0,status:"resolved",quote}]},
@@ -1379,6 +1403,7 @@ test("cautious source readings and a later named socket keep their actor and phy
     }
   }
   for (const intent of ["Preview a socket.","Preview the left socket if safe.","Preview the left socket and pull the handle.",
+    "Preview the unknown socket on the left.",`Preview the ${seed.target} socket on the right and pull the handle.`,
     "Preview the left socket with the peg?","Preview the left or right socket."])
     assert.equal(preparedMove(plan,"inn",intent,new Set()),undefined,intent);
   const duplicate=structuredClone(plan);

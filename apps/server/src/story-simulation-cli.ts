@@ -366,7 +366,7 @@ async function introduceOpposition(indexOfEncounter=plan.mainStory.climax!.encou
   const prompt = JSON.stringify({language:narrationLanguage && storyLanguageGuidance(narrationLanguage),
     tone:scenario.tone,setup:roster.setup, trigger:encounter.prep?.trigger, opposition:roster.opposition,
     guidance:confrontationGuidance(difficulty),
-    partySize:roster.size,opponentCount:roster.opponentCount,
+    partySize:roster.size,opponentCount:roster.opponentCount,privateRoster:roster.monsterKeys,
     cast:"Establish exactly this many opponents, including any assistants. Count people or creatures, not roles. Do not mention other table sizes or statistics.",
     location:plan.areas.find(a=>a.id===play.progress!.currentAreaId)?.name,
     continuity:"Continue where the heroes are now. Recent public actions override setup. Do not repeat an approach, move anyone, or invent another barrier.",
@@ -1203,7 +1203,7 @@ if (autonomous && ending) {
     resetDraft:()=>!reachedEnding && progress.quests[0].status==="active",
     onToolRejection: (tool,reason) => rejections.push(`${tool}: ${reason}`),
     progress: { ...progress, areas: plan.areas, paths: [], storyStages: campaignStoryStages(plan,progress) },
-    instruction: ending==="completed" && earned && target ? victoryInstruction(finalIndex,earned.route,target.result) :
+    instruction: ending==="completed" && earned && target ? victoryInstruction(finalIndex,earned.route,target.result,plan,memory) :
       `Close the story with record_story_checkpoint, index ${finalIndex}, resolved, questStatus ${ending}. ${host ?? (defeat ? "Recorded final defeat." : proof)} Quote the outcome and a separate personal epilogue. For partial success contrast the specific smaller gain with the lasting consequence of losing the main objective. Use only public evidence and the applicable prepared ending.`,
     recordStoryCheckpoint(index,stage,status,route,evidence) {
       if (index !== finalIndex || stage !== "resolved" || !status || status !== ending) return { ok:false, error:"Use the authorized final outcome." };

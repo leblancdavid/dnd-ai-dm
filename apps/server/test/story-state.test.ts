@@ -10,7 +10,7 @@ import { dependencyPassages, finaleRehearsal, rosterPassages } from "../src/scen
 import { CampaignEncounterReviewError } from "../src/campaign-encounter-review";
 import { comparisonQuestion, inspectControls, inspectPreview, witnessClue } from "../src/story-puzzles";
 import { assertedEvidence, causalResult, checkSetback, completedIntent, followThrough, helpExchange, inspectionResult, matchesAction, prematureEndingClaim, repeatedState } from "../src/story-intent";
-import { blockAfterDeath, liveVictory, objectiveError, preparedEnding, preparedRelease, superseded, victoryDecision, witnessTravel } from "../src/story-state";
+import { blockAfterDeath, liveVictory, objectiveError, preparedEnding, preparedRelease, superseded, victoryDecision, victoryInstruction, witnessTravel } from "../src/story-state";
 import type { Character, CombatState } from "@dnd/shared";
 import { advanceDevelopments, availableRoutes, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, pendingBattlePuzzle, unverifiedEnding,
   storyReminder, trackActions, withdrawCheck, withdrawIntent } from "../src/story-state";
@@ -871,6 +871,9 @@ test("physical citations cannot drop context; saved objective proof needs its or
     assert.equal(live(),undefined);
     detailedAct("descriptive",detailed);
     assert.equal(live()?.route,1);
+    const closing=live()!;
+    assert.ok(victoryInstruction(closing.index,closing.route,closing.evidence,rescue.plan!,rescue.narrative!)
+      .includes(JSON.stringify(site.name)));
     site.description+=" An older mare waits nearby.";
     assert.equal(live(),undefined);
     site.description="A young mare stands tethered by the trough.";
