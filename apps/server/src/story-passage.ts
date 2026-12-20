@@ -47,6 +47,17 @@ function accessGoal(text:string) {
   return text.trim().replace(/[.!]$/,"").replace(/ so (?:you|we|the party) can (?:check on|help|aid|rescue) (?:the )?[\p{L}-]+$/iu,"");
 }
 
+// A speaker can explain a precaution before requesting access. The future
+// inspection stays inside their speech. It earns no facts or second action.
+export function inspectionAppeal(text:string) {
+  const match=text.trim().match(/^tell the (\p{L}+s) we will (?:inspect|check|examine|study) the ([\p{L} -]{1,90}) before (?:operating|using|sounding|turning|opening|activating|ringing|starting) (?:it|them|(?:any|the) [\p{L}-]+); ask (?:for passage|them to let us through)[.!]?$/iu);
+  if(!match || /\b(?:if|unless|or|then|until|after|before|only|instead|without|not|never|pay|give|offer|promise|trade|attack|threaten|agree|demand|to)\b/i.test(match[2])) return;
+  const [target,extra,...other]=match[2].split(/ and /i);
+  if(other.length || !/^[\p{L}-]+(?: [\p{L}-]+){0,3}$/u.test(target) ||
+      extra!==undefined && !/^(?:its|their|seek the|check the|read the) [\p{L}-]+(?: [\p{L}-]+){0,2}$/iu.test(extra)) return;
+  return match[1].toLowerCase();
+}
+
 // The warning supports a single request for access. Keep the recipient and
 // barrier together from check selection through verification of the grant.
 export function warningAppeal(text:string,destination?:string) {
@@ -94,6 +105,7 @@ export function openingRequest(text:string) {
 function appeal(text: string, defenders: string, refusal=false,destination?:string) {
   const request = text.trim().replace(/[.!]$/, "");
   if (openingRequest(text)===defenders) return `asks the ${defenders} for passage`;
+  if (inspectionAppeal(text)===defenders) return `asks the ${defenders} for passage`;
   if (/\b(?:if|unless|until|only|instead|or|then|after|before|will|would|promise|pay|give|never|not|without)\b/i.test(request)) return;
   const direct = request.match(/^(ask|persuade) (?:the )?(\p{L}+) (?:for passage|to let (?:the party|us) (?:pass|through))$/iu);
   if (direct && direct[2].toLowerCase() === defenders)
@@ -110,10 +122,11 @@ function appeal(text: string, defenders: string, refusal=false,destination?:stri
 
 // Bind at roll time while the actual check reason is available. A later
 // narration or an unrelated Persuasion success cannot create this binding.
-export function passageCheckId(plan: CampaignPlan, area: string, action: Action, reason: string) {
+export function passageCheckId(plan: CampaignPlan, area: string, action: Action, reason: string,dc?:number) {
   if (!action.actionId || plan.length !== "one-off") return;
   const terms=passageTarget(plan,area,action.text,reason);
   if (!terms) return;
+  if(inspectionAppeal(action.text) && plan.encounters[terms.encounter].prep?.passage?.dc!==dc) return;
   const id=passageId(terms.encounter,action.actionId);
   if (id.length<=80) return id;
 }
@@ -125,6 +138,7 @@ export function passageTarget(plan:CampaignPlan,area:string,text:string,reason:s
   const options = plan.encounters.flatMap((e,i) => {
     const terms = e.areaId === area && passageTerms(plan,i);
     if (!terms) return [];
+    if(inspectionAppeal(text) && !e.prep?.passage) return [];
     const destination=plan.areas.find(a=>a.id===terms.to);
     // A generic check can accompany a more specific request. Validate
     // the player's destination against the same edge used at resolution.
@@ -144,8 +158,9 @@ export function passageDecision(terms: Terms, round: SkillCheckRound, actors: st
   const bound=actions.length>0 && actions.every(a=>a.operation?.kind==="passage" && a.suggestionIndex!==undefined &&
     a.operation.encounter===terms.encounter && a.operation.from===terms.from && a.operation.to===terms.to &&
     a.operation.defenders===terms.defenders && a.plannedCheck?.skill==="persuasion");
-  if (!round.party && !(bound && actions.length===1) || !actions.length || round.followers?.length ||
-      rolls.size!==results.length || winners.length>1 && !bound ||
+  const inspection=actions.every(a=>inspectionAppeal(a.text)===terms.defenders);
+  if (!round.party && !((bound || inspection) && actions.length===1) || !actions.length || round.followers?.length ||
+      rolls.size!==results.length || winners.length>1 && !bound && !inspection ||
       (refused || results.length>1) && results.length!==actions.length ||
       results.some(r=>r.skill!=="persuasion" || typeof r.success!=="boolean" ||
         !actions.some(a=>a.playerId===r.playerId && a.actionId && r.challengeId===passageId(terms.encounter,a.actionId))) ||

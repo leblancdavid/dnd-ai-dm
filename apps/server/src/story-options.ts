@@ -1,7 +1,7 @@
 import type { CampaignPlan, Character, NarrativeMemory, RequestDecisionInput, SkillCheckRound, StoryOperation } from "@dnd/shared";
 import { canChooseSuggestion } from "@dnd/shared";
 import { authoredCheck } from "./story-benefits";
-import { passageTarget, passageTerms } from "./story-passage";
+import { inspectionAppeal, passageTarget, passageTerms } from "./story-passage";
 import { preparedMove } from "./story-puzzles";
 import { nextBattle, travelObstacle, unavailableStations } from "./story-route";
 import { controlSnapshot, emptyMemory, journeyOptions } from "./story-state";
@@ -26,7 +26,8 @@ export function passageOption({plan,here,memory,settled}:Omit<Scene,"party">) {
 // different stakes or leverage stays with the DM for adjudication.
 export function preparedAppeal(scene:Omit<Scene,"party">,text:string) {
   const option=passageOption(scene);
-  if (!option?.prepared || text!==option.text || authoredCheck(scene.plan,scene.here,text)) return;
+  if (!option?.prepared || (text!==option.text && inspectionAppeal(text)!==option.terms.defenders) ||
+      authoredCheck(scene.plan,scene.here,text)) return;
   return {skill:"persuasion" as const,dc:option.prepared.dc,reason:option.reason};
 }
 

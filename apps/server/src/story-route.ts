@@ -1,7 +1,7 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import { lifeAtZero } from "@dnd/rules-engine";
 import { characterNarrationName } from "./story-narration";
-import { directedAppeal, encounterExit, openingRequest, passageDecision, passageId, passageTerms, warningAppeal } from "./story-passage";
+import { directedAppeal, encounterExit, inspectionAppeal, openingRequest, passageDecision, passageId, passageTerms, warningAppeal } from "./story-passage";
 
 // Whole-party travel is one edge. A passenger needs explicit authorization
 // on this leg, even if the same group carried them on the previous one.
@@ -196,7 +196,7 @@ export function recordPassage(plan:CampaignPlan,memory:NarrativeMemory,area:stri
         action.location!==plan.areas.find(a=>a.id===area)?.name) continue;
     // A compiled success has an exact action, roll and edge. Do not infer
     // the authorized effect a second time from creative dialogue.
-    if (operation?.kind==="passage") {
+    if (operation?.kind==="passage" || inspectionAppeal(text)) {
       if (!actors || passageReceipt(plan,area,memory,settled,round,i,actors[i],witnesses)!==action.evidence) continue;
       (memory.passages??=[]).push({...edge,grant:{actionId,playerId,quote:action.evidence,witnesses:[...witnesses]}});
       return;
@@ -297,11 +297,15 @@ export function preparedPassageGrant(plan:CampaignPlan,area:string,memory:Narrat
 export function passageReceipt(plan:CampaignPlan,area:string,memory:NarrativeMemory|undefined,settled:Set<number>,
   round:SkillCheckRound,index:number,actor:string,witnesses:string[]) {
   const action=round.actions[index],op=action?.operation;
-  if (op?.kind!=="passage" || action.suggestionIndex===undefined || op.from!==area ||
-      action.plannedCheck?.skill!=="persuasion" || round.followers?.length) return;
-  const terms=passageTerms(plan,op.encounter);
-  if (!terms || terms.to!==op.to || terms.defenders!==op.defenders || terms.from!==area ||
-      op.encounter!==nextBattle(plan,memory,settled)) return;
+  if (!action || round.followers?.length) return;
+  const pending=nextBattle(plan,memory,settled);
+  if(pending===undefined) return;
+  const terms=passageTerms(plan,pending);
+  if(!terms || terms.from!==area) return;
+  if(op) {
+    if(op.kind!=="passage" || action.suggestionIndex===undefined || op.from!==area || op.encounter!==pending ||
+        action.plannedCheck?.skill!=="persuasion" || terms.to!==op.to || terms.defenders!==op.defenders) return;
+  } else if(!plan.encounters[pending].prep?.passage || inspectionAppeal(action.text)!==terms.defenders) return;
   const results=round.results.filter(r=>r.playerId===action.playerId);
   if (results.length!==1 || !results[0].success) return;
   return preparedPassageGrant(plan,area,memory,settled,{party:true,actions:[action],results},[actor],witnesses)?.outcomes[0].quote;

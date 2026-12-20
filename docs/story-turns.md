@@ -552,6 +552,20 @@ receipt. For other Persuasion successes, cite the sentence establishing the
 concession separately from any refusal on a different matter. See the
 simultaneous appeals and persuasion retry tests in `story-key-bank.test.ts`.
 
+“Tell the workers we will inspect the pump before starting it; ask for
+passage” is one appeal. `inspectionAppeal` keeps the future precaution
+inside the speech. Require the prepared defenders, destination, Persuasion
+reason and DC when binding the roll. `passageReceipt` checks the same
+speaker's actual grant before `recordPassage` opens the exit. No inspection,
+payment or attack is resolved by the appeal. An unrelated roll and a spoken
+invitation alone leave the guard in place. Test the mixed rolls in
+`story-key-bank.test.ts` and check travel after the turn commits.
+
+For a battle with an authored `coverAt` check, `battleApproach` uses the
+matching unspent benefit and its witnesses when describing sheltered access.
+A solved device alone cannot establish that a separate precaution was taken.
+Named puzzle outcomes still describe their own physical changes.
+
 In a room with a spring-key station and a socket board, “Examine the controls”
 can establish the two devices without selecting one. The named inspections
 then use the ordinary single-device validation. `chatgpt.integration.test.ts`

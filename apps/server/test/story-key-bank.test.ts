@@ -18,6 +18,7 @@ import { localProposal } from "../src/story-local";
 import { clauses } from "../src/story-operations";
 import { dmGuide } from "../src/dm-guide";
 import { firstArrival } from "../src/story-journey";
+import { battleApproach } from "../src/story-roster";
 import { passageDecision, passageTerms } from "../src/story-passage";
 import { heardPuzzleFacts, preparedObservation, puzzleLead } from "../src/story-director";
 import { arrivalBrief, obstacleDecision, revealedExit, routeFocus, stalledDecision, turnBrief } from "../src/turn-brief";
@@ -338,6 +339,59 @@ function guardedRoute() {
   const settled=new Set([0,1,2,3]);
   return {plan,index,final,origin,from,to,witnesses,settled};
 }
+
+test("a future inspection in a passage request earns access without performing the inspection",()=>{
+  const {plan,index,from,to,settled,witnesses}=guardedRoute();
+  const prep=plan.encounters[index].prep!;
+  prep.passage={to,defenders:"workers",motive:"Keep the canal safe.",boundary:"They stay here.",dc:15};
+  const check={skill:"persuasion" as const,dc:15,reason:"Convince the workers to allow passage."};
+  const actions=[
+    {playerId:"a",actionId:"one",text:"Tell the workers we will check the sluice and read the gauge before opening it; ask them to let us through."},
+    {playerId:"b",actionId:"two",text:"Tell the workers we will inspect the pump and its instructions before turning any dial; ask for passage."},
+  ];
+  const results=actions.map((a,i)=>({playerId:a.playerId,skill:check.skill,success:i===1,summary:`Check ${i}`,
+    challengeId:actionCheckId(plan,from,a,check)}));
+  assert.deepEqual(results.map(r=>r.challengeId),[`passage:${index}:one`,`passage:${index}:two`]);
+  const [first]=actions;
+  assert.equal(actionCheckId(plan,from,first,{...check,dc:10}),null);
+  for(const text of [first.text.replace("workers","pilots"),first.text.replace("read the gauge","pay the toll"),
+      first.text.replace("opening it","attacking them"),
+      first.text.replace("us through","us through if we pay"),first.text+" Open the sluice."])
+    assert.equal(actionCheckId(plan,from,{...first,text},check),null);
+  for(const a of actions) assert.deepEqual(clauses(a.text),[a.text]);
+  const names=["Ada","Ben"],round={actions,results,party:true};
+  const memory=emptyMemory();
+  const batch=preparedPassageGrant(plan,from,memory,settled,round,names,witnesses)!;
+  assert.doesNotMatch(batch.text,/opens|inspects|turns/);
+  assert.equal(checkDisposition(round,batch.outcomes,names),null);
+  trackActions(memory,plan.areas[0].name,round,batch.outcomes,undefined,false,false,witnesses,names);
+  recordPassage(plan,memory,from,{...round,results:results.map(r=>({...r,challengeId:null}))},witnesses,settled,names);
+  assert.equal(travelObstacle(plan,from,to,memory,settled)?.kind,"guard");
+  recordPassage(plan,memory,from,round,witnesses,settled,names);
+  assert.equal(travelObstacle(plan,from,to,memory,settled),undefined);
+  assert.equal(memory.passages?.[0].grant?.actionId,"two");
+  assert.equal(memory.defeatedEncounters,undefined);
+});
+
+test("a solved device does not imply a separate sheltered approach was earned",()=>{
+  const {plan,final,from,to,witnesses}=guardedRoute();
+  const battle=plan.mainStory.climax!.requiredBattle!;
+  battle.afterPuzzle=3;
+  battle.leverage="A raised shutter gives a sheltered approach. The walkway is narrow.";
+  const consequence="The shutter stays raised.";
+  plan.mainStory.milestones[0].skillChallenges=[{areaId:from,trigger:"Lift the shutter",coverAt:to,
+    check:{skill:"athletics",dc:15,reason:"Lift the shutter."},success:consequence,setback:"The shutter falls."}];
+  const memory=emptyMemory();
+  memory.mechanisms=[{index:3,outcome:"solved",progress:"The door opens.",witnesses}];
+  const approach=()=>battleApproach(plan,final,memory,witnesses)!.leverage;
+  assert.equal(approach(),"The walkway is narrow.");
+  memory.benefits=[{id:"check:0:0",areaId:to,cover:true,spent:false,consequence,witnesses:["a"]}];
+  assert.equal(approach(),"The walkway is narrow.");
+  memory.benefits[0].witnesses=witnesses;
+  assert.ok(approach().includes(consequence));
+  memory.benefits[0].spent=true;
+  assert.equal(approach(),"The walkway is narrow.");
+});
 
 test("prepared negotiations bind the same route and DC without interpreting encounter prose",()=>{
   const {plan,index,final,from,to,settled,witnesses}=guardedRoute();

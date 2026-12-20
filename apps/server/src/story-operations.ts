@@ -1,7 +1,7 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import { WeaponKeySchema, gearQuantity } from "@dnd/shared";
 import { characterNarrationName } from "./story-narration";
-import { passageRequest } from "./story-passage";
+import { inspectionAppeal, passageRequest } from "./story-passage";
 import { aidRequest, carefulAccess, command, directRequest, interpret, words, thwarted, spokenQuestion } from "./story-intent";
 
 // IDs are derived from immutable plan coordinates, never model-generated names.
@@ -71,7 +71,7 @@ export function accessInspection(text:string) {
 export function clauses(text:string) {
   const aid=aidRequest(text);
   if(aid && !aid.choice) return [text];
-  if (passageRequest(text)) return [text];
+  if (passageRequest(text) || inspectionAppeal(text)) return [text];
   const parsed = interpret(text);
   const placement=interception(text);
   if (placement) return placement;

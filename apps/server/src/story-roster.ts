@@ -1,5 +1,6 @@
 import { encounterMonsters, plannedPartySize, type CampaignPlan, type CombatState, type NarrativeMemory } from "@dnd/shared";
 import { combatConditions } from "@dnd/rules-engine";
+import { availableCover } from "./story-benefits";
 
 const numbers=["zero","one","two","three","four","five","six","seven","eight"];
 
@@ -66,6 +67,10 @@ export function battleApproach(plan:CampaignPlan,index:number,memory:NarrativeMe
   const receipt=memory?.mechanisms?.find(m=>m.index===battle.afterPuzzle && m.outcome &&
     audience.length && audience.every(id=>m.witnesses?.includes(id)));
   const outcome=receipt?.outcome;
+  const site=plan.encounters[index].areaId;
+  const coverChecks=plan.mainStory.milestones.flatMap((m,i)=>m.skillChallenges?.flatMap((c,j)=>
+    c.coverAt===site ? [`check:${i}:${j}`] : []) ?? []);
+  const cover=coverChecks.length ? availableCover(memory,site,audience) : undefined;
   // A named station may precede the final prerequisite. Use its actual
   // public result instead of supplying both hypothetical outcomes.
   const leverage=battle.leverage.split(/(?<=[.!?])\s+/).flatMap(s=>{
@@ -79,6 +84,8 @@ export function battleApproach(plan:CampaignPlan,index:number,memory:NarrativeMe
     }
     // A possible source of advice isn't evidence the party consulted them.
     if (/^[\p{L} -]+['’]s (?:advice|guidance|directions|warning)\b/iu.test(s)) return [];
+    if(coverChecks.length && !/^(?:solving|bypassing)\b/i.test(s) && /\b(?:cover|shelter(?:ed)?|protected approach)\b/i.test(s))
+      return cover && coverChecks.includes(cover.id) ? [cover.consequence] : [];
     return (!/^solving\b/i.test(s) || outcome==="solved") && (!/^bypassing\b/i.test(s) || outcome==="bypassed") ? [s] : [];
   }).join(" ");
   return {outcome,progress:receipt?.progress,leverage};

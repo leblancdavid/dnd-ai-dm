@@ -58,7 +58,7 @@ export function dmGuide({plan,memory,party,here,settled,victory,round,canCheck}:
     if (roll) {
       const earned=results?.find(r=>r.playerId===a.playerId);
       const hero=party.find(h=>h.playerId===a.playerId);
-      const permission=hero && a.operation?.kind==="passage" ?
+      const permission=hero && roll.challengeId?.startsWith("passage:") ?
         passageReceipt(plan,here,memory,settled,round,action,characterNarrationName(hero,party),seats) : undefined;
       return {action,rolled:roll.skill,success:roll.success,
         binding:earned ? "authored" : roll.challengeId?.startsWith("passage:") ? "passage" : "unbound",

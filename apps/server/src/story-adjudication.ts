@@ -2,7 +2,7 @@ import type { CampaignPlan, CampaignProgress, Character, NarrativeMemory, Reques
 import { currentOption, selectedMove } from "./story-options";
 export { selectedTerms } from "./story-options";
 import { benefitError, challengeId, heroStatus, stabilizationTarget } from "./story-benefits";
-import { passageCheckId, passageId } from "./story-passage";
+import { inspectionAppeal, passageCheckId, passageId } from "./story-passage";
 import { checkStoryUpdate, puzzlePromptError, uncoveredActions, type StoryUpdate, type viewpoint } from "./story-memory";
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { aidRequest, command, inspectionKey } from "./story-intent";
@@ -35,7 +35,7 @@ export function actionCheckId(plan: CampaignPlan, area: string, action: SkillChe
       check.reason===plannedCheck.reason ? id : null;
   }
   return challengeId(plan,area,action.text,check) ??
-    (check.skill === "persuasion" ? passageCheckId(plan,area,action,check.reason) : undefined) ?? null;
+    (check.skill === "persuasion" ? passageCheckId(plan,area,action,check.reason,check.dc) : undefined) ?? null;
 }
 
 export function actingNamesFor(round: SkillCheckRound | undefined, party: Character[]) {
@@ -86,9 +86,11 @@ export function storyAdjudication(turn: Turn) {
       return "The offered operation has changed. Explain the obstacle and ask again without applying the old effect.";
     if (update.outcomes?.length && !round) return "There are no submitted actions.";
     if (!round) return null;
-    if (plan && view.areaId && actions.some(a=>a.operation?.kind==="passage")) {
+    if (plan && view.areaId) {
       for (const o of update.outcomes ?? []) {
-        if (actions[o.action]?.operation?.kind!=="passage" || o.status!=="success") continue;
+        const a=actions[o.action];
+        if (!a || o.status!=="success" || a.operation?.kind!=="passage" &&
+            !(inspectionAppeal(a.text) && round.results.some(r=>r.playerId===a.playerId && r.challengeId?.startsWith("passage:")))) continue;
         const expected=passageReceipt(plan,view.areaId,memory,settled,round,o.action,actors[o.action],view.witnesses);
         if (!expected) return "No matching passage check for this speaker and exit.";
         if (expected!==o.quote) return `Cite the earned permission exactly: ${expected}`;
