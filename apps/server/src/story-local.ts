@@ -62,7 +62,10 @@ function openingGreeting({plan,area,memory,actions,results}:LocalRound,names:str
       !publicAccount(entry.finding,contacts[0].names) || superseded(memory,entry.finding) ||
       unverifiedEnding(entry.finding)) return;
   const detail=label.match(/^(?:person|woman|man) (?:in|with) (.+)$/)?.[1];
-  if(detail ? !` ${command(entry.finding)} `.includes(` ${detail} `) :
+  // The introduction may name the visible detail in its subjects and
+  // refer to it more briefly in speech. Never borrow another lead's labels.
+  if(detail ? !` ${command(entry.finding)} `.includes(` ${detail} `) &&
+        !entry.subjects.slice(1).some(s=>command(s)===detail) :
       command(speakers[0].role).split(" ").at(-1)!==label) return;
   const quote=`${names.join(" and ")} ${names.length===1?"talks":"talk"} to the ${request[1]}. ${entry.finding}`;
   if(quote.length>400) return;

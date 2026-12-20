@@ -704,7 +704,11 @@ different surface or a second action cannot inherit the result.
 
 `openingGreeting` in `story-local.ts` resolves identical first greetings
 with one shared public introduction. The speaker must be unique and
-identified by a witnessed role or a description repeated in the finding.
+identified by a witnessed role or a description repeated in the finding
+or the same introduction's subjects. For example, “her cap” suffices if
+the opening and the introduction's labels both specify “green cap”.
+`localProposal` grounds a generic follow-up question in the visible role
+before `ask_player` checks it. Keep the original suggestions.
 The river pilot test in `story-key-bank.test.ts` checks limited audiences,
 ambiguous speakers, conditional accounts and extra actions.
 
@@ -793,12 +797,9 @@ specific action so the ending does not demand withdrawal. Replay uses
 the saved spell result; narration alone cannot settle it. See
 `story-simulation-healing.test.ts`.
 
-`openingGreeting` can resolve a joint introduction even when the
-prepared follow-up is generic. `localProposal` grounds that question
-in the visible role before `ask_player` checks it. Keep the original
-suggestions and validate them normally. For a more specific search,
-`investigationChallenge` can combine a prepared surface and the full
-landmark in the same check reason. See the pilot and cargo bench cases
+For a more specific search, `investigationChallenge` can combine a
+prepared surface and the full landmark in the same check reason.
+See the cargo bench case
 in `story-key-bank.test.ts`.
 
 `preservesPassengers` filters both the DM's proposed journey options
