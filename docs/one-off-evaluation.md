@@ -136,6 +136,27 @@ repair to one word in the encounter setup and normalizes capitalization.
 The independent rehearsal must still check that the noun names actual
 defenders and that the concession belongs to the next exit.
 
+### Generated results and targeted retests
+
+At `55222b5` the one-hour sweep prepared 5/9, verified 4/9 and
+finished 3/9 clean. Of 77 intentions, 67 were correct and valid;
+57/57 suggestions executed. The three-hour sweep prepared 4/9,
+verified 3/9 and finished 0/9 clean. It had 66/72 valid intentions,
+47/47 executable suggestions and serious review findings in all four
+played games. Passage and unearned cover were recurring problems.
+
+At `4d22d6e` fresh plays of the frozen two-hour Snow Globe and one-hour
+Nutcracker plans both finished clean, with 27/27 valid intentions and
+22/22 executable suggestions combined. Both scored 4 for narration,
+pacing and payoff. These two games test the revised warning handoff;
+they supply no new preparation attempts.
+
+At `ebdc8b1` three of four revised two-hour templates prepared. Only
+Gingerbread finished clean. Twelve Nights reached a verified ending
+with an unfinished promise and scores of 2 for pacing and payoff.
+Frostgate repeated a deferral; Nutcracker failed preparation. Keep the
+original failures in comparisons even after fixing individual turns.
+
 Two costly redrafts came from details the reviewer could not see:
 
 - `rehearsalPuzzles` now exercises the three direct pin commands against

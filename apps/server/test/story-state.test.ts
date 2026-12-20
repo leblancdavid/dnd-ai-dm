@@ -3276,6 +3276,16 @@ test("a companion is bound to one eligible leg before consent and rechecked on a
   assert.equal(consent.trip.to,"island");
   const meeting={...action,text:"Ask Mara to accompany you across to meet Ira and the families."};
   assert.deepEqual(accompaniment({...turn,actions:[meeting]})?.trip,consent.trip);
+  const walk={...action,text:"Ask Mara to walk with you to the landing to speak with Ira."};
+  const walking=()=>accompaniment({...turn,actions:[walk]});
+  assert.deepEqual(walking()?.trip,consent.trip);
+  assert.doesNotMatch(walking()!.text,/Ira/);
+  plan.preparation!.developments=[{npc:0,trigger:"departure",areaId:"inn",subject:"bread",change:"Mara puts out bread."}];
+  assert.equal(walking(),undefined);
+  plan.preparation!.developments=[];
+  plan.areas.push({...plan.areas[1],id:"river",name:"River Landing"});
+  assert.equal(walking(),undefined);
+  plan.areas.pop();
   assert.doesNotMatch(consent.text,/Ira|families/);
   assert.deepEqual(memory,original);
   assert.equal(accompaniment({...turn,actions:[action,action]}),undefined);

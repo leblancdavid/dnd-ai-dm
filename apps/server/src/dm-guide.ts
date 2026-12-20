@@ -16,7 +16,7 @@ const guidance = {
   ending:"The required battle needs server victory. Then show the actual objective fulfilled and account for promises and costs before claiming success.",
 };
 
-export const preparationGuide = `Engine limits: ${Object.values(guidance).join(" ")} Every mandatory change must have a reachable, witnessed cause. Avoid dependencies on untracked logistics.`;
+export const preparationGuide = `Engine limits: ${Object.values(guidance).join(" ")} Every mandatory change must have a reachable, witnessed cause. Avoid dependencies on untracked logistics. A development tied to an NPC reserves that person until shown, preventing voluntary accompaniment. Keep departure events local. Never script someone following the party, arriving elsewhere or speaking at the destination inside a background change. Stage essential witnesses at their destination and let optional travelers decide in play.`;
 
 type Input = {
   plan:CampaignPlan; memory?:NarrativeMemory; party:Character[]; here:string;

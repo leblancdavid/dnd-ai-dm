@@ -680,6 +680,14 @@ does not close the earlier request. Private work, multiple claimants and
 incapacitated authors leave the shared choice intact. See the final
 charge test in `story-state.test.ts`.
 
+An NPC with an unseen scheduled development is reserved by `companionLeg`.
+In a Twelve Nights trial, an offstage event described a walk and a later
+conversation, but neither was recorded during travel. Keep optional
+companions free of scheduled duties. An invitation to walk to a uniquely
+named landing can establish consent for one adjacent leg; the social
+purpose is still pending. The companion test in `story-state.test.ts`
+covers ambiguous destinations and reserved speakers.
+
 When comparing a witnessed spring or foothold test with two heard clues,
 `compareHeardClues` distinguishes physical feedback from the mapping the
 players must deduce. Only the exact non-informative test qualifies; a

@@ -576,11 +576,13 @@ export function journeyOffer(plan:CampaignPlan,memory:NarrativeMemory,from:strin
   const request=intent.trim().match(/^ask ([\p{L}’-]+) to (?:accompany (?:us|the party) to|(?:come|travel|leave|depart) with (?:us|the party) (?:to|for)) (?:the )?([\p{L} -]+?)(, unarmed)?(?:,? (?:and|to) speak to [\p{L} -]+)?[.!]?$/iu);
   const arrange=intent.trim().match(/^arrange for ([\p{L}’-]+) to (?:depart|travel|come) with (?:us|the party)(?: on the (?:ferry|boat|wagon|cart))? to (?:the )?([\p{L} -]+?)[.!]?$/iu);
   const cross=sharedCrossing(intent);
-  const name=request?.[1] ?? arrange?.[1] ?? cross?.name;
+  const walk=intent.trim().match(/^ask ([\p{L}’-]+) to walk with (?:us|you|the party) to (?:the )?([\p{L} -]+?)(?: to speak with [\p{L}’-]+)?[.!]?$/iu);
+  const name=request?.[1] ?? arrange?.[1] ?? cross?.name ?? walk?.[1];
   if (!name) return;
-  const place=request?.[2] ?? arrange?.[2] ?? cross?.place;
+  const place=request?.[2] ?? arrange?.[2] ?? cross?.place ?? walk?.[2];
   const npc=plan.npcs.findIndex(n=>command(n.name.split(" ")[0])===command(name));
-  const places=plan.areas.filter(a=>place ? command(a.name)===command(place) :
+  const places=plan.areas.filter(a=>place ? command(a.name)===command(place) ||
+    !!walk && /^[\p{L}-]+$/u.test(place) && command(a.name).endsWith(` ${command(place)}`) :
     plan.routes.some(r=>r.from===from && r.to===a.id || r.to===from && r.from===a.id));
   if (places.length!==1) return;
   const leg=companionLeg(plan,memory,from,npc,places[0].id,witnesses);
