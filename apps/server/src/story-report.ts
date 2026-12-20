@@ -231,7 +231,8 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
           const intent=r.submissions![j].text;
           const bound=roll.challenge===`passage:${index}:${grant.actionId}`;
           const terms=map.passageTerms?.find(t=>t.encounter===index && t.from===from && t.to===to);
-          const version=start.evaluation?.version;
+          // Version 10 changes listener orientation only.
+          const version=start.evaluation?.version===10 ? 9 : start.evaluation?.version;
           if ((version===7 || version===8 || version===9) && terms?.preparedSetup &&
               (accessAppeal(intent,version) || inspectionAppeal(intent))) {
             const actor=start.heroes[start.seats.indexOf(grant.playerId)];

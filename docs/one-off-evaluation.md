@@ -18,6 +18,14 @@ successful hero used “calmly” and only the failed check was bound.
 Verify the precise destination and the successful speaker independently.
 The Old Mill regression keeps versions 7 and 8 reproducible.
 
+Version 10 tells the independent operator it is already at the device
+discussed at the end of the chronological transcript. In a three-hour
+Twelve Nights trial the operator tried to travel twice, then used the
+preceding room's evidence on a similar board. Keep the full spoken
+history, seven attempts, reversible test, commitment and independent
+deduction checks. No station name, solution or clue boundary is supplied.
+Passage verification follows version 9. Do not pair across versions.
+
 The template report checks the recorded brief and revision even when
 preparation failed. Read `preparation.successful` and `preparation.failed`
 separately: an early failure must not improve the successful median.
