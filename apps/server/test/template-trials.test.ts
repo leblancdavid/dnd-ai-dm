@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { ONE_OFF_PACING } from "@dnd/shared";
 import { CAMPAIGN_TEMPLATE_GROUPS } from "@dnd/shared/campaign-templates";
 import { templateTrials } from "../src/template-trials";
-import { oneOffTimingBrief } from "../src/scenario";
+import { fillDraftRosters, oneOffTimingBrief } from "../src/scenario";
+import { mockScenario } from "../src/mock-scenario";
 
 test("Christmas generation uses the same nine editable briefs at every supported duration",()=>{
   const all=templateTrials("Christmas");
@@ -21,6 +22,20 @@ test("Christmas generation uses the same nine editable briefs at every supported
   }
   assert.throws(()=>templateTrials("Christmas",5));
   assert.throws(()=>templateTrials("Christmas",1,"christmas-star"));
+});
+
+test("missing draft sizes reuse a smaller proposal for review without changing existing variant indices",()=>{
+  const partyRange={min:6,max:8};
+  const {encounters}=mockScenario({length:"one-off",oneOffHours:1,partyRange}).blueprint;
+  const combat=encounters.find(e=>e.kind==="combat")!;
+  const eight={players:8,monsterKeys:["animated_armor","flying_sword"]};
+  combat.prep.partyVariants=[eight];
+  fillDraftRosters(encounters,partyRange);
+  assert.deepEqual(combat.prep.partyVariants,[eight,{players:7,monsterKeys:combat.monsterKeys}]);
+  assert.notEqual(combat.prep.partyVariants[1].monsterKeys,combat.monsterKeys);
+  combat.prep.partyVariants=[eight,eight];
+  fillDraftRosters(encounters,partyRange);
+  assert.deepEqual(combat.prep.partyVariants,[eight,eight]);
 });
 
 test("the author gets duration-specific indices into separate encounter and puzzle arrays",()=>{

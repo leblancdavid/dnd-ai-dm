@@ -711,6 +711,12 @@ uses the addressed seat and action ID. `trackActions` preserves partial steps
 and pending effects when a later draft provides no receipt. See “withdrawing a
 check” in `story-state.test.ts`.
 
+`arrivalBrief` marks the pair of public sources only after verifying that
+their shared reading is available. `firstArrival` may offer those readings
+even without other `onArrival` actions. A generic reminder, blocked device
+or superseded source grants no such permission. Verify all four device
+types in the arrival test in `story-key-bank.test.ts`.
+
 For a socket puzzle, put public labels and the requested function in
 `socketBoard.vocabulary` so the read-aloud orientation can vary. Labels
 carry no positional meaning. `story-puzzles.ts` still reads the old

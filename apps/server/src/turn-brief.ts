@@ -70,7 +70,8 @@ export function arrivalBrief(plan:CampaignPlan, memory:NarrativeMemory, areaId:s
           ` ${command(f.subject)} `.includes(` ${command(s)} `))) &&
         writtenClue(puzzle,`Read the ${sources.join(" and the ")}`,"Listener")?.second) {
       const labels=`the ${sources.join(" and the ")}`;
-      return {reminder:orientation,question:`You can read ${labels} here. Do you read them, try a safe test or take another approach?`};
+      return {reminder:orientation,question:`You can read ${labels} here. Do you read them, try a safe test or take another approach?`,
+        publicSources:{areaId,labels:[...sources]}};
     }
     return {reminder:orientation,question:"What do you want to examine or try first?"};
   }

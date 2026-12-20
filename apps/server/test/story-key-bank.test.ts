@@ -4,7 +4,7 @@ import { CampaignPlanSchema, CampaignPlaySchema, RULESET, type Character, type C
 import { applyProgressCommand } from "../src/campaign-progress";
 import { battleHandoff, blockedStations, guardedExit, missingStationInput, nextBattle, passageGate, preparedPassageGrant, recordPassage, recordDetour, travelObstacle } from "../src/story-route";
 import { mockScenario } from "../src/mock-scenario";
-import { rehearsalPuzzles } from "../src/scenario";
+import { dependencyPassages, rehearsalPuzzles } from "../src/scenario";
 import { alternateEvidence, compileKeyBank, keyBankDraft } from "../src/story-key-bank";
 import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions } from "../src/story-memory";
 import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, stationRequest, unnamedControl, writtenClue } from "../src/story-puzzles";
@@ -17,6 +17,7 @@ import { boundedAttempt } from "../src/story-ruling";
 import { localProposal } from "../src/story-local";
 import { clauses } from "../src/story-operations";
 import { dmGuide } from "../src/dm-guide";
+import { firstArrival } from "../src/story-journey";
 import { passageDecision, passageTerms } from "../src/story-passage";
 import { heardPuzzleFacts, preparedObservation, puzzleLead } from "../src/story-director";
 import { arrivalBrief, obstacleDecision, revealedExit, routeFocus, stalledDecision, turnBrief } from "../src/turn-brief";
@@ -26,6 +27,43 @@ const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third
   purpose:"fill the reservoir",result:"The water climbs to the brass rim.",
   bypass:"Use the spare tank",cost:"The last tank of clean water empties."};
 const positions = ["left","middle","right"];
+
+test("a remote backup supply can be placed locally without rewriting payment or mechanism",()=>{
+  const scenario=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}});
+  const p=compileKeyBank({...seed,device:"sockets"});
+  scenario.blueprint.preparation.puzzles=[p];
+  const at=scenario.blueprint.areas.findIndex(a=>a.id===seed.areaId);
+  const edit=dependencyPassages(scenario,["puzzles[0].mechanics.bypasses: The spare tank is elsewhere. No delivery.",
+    "story.climax.routes[0].objective.result: Establish the landing."])!;
+  assert.deepEqual(edit.passages.map(l=>l.path),[`areas[${at}].objects`,"story.climax.routes[0].objective.result"]);
+  const objects="One full spare tank sits beside the pump.";
+  const fixed=edit.apply([objects,"The boat lands safely."]);
+  assert.equal(fixed.blueprint.areas[at].geography?.objects,objects);
+  assert.deepEqual(fixed.blueprint.preparation.puzzles,[p]);
+  assert.equal(dependencyPassages(scenario,["puzzles[0].mechanics.bypasses: Free access."]),undefined);
+  assert.equal(dependencyPassages(scenario,["puzzles[8].fallback: Delivery missing."]),undefined);
+});
+
+test("arrival offers only the source names announced at this specific device",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
+  const area=plan.areas.find(a=>a.id==="inn")!;
+  delete area.observations;
+  const memory=emptyMemory(),seats=["a","b"];
+  const play:CampaignPlay={plan,narrative:memory,session:{status:"active",number:1,decision:null},
+    progress:{currentAreaId:area.id,visitedAreaIds:[area.id],revision:0,travelledPaths:[],elapsedMinutes:0,exploration:[],quests:[]}};
+  const recap=()=>arrivalBrief(plan,memory,area.id,seats,true,new Set(),[]);
+  for(const device of ["keys","crossing","sockets","echoes"] as const) {
+    const puzzle=compileKeyBank({...seed,device});
+    plan.preparation!.puzzles=[puzzle];
+    const announced=recap();
+    assert.deepEqual(firstArrival(play,seats,announced)?.suggestions,puzzle.writtenSources!.map(s=>`Read the ${s}`));
+    assert.equal(firstArrival(play,seats,undefined),undefined);
+    puzzle.clues="The papers are torn.";
+    assert.equal(firstArrival(play,seats,recap()),undefined);
+    assert.equal(firstArrival(play,seats,announced),undefined);
+  }
+});
 
 test("a local control panel qualifies one key bank without bypassing lockout or ambiguous stations",()=>{
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;

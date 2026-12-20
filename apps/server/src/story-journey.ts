@@ -1,6 +1,6 @@
 import type { CampaignPlay, CampaignProgress, Character, RequestDecisionInput } from "@dnd/shared";
 import { applyProgressCommand } from "./campaign-progress";
-import { heroStatus } from "./story-benefits";
+import { authoredCheck, heroStatus } from "./story-benefits";
 import { preparedObservation } from "./story-director";
 import { partyTravelCommand } from "./story-player-choice";
 import { blockedStations, moveCargo } from "./story-route";
@@ -49,16 +49,20 @@ export function firstArrival(play:CampaignPlay,seats:string[],recap:ReturnType<t
   const {plan,progress}=play;
   const area=plan?.areas.find(a=>a.id===progress?.currentAreaId);
   if (!area || !plan || !progress || plan.length!=="one-off" || !seats.length ||
-      !area.observations?.some(o=>o.onArrival) || play.session.partyScenes?.length) return;
+      play.session.partyScenes?.length) return;
   const memory=play.narrative ?? emptyMemory();
   if (memory.scenes.some(s=>s.location===area.name && s.danger)) return;
   const settled=settledPuzzles(memory,progress),blocked=blockedStations(plan,memory,settled);
   const stations=plan.preparation?.puzzles.filter((p,i)=>p.areaId===area.id && !settled.has(i) && !blocked.has(i)) ?? [];
-  const sources=stations.length===1 && recap ? stations[0].writtenSources?.flatMap(s=>{
+  // A generated device can have public sources even when the author hasn't
+  // supplied additional arrival actions. A generic recap authorizes no labels.
+  const published=recap && "publicSources" in recap && recap.publicSources?.areaId===area.id ? recap.publicSources.labels : [];
+  const sources=stations.length===1 ? published.flatMap(s=>{
     const label=`Read the ${s}`;
-    return label.length<=160 && writtenClue(stations[0],label,"Reader") ? [label] : [];
+    return stations[0].writtenSources?.includes(s) && !authoredCheck(plan,area.id,label) &&
+      writtenClue(stations[0],label,"Reader") ? [label] : [];
   }) : [];
-  const leads=area.observations.flatMap(o=>{
+  const leads=(area.observations ?? []).flatMap(o=>{
     const label=o.commands?.[0];
     if (!label || !o.onArrival || o.requires || !(o.publicReply || ["inspect","read"].includes(o.kind ?? "inspect"))) return [];
     return preparedObservation(plan,area.id,memory,label,"Reader",undefined,seats) ? [label] : [];

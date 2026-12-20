@@ -33,6 +33,16 @@ Investigation and combat share an encounter array. Puzzles use a different
 array. In particular the two-hour finale is encounter zero and follows
 puzzle one. Check `template-trials.test.ts` when changing the pacing table.
 
+The two-hour route has only one main encounter. A separate optional
+exploration satisfies the minimum encounter count. Generated drafts that
+omit a larger roster start with the nearest smaller proposal for that
+size. `fillDraftRosters` runs before validation and simulation; it never
+approves a roster or alters a save. Conflicting size entries still fail.
+When rehearsal finds a remote payment in a board's derived `bypasses`
+array, `dependencyPassages` can revise the corresponding area's inventory.
+It cannot rewrite the moves or their price. Replay the independent review
+after the repair. See the spare tank test in `story-key-bank.test.ts`.
+
 ## Checking the Christmas table
 
 Batch 40 (`2df2d02`, version 6, balanced Standard, mixed input, seed 211)
