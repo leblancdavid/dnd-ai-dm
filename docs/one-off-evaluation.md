@@ -43,6 +43,12 @@ Final commands must specify the operation unambiguously: “Turn the beacon
 to sea” can be executed; “Turn the beacon toward the sea” still triggers the
 proximity safeguard. See `story-state.test.ts` and `chatgpt.integration.test.ts`.
 
+Use a witness with access to the outcome for the final spoken image. The
+opening callback can be a familiar routine. Requiring the first NPC to
+appear at a distant finale created unearned journeys. `prepareAftermath`
+supplies both the battle site and the cast locations; the separate
+rehearsal still checks how people move or receive news.
+
 `oneOffTimingBrief` derives the route and index examples from `ONE_OFF_PACING`.
 Investigation and combat share an encounter array. Puzzles use a different
 array. In particular the two-hour finale is encounter zero and follows

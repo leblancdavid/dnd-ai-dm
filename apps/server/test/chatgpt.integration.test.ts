@@ -905,7 +905,11 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         }
         if (body.text?.format.name === "ending_images") {
           if (imageAttempts) assert.match(body.instructions,/reserved phrase "heroes"/);
-          const {cast,routes} = JSON.parse(body.input[0].content);
+          const {cast,routes,battleSite,locations} = JSON.parse(body.input[0].content);
+          const blueprint=mockScenario(brief).blueprint;
+          assert.equal(battleSite,blueprint.encounters[blueprint.mainStory.climax.encounterIndex].areaId);
+          assert.deepEqual(locations,blueprint.npcs.map(n=>n.areaId));
+          assert.match(body.instructions,/witness the outcome directly/);
           assert.equal(cast[0],"Mara Vell");
           assert.equal(routes.length,1);
           assert.equal(routes[0].objective.condition,"bell-released");
