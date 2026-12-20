@@ -834,6 +834,24 @@ test("an impossible demand can become a separate guarded passage offer without g
   }
 });
 
+test("an inspection can name the unique owner of an authored part",()=>{
+  const {plan,from}=guardedRoute();
+  const site=plan.areas.find(a=>a.id===from)!;
+  const check={skill:"investigation" as const,dc:10,reason:"Make out the faded entry."};
+  const task={check,areaId:from,commands:["Examine the torn page","Study the torn page"],
+    trigger:"A torn page remains.",success:"A date survives.",setback:"The ink runs."};
+  plan.mainStory.milestones[0].skillChallenges=[task];
+  site.discovery="Inspect the ledger: a torn page bears a date.";
+  const bind=(text:string)=>actionCheckId(plan,from,{playerId:"a",text},check);
+  const request="Examine the torn page in the ledger.";
+  assert.equal(bind(request),"check:0:0");
+  for(const text of ["Examine the torn page in the diary.","Examine the last page in the ledger.",
+    "Examine the torn page in the ledger and take it.","Examine the torn page in the ledger if allowed."])
+    assert.ok(!bind(text));
+  site.discovery+=" Inspect the diary: a torn page bears a name.";
+  assert.ok(!bind(request));
+});
+
 test("a qualified search needs both the prepared surface and the named landmark",()=>{
   const {plan,from,to}=guardedRoute();
   const check={skill:"investigation" as const,dc:10,reason:"Look carefully beneath the cargo bench"};

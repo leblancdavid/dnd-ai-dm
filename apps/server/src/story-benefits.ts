@@ -115,7 +115,20 @@ export function investigationChallenge(plan:CampaignPlan,area:string,text:string
   const local=plan.mainStory.milestones.flatMap(m=>m.skillChallenges?.filter(c=>
     c.check.skill==="investigation" && challengeArea(plan,m.areaId,c)===area) ?? []);
   const candidates=local.filter(c=>c.commands?.some(label=>investigation(label)===target));
-  return candidates.length===1 ? candidates[0] : undefined;
+  if(candidates.length) return candidates.length===1 ? candidates[0] : undefined;
+  // "Inspect the ledger: a torn page ..." can ground a suggestion to
+  // examine that page in the ledger. Never infer ownership from proximity.
+  const part=target.match(/^(\p{L}+ \p{L}+) in (\p{L}+)$/u);
+  const discovery=plan.areas.find(a=>a.id===area)?.discovery;
+  if(!part || !discovery || !/^[\p{L} ]+[.!]?$/u.test(text.trim())) return;
+  const owners=discovery.split(/[.!?;]/).flatMap(line=>{
+    const [label,detail,...rest]=line.split(":");
+    const owner=command(label).match(/^(?:inspect|examine|study) (\p{L}+)$/u);
+    return owner && detail && !rest.length && command(detail).startsWith(`${part[1]} `) ? [owner[1]] : [];
+  });
+  if(owners.length!==1 || owners[0]!==part[2]) return;
+  const tasks=local.filter(c=>!c.coverAt && c.commands?.some(label=>investigation(label)===part[1]));
+  if(tasks.length===1) return tasks[0];
 }
 
 // Two inspection verbs can name the two authored ways to investigate
