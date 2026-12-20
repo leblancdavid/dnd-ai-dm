@@ -103,11 +103,17 @@ test("only fully tested roster substitutions inside the original cast get narrow
   const encounterIndex=draft.blueprint.mainStory.climax.encounterIndex;
   const fight=draft.blueprint.encounters[encounterIndex];
   fight.monsterKeys=["skeleton","zombie"];
+  draft.blueprint.mainStory.climax.requiredBattle!.warning={text:"{count} undead rattle at the gate.",
+    inspect:"Inspect the gate",confront:"Confront the undead",question:"How will you hold the gate?"};
   const error=new CampaignEncounterReviewError(["unsafe"],[{encounterIndex,monsterKeys:["skeleton","skeleton"]}]);
   const fields=rosterPassages(draft,error)!;
   assert.ok(fields.includes("story.climax.requiredBattle.opposition"));
   fight.monsterKeys=error.replacements[0].monsterKeys;
   const revision=dependencyPassages(draft,fields)!;
+  const warning=revision.passages.find(p=>p.path.endsWith(".warning.text"))!;
+  const edit=Object.fromEntries(revision.passages.map(p=>[p.key,p.text]));
+  assert.ok(revision.schema.safeParse(edit).success);
+  assert.equal(revision.schema.safeParse({...edit,[warning.key]:"Two undead rattle at the gate."}).success,false);
   const corrected=revision.apply(revision.passages.map(p=>p.text));
   assert.deepEqual(corrected.blueprint.encounters[encounterIndex].monsterKeys,["skeleton","skeleton"]);
   const path=`encounters[${encounterIndex}]`;

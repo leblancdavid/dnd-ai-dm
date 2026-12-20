@@ -62,6 +62,14 @@ appear at a distant finale created unearned journeys. `prepareAftermath`
 supplies both the battle site and the cast locations; the separate
 rehearsal still checks how people move or receive news.
 
+`battleWarning` can deliver a local warning when the last device opens.
+Its inspection must match a free read or inspection command at that site.
+An invented inspection sends the introduction back to live narration,
+where a correct total can still hide the wrong mix of opponents. When
+`oppositionPassages` requests a roster correction, include the public
+warning in the edit and retain the literal `{count}` for the active table.
+See the roster substitution test in `story-state.test.ts`.
+
 Two costly redrafts came from details the reviewer could not see:
 
 - `rehearsalPuzzles` now exercises the three direct pin commands against
