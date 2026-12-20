@@ -961,6 +961,14 @@ even without other `onArrival` actions. A generic reminder, blocked device
 or superseded source grants no such permission. Verify all four device
 types in the arrival test in `story-key-bank.test.ts`.
 
+Keep both individual readings available. Add a combined reading when
+both are freely available and it fits without displacing another lead.
+`sharedReadings` can credit several heroes making that same request
+with one spoken reading. For a position-only socket board, repeat
+inspection after a public orientation explains the light, reset and
+lock risk. Keep the full orientation for a first inspection, a seated
+peg or a different preview rule.
+
 For a socket puzzle, put public labels and the requested function in
 `socketBoard.vocabulary` so the read-aloud orientation can vary. Labels
 carry no positional meaning. `story-puzzles.ts` still reads the old

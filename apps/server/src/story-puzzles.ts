@@ -1040,7 +1040,7 @@ export function writtenClue(puzzle:Puzzle,intent:string,actor:string) {
 
 /** Describe what the controls do, never which setting to choose. Use only
  * advertised behavior; an orientation may describe a stale initial state. */
-export function inspectControls(puzzle:Puzzle,intent:string,actor:string,setting?:string) {
+export function inspectControls(puzzle:Puzzle,intent:string,actor:string,setting?:string,oriented=false) {
   if (/[?;"“”]|[.!]\s*\S/.test(intent)) return;
   const request = command(intent);
   const {orientation,rule,moves} = puzzle.mechanics ?? {};
@@ -1069,6 +1069,10 @@ export function inspectControls(puzzle:Puzzle,intent:string,actor:string,setting
   if ([command(puzzle.title),`${command(puzzle.title)} controls`,"controls","sockets and handle"].includes(subject) &&
       /\bsockets?\b/i.test(orientation) && /\bhandle\b/i.test(`${puzzle.setup} ${orientation}`) &&
       hasPreview(puzzle) && !/\b(?:currently|initially|at first|starts?|already)\b/i.test(orientation)) {
+    if(oriented && !setting && puzzle.mechanics?.socketBoard?.wrongCommit==="lock" &&
+        rule.startsWith("The light identifies only the position.") && socketDecision(puzzle)) {
+      return `${actor} examines the controls. The light shows the peg’s position, not the socket’s function. You can lift the peg freely. A wrong pull locks the board until bypass.`;
+    }
     const line=`${actor} examines the controls. ${orientation}`;
     if (line.length<=400) return line;
   }

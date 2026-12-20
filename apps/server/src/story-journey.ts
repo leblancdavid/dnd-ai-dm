@@ -67,7 +67,12 @@ export function firstArrival(play:CampaignPlay,seats:string[],recap:ReturnType<t
     if (!label || !o.onArrival || o.requires || !(o.publicReply || ["inspect","read"].includes(o.kind ?? "inspect"))) return [];
     return preparedObservation(plan,area.id,memory,label,"Reader",undefined,seats) ? [label] : [];
   });
-  const suggestions=[...new Set([...sources ?? [],...leads])].slice(0,4);
+  // Keep single readings for groups who split the investigation. Never
+  // crowd an authored arrival action off the menu to add a shortcut.
+  const pair=`Read the ${published.join(" and the ")}`;
+  const together=sources.length===2 && published.length===2 && leads.length<2 &&
+    !authoredCheck(plan,area.id,pair) && writtenClue(stations[0],pair,"Reader")?.second;
+  const suggestions=[...new Set([...(together ? [pair] : []),...sources,...leads])].slice(0,4);
   if (!suggestions.length) return;
   return {playerId:null,question:recap?.question ?? `What do you investigate first at ${area.name}?`,
     suggestions,suggestionChecks:suggestions.map(()=>null)};

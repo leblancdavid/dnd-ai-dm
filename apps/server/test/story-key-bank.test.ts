@@ -186,7 +186,16 @@ test("arrival offers only the source names announced at this specific device",()
     const puzzle=compileKeyBank({...seed,device});
     plan.preparation!.puzzles=[puzzle];
     const announced=recap();
-    assert.deepEqual(firstArrival(play,seats,announced)?.suggestions,puzzle.writtenSources!.map(s=>`Read the ${s}`));
+    const pair=`Read the ${puzzle.writtenSources!.join(" and the ")}`;
+    const menu=firstArrival(play,seats,announced)!;
+    assert.deepEqual(menu.suggestions,[pair,...puzzle.writtenSources!.map(s=>`Read the ${s}`)]);
+    assert.deepEqual(menu.suggestionChecks,[null,null,null]);
+    const actions=seats.map(playerId=>({playerId,actionId:playerId,characterId:playerId,text:pair}));
+    const party=seats.map((playerId,i)=>({id:playerId,name:i?"Ben":"Ada",playerId,hp:10})) as Character[];
+    const proposal=localProposal({plan,area,memory,party,actions,results:[],settled:new Set(),puzzleScene:true,battleWon:false});
+    assert.ok(proposal?.kind==="decision",device);
+    assert.equal(proposal.prompt.story.puzzle?.quote,writtenClue(puzzle,pair,"Ada")!.quote.replace("Ada reads","Ada and Ben read"));
+    assert.deepEqual(proposal.prompt.story.outcomes?.map(o=>o.together),[[0,1],[0,1]]);
     assert.equal(firstArrival(play,seats,undefined),undefined);
     puzzle.clues="The papers are torn.";
     assert.equal(firstArrival(play,seats,recap()),undefined);
@@ -1742,6 +1751,16 @@ test("cautious source readings and a later named socket keep their actor and phy
   const examine="Examine the controls";
   const explanation=inspectControls(puzzle,examine,"Ada")!;
   assert.match(explanation,/preview a light on the glass strip/);
+  const reminder=inspectControls(puzzle,examine,"Ada",undefined,true)!;
+  assert.match(reminder,/position, not the socket’s function/);
+  assert.match(reminder,/wrong pull locks/);
+  assert.equal(inspectControls(puzzle,examine,"Ada","Place the peg in the right socket",true),explanation);
+  const other=structuredClone(puzzle);
+  other.mechanics.rule="The light shows the channel's color.";
+  assert.equal(inspectControls(other,examine,"Ada",undefined,true),explanation);
+  assert.ok(reminder.length<explanation.length);
+  assert.equal(checkStoryUpdate({puzzle:{index:0,kind:"clue",quote:reminder},
+    outcomes:[{action:0,status:"resolved",quote:reminder}]},reminder,plan,memory,view,[],party,[examine],["a"]),null);
   const observation={puzzle:{index:0,kind:"clue" as const,quote:explanation},
     outcomes:[{action:0,status:"resolved" as const,quote:explanation}]};
   assert.equal(checkStoryUpdate(observation,explanation,plan,memory,view,[],party,[examine],["a"]),null);

@@ -608,11 +608,14 @@ export async function runDmTurn(args: SkillActions & {
         }
       }
       const readout = controlIndex >= 0 && inspectPreview(controls[0],physical?.setting,solo.text,characterNarrationName(hero,context.party));
+      const instructions=controls[0]?.mechanics?.orientation;
+      const oriented=!!instructions && !physical?.locked && !physical?.completedSteps &&
+        history.some(m=>m.role==="assistant" && !m.privateTo && m.content.includes(instructions));
       const inspection = controlIndex >= 0 && (!physical || audience.length && audience.every(id => physical.witnesses?.includes(id))) &&
         !args.memory?.scenes.some(s => s.location === local?.name && s.danger) &&
         !args.memory?.actions?.some(a => a.conflict && openAction(a)) &&
         !args.memory?.world?.some(f => /\b(?:shutter|selector|peg|socket|lamp|lever|controls)\b/i.test(f.subject)) &&
-        (readout || inspectControls(controls[0],solo.text,characterNarrationName(hero,context.party),physical?.setting));
+        (readout || inspectControls(controls[0],solo.text,characterNarrationName(hero,context.party),physical?.setting,oriented));
       if (inspection && inspection.length <= 400 && !superseded(args.memory,inspection)) {
         const next = leadFor(controlIndex,inspection);
         onEvent({type:"text",value:inspection});

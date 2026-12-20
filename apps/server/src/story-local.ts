@@ -286,8 +286,10 @@ function sharedReadings({plan,area,actions,memory,settled}:LocalRound,names:stri
     const target=command(a.text).slice("read ".length);
     const clue=writtenClue(p,a.text,names[i]);
     let quote:string;
-    if(clue && !clue.second && clue.target===target && remaining.delete(target)) {
-      if(superseded(memory,clue.finding) || memory.world?.some(f=>words(target).some(w=>words(f.subject).includes(w)) ||
+    const labels=clue ? [clue.target,...(clue.second ? [clue.second] : [])] : [];
+    if(clue && labels.join(" and ")===target && labels.every(label=>remaining.has(label))) {
+      for(const label of labels) remaining.delete(label);
+      if(superseded(memory,clue.finding) || memory.world?.some(f=>labels.some(label=>words(label).some(w=>words(f.subject).includes(w))) ||
           ` ${command(clue.finding)} `.includes(` ${command(f.subject)} `))) return;
       quote=clue.quote;
     } else {
