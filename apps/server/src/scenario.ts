@@ -74,6 +74,14 @@ function preparationWriter(chat:boolean, deadline?:AbortSignal, model?:string) {
 }
 type Writer=ReturnType<typeof preparationWriter>;
 
+// These lines may be read verbatim after a roll. Never truncate at a
+// bookkeeping instruction: the rest of the line may contain an earned clue.
+export function checkProseIssues(plan:CampaignPlan) {
+  return plan.mainStory.milestones.flatMap((m,i)=>m.skillChallenges?.flatMap((c,j)=>
+    (["success","setback"] as const).flatMap(field=>/\bstory\.(?:fact|groupTravel|outcomes|puzzle)\b/i.test(c[field])
+      ? [`story.milestones[${i}].skillChallenges[${j}].${field}: Replace internal recording instructions with spoken consequences. Keep every earned detail, loss and limitation.`] : [])) ?? []);
+}
+
 // The reviewer can name fields, but never supplies a writable object path.
 // Only replace individually identified passages; revalidate the whole draft.
 export function dependencyPassages(draft:Scenario,blockers:string[],seeds?:DraftSeeds) {
@@ -1420,7 +1428,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
         const continuity="Check that opening and hook establish the visible targets of the opening decision at openingArea. Visibility through a window does not imply access. Track unique objects and people from their initial locations through each required handover. A route explanation saying an object is nearby does not move it. Defeating guards or gaining access is not a release, evacuation or delivery. If every victory requires one, establish who actually performs it and how, even when the party goes straight from combat to the final command. Flag missing transitions at the relevant arrival, encounters[i].aftermath or objective.explanation. Prefer a witnessed delivery by an authorized NPC or a locally executable choice. Never assume the heroes moved an object or accepted a bargain.";
         const testimony="Compare opening speakers by role with cast.knows and cast.suspects. If a speaker reports a mere suspicion as witnessed fact, cite opening or hook and preserve uncertainty. Allow established mistakes and deliberate lies.";
         const audit=await review("adventure_rehearsal",`${instructions} ${preparationGuide} ${aftermathScope} ${controls} ${continuity} ${testimony} ${spokenPayoff} Rehearse spokenFinale separately from private notes. Ready controls alone do not prove their use. Cite missing essential actions at story.climax.routes[i].objective.result and missing personal exchanges at story.climax.routes[i].objective.aftermath. For loss coverage check: ${lossScope} Identify individual story.endings[i] by zero-based index.`,prompt,schema,120_000);
-        return audit.blockers.map(finaleCitation);
+        return [...checkProseIssues(plan),...audit.blockers.map(finaleCitation)];
       };
       // Keep hints and correct labels out of the blind solve. Only the second
       // reviewer sees the answer and evaluates how much each hint discloses.

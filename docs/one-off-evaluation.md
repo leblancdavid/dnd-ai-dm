@@ -299,6 +299,10 @@ assembly in `story.groupTravel`. Rehearsal previously demanded evidence
 of a hero earning shelter before play, blocking otherwise actionable
 repairs. A later setback that cancels earned shelter still needs review.
 Check the rehearsal instructions in `chatgpt.integration.test.ts`.
+Because earned check results can be spoken verbatim, `checkProseIssues`
+also flags internal fields like `story.fact` in success or setback prose.
+Rewrite the whole line: a clue can follow the instruction. See the
+sealed letter in `story-state.test.ts`.
 
 If rehearsal cites `events[i].areaId` for a distant reaction in a valid
 area, `dependencyPassages` can rewrite only the observable change there.

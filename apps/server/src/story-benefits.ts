@@ -116,6 +116,16 @@ export function investigationChallenge(plan:CampaignPlan,area:string,text:string
     c.check.skill==="investigation" && challengeArea(plan,m.areaId,c)===area) ?? []);
   const candidates=local.filter(c=>c.commands?.some(label=>investigation(label)===target));
   if(candidates.length) return candidates.length===1 ? candidates[0] : undefined;
+  // A suggestion may use the complete authored trigger instead of the
+  // shorter command. Match the whole action, including its subject.
+  const verb=command(text).split(" ")[0];
+  const thirdPerson=verb==="study" ? "studies" : `${verb}s`;
+  if (/^(?:study|examine|inspect|check|trace|investigate) [\p{L} -]+[.!]?$/iu.test(text.trim()) &&
+      !/\b(?:and|or|then|before|after|unless|if)\b/.test(target)) {
+    const triggered=local.filter(c=>!c.coverAt && command(c.trigger)===`hero ${thirdPerson} ${target}` &&
+      c.commands?.some(label=>command(label).startsWith(`${verb} `)));
+    if(triggered.length) return triggered.length===1 ? triggered[0] : undefined;
+  }
   // "Inspect the ledger: a torn page ..." can ground a suggestion to
   // examine that page in the ledger. Never infer ownership from proximity.
   const part=target.match(/^(\p{L}+ \p{L}+) in (\p{L}+)$/u);

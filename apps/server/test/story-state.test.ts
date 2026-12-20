@@ -6,7 +6,7 @@ import { checkStoryUpdate, decisionStorySchema, expandEvidence, openingContacts,
 import { achieved, applyFollowUps, branchEffects, combatChallenge, directorBrief, preparedObservation, puzzleLead, puzzleReturn } from "../src/story-director";
 import { arrivalBrief, obstacleDecision, sceneBlueprint, scenePacket, witnessedCast } from "../src/turn-brief";
 import { activePlayMs, oneOffDirection, restoredClock, setPlayClock } from "../src/one-off";
-import { consequenceRepair, dependencyPassages, finaleRehearsal, rosterPassages } from "../src/scenario";
+import { checkProseIssues, consequenceRepair, dependencyPassages, finaleRehearsal, rosterPassages } from "../src/scenario";
 import { preservesPassengers } from "../src/story-transport";
 import { CampaignEncounterReviewError } from "../src/campaign-encounter-review";
 import { comparisonQuestion, inspectControls, inspectPreview, witnessClue } from "../src/story-puzzles";
@@ -155,6 +155,21 @@ test("consequence corrections retain route gates and never overwrite another led
   repair.apply(edit);
   assert.deepEqual(draft,original);
   assert.equal(consequenceRepair(draft),undefined);
+});
+
+test("internal bookkeeping in spoken check results requires a targeted rewrite",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const draft=mockScenario(brief);
+  const check=draft.blueprint.mainStory.milestones[0].skillChallenges![0];
+  check.success="The seal opens. Record in story.fact: the letter names the pilot.";
+  check.setback="The wax cracks. Record story.outcomes for this check.";
+  const review=(d:typeof draft)=>checkProseIssues(CampaignPlanSchema.parse({...d.blueprint,...brief,ruleset:RULESET}));
+  const issues=review(draft);
+  const edit=dependencyPassages(draft,issues)!;
+  assert.deepEqual(edit.passages.map(p=>p.path),["success","setback"].map(k=>`story.milestones[0].skillChallenges[0].${k}`));
+  const fixed=edit.apply(["The seal opens. The letter names the pilot.","The wax cracks."]);
+  assert.deepEqual(review(fixed),[]);
+  assert.deepEqual(fixed.blueprint.mainStory.milestones[0].skillChallenges![0].check,check.check);
 });
 
 test("a rehearsal can repair named passages without rewriting the cast, controls or outcomes",()=>{

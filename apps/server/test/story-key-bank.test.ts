@@ -850,6 +850,13 @@ test("an inspection can name the unique owner of an authored part",()=>{
     assert.ok(!bind(text));
   site.discovery+=" Inspect the diary: a torn page bears a name.";
   assert.ok(!bind(request));
+  task.trigger="A hero studies the faint marks on the torn ledger page.";
+  const complete="Study the faint marks on the torn ledger page.";
+  assert.equal(bind(complete),"check:0:0");
+  assert.ok(!bind(complete.replace("ledger","diary")));
+  assert.ok(!bind(complete.replace("page.","page and tear it out.")));
+  plan.mainStory.milestones[0].skillChallenges.push(structuredClone(task));
+  assert.ok(!bind(complete));
 });
 
 test("a qualified search needs both the prepared surface and the named landmark",()=>{

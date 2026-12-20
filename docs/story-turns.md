@@ -810,7 +810,9 @@ For a more specific search, `investigationChallenge` can combine a
 prepared surface and the full landmark in the same check reason.
 An explicit discovery such as “Inspect the ledger: a torn page bears
 a date” also lets a player qualify “Examine the torn page” with “in
-the ledger”. Two owners, a different object or an extra action cannot
+the ledger”. An exact single-action trigger such as “A hero studies
+the faint marks on the torn ledger page” can also identify a unique
+local investigation with a matching command verb. Two owners, a different object or an extra action cannot
 inherit that check. See the ledger and cargo bench cases
 in `story-key-bank.test.ts`.
 
