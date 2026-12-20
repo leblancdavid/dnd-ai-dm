@@ -5,6 +5,33 @@ boundaries and how to turn a live failure into a regression test.
 
 ## Checking the Christmas table
 
+Batch 40 (`2df2d02`, version 6, balanced Standard, mixed input, seed 211)
+ran one game at every advertised level and size. Profiles by level were
+cooperative, curious, cautious and impatient. This is a coverage check;
+one session per cell cannot estimate each table's reliability.
+
+|Level|Clean|Valid intentions|Unaided solves|Narration|Payoff|
+|---|---:|---:|---:|---:|---:|
+|2|5/7|82/85|6/7|4.71|4.86|
+|3|7/7|88/89|7/7|4.71|4.86|
+|4|7/7|87/87|7/7|4.71|5.00|
+|5|7/7|72/73|7/7|4.71|5.00|
+
+There were 27 verified endings, 26 clean games (92.9%, below 95%),
+329/334 valid intentions and 304/304 executable suggestions. Coherence
+and continuity averaged 5, participation, agency and fairness 4.96, payoff
+4.93, pacing 4.54, engagement 4.11 and uncertainty 4.07. The only grades
+below 4 were pacing and intent (3) in the level-2 duo. Its two deferred
+sound previews predate `bed70d6`. Three other judgments wanted the
+winning deduction stated. Keep those judgments and let players decide.
+
+The level-2 eight finished, but its listener spent four commands trying
+to travel, previewed the middle, tried “Lift the peg free”, then chose
+the right socket on command seven. `story-puzzles.ts` now accepts that
+reset wording on an unlocked, seated peg with a free lift. The saved
+listener failure still counts: it never pulled the handle. Keep the
+seven-command budget and report retests separately.
+
 Batch 41 (`a0a65f2`, version 6, balanced Standard, mixed input, seed 211)
 revisited the level-4 cautious eight and level-5 impatient four, plus
 cooperative and disruptive groups at each of 6–8 seats at level 3. All

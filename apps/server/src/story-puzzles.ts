@@ -408,7 +408,7 @@ function operation(intent: string, puzzle: Puzzle) {
           socketPreview(puzzle,m.action)?.position===trial[2].toLowerCase())) intent=trial[1];
     if (puzzle.mechanics.socketBoard.reset==="free" && puzzle.mechanics.moves?.some(m=>
         m.at===1 && m.effect==="test" && !m.locksUntilBypass && command(m.action)==="lift peg"))
-      intent=intent.replace(/^(?:lift|remove) (?:the )?peg(?: to reset(?: it| the board| the selection)?)?[.!]?$/i,"Lift the peg");
+      intent=intent.replace(/^(?:lift|remove) (?:the )?peg(?: free| to reset(?: it| the board| the selection)?)?[.!]?$/i,"Lift the peg");
     intent=intent.replace(/^physically (?=(?:place|put|move|insert) )/i,"")
       .replace(/^((?:place|put|move|insert|set) (?:the )?peg (?:in|into|to) (?:the )?(?:left|middle|right) socket) (?:and|to) preview (?:the |its )?light(?: on the glass[ -]strip)?[.!]?$/i,"$1")
       .replace(/^try to (?=pull (?:the )?handle\b)/i,"");

@@ -1361,6 +1361,9 @@ test("a free reset and new preview remain one reversible operation, with no impl
   const state={index:0,setting:"Test the left socket",completedSteps:0};
   const move=(text:string)=>preparedMove(plan,p.areaId,text,new Set(),[state]);
   const expected=move("Lift the peg and place it in the middle socket");
+  assert.ok(move("Lift the peg free.")?.reset);
+  assert.equal(move("Lift the peg free if safe."),undefined);
+  assert.equal(preparedMove(plan,p.areaId,"Lift the peg free.",new Set()),undefined);
   assert.equal(preparedMove(plan,p.areaId,"Place the peg in the right socket to preview its sound.",new Set()),undefined);
   assert.equal(expected?.reposition,"lift");
   assert.equal(expected?.kind,"progress");
@@ -1481,6 +1484,8 @@ test(`${input.preparedAdventure}: every socket resets; a wrong commitment locks 
     const setting=p.mechanics!.moves![move.moves![0]].action;
     const state={index:0,setting,completedSteps:move.steps?.length ?? 0};
     assert.ok(preparedMove(plan,area,"Lift the peg",new Set(),[state])?.reset);
+    assert.ok(preparedMove(plan,area,"Lift the peg free.",new Set(),[state])?.reset);
+    assert.equal(preparedMove(plan,area,"Lift the peg free.",new Set(),[{...state,locked:true}]),undefined);
     const result=preparedMove(plan,area,"Pull the handle",new Set(),[state])!;
     const device=damage.slice("Break the ".length);
     const named=`Pull the ${device}'s handle`;
