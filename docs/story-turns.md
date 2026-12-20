@@ -1067,6 +1067,12 @@ heroes as subjects, the full request in order and that person's direct
 reply immediately afterward. It supplies both outcome indices. Presence,
 travel and individual checks still apply. See the shared question test
 in `story-state.test.ts`.
+
+When a local witness calls someone remotely, `followThrough` asks for
+the channel in the reply sentence itself. “Iris calls Mara over the radio.
+Mara answers through the radio” keeps Mara remote. A bare “Mara answers”
+can instead imply local presence. The connection must already exist;
+the request alone establishes neither contact nor a reply.
 “The screen opens a path to the mill” names the same exit as “The
 path opens to the mill”. `openedDestination` binds both the gate and
 the travel suggestion, even when the proof notes an unused supply.

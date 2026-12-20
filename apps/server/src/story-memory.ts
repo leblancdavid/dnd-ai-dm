@@ -803,7 +803,7 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
       if ((actsHere || movement) && movement!=="arrival" &&
           !plan.preparation?.developments?.some((d,i)=>d.npc===index && d.areaId===view.areaId &&
             (update.developments?.some(e=>e.index===i) || memory?.developments?.some(e=>e.index===i && e.shown)) && locationEvidence(d.change,names)==="arrival"))
-        return `NPC ${index} has no recorded arrival here. Use a local witness, or establish and record a plausible arrival before dialogue.`;
+        return `NPC ${index} has no recorded arrival here. Use a local witness, or establish and record a plausible arrival before dialogue. For an established remote connection, say who answers through it in the reply sentence. Keep local speakers here.`;
     }
   }
   if (plan) for (const {role} of openingContacts(plan,memory,view,intents.join(" "))) {

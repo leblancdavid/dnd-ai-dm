@@ -357,6 +357,9 @@ export function helpExchange(intent:string,quote:string,actor?:string) {
 }
 
 export function followThrough(text: string) {
+  if (/^ask \p{L}+ to (?:call|contact|reach) \p{L}+ (?:through|over|via|using) the [\p{L} -]+[.!]?$/iu.test(text.trim()) &&
+      !/\b(?:if|and|then|or|unless|before|after)\b/i.test(text))
+    return "Show the request and the local person's response. Only use a working, established connection. If someone answers remotely, name the channel in the reply attribution itself, e.g. Jo answers through the tube. Do not imply arrival or promise an answer.";
   const exhibit=text.match(/^(?:I )?show (\p{L}+) (the [\p{L} -]+?) and ask ((?:what|why|where|who|how|when) [\p{L} -]+)[.!?]?$/iu);
   if (exhibit && !interpret(text).excluded && !interpret(text).condition && !/\band\b/i.test(`${exhibit[2]} ${exhibit[3]}`))
     return `If present and visible, show both steps in one paragraph: HERO shows ${exhibit[1]} ${exhibit[2]} and asks ${exhibit[3]}. ${exhibit[1]} says, “[reply]” For a joint request use both names with “show” and “ask”. Showing does not transfer ownership. Keep the reply within the speaker's knowledge.`;

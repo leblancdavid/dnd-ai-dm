@@ -2086,6 +2086,12 @@ test("a private speech citation cannot move a local witness or publish their rep
   assert.equal(appeal(refused),null);
   assert.match(appeal(`${refused} Mara replies, “Go home.”`)!,/arrival/);
   assert.match(appeal(refused,"Ask the bakers for passage")!,/arrival/);
+  const call="Ask Iris to contact Mara over the radio.";
+  assert.match(followThrough(call)!,/channel in the reply/);
+  assert.doesNotMatch(followThrough("Ask Iris to contact Mara over the radio and leave.") ?? "",/channel in the reply/);
+  const contact="Ben asks Iris to contact Mara over the radio. Iris calls Mara. Mara answers";
+  assert.match(checkStoryUpdate({},`${contact}, “I hear you.”`,plan,gone,view,[])!,/arrival/);
+  assert.equal(checkStoryUpdate({},`${contact} through the radio, “I hear you.”`,plan,gone,view,[]),null);
   const relay="Ben tells Iris that Mara says the grain is ready.";
   assert.equal(checkStoryUpdate({},relay,plan,gone,view,[]),null);
   assert.match(checkStoryUpdate({},`${relay} Mara nods.`,plan,gone,view,[])!,/arrival/);

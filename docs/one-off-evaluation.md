@@ -196,6 +196,14 @@ opening disruption. Rehearsal now sees the opening area's private
 discovery and can cite it for repair without rewriting public narration.
 Keep cast locations authoritative and preserve independent local leads.
 
+Fresh Gingerbread at `1d28578` prepared all four durations in 253–470
+seconds. One, two and four hours finished cleanly; across all four,
+51/54 intentions were correct and valid and 46/46 suggestions executable.
+Three hours failed verification on a repeated deferral. The distant
+speaker's reply needed its own channel attribution. Four hours used
+a mayor whose arrival existed only in optional notes. Keep the mayor
+in the hall from the outset and the costs tied to the two sites.
+
 Version 15 retries a ChatGPT transport interruption once within the
 original postgame request deadline. `group.err` records `retryTransport`.
 The first complete result stands, including a low grade or failed solve.
