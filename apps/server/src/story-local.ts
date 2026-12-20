@@ -44,7 +44,7 @@ function freshRequests(memory:NarrativeMemory,area:LocalRound["area"],actions:Ac
 // Before a name has been spoken, a role or visible description can identify
 // the sole opening speaker. Never infer a private answer from that identity.
 function openingGreeting({plan,area,memory,actions,results}:LocalRound,names:string[],witnesses:string[]) {
-  const request=actions[0].text.trim().match(/^(?:talk|speak) to the (\p{L}+|(?:person|woman|man) (?:in|with) the [\p{L}-]+ [\p{L}-]+)[.!]?$/iu);
+  const request=actions[0].text.trim().match(/^(?:talk|speak) to the (\p{L}+|(?:person|woman|man|figure) (?:in|with) the [\p{L}-]+ [\p{L}-]+|(\p{L}+)-(coated|capped|cloaked) (?:figure|person|woman|man))[.!]?$/iu);
   if(!request || !memory?.openingAccount || memory.finale || results.length || actions.length>2 ||
       plan.openingAreaId!==area.id || !freshRequests(memory,area,actions,witnesses) ||
       memory.actions?.length!==actions.length ||
@@ -61,7 +61,8 @@ function openingGreeting({plan,area,memory,actions,results}:LocalRound,names:str
       memory.relationships?.some(r=>r.npc===contacts[0].index && r.facet!=="objective") ||
       !publicAccount(entry.finding,contacts[0].names) || superseded(memory,entry.finding) ||
       unverifiedEnding(entry.finding)) return;
-  const detail=label.match(/^(?:person|woman|man) (?:in|with) (.+)$/)?.[1];
+  const detail=request[3] ? command(`${request[2]} ${request[3].replace(/p?ed$/i,"")}`) :
+    label.match(/^(?:person|woman|man|figure) (?:in|with) (.+)$/)?.[1];
   // The introduction may name the visible detail in its subjects and
   // refer to it more briefly in speech. Never borrow another lead's labels.
   if(detail ? !` ${command(entry.finding)} `.includes(` ${detail} `) &&

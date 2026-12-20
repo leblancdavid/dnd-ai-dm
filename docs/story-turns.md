@@ -707,6 +707,8 @@ with one shared public introduction. The speaker must be unique and
 identified by a witnessed role or a description repeated in the finding
 or the same introduction's subjects. For example, “her cap” suffices if
 the opening and the introduction's labels both specify “green cap”.
+For “green-capped figure”, the opening must use that description and
+the introduction must independently identify the green cap.
 `localProposal` grounds a generic follow-up question in the visible role
 before `ask_player` checks it. Keep the original suggestions.
 The river pilot test in `story-key-bank.test.ts` checks limited audiences,

@@ -566,6 +566,12 @@ test("joint greetings use only the unique visible speaker's unconditional introd
   }
   assert.equal(greet("Talk to the person in the red cap."),undefined);
   const visible="Talk to the person in the green cap.";
+  memory.openingAccount.text+=" The green-capped figure waves. The blue-coated figure waits.";
+  assert.equal(greet("Talk to the green-capped figure.")?.kind,"decision");
+  assert.equal(greet("Talk to the blue-coated figure."),undefined);
+  assert.equal(greet("Talk to the green-capped man."),undefined);
+  area.observations[0].finding=finding.replace("green cap","blue coat");
+  assert.equal(greet("Talk to the blue-coated figure.")?.kind,"decision");
   area.observations[0].finding=finding.replace("a green cap","her cap");
   assert.equal(greet(visible),undefined);
   area.observations[0].subjects.push("green cap");
