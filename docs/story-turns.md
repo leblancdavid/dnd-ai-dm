@@ -711,13 +711,13 @@ uses the addressed seat and action ID. `trackActions` preserves partial steps
 and pending effects when a later draft provides no receipt. See “withdrawing a
 check” in `story-state.test.ts`.
 
-Two heroes may choose the same physical rescue. One miss cannot destroy
+Several heroes may choose the same physical rescue. One miss cannot destroy
 the very object the other just saved. `preparedBenefits` in `story-benefits.ts`
-uses a challenge's optional `sharedMiss` only for two different heroes with
-the same exact authored command, no separate operation and opposite results
-on the same bound check. The miss describes the actor alone. `recordedOutcomes`
+uses a challenge's optional `sharedMiss` only for distinct heroes with
+the same exact authored command, no separate operation and mixed results
+on the same bound check. The miss describes the actors alone. `recordedOutcomes`
 keeps each check with its owner and narrates the miss first. `branchEffects`
-uses the verified success regardless of submission order. Two failures still
+uses the verified success regardless of submission order. All failures still
 incur the full setback. Leave other commands and unmarked checks under the
 existing rules. See the same-stack test in `prepared-adventure.test.ts`.
 

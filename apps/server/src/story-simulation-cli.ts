@@ -1001,10 +1001,12 @@ for await (const beat of playtest()) {
     const action=actions.find(a=>a.playerId===roll.playerId);
     const expected=action && authoredCheck(plan,view.areaId,action.text);
     // Independently verify that a partner really earned the shared result.
-    const shared=expected?.sharedMiss && action && actions.length===2 && round.results.length===2 &&
-      expected.commands?.includes(action.text) && actions.every(a=>!a.operation && a.text===action.text) &&
-      round.results.some(r=>r.success && r.playerId!==roll.playerId && r.challengeId===roll.challengeId &&
-        r.skill===expected.check.skill && actions.some(a=>a.playerId===r.playerId));
+    const shared=expected?.sharedMiss && action && actions.length>1 && round.results.length===actions.length &&
+      expected.commands?.includes(action.text) && /^catch the [\p{L} -]+$/iu.test(action.text) &&
+      actions.every(a=>!a.operation && a.text===action.text) &&
+      actions.every(a=>round.results.some(r=>r.playerId===a.playerId && r.success!==undefined &&
+        r.challengeId===roll.challengeId && r.skill===expected.check.skill)) &&
+      round.results.some(r=>r.success && r.playerId!==roll.playerId);
     if (expected && roll.success!==undefined && (!accepted || !roll.challengeId ||
         !text.includes(roll.success ? expected.success : shared ? expected.sharedMiss! : expected.setback)))
       flag("lostBenefits",`Unfulfilled prepared check for ${roll.playerId}`);

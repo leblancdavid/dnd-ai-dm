@@ -501,7 +501,7 @@ export function branchEffects(plan: CampaignPlan, memory: NarrativeMemory, view:
     const local = view.areaId === branch.areaId;
     const arrival = clock && prior?.phase === "dispatched" && view.areaId === branch.affects;
     if (!local && !arrival && !branch.requestAreas?.includes(view.areaId ?? "")) continue;
-    const attempts=round && local && outcomes?.length===2 && outcomes.some(o=>o.status==="failure") &&
+    const attempts=round && local && outcomes?.some(o=>o.status==="failure") &&
       outcomes.some(o=>o.status==="success") && preparedBenefits(plan,branch.areaId,round.actions,round.results);
     const winner=attempts && attempts.find(e=>"sharedAttempt" in e && e.success);
     const outcome = round && outcomes?.find(o => {

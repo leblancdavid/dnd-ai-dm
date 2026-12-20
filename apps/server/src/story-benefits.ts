@@ -189,14 +189,16 @@ export function preparedBenefits(plan:CampaignPlan, area:string, actions:SkillCh
       areaId:c.coverAt ?? area, cover:!!c.coverAt && roll.success, success:roll.success}];
   });
   // An authored shared attempt has one physical result, even if the
-  // individual checks disagree. Bind both checks before changing the cost.
-  if(actions.length===2 && rolls.length===2 && effects.length===2 && effects[0].id===effects[1].id &&
-      effects[0].playerId!==effects[1].playerId && effects[0].success!==effects[1].success &&
-      actions[0].text===actions[1].text && actions.every(a=>!a.operation)) {
+  // individual checks disagree. Bind every check before changing the cost.
+  if(actions.length>1 && rolls.length===actions.length && effects.length===actions.length &&
+      effects.every(e=>e.id===effects[0].id) && new Set(effects.map(e=>e.playerId)).size===actions.length &&
+      actions.every(a=>!a.operation && a.text===actions[0].text)) {
     const task=authoredCheck(plan,area,actions[0].text);
     const miss=task?.sharedMiss;
-    if(miss && task.commands?.includes(actions[0].text))
-      return effects.map(e=>({...e,sharedAttempt:true,consequence:e.success ? e.consequence : miss}));
+    if(miss && task.commands?.includes(actions[0].text) && /^catch the [\p{L} -]+$/iu.test(actions[0].text)) {
+      const saved=effects.some(e=>e.success);
+      return effects.map(e=>({...e,sharedAttempt:true,consequence:saved && !e.success ? miss : e.consequence}));
+    }
   }
   return effects;
 }
@@ -246,11 +248,32 @@ export function recordedOutcomes(plan:CampaignPlan,area:string,round:Pick<SkillC
     }
   }
   if (!effects.length || effects.length!==round.actions.length || effects.length!==round.results.length) return;
+  if ("sharedAttempt" in effects[0]) {
+    const request=round.actions[0].text;
+    if (names.length!==effects.length || !names.every(Boolean) || new Set(names).size!==names.length ||
+        interpret(request).clarify) return;
+    const target=request.slice(6);
+    // Speak one paragraph per result. Keep action indices even when rolls
+    // arrive out of order or several heroes share a paragraph.
+    for (const success of [false,true]) {
+      const group=effects.filter(e=>e.success===success);
+      if (!group.length) continue;
+      const indices=round.actions.flatMap((a,i)=>group.some(e=>e.playerId===a.playerId) ? [i] : []);
+      const actors=indices.map(i=>names[i]);
+      const subject=actors.length===1 ? actors[0] : `${actors.slice(0,-1).join(", ")} and ${actors.at(-1)}`;
+      const verb=success ? actors.length===1 ? "catches" : "catch" : "cannot catch";
+      const quote=`${subject} ${verb} ${target}. ${group[0].consequence}`;
+      if(quote.length>400) return;
+      for(const action of indices) outcomes.push({action,status:success?"success":"failure",quote,
+        ...(indices.length>1 && {together:indices})});
+    }
+    return {outcomes,effects};
+  }
   const sameTask=round.actions.length===2 && effects[0].id===effects[1].id;
   if (sameTask && (effects[0].playerId===effects[1].playerId ||
       round.actions[0].text!==round.actions[1].text || !names[0] || !names[1] || names[0]===names[1])) return;
   const pair=sameTask && effects[0].success===effects[1].success;
-  if (sameTask && !pair && !("sharedAttempt" in effects[0])) {
+  if (sameTask && !pair) {
     // Never reorder attempts to manufacture a successful final state.
     const first=effects.find(e=>e.playerId===round.actions[0].playerId);
     const second=effects.find(e=>e.playerId===round.actions[1].playerId);
@@ -286,7 +309,6 @@ export function recordedOutcomes(plan:CampaignPlan,area:string,round:Pick<SkillC
     if (quote.length>400) return;
     outcomes.push({action,status:success ? "success" : "failure",quote,...(pair && {together:[0,1]})});
   }
-  if ("sharedAttempt" in effects[0]) outcomes.sort((a,b)=>Number(a.status==="success")-Number(b.status==="success"));
   return {outcomes,effects};
 }
 

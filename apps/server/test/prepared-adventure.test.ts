@@ -815,11 +815,12 @@ test("two catches on the same stack preserve both rolls and change the world onc
       Object.assign(area.movingItems!,{singular:"bottle",plural});
     }
     const view={location:area.name,areaId:area.id,witnesses:party.map(h=>h.playerId!)};
-    const actions=party.slice(0,2).map((h,i)=>({playerId:h.playerId!,characterId:h.id,actionId:`action-${i}`,
+    const submissions=party.map((h,i)=>({playerId:h.playerId!,characterId:h.id,actionId:`action-${i}`,
       text,plannedCheck:task.check,suggestionIndex:1}));
-    for(const winner of [0,1]) {
+    for(const count of [2,6,7,8]) for(const winner of [0,1]) {
+      const actions=submissions.slice(0,count);
       const memory=emptyMemory();
-      const results=actions.map((a,i)=>({playerId:a.playerId,skill:task.check.skill,success:i===winner,
+      const results=actions.map((a,i)=>({playerId:a.playerId,skill:task.check.skill,success:i%2===winner,
         challengeId:"check:0:0",summary:"Recorded check"})).reverse();
       const round={actions,results,party:true};
       const compile=()=>localProposal({plan,area,memory,party,actions,results,settled:new Set(),battleWon:false,puzzleScene:false});
@@ -836,7 +837,15 @@ test("two catches on the same stack preserve both rolls and change the world onc
       assert.deepEqual(saved.branchResults,[{subject:plural,outcome:"success"}]);
       assert.equal(saved.benefits?.length,1);
       for(const [i,a] of actions.entries())
-        assert.equal(saved.actions?.find(r=>r.actionId===a.actionId)?.status,i===winner?"success":"failure");
+        assert.equal(saved.actions?.find(r=>r.actionId===a.actionId)?.status,i%2===winner?"success":"failure");
+      if(count>2) {
+        for(const result of results) result.success=!!winner;
+        const unanimous=compile();
+        assert.ok(unanimous?.kind==="decision");
+        assert.equal(unanimous.text.split(winner?task.success:task.setback).length,2);
+        assert.ok(!unanimous.text.includes(task.sharedMiss!));
+        continue;
+      }
       const old=task.sharedMiss;
       delete task.sharedMiss;
       assert.equal(compile(),undefined);
