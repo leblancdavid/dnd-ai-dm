@@ -58,17 +58,17 @@ const templateGroups: { name: string; templates: CampaignTemplateDraft[] }[] = [
       {
         id: "gift-of-thaw", name: "The Gift of the Thaw",
         setting: "A snowbound valley with a frozen orchard and a Christmas market", tone: "Intimate and bittersweet",
-        opening: "A wrapped gift at the market thaws every ornament nearby, but nobody can lift it.",
-        causeAndClues: "The orchard's winter guardian packed spring warmth into the gift. Its tag and budding branches show where that heat belongs.",
-        progression: "Gain the guardian's trust. Defeat frost thieves drawn to the heat. Open the gift in place to warm stranded families tonight or send its warmth back through the roots for a late frost.",
-        payoff: "Show who shares their hearth and what blooms when winter ends.",
+        opening: "From the market stalls, see ornaments thaw around a gift rooted at the orchard hearth.",
+        causeAndClues: "The guardian packed spring warmth inside. Its tag and budding branches show where the heat belongs.",
+        progression: "At the hearth, win the guardian's trust and fight frost thieves. Families shelter here already. Open the gift in place to warm them tonight or send its heat down the roots against a late frost.",
+        payoff: "Show who shares their fire and what blooms in spring.",
       },
       {
         id: "snow-globe-heist", name: "The Snow Globe Heist",
         setting: "A Christmas market tucked inside a giant snow globe", tone: "Pulpy and fast-paced",
         opening: "The market tilts, the gates vanish under drifting snow, and a huge hand reaches for the globe.",
-        causeAndClues: "A collector stole the globe and cracked its base. A snowfall pattern maps the crack, and a repair label identifies the seal that keeps the market inside.",
-        progression: "Fight the collector's wind-up guards at the key. Spend its last turn to right the globe inside or open a speaking tube to bargain while it tilts.",
+        causeAndClues: "A collector stole the globe. Snow traces a crack in its base. A label names the seal keeping the market inside.",
+        progression: "Fight wind-up guards at the key. Its last turn rights the globe or opens a voice tube while it tilts. The mayor there offers a song for safe return; show the collector's reply.",
         payoff: "Show where the market settles and whether it opens on Christmas morning.",
       },
       {

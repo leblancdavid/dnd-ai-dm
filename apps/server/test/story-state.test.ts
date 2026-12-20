@@ -214,6 +214,15 @@ test("a rehearsal can repair named passages without rewriting the cast, controls
   const openingScene="Through the lock gate you see the boat.",openingHook="A pilot waves from the landing.";
   assert.deepEqual(opening.apply([openingScene,openingHook]),{...draft,openingScene,openingHook});
   assert.equal(dependencyPassages(draft,["openingDecision.suggestions: Replace the offered action."]),undefined);
+  const events=draft.blueprint.preparation.developments!;
+  const issue="events[1].trigger: A distant party cannot witness this before arrival.";
+  assert.equal(dependencyPassages(draft,[issue]),undefined);
+  events[1]={trigger:"puzzle",puzzle:0,puzzleOutcome:"either",areaId:"marsh",subject:"Causeway",change:"Water surges."};
+  const trace=dependencyPassages(draft,[issue])!;
+  const change="A fresh line of mud marks the lower stones.";
+  assert.deepEqual(trace.apply([change]).blueprint.preparation.developments![1],{...events[1],change});
+  events[1].areaId=draft.blueprint.preparation.puzzles[0].areaId;
+  assert.equal(dependencyPassages(draft,[issue]),undefined);
 });
 
 test("rehearsal groups and quoted area IDs select only existing prose",()=>{

@@ -202,6 +202,13 @@ but scored 3/5 on payoff in both: the personal goodbye stayed in the
 notes. The provider integration test checks each route's read-aloud
 fields. No private ending text is copied into live narration.
 
+`advanceDevelopments` can record a distant change privately. A return
+trigger requires a previous visit. If rehearsal expects the players to
+see a remote puzzle event when it happens, `dependencyPassages` can
+instead revise the observable trace left at the destination. Preserve
+the original clock, puzzle outcome and site. See the muddy causeway
+example in `story-state.test.ts`.
+
 At `0fdcfd8`, version 6, three frozen-plan retests verified all three
 endings, 46/46 correct and valid intentions and 36/36 executable
 suggestions. Gift of Thaw (one hour) finished clean. Twelve Nights
