@@ -164,6 +164,18 @@ test("a rehearsal can repair named passages without rewriting the cast, controls
   assert.ok(!handoff.schema.safeParse({line0:"a".repeat(211)}).success);
   const fixed=handoff.apply(["Use the winch here to lower the line into the water."]);
   const original=draft.blueprint.mainStory.climax.routes![0].objective!;
+  const duplicate=dependencyPassages(draft,["story.climax.routes[1].objective.explanation: Both explanations transfer the fuel twice."])!;
+  assert.deepEqual(duplicate.passages.map(p=>p.path),[0,1].flatMap(i=>[
+    `story.climax.routes[${i}].objective.explanation`,`story.climax.routes[${i}].objective.result`]));
+  const edits={line0:"Use the fuel for the ferry.",line1:"Mara fills the engine and the ferry sails.",
+    line2:"Use the fuel for the lamp.",line3:"Mara fills the lamp and the beacon shines."};
+  const long=duplicate.schema.safeParse({...edits,line1:"x".repeat(195)});
+  assert.ok(!long.success);
+  assert.match(long.error.issues[0].message,/195 characters; limit 180/);
+  const paired=duplicate.apply(Object.values(duplicate.schema.parse(edits)));
+  assert.deepEqual(paired.blueprint.mainStory.climax.routes!.map(r=>r.objective!.commands),
+    draft.blueprint.mainStory.climax.routes!.map(r=>r.objective!.commands));
+  assert.equal(dependencyPassages(draft,["story.climax.routes[7].objective.explanation: Duplicate handoff."]),undefined);
   const remote=dependencyPassages(draft,["story.climax.routes[0].objective.result: No signal reaches the far shore."])!;
   const bell=draft.blueprint.areas.findIndex(a=>a.id==="bell");
   assert.deepEqual(remote.passages.map(p=>p.path),["story.climax.routes[0].objective.result",

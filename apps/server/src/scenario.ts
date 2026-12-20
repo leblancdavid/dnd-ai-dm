@@ -205,6 +205,13 @@ export function dependencyPassages(draft:Scenario,blockers:string[],seeds?:Draft
       if (encounter?.kind==="combat" && (roster[2]===undefined || encounter.prep.partyVariants[Number(roster[2])]))
         return oppositionPassages(draft,index);
     }
+    // victoryDecision reads both options aloud, sometimes more than once.
+    // Move a duplicated deed out of both prompts and into each exclusive result.
+    if(/^story\.climax\.routes\[\d+\]\.objective\.explanation$/.test(path) && fields.has(path) &&
+        story.climax.routes?.length===2 && /\b(?:twice|both explanations|duplicat\w*|second time)\b/i.test(b)) {
+      return story.climax.routes.flatMap((_,i)=>["explanation","result"].map(field=>
+        `story.climax.routes[${i}].objective.${field}`));
+    }
     // A remote effect needs a cause the party can see before choosing.
     // A result-only edit tends to invent a messenger or an unseen journey.
     if (/^story\.climax\.routes\[\d+\]\.objective\.result$/.test(path) &&
@@ -230,7 +237,8 @@ export function dependencyPassages(draft:Scenario,blockers:string[],seeds?:Draft
       path==="story.climax.payoff" ? 1000 : fields.get(path)?.budget ?? 600}));
   // Use the runtime limits, which can be tighter than the storage schema.
   const schema=z.object(Object.fromEntries(passages.map(({key,path,maxCharacters})=>{
-    const text=z.string().trim().min(4).max(maxCharacters);
+    const text=z.string().trim().min(4).max(maxCharacters,path.endsWith(".objective.result") ?
+      {error:issue=>`Result has ${String(issue.input).length} characters; limit ${maxCharacters}. Aim for 20 words. Keep the actor, deed and price. Omit repeated setup and save the later routine for the aftermath.`} : undefined);
     const field=path.endsWith(".warning.text") ? text.min(10).includes("{count}","Keep {count} for the selected roster.") :
       path.endsWith(".objective.result") ? text.refine(validResult,
       "Report the completed change in one sentence. Use a comma and 'and' to connect effects. Avoid conditions, negatives and attempts.") : text;
@@ -725,7 +733,7 @@ function finaleCitation(issue:string) {
     (_,index,field)=>`story.climax.routes[${index}].objective.${field==="noBypassImage" ? "aftermath" : field}`);
 }
 
-const spokenPayoff="Players can go directly from the warning to battle, then hear the two objective explanations, choose a command, hear its result and see the aftermath. Private payoff, encounter aftermath and story.endings notes are not read aloud. Put every indispensable action in the result, including use of any prepared safety measure. In objective.aftermath use two sentences without quotation marks. For a promised personal exchange give the specific message and reply in indirect speech in sentence one, for example: Mina thanks Jo for saving the last crossing and Jo promises to keep a seat for her. Direct quotes are forbidden; accept specific indirect speech. Begin sentence two with Later, and show a new recurring habit caused by the choice.";
+const spokenPayoff="Players can go directly from the warning to battle, then hear the two objective explanations, choose a command, hear its result and see the aftermath. Both explanations are repeatable options. Describe what is ready and the tradeoff; never perform a handoff or spend anything by reading an option. Only the chosen result occurs. Private payoff, encounter aftermath and story.endings notes are not read aloud. Put every indispensable action in the result, including use of any prepared safety measure. Aim for 20 words, at most 180 characters. In objective.aftermath use two sentences without quotation marks. For a promised personal exchange give the specific message and reply in indirect speech in sentence one, for example: Mina thanks Jo for saving the last crossing and Jo promises to keep a seat for her. Direct quotes are forbidden; accept specific indirect speech. Begin sentence two with Later, and show a new recurring habit caused by the choice.";
 
 const endingLimit=mainStory.shape.endings.element.maxLength!;
 const lossScope="Cover defeat and retreat both before and after the enemies fall, before the final choice. State what happens to everyone at risk, what stays lost and one changed routine. Use consequences of the unresolved danger that hold even without surviving enemies. Account for earlier warnings, rescues and spending without assuming optional help or undoing it.";

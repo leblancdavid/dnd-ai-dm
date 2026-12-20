@@ -288,6 +288,14 @@ heard scratching can report it and suspect mice. Knowing the private
 solution does not make the keeper an eyewitness. Repair the opening
 or hook without changing the first decision or the witness's knowledge.
 
+`victoryDecision` reads both options and can repeat them. Neither
+explanation can spend the fuel or hand it over. If rehearsal finds a
+duplicated handoff, `dependencyPassages` can repair both explanations
+and both mutually exclusive results together. Commands and conditions
+stay fixed. Keep each result within 180 characters; an overlong repair
+reports its actual length for condensation. See the fuel example in
+`story-state.test.ts`.
+
 `advanceDevelopments` can record a distant change privately. A return
 trigger requires a previous visit. If rehearsal expects the players to
 see a remote puzzle event when it happens, `dependencyPassages` can
