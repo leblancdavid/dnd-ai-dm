@@ -42,6 +42,14 @@ Tests: `DM lookup` in `story-replay.test.ts`, `an invitation survives` in
 
 ## Generic story behavior
 
+`storyAdjudication.decision` checks each seat's visible suggestions
+after filtering `suggestionAudiences`. “Jo takes the compass” is Jo's
+choice. Other heroes can offer it to Jo or decline their own claim.
+Keep the custody and consent checks when resolving the resulting turn.
+The named-recipient test in `prepared-adventure.test.ts` covers this
+boundary. An imperative such as “Accept the gift” has no explicit actor;
+the narrator must target a personal offer separately from public ones.
+
 `story-journey.ts` handles a shared move only on a one-off route with
 `partyTravelMinutes`. Every standing seat must name the same adjacent destination
 or explicitly follow a leader who does. Silence, conflicting plans, split scenes

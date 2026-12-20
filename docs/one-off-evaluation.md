@@ -168,6 +168,17 @@ including class defaults. A stable hero remains unconscious at zero HP;
 this cannot fulfill a deferred healing request. See `story-simulation-healing.test.ts`.
 Keep version 15 runs separate in paired comparisons.
 
+At `46df65a`, the generated Christmas sweep prepared and verified 32/36
+games and finished 27/36 cleanly. Prepared/verified/clean counts by hour
+were 8/8/6, 7/7/6, 9/9/8 and 8/8/7. Three reviews scored pacing 2.
+Median successful preparation was 253 seconds; eight exceeded five
+minutes. One failed preparation reached ten minutes. Listeners passed
+572/573 trials. Auditors counted 491/519 correct and valid intentions
+and 455/457 executable suggestions. Both failed suggestions came from
+one four-hour Twelve Nights dispute: each player selected the other
+hero to take a single cup. Neither actually agreed to take it. Preserving
+custody was correct even though the offered choices failed.
+
 Three frozen four-hour trials at `c48cd21` (version 16) verified all
 three endings with 55/55 correct and valid intentions, 52/52 executable
 suggestions, 12/12 unaided solves and no severe reviews. Nutcracker

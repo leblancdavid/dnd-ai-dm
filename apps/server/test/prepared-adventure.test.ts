@@ -29,6 +29,26 @@ const christmas=NewCampaignSchema.parse({preparedAdventure:"christmas-star",stor
 const brief=NewCampaignSchema.parse({preparedAdventure:entry.id,oneOffHours:entry.hours,
   levelRange:{min:3,max:3},partyRange:{min:2,max:4}});
 
+test("only the named recipient can choose to take a disputed item",async()=>{
+  const {play}=campaignLobby(brief,await generateScenario(brief));
+  const party=benchmarkParty(2,3,BENCHMARK_PARTY);
+  const witnesses=party.map(h=>h.playerId!);
+  const view={areaId:play.plan!.openingAreaId,location:"Wharf",witnesses};
+  const ask=(option:string,recipient?:string)=>storyAdjudication({plan:play.plan!,progress:play.progress!,
+    view,party,memory:emptyMemory(),stages:[],victory:false,allowInspection:true}).decision({
+      playerId:null,question:"Who will carry the compass?",suggestions:[option,"Leave it here"],
+      ...(recipient && {suggestionAudiences:[[recipient],null]})
+    },{text:"The captain waits.",previous:"",guide:true,clarify:true});
+  const [first,second]=party;
+  const take=`${first.name} takes the offered compass.`;
+  assert.equal(ask(`${first.name} takes the offered compass, with ${second.name}'s agreement.`).ok,false);
+  assert.equal(ask(take).ok,false);
+  assert.equal(ask(take,witnesses[1]).ok,false);
+  assert.equal(ask(take,witnesses[0]).ok,true);
+  assert.equal(ask(`Offer the compass to ${first.name}`).ok,true);
+  assert.equal(ask(`Ask whether ${first.name} takes the compass`).ok,true);
+});
+
 test("a public route needs a unique adjacent destination and consent on this leg",async()=>{
   const {play}=campaignLobby(brief,await generateScenario(brief));
   play.session.status="active";

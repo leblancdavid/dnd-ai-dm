@@ -206,6 +206,16 @@ export function storyAdjudication(turn: Turn) {
     for (const id of view.witnesses) {
       if (input.playerId && input.playerId!==id || input.responders && !input.responders.includes(id)) continue;
       const options=input.suggestions.filter((_,i)=>!input.suggestionAudiences?.[i] || input.suggestionAudiences[i]!.includes(id));
+      // A recipient can yield a contested item, but cannot submit
+      // another hero's acceptance. Check only options this seat sees.
+      if (party.some(hero=>{
+        if(!hero.playerId || hero.playerId===id) return false;
+        const prefix=command(characterNarrationName(hero,party))+" ";
+        return options.some(option=>{
+          const label=command(option);
+          return label.startsWith(prefix) && /^(?:takes|accepts|collects|receives|picks up) /.test(label.slice(prefix.length));
+        });
+      })) return {ok:false as const,error:"Offer each hero their own choice to accept or decline. Use suggestionAudiences for a named recipient. Do not decide another hero's action."};
       if (plan && [input.question,...options].some(s=>unavailableCover(plan,view.areaId,memory,view.witnesses,s)))
         return {ok:false as const,error:"Do not offer cover from an unsolved mechanism. Offer a different approach."};
       const error=puzzlePromptError(plan,view.areaId,memory,resolved,input.question,options,story);

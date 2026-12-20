@@ -673,7 +673,7 @@ export function buildTools(
       },
     }) }),
     ask_player: tool({
-      description: "After resolving a free-play action, ask a scene-specific question and offer up to four concrete actions. Ground the question in what all recipients know. Use suggestionAudiences for options only some recipients can take, including recounting an experience or acting on a clue they haven't shared. Plan each suggestion's skill check or no-roll outcome. Target one seat or group in the same scene, then wait.",
+      description: "After resolving a free-play action, ask a scene-specific question and offer up to four concrete actions. Ground the question in what all recipients know. Use suggestionAudiences for options only some recipients can take, including accepting a personal reward, recounting an experience or acting on a clue they haven't shared. Separate shared offers from personal gifts. Each hero decides only their own actions. Plan each suggestion's skill check or no-roll outcome. Target one seat or group in the same scene, then wait.",
       inputSchema: RequestDecisionSchema.omit({ timeLimitSeconds: true }).extend({
         story: (options?.outgoingProse ? decisionStorySchema : storyUpdateSchema).optional(),
         suggestionChecks: RequestDecisionSchema.shape.suggestionChecks.unwrap(),
