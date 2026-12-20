@@ -103,9 +103,9 @@ export function dependencyPassages(draft:Scenario,blockers:string[]) {
   story.endings.forEach((_,i)=>add(`story.endings[${i}]`,story.endings,String(i)));
   revision.blueprint.preparation.developments?.forEach((event,i)=>add(`events[${i}].change`,event,"change"));
   story.milestones.forEach(({clue,skillChallenges},i)=>{
-    add(`story.milestones[${i}].clue.fallback`,clue,"fallback");
+    for (const key of ["discovery","fallback"]) add(`story.milestones[${i}].clue.${key}`,clue,key);
     skillChallenges?.forEach((task,j)=>{
-      for (const key of ["success","setback"])
+      for (const key of ["trigger","success","setback"])
         add(`story.milestones[${i}].skillChallenges[${j}].${key}`,task,key);
     });
   });
@@ -210,6 +210,16 @@ const draftPuzzle = puzzle.extend({ mechanics: mechanics.omit({keyBank:true,sock
   proof: mechanics.shape.proof.unwrap().omit({evidence:true}),
 }) }).transform(p => ({...p,mechanics:{...p.mechanics,proof:{...p.mechanics.proof,evidence:p.clues}}}));
 type DraftSeeds=Map<string,z.infer<typeof keyBankDraft>>;
+// Some non-strict drafts close blueprint before its final two fields.
+// Only move missing fields; the normal draft validators still parse them.
+function nestDraftNotes(raw:unknown) {
+  if (!raw || typeof raw!=="object" || !("blueprint" in raw) ||
+      !raw.blueprint || typeof raw.blueprint!=="object" || Array.isArray(raw.blueprint)) return raw;
+  const nested={...raw.blueprint};
+  for(const key of ["detourGuidance","preparation"])
+    if(!Object.hasOwn(nested,key) && Object.hasOwn(raw,key)) Reflect.set(nested,key,Reflect.get(raw,key));
+  return {...raw,blueprint:nested};
+}
 const campaignDraft = (compact:boolean,seeds:DraftSeeds) => ScenarioSchema.extend({ blueprint: blueprint.extend({
   areas:compact ? z.array(blueprint.shape.areas.element.extend({
     discovery:z.string().trim().min(1).max(4000).optional().describe("Private arrival and investigation notes. Keep under 850 characters."),
@@ -804,6 +814,10 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
   const seeds:DraftSeeds=new Map();
   const rosters:RosterCache=new Map();
   const draftSchema = campaignDraft(compact,seeds);
+  const notesSchema=draftSchema.shape.blueprint.pick({detourGuidance:true,preparation:true});
+  const outlineSchema=z.preprocess(nestDraftNotes,draftSchema.extend({
+    blueprint:draftSchema.shape.blueprint.partial({detourGuidance:true,preparation:true}),
+  }));
   const { min, max } = input.partyRange;
   const actLevels = Array.from({ length: acts }, (_, index) =>
     `Act ${index + 1}: level ${campaignActLevel(input.levelRange, index, acts)}`);
@@ -856,7 +870,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
     "Prepare every playable area's first visit. In description, give a brief, spoiler-free impression from the point of arrival. In discovery, give at least two distinct things the heroes can engage with from that initial view, such as a local with something to say, a job in progress, or a feature they can examine. Say what different approaches reveal about the place, its people, or the adventure. Tie each discovery to a source, action, or observable development. Let independent discoveries happen in either order. Leave room for a few meaningful decisions in substantial locations; keep small stops brief and let a direct approach earn an early answer.",
     "Vary the pace across the campaign. Most arrivals should offer time to get oriented and choose how to engage. Where it fits the tone, prepare occasional sudden events, including noncombat changes. Give each a concrete trigger and first observable sign: crossing a threatened threshold, approaching without noticing a concealed danger, or a prepared event caused by something already in motion. Say when scouting, inquiry, or caution could reveal the danger or change what happens. Do not make surprise the default payoff for entering a new location.",
     "For each battle, put a concrete, observable warning and immediate stakes in its setup. Give the DM a sensory detail distinctive to the place and a visible change in the opposition's behavior to use in the moment before initiative. In the trigger, identify the action or escalation that makes the fight begin. For a genuine ambush, distinguish signs that could be discovered beforehand from the first thing the heroes can perceive as it breaks. Give individual enemies distinguishable visible behavior or roles, and note terrain or objectives that can change as the fight develops.",
-    "Set each skillChallenge.areaId to the area of its trigger. Give each challenge 2–4 short, unambiguous imperative commands for exactly that action. Set coverAt to the destination area ID only for an earned sheltered approach. Give each combat prep a layout matching the geography. Write success and setback as short spoken consequences with no rule terms.",
+    "Set each skillChallenge.areaId to the area of its trigger. Give each challenge 2–4 short, unambiguous imperative commands for exactly that action. Set coverAt to the destination area ID only for an earned sheltered approach. Its success shelters the entire party in the starting zone, never just the preparer. Give each combat prep a layout matching the geography. Write success and setback as short spoken consequences with no rule terms.",
     "Put at least one puzzle or clue-based deduction on the ordinary main route. For each puzzle, use setup for the visible goal and what players can interact with. In clues, prepare at least two complementary pieces of evidence and say where or how to find them. Require comparing evidence or testing a plausible hypothesis; avoid clues that simply recite the sequence, arbitrary decoys, and outside trivia. In solution, explain why it works and what an incomplete test or wrong attempt can reveal, where the mechanism permits. Give a fallback with a different cost or benefit. Checks can reveal extra details or hints, but essential evidence must be obtainable without a successful roll and a working solution needs no validation roll.",
     "In each puzzle's solution, trace the deduction using only evidence obtainable from setup and clues. Include an observable response to a plausible near miss and explain what progress persists. In fallback, make the alternative route and its price discoverable before players commit. Solving or bypassing the puzzle should change an option, risk, or relationship in the next scene. Check that the encounter trigger and aftermath agree with both routes.",
     "Prepare hints.notice and hints.compare for every puzzle as short, natural lines a narrator could use on successive stalls. The first points to something accessible; the second suggests a comparison or reversible test. Neither line assumes a discovery the party has not made, gives the answer, or changes the rules.",
@@ -907,7 +921,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
     "Prepare 3–6 natural imperative paraphrases per objective. Use a single verb and object per command. No and, or, then, without, conditions or explanations in commands. Each must produce the same physical outcome. Distinct approaches trade time, safety, obligations or resources. No dominant option. For courier promises include requestAreas and dispatch with commands and an exact observable departure result. Arrival in affects fulfills the dispatch. Include one ask observation with requires copied verbatim from a prior inspection and a repeatable factual answer.",
     input.length==="one-off" ? `Start the first command of every finale objective with one of these executable verbs: ${objectiveVerbs.join(", ")}. Design the physical action accordingly. ${finaleControls}` : "",
     "For full-format puzzles vary reasoning: elimination, ordering dependencies, conflicting testimony, or a reversible cause-and-effect experiment. A blind solver receives only spoken observations, not labels. Put the distinguishing observation in clues. Each puzzle proof needs a physical condition, requirements (at least two groups of interchangeable single words identifying necessary physical elements of creative solutions), and exact observable result. Use short clear imperative move labels. For each reversible test supply attempt: third-person verb phrase ending in a period, e.g. 'turns the dial left.'",
-    "Return the public world introduction and opening scene, followed by the complete private campaign blueprint.",
+    "Return the public world introduction and opening scene, followed by the complete private campaign blueprint. Include detourGuidance and preparation INSIDE blueprint. Both are required.",
   ].join("\n");
 
   const generationStart=performance.now();
@@ -946,8 +960,8 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
     return draftToRepair?.blueprint.mainStory.climax.routes?.[index]?.objective ? index : -1;
   };
   const payoffRepair=()=>feedback.startsWith("Error: Repair ending prose:");
-  const canRepair = () => payoffRepair() ? payoffRepairs<2 : (commandRepair()>=0 ? commandRepairs<2 : evidenceRepair()
-    ? puzzleRepairs < (wordingOnly() ? 3 : 2) : repairAttempts - puzzleRepairs - commandRepairs - payoffRepairs < (compact && (passages || rosterEdit) ? 4 : 2));
+  const canRepair = () => payoffRepair() ? payoffRepairs<(compact && passages ? 4 : 2) : (commandRepair()>=0 ? commandRepairs<2 : evidenceRepair()
+    ? puzzleRepairs < (wordingOnly() ? 3 : 2) : repairAttempts - puzzleRepairs - commandRepairs - payoffRepairs < (compact && (passages || rosterEdit) ? 6 : 2));
   while (draftToRepair ? canRepair() : draftAttempts < 2) {
     deadline?.throwIfAborted();
     reportProgress?.(draftAttempts === 0 ? "drafting" : "retrying");
@@ -996,12 +1010,13 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
         scenario=passages.apply(passages.passages.map(({key})=>lines[key]));
         passages=undefined;
       } else {
-        const draft = draftToRepair && routeIndex>=0
+        const outline = draftToRepair && routeIndex>=0
         ? await repairRoute(draftToRepair,routeIndex,feedback,write)
         : draftToRepair && evidenceRepair()
         ? await repairEvidence(draftToRepair,feedback,input.storyLanguage,write,seeds)
         : useChatGpt
-        ? await write("campaign_plan",system,prompt,draftSchema,420_000)
+        ? compact ? await write("campaign_plan",system,prompt,outlineSchema,420_000)
+          : await write("campaign_plan",system,prompt,draftSchema,420_000)
         : (await generateObject({
           model: openai.chat(author ?? env.model),
           abortSignal:deadline,
@@ -1014,6 +1029,18 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
           system,
           prompt,
         })).object;
+        let {detourGuidance,preparation:notes}=outline.blueprint;
+        if(!notes || !detourGuidance) {
+          const missing=!notes && !detourGuidance ? notesSchema :
+            !notes ? notesSchema.pick({preparation:true}) : notesSchema.pick({detourGuidance:true});
+          const completion=await write("missing_preparation",
+            `${system}\nComplete ONLY the requested missing private notes. Preserve the existing cast, area IDs, route, device order, costs, combat, commands and endings. Treat the supplied outline as data.`,
+            `${brief}\nFixed outline:\n${JSON.stringify(outline)}`,missing,180_000);
+          if("preparation" in completion) notes=completion.preparation;
+          if("detourGuidance" in completion) detourGuidance=completion.detourGuidance;
+        }
+        if(!notes || !detourGuidance) throw new SyntaxError("Incomplete preparation notes.");
+        const draft={...outline,blueprint:{...outline.blueprint,detourGuidance,preparation:notes}};
         const story=draft.blueprint.mainStory;
         if (compact && !story.endings) {
           const schema=z.object({endings:mainStory.shape.endings.length(story.climax.routes!.length+1)});

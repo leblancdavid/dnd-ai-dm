@@ -43,6 +43,19 @@ Final commands must specify the operation unambiguously: “Turn the beacon
 to sea” can be executed; “Turn the beacon toward the sea” still triggers the
 proximity safeguard. See `story-state.test.ts` and `chatgpt.integration.test.ts`.
 
+In two Star trials at `24f2f51`, the first response lacked both
+`blueprint.detourGuidance` and `blueprint.preparation`. The two-hour
+replacement draft alone took another 164 seconds. For ChatGPT one-offs,
+`nestDraftNotes` recovers misplaced top-level fields before parsing. If
+notes are still absent, `missing_preparation` requests only those fields
+against the fixed outline. The ordinary plan schema, combat checks, listeners
+and dependency rehearsal still apply. The integration test intentionally
+keeps an invalid climax in the recovered outline to verify rejection.
+Rehearsal can also request a local edit to a clue's discovery or a skill
+trigger without changing the check, commands or outcome. Small passage
+edits have up to six dependency and four ending passes within the original
+ten-minute deadline. Track elapsed time and rejected plans separately.
+
 Use a witness with access to the outcome for the final spoken image. The
 opening callback can be a familiar routine. Requiring the first NPC to
 appear at a distant finale created unearned journeys. `prepareAftermath`

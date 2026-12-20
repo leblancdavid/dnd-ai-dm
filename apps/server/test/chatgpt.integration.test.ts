@@ -894,6 +894,13 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             alternatives:[mockScenario(brief).blueprint.encounters[0].alternatives],
           })},{type:"response.completed",response:{output:[]}});
         }
+        if (body.text?.format.name === "missing_preparation") {
+          assert.equal(draftRequests,1);
+          assert.deepEqual(Object.keys(body.text.format.schema.properties).sort(),["detourGuidance","preparation"]);
+          const {detourGuidance,preparation}=mockScenario(brief).blueprint;
+          return events({type:"response.output_text.delta",delta:JSON.stringify({detourGuidance,preparation})},
+            {type:"response.completed",response:{output:[]}});
+        }
         if (body.text?.format.name === "missing_endings") {
           const {story}=JSON.parse(body.input[0].content);
           assert.equal(draftRequests,2);
@@ -991,7 +998,11 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             assert.match(body.input[0].content, new RegExp(`Target table time: ${duration * 60} minutes`));
             const draft = mockScenario({ ...brief, oneOffHours: duration });
             draft.blueprint.encounters[0]!.monsterKeys = ["zombie"];
-           if (++draftRequests === 1) draft.blueprint.mainStory.climax.encounterIndex = 1;
+           if (++draftRequests === 1) {
+             draft.blueprint.mainStory.climax.encounterIndex = 1;
+             Reflect.deleteProperty(draft.blueprint,"preparation");
+             Reflect.deleteProperty(draft.blueprint,"detourGuidance");
+           }
             if (draftRequests === 2) {
               Reflect.deleteProperty(draft.blueprint.mainStory,"endings");
               Reflect.deleteProperty(draft.blueprint.encounters[0],"alternatives");
@@ -1004,7 +1015,10 @@ test("connects a local host, refreshes the plan token, and generates and narrate
               Reflect.deleteProperty(draft.blueprint.preparation.puzzles[0].mechanics.proof!, "evidence");
               Reflect.deleteProperty(draft.blueprint.preparation,"partyGuidance");
               Reflect.deleteProperty(draft.blueprint.encounters[1].prep,"partyVariants");
-               draft.blueprint.detourGuidance += " Follow the path.".repeat(65);
+                draft.blueprint.detourGuidance += " Follow the path.".repeat(65);
+                Object.assign(draft,{detourGuidance:draft.blueprint.detourGuidance,preparation:draft.blueprint.preparation});
+                Reflect.deleteProperty(draft.blueprint,"detourGuidance");
+                Reflect.deleteProperty(draft.blueprint,"preparation");
                draft.blueprint.areas[0].discovery="Inspect the shelf to find the original tide records. ".repeat(22);
            }
           if (draftRequests === 3) delete draft.blueprint.mainStory.climax.requiredBattle;

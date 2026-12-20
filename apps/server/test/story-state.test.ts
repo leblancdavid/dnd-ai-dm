@@ -145,6 +145,13 @@ test("a rehearsal can repair named passages without rewriting the cast, controls
   const repaired=fallback.apply(["The same directions are carved on the post.","The guide points out the trail."]);
   assert.equal(repaired.blueprint.mainStory.milestones[0].clue?.fallback,"The same directions are carved on the post.");
   assert.equal(repaired.blueprint.preparation.branches![0].success,"The guide points out the trail.");
+  const discovery=dependencyPassages(draft,["story.milestones[0].clue.discovery: The guide is absent.",
+    "story.milestones[0].skillChallenges[0].trigger: The lever is still covered."])!;
+  const changes=discovery.apply(["The post shows the trail.","After uncovering the lever, a hero tries to raise it."]);
+  const milestone=changes.blueprint.mainStory.milestones[0];
+  assert.equal(milestone.clue?.discovery,"The post shows the trail.");
+  assert.deepEqual(milestone.skillChallenges![0],{...draft.blueprint.mainStory.milestones[0].skillChallenges![0],
+    trigger:"After uncovering the lever, a hero tries to raise it."});
   draft.blueprint.preparation.branches![0].followUps=[{areaId:"inn",subject:"workers",outcome:"success",
     condition:"bell-released",change:"The workers leave."}];
   const before=structuredClone(draft);
