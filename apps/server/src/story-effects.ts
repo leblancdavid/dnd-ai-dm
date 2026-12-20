@@ -7,7 +7,8 @@ import { command } from "./story-intent";
 import { caughtItemQuote, movingRequest } from "./moving-items";
 import { savePreparation } from "./story-readiness";
 import { recordPassage } from "./story-route";
-import { trackActions } from "./story-state";
+import { finishHealingRequest, trackActions } from "./story-state";
+import { z } from "zod";
 import { finaleHere, settledPuzzles, storyProgression } from "./story-progression";
 
 type RoundEffects = {
@@ -26,7 +27,21 @@ type RoundEffects = {
   phase: "complete" | "interrupted" | "combat" | "check";
   awaiting?: string;
   mock?: boolean;
+  castResults?: unknown[];
 };
+
+export function healingRequest(party:Character[],action:SkillCheckRound["actions"][number],witnesses:string[]) {
+  const match=/^(?:cast|use) (cure wounds|healing word) on ([\p{L} ’'-]+)[.!]?$/iu.exec(action.text.trim());
+  if(!match || action.plannedCheck || action.operation || !witnesses.includes(action.playerId)) return;
+  const casters=party.filter(h=>h.playerId===action.playerId);
+  const targets=party.filter(h=>h.playerId && witnesses.includes(h.playerId) &&
+    h.name.toLowerCase()===match[2].toLowerCase());
+  if(casters.length!==1 || targets.length!==1) return;
+  return {caster:casters[0],target:targets[0],spell:match[1].toLowerCase()==="cure wounds" ? "cure_wounds" : "healing_word"};
+}
+
+const healingCast=z.object({ok:z.literal(true),spell:z.string(),casterId:z.string(),targetId:z.string(),
+  recovered:z.number().positive(),targetHp:z.number().positive()});
 
 function saveCaughtItems(next:NarrativeMemory,turn:RoundEffects) {
   const {plan,round,view,actors,outcomes,party}=turn;
@@ -66,6 +81,15 @@ export function applyRoundEffects(next: NarrativeMemory, turn: RoundEffects) {
       const entry=next.actions?.find(a=>a.actionId===action.actionId);
       const result=outcomes?.find(o=>o.action===0);
       if (entry && result && entry.status===result.status && !entry.conflict && !entry.check && !entry.pendingCommand) {
+        if(turn.castResults?.length && entry.evidence===result.quote && entry.location===view.location &&
+            entry.playerId===action.playerId && entry.intent===action.text) {
+          const requested=healingRequest(party,action,view.witnesses);
+          if(requested && turn.castResults.some(event=>{
+            const cast=healingCast.safeParse(event).data;
+            return cast && cast.spell===requested.spell && cast.targetId===requested.target.id &&
+              cast.casterId===requested.caster.id;
+          })) finishHealingRequest(next,entry,requested.target.name,view.witnesses);
+        }
         const offer=equipmentOffer(next,party,action.playerId,action.text,view.witnesses,plan,view.areaId);
         if (offer && result.status==="deferred" && result.quote===offer.quote) {
           const {item,holder,who,quote}=offer;

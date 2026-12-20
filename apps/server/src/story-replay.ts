@@ -12,6 +12,7 @@ export type ReplayTurn = {
   plan:CampaignPlan; progress:CampaignProgress; party:Character[]; memory:NarrativeMemory;
   view:ReturnType<typeof viewpoint>; round:SkillCheckRound; stages:(StoryStage|null)[];
   victory:boolean; privateTurn:boolean; text:string; update:StoryUpdate; question:string;
+  castResults?: unknown[];
 };
 
 export function assessTurn(t:ReplayTurn) {
@@ -30,7 +31,7 @@ export function commitTurn(t:ReplayTurn,accepted:boolean) {
   applyRoundEffects(memory,{
     plan,progress:t.progress,view,party,actors,round,outcomes:accepted ? update.outcomes : undefined,
     settledBefore,sharedArea:!t.privateTurn,allowPreparation:!t.privateTurn,battleWon:t.victory,
-    phase:accepted ? "complete" : "interrupted",
+    phase:accepted ? "complete" : "interrupted",castResults:t.castResults,
   });
   if (accepted) {
     if (!t.privateTurn) memory.finale ??= achieved(plan,view,round,update.outcomes,undefined,t.victory,actors,t.progress.revision);

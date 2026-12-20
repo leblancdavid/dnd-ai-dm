@@ -766,6 +766,15 @@ can otherwise leave a party asking fallen guards for permission. Victory
 alone proves neither death nor travel. See the Warehouse Towpath test
 in `story-key-bank.test.ts`.
 
+When “Heal Lin” is deferred for a spell choice, a later public “Cast
+Cure Wounds on Lin” can settle both records. `applyRoundEffects` checks
+the resolver's caster, target, spell and positive recovery. The original
+request must be unique, untouched and from the same seat, location,
+control state and audience. `finishHealingRequest` links it to the
+specific action so the ending does not demand withdrawal. Replay uses
+the saved spell result; narration alone cannot settle it. See
+`story-simulation-healing.test.ts`.
+
 `preservesPassengers` filters both the DM's proposed journey options
 and the saved clarification. When a player asks a guide to bring a
 group, offering to take the guide alone can strand the group. Resolve

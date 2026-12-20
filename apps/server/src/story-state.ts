@@ -913,6 +913,23 @@ function sameAudience(entry:Action,witnesses:string[]) {
     witnesses.every(id=>entry.witnesses!.includes(id));
 }
 
+// The specific action keeps the spell receipt; the earlier open request
+// references that action without spending another slot.
+export function finishHealingRequest(memory:NarrativeMemory,cast:Action,patient:string,witnesses:string[]) {
+  if(cast.status!=="resolved" || !cast.evidence || !sameAudience(cast,witnesses)) return;
+  const snapshot=controlSnapshot(memory);
+  const matching=memory.actions?.filter(a=>untouched(a) && !a.steps?.length &&
+    a.playerId===cast.playerId && a.location===cast.location && sameAudience(a,witnesses) &&
+    a.controlSnapshot===snapshot && a.intent.trim().replace(/[.!]$/,"").toLowerCase()===`heal ${patient.toLowerCase()}`);
+  if(matching?.length!==1) return;
+  const [prior]=matching;
+  for(const scene of memory.scenes) if(scene.location===cast.location && sameAudience(prior,scene.witnesses))
+    scene.deferred=scene.deferred?.filter(line=>line!==prior.evidence);
+  prior.status="resolved";
+  prior.fulfilledBy=cast.actionId;
+  prior.evidence=cast.evidence;
+}
+
 function sameRequest(entry:Action,playerId:string,location:string,witnesses:string[],intent:string) {
   return entry.playerId===playerId && entry.location===location && entry.intent.trim()===intent.trim() &&
     sameAudience(entry,witnesses);

@@ -982,7 +982,9 @@ for await (const beat of playtest()) {
       if (!autonomous) round.results.push(failedRoll);
     }
   }
+  const cast=healing?.receipt();
   const turn:ReplayTurn={plan,progress:play.progress,party,memory,view,round,stages,victory:!!beat.victory,
+    castResults:cast ? [cast.result] : undefined,
     privateTurn:!!privateTo,text,update,question};
   const {missing,mismatch,error,accepted}=assessTurn(turn);
   const settled = settledPuzzles(memory, play.progress);

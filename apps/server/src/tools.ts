@@ -3332,6 +3332,7 @@ export function buildTools(
               spell: spell.key,
               slotLevel: slotUsed,
                healing,
+               recovered, casterId:caster.id, targetId:target,
                blessedHealer: blessed,
               targetHp: healed.hp,
               targetMaxHp: healed.maxHp,

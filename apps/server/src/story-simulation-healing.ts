@@ -1,6 +1,7 @@
 import type { SkillCheckRound } from "@dnd/shared";
 import { buildTools, type ToolContext } from "./tools";
 import { fail } from "./tool-result";
+import { healingRequest } from "./story-effects";
 
 // Keep this adapter scoped to a single shared round, including correction
 // passes. Only the real spell resolver can spend slots or change vitality.
@@ -8,14 +9,9 @@ type Submission=SkillCheckRound["actions"][number] & {characterId:string};
 export function simulationHealing(context:ToolContext,actions:Submission[],witnesses:string[]) {
   if(context.combat?.active || actions.length!==1) return;
   const [action]=actions;
-  const match=/^(?:cast|use) (cure wounds|healing word) on ([\p{L} ’'-]+)[.!]?$/iu.exec(action.text.trim());
-  if(!match || action.plannedCheck || action.operation || !witnesses.includes(action.playerId)) return;
-  const caster=context.party.find(h=>h.id===action.characterId && h.playerId===action.playerId);
-  const targets=context.party.filter(h=>h.playerId && witnesses.includes(h.playerId) &&
-    h.name.toLowerCase()===match[2].toLowerCase());
-  if(!caster || targets.length!==1) return;
-  const spell=match[1].toLowerCase()==="cure wounds" ? "cure_wounds" : "healing_word";
-  const targetId=targets[0].id;
+  const request=healingRequest(context.party,action,witnesses);
+  if(!request || request.caster.id!==action.characterId) return;
+  const {caster,spell,target:{id:targetId}}=request;
   const party=context.party.slice();
   const tool=buildTools({...context,party,saveCharacter(hero) {
     const index=party.findIndex(h=>h.id===hero.id);

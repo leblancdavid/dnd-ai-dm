@@ -2539,6 +2539,7 @@ async function runTurnChain(
       retireOpposition(play.plan,nextMemory,view);
     const phase = openingCombat ? "combat" : stagedSkillCheck ? "check" : outcomeMissing ? "interrupted" : "complete";
     if (nextMemory) applyRoundEffects(nextMemory, {
+      castResults:result ? result.toolEvents.filter(e=>e.name==="cast_spell").map(e=>e.result) : undefined,
       plan:play.plan, progress, view, party, actors:actingNames, round:skillRound, outcomes:storyUpdate?.outcomes,
       settledBefore:new Set(resolvedPuzzles), sharedArea:!restricted && !currentScene && !secretActions.length,
       allowPreparation:!restricted, battleWon, phase, mock:env.mock,
