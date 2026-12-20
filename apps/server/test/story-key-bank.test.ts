@@ -522,6 +522,16 @@ test("two appeals acknowledging a risk bind to the named defenders and exit",()=
   assert.equal(localProposal({...turn,results})?.kind,"decision");
   const directed=actions[1];
   const through="Ask the workers to let the party pass through the gate.";
+  const opened={...directed,text:through.replace("gate","opened gate")};
+  const denied=localProposal({...turn,actions:[opened],results:[{...results[1],success:false,
+    challengeId:actionCheckId(plan,from,opened,check)}]});
+  assert.equal(denied?.kind,"decision");
+  if(denied?.kind==="decision") {
+    assert.match(denied.text,/refuse passage/);
+    assert.equal(denied.prompt.story.puzzle,undefined);
+    assert.equal(denied.prompt.story.outcomes?.[0].status,"failure");
+  }
+  assert.equal(actionCheckId(plan,from,{...opened,text:opened.text.replace("opened gate","opened door")},check),null);
   assert.equal(actionCheckId(plan,from,{...directed,text:through},check),`passage:${index}:ask1`);
   const purpose=through.replace("gate.","gate to find the missing valve for the pump.");
   assert.equal(actionCheckId(plan,from,{...directed,text:purpose},check),`passage:${index}:ask1`);

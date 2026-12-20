@@ -138,7 +138,20 @@ defenders and that the concession belongs to the next exit.
 
 ### Generated results and targeted retests
 
-At `55222b5` the one-hour sweep prepared 5/9, verified 4/9 and
+At `55222b5` the complete matrix prepared 16/36, verified 13/36 and
+finished 5/36 clean. There were 301/330 correct and valid intentions,
+236/236 executable suggestions and 10/16 played sessions with a serious
+review finding. Mean narration was 3.69, coherence 3.31, pacing 3.06
+and payoff 3.19. Unaided solves were 88.24%. Four-hour games accounted
+for four preparations, three verified endings and no clean games.
+In one failure the party asked to pass through an **opened** gate;
+the Persuasion failure was recorded without its passage binding.
+`accessAppeal` now recognizes that description while preserving the
+separate device prerequisite. Another draft put a time limit on cover
+preparation that the engine did not track. New briefs keep the check
+available through the pre-combat warning.
+
+The one-hour sweep prepared 5/9, verified 4/9 and
 finished 3/9 clean. Of 77 intentions, 67 were correct and valid;
 57/57 suggestions executed. The three-hour sweep prepared 4/9,
 verified 3/9 and finished 0/9 clean. It had 66/72 valid intentions,

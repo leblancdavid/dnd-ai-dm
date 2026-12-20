@@ -69,7 +69,9 @@ export function accessAppeal(text:string) {
   const permission=text.trim().match(/^ask the ((?:\p{L}+ )?\p{L}+s) for permission to pass to (?:the )?([\p{L} -]+)(?:, explaining that we are investigating (?:the )?([\p{L}-]+(?: [\p{L}-]+){0,3}))?[.!]?$/iu);
   if(permission && !/\b(?:and|or|then|if|unless|until|only|instead|without|before|after|pay|promise|offer|attack|give|will|not|never|to)\b/i.test(permission[3] ?? ""))
     return {role:permission[1].toLowerCase(),place:permission[2].toLowerCase()};
-  const through=text.trim().match(/^ask the ((?:\p{L}+ )?\p{L}+s) to let (?:us|everyone|the party) (?:pass (?:safely |carefully )?)?through the (gate|door|exit|barricade|passage)(?: (?:to|towards?) (?:the )?([\p{L} -]+))?[.!]?$/iu);
+  // "Opened" describes the barrier. The request still earns only a
+  // concession; it cannot settle a device or move the party through it.
+  const through=text.trim().match(/^ask the ((?:\p{L}+ )?\p{L}+s) to let (?:us|everyone|the party) (?:pass (?:safely |carefully )?)?through the (?:open(?:ed)? )?(gate|door|exit|barricade|passage)(?: (?:to|towards?) (?:the )?([\p{L} -]+))?[.!]?$/iu);
   if(through) return {role:through[1].toLowerCase(),barrier:through[2].toLowerCase(),place:through[3]?.toLowerCase()};
   const directed=text.trim().match(/^ask the ((?:\p{L}+ )?\p{L}+s) (?:to let (?:us|everyone|the party) pass(?: safely| carefully)?|for (?:safe )?passage) (?:to|towards?) (?:the )?([\p{L} -]+)[.!]?$/iu);
   if(directed) return {role:directed[1].toLowerCase(),place:directed[2].toLowerCase()};
