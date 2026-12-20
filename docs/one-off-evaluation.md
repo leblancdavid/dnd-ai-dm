@@ -71,6 +71,13 @@ serial attempts. The alternate four-hour Frostgate run stopped on an
 HTTP 503 after six submissions. Keep the missing summary and six
 unknown judgments in the denominator. A separate retry cannot replace it.
 
+The separate Frostgate retry on the identical frozen plan verified its
+ending with 20/20 correct intentions and 20/20 executable suggestions.
+It missed the clean threshold: one of 24 listeners followed a known
+wrong path, expecting the backup to allow recovery. This run predates
+the revised crossing warning. All 72 configurations now have at least
+one verified ending across attempts.
+
 | Arrangement | Verified | Clean | Severe reviews | Valid intents | Executable suggestions | Failed listeners |
 |---|---:|---:|---:|---:|---:|---:|
 | Standard | 36/36 | 29/36 | 2 | 421/436 | 403/404 | 5/630 |
