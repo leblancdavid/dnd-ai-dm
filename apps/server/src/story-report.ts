@@ -427,6 +427,8 @@ function sessionActions(events:z.infer<typeof trace>,raw:unknown) {
 
 export function storyReport(logs:string[]) {
   const diagnostics:{runId?:string;planHash?:string;termination:string;gameVerified:boolean;
+    level?:number;partySize?:number;composition?:string;profile?:string;
+    independent?:ReturnType<typeof auditCounts>;belowTarget?:QualityKey[];unscored?:QualityKey[];
     clean?:boolean;severe?:boolean;decisions?:number;decisionLimitReached?:boolean;gradingStage?:string;
     scores?:Session["scores"];fulfillment?:number|null;
     reasons:string[];firstInvalidOrdinal?:number;failedChecks:number;withdrawals:number;retries:number;
@@ -458,6 +460,7 @@ export function storyReport(logs:string[]) {
     const counts=auditCounts(expected,value);
     for(const k of Object.keys(independent) as (keyof typeof independent)[]) independent[k]+=counts[k];
     expected.length=0;
+    return counts;
   };
   let solo=0, invalidSolo=0, invalidSimultaneous=0, cleanEndings=0, adventures=0;
   for (const log of logs) {
@@ -582,7 +585,7 @@ export function storyReport(logs:string[]) {
       } else if (row.termination) {
         const run = summary.parse(row);
         const events=trace.safeParse(rows).data;
-        completeAudit(expected,audits.length===1 && events?.every(e=>e.runId===row.runId) ? audits[0] : undefined);
+        const sessionAudit=completeAudit(expected,audits.length===1 && events?.every(e=>e.runId===row.runId) ? audits[0] : undefined);
         audits.length=0;
         const cursor={ordinal:0};
         verified=verifiedTrace(events,run,"release",cursor);
@@ -660,6 +663,7 @@ export function storyReport(logs:string[]) {
         const ids=events?.flatMap(e=>e.submissions?.map(s=>s.id) ?? []) ?? [];
         const actions=events && sessionActions(events,row.goals);
         diagnosis={runId:row.runId,planHash:run.planHash,termination:run.termination,
+          level:run.level,partySize:run.partySize,composition:run.composition,profile:run.profile,independent:sessionAudit,
           ...(row.gradingError && ["story_review","heard_review","seat_review","spoken_operation","deduction_audit"].includes(row.gradingStage)
             ? {gradingStage:row.gradingStage} : {}),
           gameVerified:!!game && !["unverified-game","duplicate","inconsistent-actions"].some(r=>reasons.has(r)),
@@ -682,6 +686,9 @@ export function storyReport(logs:string[]) {
         }
         const session=sessions.at(-1)!;
         diagnosis.scores=session.scores;
+        // Descriptive only: retain the original release gates and separate missing judgments.
+        diagnosis.belowTarget=qualityKeys.filter(k=>(session.scores[k] ?? Infinity)<qualityTargets[k]);
+        diagnosis.unscored=qualityKeys.filter(k=>session.scores[k]===undefined);
         diagnosis.fulfillment=session.fulfillment;
         diagnosis.decisions=run.playerDecisions;
         if(Number.isInteger(row.decisionLimit)) diagnosis.decisionLimitReached=!run.reachedEnding && run.playerDecisions>=row.decisionLimit;

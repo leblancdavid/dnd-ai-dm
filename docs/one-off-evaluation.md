@@ -3,6 +3,53 @@
 See [How the server resolves a story turn](story-turns.md) for the runtime
 boundaries and how to turn a live failure into a regression test.
 
+## Checking the Christmas table
+
+Use `STORY_PARTIES=balanced` for the fighter, cleric, rogue, wizard rotation
+used by the encounter reviewer. `mixed` in `story-simulation-cli.ts` means
+alternating fighters and wizards, including earlier logs with that composition.
+Input mode is a separate choice. Keep the original grades and avoid pairing
+runs across different plans or compositions.
+
+For each summary, `story-report-cli.ts` includes level, party size, profile,
+composition, independent intention counts, `belowTarget` and `unscored` in
+`metrics.diagnostics`. These flags describe individual grades. For example,
+narration grades of 4 and 5 average 4.5 but the first table still appears
+below target. Check the schedule for missing children before counting passes.
+
+From `apps/server`, run `node --import tsx src/prepared-combat-cli.ts christmas-star standard 50 1729`
+and repeat with `story` and `challenging`. `reviewFailures` checks the full
+roster against live safety and opening-burst limits for fresh balanced heroes.
+Also run `spell-tools.test.ts`: a simulator can accept five individual
+entries while `start_combat` accepts only three groups. `tools.ts` groups
+adjacent anonymous copies in a prepared proposal before validating limits.
+Four armors and a sword then take two groups, with all five creatures in
+initiative. Named foes, recurring ghosts and roster order must be preserved.
+A different lineup or injured party can still need a replan. Inspect individual
+rows for deaths, timeouts and lost turns. `bonusWinRate` only includes eligible
+tables. `story-roster.ts` announces the bonus and `combatChallenge` records
+the result after victory. A hero who withdrew or is unconscious at positive
+HP cannot earn it. Missing the deadline never locks either ending.
+`prepared-adventure.test.ts` checks both puzzle outcomes and both ending
+proofs for every advertised table. A bypass still requires narration of its cost.
+
+Level 3 Standard comparison (seed 241224, average tactics, 200 trials per
+profile and cover state, 3,600 battles per lineup). Two animated armors
+changed to one armor and two flying swords:
+
+|Seats|Mean rounds, before → after|Close fights|All heroes had an action opportunity|
+|---|---:|---:|---:|
+|6|3.61 → 4.17|33.9% → 37.0%|99.83% → 99.92%|
+|7|3.05 → 3.43|25.8% → 28.8%|99.33% → 99.83%|
+|8|2.60 → 2.94|15.3% → 20.3%|98.67% → 99.83%|
+
+Both lineups won every trial. Battles with a hero death rose from 4 to
+16, all in the offense profile. Wins needing rescue rose from 9.47% to
+10.33%. Adding a sword while retaining both armors raised deaths from 4%
+to 14% in a separate seven-seat fighter/rogue covered sample. Keep the
+gentler lineup and recommend healing. The Standard victory rate remains
+above target. Check timing at [rehearsal](christmas-rehearsal.md).
+
 ## Difficulty and close victories
 
 `metrics.verifiedGameEndings` checks game receipts independently of the

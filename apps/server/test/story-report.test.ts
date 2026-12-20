@@ -60,6 +60,20 @@ function adventure(durations:number[],unresolved:number) {
   ].map(row=>JSON.stringify(row)).join("\n");
 }
 
+test("table diagnostics separate low scores from missing judgments and keep the original average",()=>{
+  const good=adventure([100],0);
+  const weak=good.replace('"narration":5','"narration":4').replace('"partySize":1','"partySize":8,"level":3');
+  const {metrics}=storyReport([good,weak]);
+  const [first,second]=metrics.diagnostics;
+  assert.equal(metrics.narration,4.5);
+  assert.deepEqual(first.belowTarget,[]);
+  assert.equal(second.level,3);
+  assert.equal(second.partySize,8);
+  assert.deepEqual(second.belowTarget,["narration"]);
+  assert.deepEqual(second.unscored,["participation","engagement","uncertainty"]);
+  assert.equal(second.independent?.correctAndValid,0);
+});
+
 test("a second grader measures disagreement without changing the original rating",()=>{
   const rows=adventure([100],0).split("\n");
   const repeatReview={...JSON.parse(rows[1]).review,narration:2};

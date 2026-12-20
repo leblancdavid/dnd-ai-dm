@@ -291,7 +291,23 @@ it("checks the real party before starting a prepared fight, without changing an 
   assert.equal(lone.combat(), null);
 });
 
-for(const [level,sizes] of [[3,[4,6,7,8]],[5,[2,7]]] as const)
+it("keeps named foes, separate groups and per-group limits during prepared roster review",async()=>{
+  const {tools,combat}=harness(benchmarkParty(4,3,BENCHMARK_PARTY));
+  const goblin={kind:"goblin",count:1};
+  const wolf={kind:"wolf",count:1};
+  for(const monsters of [
+    [goblin,{...goblin,name:"Skipper"},goblin,wolf],
+    [goblin,wolf,goblin,wolf],
+    [{...goblin,count:12},goblin,wolf,wolf],
+  ]) {
+    const result=await run(tools,"start_combat",{reason:"Rivals raid the docks",preparedRoster:true,monsters});
+    assert.equal(result.ok,false);
+    assert.match(result.error ?? "",/at most 3 groups/);
+    assert.ok(!combat());
+  }
+});
+
+for(const [level,sizes] of [[3,[4,6,7,8]],[4,[8]],[5,[2,6,7,8]]] as const)
 it(`starts level ${level} Christmas combat with the advertised guards and earned cover`,async()=>{
   const {generateScenario}=await import("../src/scenario");
   const {plan}=await generateScenario(NewCampaignSchema.parse({preparedAdventure:"christmas-star",

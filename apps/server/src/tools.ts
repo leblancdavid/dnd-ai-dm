@@ -1036,6 +1036,18 @@ export function buildTools(
           );
         }
 
+        // The blueprint lists individual creatures; the tool limits groups.
+        // Preserve order and identities, and still validate the merged counts below.
+        if (preparedRoster && monsters && monsters.length > MAX_ENCOUNTER_GROUPS) {
+          const groups: typeof monsters = [];
+          for (const monster of monsters) {
+            const last = groups.at(-1);
+            if (last?.kind === monster.kind && !last.name && !last.ghostKey && !monster.name && !monster.ghostKey)
+              last.count += monster.count;
+            else groups.push({ ...monster });
+          }
+          monsters = groups;
+        }
         const roster = monsters ?? [{ kind: "bystander" as const, count: 1, name: bystander }];
         if (!validRecurringGhosts(roster)) return fail("Use each recurring ghost key once, on a group containing exactly one ghost.");
         const count = roster.reduce((total, group) => total + group.count, 0);
