@@ -293,6 +293,20 @@ from requesting a new campaign draft. No retries for malformed grades,
 sign-in or quota errors. See `story-player-choice.test.ts`. Passage
 verification stays at version 13.
 
+The `c51db30` generated matrix (version 15) prepared 29/36, verified
+26/36 and finished 24/36 cleanly. Prepared/verified/clean counts from
+one to four hours were 8/8/8, 7/7/6, 6/6/5 and 8/5/5. Median successful
+preparation took 233 seconds; eight exceeded five minutes. One failed
+preparation timed out. All 426 listener trials passed. Independent
+review counted 464/499 correct and valid intentions and 386/388
+executable suggestions (one unavailable, one unknown). In Gift of
+Thaw a shared suggestion offered another hero's paper star alongside
+a freely available drink. A shared menu needs choices every eligible
+seat can execute, even when the group just helped the same person.
+Six sessions had severe reviews, including two clean one-hour games
+with poor pacing. All three severe four-hour games stopped before the
+ending. Their low payoff grades count toward the overall 3.66/5.
+
 Version 14 uses `earlierVictoryNotice` after simulated guard combat.
 An aftermath note beginning “After a concession” previously announced
 a bargain even after two failed appeals and a fight. Only a recorded
