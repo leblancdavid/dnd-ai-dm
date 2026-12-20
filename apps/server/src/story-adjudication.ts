@@ -114,7 +114,7 @@ export function storyAdjudication(turn: Turn) {
   }
   function permissionError(text:string) {
     if (!plan || !view.areaId || !round?.results.some(r=>r.skill==="persuasion" && r.success) ||
-        !/[“"](?:All right[.!] )?You (?:may|can) (?:pass|go through|go into|enter|come through)\b/i.test(text)) return;
+        !/[“"](?:All right(?:, [\p{L}’-]+)?[.!] )?You (?:may|can) (?:pass|go through|go into|enter|come through)\b/iu.test(text)) return;
     const option=passageOption({plan,here:view.areaId,memory,settled});
     if (!option?.prepared || !actions.some(a=>` ${command(a.text)} `.includes(` ${option.terms.defenders} `) &&
         /\b(?:pass|passage|through|enter|entry|access)\b/i.test(a.text))) return;

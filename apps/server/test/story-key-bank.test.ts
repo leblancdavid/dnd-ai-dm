@@ -580,6 +580,17 @@ test("two appeals acknowledging a risk bind to the named defenders and exit",()=
   assert.match(unbound.assess(quote,{outcomes:[{action:0,status:"success",quote}]}).error ?? "",/did not grant passage/);
   for(const extra of ["lock and pay","lock then attack","lock if allowed","lock at sea"])
     assert.equal(actionCheckId(plan,from,{...aid,text:aid.text.replace("canal lock",extra)},check),null);
+  const peaceful=actions.map((a,i)=>({...a,text:`Ask the workers to let the party pass calmly ${i ?
+    "without disturbing the nesting birds" : "to prepare for the boat race"}.`}));
+  const rolls=peaceful.map((a,i)=>({...results[i],challengeId:actionCheckId(plan,from,a,check)}));
+  const response=localProposal({...turn,actions:peaceful,results:rolls});
+  assert.equal(response?.kind,"decision");
+  if(response?.kind==="decision") {
+    assert.deepEqual(response.prompt.story.outcomes?.map(o=>o.status),["success","success"]);
+    assert.doesNotMatch(response.text,/birds|race/);
+  }
+  for(const extra of ["birds and pay","birds if allowed","birds then attack","birds at sea"])
+    assert.equal(actionCheckId(plan,from,{...aid,text:peaceful[1].text.replace("nesting birds",extra)},check),null);
   const grant=(challengeId:string,success=true)=>JSON.parse(roundBrief([directed],
     [{...results[1],challengeId,success}],party)).actions[0].passageCheck;
   assert.equal(grant(`passage:${index}:ask1`),true);

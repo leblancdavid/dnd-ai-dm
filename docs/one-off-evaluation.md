@@ -154,6 +154,20 @@ hours) scored 2 for coherence and pacing after the narrator announced
 permission that the travel rules could not honor. A clean intention
 audit alone misses that failure across turns.
 
+At `723c1b8` the two-hour sweep prepared 5/9, verified 4/9 and
+finished 2/9 clean. There were 97/122 correct and valid intentions,
+82/84 executable suggestions and three serious reviews. Reindeer
+accounted for 19 incorrect or unclear intentions. Seven recorded
+clarifications dropped requested passengers or proposed the wrong
+leg. The revised validator rejects all seven in replay; this does
+not establish that a fresh game can complete the journey.
+
+Three fresh Reindeer preparations at `7a8c121` took 366, 241 and
+444 seconds for one, three and four hours respectively. The one-hour
+game finished clean (25/25 valid intentions, 21/21 executable
+suggestions). The three-hour game stalled after unrecorded permission.
+The four-hour game verified its ending but failed one listener trial.
+
 At `55222b5` the complete matrix prepared 16/36, verified 13/36 and
 finished 5/36 clean. There were 301/330 correct and valid intentions,
 236/236 executable suggestions and 10/16 played sessions with a serious

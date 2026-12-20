@@ -711,6 +711,9 @@ a successful general Persuasion roll was narrated as permission to pass.
 as a request for entry only. `story-adjudication.ts` rejects direct
 spoken permission following an unrelated social success on that guarded
 route. Permission still needs the specific passage roll and receipt.
+`purposeAppeal` also handles a stated preparation goal or an intention
+to avoid frightening others. It does not establish anyone's reaction.
+The canal test checks both simultaneous requests and added conditions.
 
 `preservesPassengers` filters both the DM's proposed journey options
 and the saved clarification. When a player asks a guide to bring a
