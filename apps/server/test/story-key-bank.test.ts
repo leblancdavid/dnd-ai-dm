@@ -5,7 +5,7 @@ import { applyProgressCommand } from "../src/campaign-progress";
 import { battleHandoff, blockedStations, guardedExit, missingStationInput, nextBattle, passageGate, preparedPassageGrant, recordPassage, recordDetour, travelObstacle } from "../src/story-route";
 import { mockScenario } from "../src/mock-scenario";
 import { dependencyPassages, rehearsalPuzzles } from "../src/scenario";
-import { alternateEvidence, compileKeyBank, keyBankDraft } from "../src/story-key-bank";
+import { alternateEvidence, compileKeyBank, keyBankDraft, proposedBank, validatedBank } from "../src/story-key-bank";
 import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions } from "../src/story-memory";
 import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, stationRequest, unnamedControl, writtenClue } from "../src/story-puzzles";
 import { checkDisposition, emptyMemory, recoveryDecision, trackActions, withdrawIntent } from "../src/story-state";
@@ -28,6 +28,16 @@ const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third
   purpose:"fill the reservoir",result:"The water climbs to the brass rim.",
   bypass:"Use the spare tank",cost:"The last tank of clean water empties."};
 const positions = ["left","middle","right"];
+
+test("label repairs retain valid circuits and the fixed draft before compilation",()=>{
+  for(const third of ["left","vent","drain pipe","DRAIN"]) {
+    const proposal=proposedBank.parse({...seed,third});
+    assert.throws(()=>validatedBank(proposal));
+    assert.deepEqual(validatedBank(proposal,{target:"pipe",other:"valve",third:"drain"}),seed);
+    assert.throws(()=>validatedBank(proposal,{target:"pipe",other:"valve",third:"intake"}));
+  }
+  assert.equal(proposedBank.safeParse({...seed,cost:""}).success,false);
+});
 
 test("loss revisions use the complete ending budget without enlarging spoken receipts",()=>{
   const scenario=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}});

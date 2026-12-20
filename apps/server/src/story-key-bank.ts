@@ -3,21 +3,42 @@ import { z } from "zod";
 import type { Scenario } from "@dnd/shared";
 
 // The writer owns the fiction and price. One layout supplies every clue, move and proof.
-const circuit = z.string().trim().regex(/^[a-z]{3,16}$/).describe("One concrete lowercase noun, not a position.");
+const circuit = z.string().trim().regex(/^[a-z]{3,16}$/)
+  .refine(s=>!/^(left|middle|right|first|second|third|key|pin|test)$/.test(s),"Use a non-positional name.")
+  .describe("One concrete lowercase noun, not a position.");
+const labels=z.object({target:circuit,other:circuit,third:circuit});
+function distinct({target,other,third}:z.infer<typeof labels>,ctx:z.RefinementCtx) {
+  const names = [target,other,third];
+  if (new Set(names).size !== 3)
+    ctx.addIssue({code:"custom",message:"Give the three circuits distinct non-positional names."});
+}
+export const circuitLabels=labels.superRefine(distinct);
 export const keyBankDraft = z.object({
   device:z.enum(["keys","sockets","echoes","crossing"]).optional(),
   sources:z.enum(["workshop","testimony","survey","correspondence"]).optional(),
   reasoning:z.enum(["adjacency","elimination","testimony","sequence","matching","experiment","allocation","traces"]).optional(),
-  areaId:z.string(), title:z.string(), target:circuit, other:circuit, third:circuit,
+  areaId:z.string(), title:z.string(), ...labels.shape,
   purpose:z.string().trim().min(6).max(70).describe("Verb phrase after 'To', e.g. prime the harbor pump"),
   result:z.string().trim().min(10).max(140).describe("Spoken success at this station, not the finale."),
   bypass:z.string().trim().min(4).max(60).describe("Direct imperative, e.g. Open the bypass valve"),
   cost:z.string().trim().min(10).max(150).describe("Spoken consequence: state what access this opens AND what is lost immediately."),
-}).superRefine(({target,other,third},ctx)=>{
-  const names = [target,other,third];
-  if (new Set(names).size !== 3 || names.some(s=>/^(left|middle|right|first|second|third|key|pin|test)$/.test(s)))
-    ctx.addIssue({code:"custom",message:"Give the three circuits distinct non-positional names."});
-});
+}).superRefine(distinct);
+
+// Only the initial outline can contain unreviewed labels. Compile after
+// validating the full seed, including any correction to these three words.
+const proposedLabel=z.string().trim().min(1).max(80);
+export const proposedBank=z.object({...keyBankDraft.shape,target:proposedLabel,other:proposedLabel,third:proposedLabel});
+
+export function validatedBank(proposal:z.infer<typeof proposedBank>,edit?:z.infer<typeof circuitLabels>) {
+  const seed={...proposal};
+  const seen=new Set<string>();
+  for(const key of ["target","other","third"] as const) {
+    const value=proposal[key];
+    if(edit && (seen.has(value) || !circuit.safeParse(value).success)) seed[key]=edit[key];
+    seen.add(value);
+  }
+  return keyBankDraft.parse(seed);
+}
 
 const positions = ["left","middle","right"];
 const permutations = [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];

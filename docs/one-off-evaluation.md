@@ -118,6 +118,12 @@ compiler updates all payment states and the independent checks run again.
 `story-key-bank.test.ts` covers all four devices and rejects stale seeds
 and custom boards for this repair.
 
+Invalid or repeated circuit names in a compact outline get a single
+`circuit_labels` request for the affected devices in order. `validatedBank`
+retains each first valid name, then checks the full seed before compilation.
+An edit colliding with a retained name still fails. The ordinary listener
+and dependency reviews see the compiled version.
+
 Two costly redrafts came from details the reviewer could not see:
 
 - `rehearsalPuzzles` now exercises the three direct pin commands against
