@@ -78,6 +78,19 @@ blind review. `story-key-bank.test.ts` enumerates all six tunes and checks
 that each clue permits three orders, the pair permits just the original
 tune, and the physical moves, lockouts and bypass are unchanged.
 
+The first complete Christmas matrix (`f827773`, level 3, 6–8 heroes,
+Standard) prepared 5/36 drafts, verified four endings and had zero clean
+games. Independent reviewers accepted 127/147 intentions and confirmed
+90/91 suggestions executable. Keep preparation failures in the denominator.
+
+In subsequent three- and four-hour trials, a guard described only in
+prose could be walked past. For new one-offs `draftGuard` checks that the
+earlier combat leads directly to the next device in a separate area.
+The author supplies any missing unconditional passage terms before
+rehearsal. Reject a shared destination or a bargain instead of silently
+moving the guard to a later exit. `template-trials.test.ts` covers this
+boundary. Existing saves retain their original routes.
+
 Two costly redrafts came from details the reviewer could not see:
 
 - `rehearsalPuzzles` now exercises the three direct pin commands against

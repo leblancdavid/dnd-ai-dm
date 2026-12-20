@@ -912,6 +912,12 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             endings:mockScenario(brief).blueprint.mainStory.endings.slice(0,3),
           })},{type:"response.completed",response:{output:[]}});
         }
+        if (body.text?.format.name === "guarded_exit") {
+          assert.equal(JSON.parse(body.input[0].content).to,"marsh");
+          return events({type:"response.output_text.delta",delta:JSON.stringify({eligible:true,
+            terms:{defenders:"scouts",dc:10,motive:"Protect travelers",boundary:"Stay at the inn"}})},
+            {type:"response.completed",response:{output:[]}});
+        }
         if (body.text?.format.name === "ending_images") {
           if (imageAttempts) assert.match(body.instructions,/reserved phrase "heroes"/);
           const {cast,routes,battleSite,locations} = JSON.parse(body.input[0].content);
@@ -999,6 +1005,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
            const duration = "scenarioPrompt" in expectedBrief ? 1 : brief.oneOffHours;
             assert.match(body.input[0].content, new RegExp(`Target table time: ${duration * 60} minutes`));
             const draft = mockScenario({ ...brief, oneOffHours: duration });
+            if(duration===3) Object.assign(draft.blueprint.encounters[3],{areaId:"inn",
+              setup:"Scouts guard the exit to the marsh.",alternatives:"The scouts can grant passage on Persuasion alone."});
             draft.blueprint.encounters[0]!.monsterKeys = ["zombie"];
            if (++draftRequests === 1) {
              draft.blueprint.mainStory.climax.encounterIndex = 1;

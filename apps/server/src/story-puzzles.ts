@@ -347,7 +347,7 @@ function listeningTest(intent:string,puzzle:Puzzle) {
   if (!/\bsay [“"]test[”"] with a pitch and instrument to listen safely/i.test(puzzle.mechanics?.orientation ?? "")) return;
   intent=intent.replace(/\b(low|middle|high)[ -]pitch(?:ed)? (bell|gong)\b/i,"$1 $2")
     .replace(/^say [“"]test[”"] with (?:the )?(low|middle|high) pitch and (?:the )?(bell|gong)[.!]?$/i,"test $1 $2 to listen safely");
-  const target=intent.match(/^say [“"]test (?:the )?((?:low|middle|high)[ -](?:bell|gong))[.!]?[”"](?: to listen safely)?[.!]?$/i)?.[1]
+  const target=intent.match(/^say [“"]test (?:the )?((?:low|middle|high)[ -](?:bell|gong))[.!]?[”"](?: to listen safely| to hear (?:the )?\1)?[.!]?$/i)?.[1]
     ?? intent.match(/^(?:safely test|(?:continue|complete) (?:the )?safe test of) (?:the )?((?:low|middle|high)[ -](?:bell|gong))[.!]?$/i)?.[1]
     ?? intent.match(/^(?:carry out|do|perform|complete|continue) (?:the )?((?:low|middle|high)[ -](?:bell|gong)) test[.!]?$/i)?.[1]
     ?? intent.match(/^test (?:the )?((?:low|middle|high)[ -](?:bell|gong)) (?:aloud|to listen safely|without committing a note)[.!]?$/i)?.[1];

@@ -395,6 +395,11 @@ test("two appeals acknowledging a risk bind to the named defenders and exit",()=
   const requests=["Ask the workers to let the party pass carefully through the gate.",
     "Ask the workers to let the party pass safely toward the High Lock Chamber."];
   const careful=actions.map((a,i)=>({...a,text:requests[i]}));
+  const permission="Ask the canal workers for permission to pass to the High Lock Chamber";
+  for(const text of [permission,permission+", explaining that we are investigating the broken valve."])
+    assert.equal(actionCheckId(plan,from,{...directed,text},check),`passage:${index}:ask1`);
+  for(const text of [permission.replace("canal","dock"),permission+", explaining that we are investigating and pay gold."])
+    assert.equal(actionCheckId(plan,from,{...directed,text},check),null);
   const mixed=careful.map((a,i)=>({...results[i],success:i===1,challengeId:actionCheckId(plan,from,a,check)}));
   assert.deepEqual(localProposal({...turn,actions:careful,results:mixed.slice(0,1)}),
     {kind:"check",check:{...check,characterId:careful[1].characterId}});
@@ -1165,6 +1170,8 @@ test("a musical exchange commits the first note, persists the second-stage lock 
   assert.deepEqual(move("Test the low bell safely."),move("Test the low bell"));
   assert.equal(move("Ring the middle gong."),undefined);
   assert.deepEqual(move('Say "test low bell."'),move("Test the low bell"));
+  assert.deepEqual(move('Say “test low bell” to hear the low bell.'),move("Test the low bell"));
+  assert.equal(move('Say “test low bell” to hear the high gong.'),undefined);
   for (const request of ['Say "test low bell" to listen safely.',"Carry out the low-bell test.",
     "Test the low bell to listen safely.",'Say “test low bell.” to listen safely.'])
     assert.deepEqual(move(request),move("Test the low bell"),request);

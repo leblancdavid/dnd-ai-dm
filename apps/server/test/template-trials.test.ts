@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { scheduledResults } from "../src/story-comparison";
 import { CAMPAIGN_TEMPLATE_GROUPS } from "@dnd/shared/campaign-templates";
 import { templateFlags, templateTrials, verifyTemplateTrial } from "../src/template-trials";
-import { fillDraftRosters, fillDraftRoute, oneOffTimingBrief } from "../src/scenario";
+import { draftGuard, fillDraftRosters, fillDraftRoute, oneOffTimingBrief } from "../src/scenario";
 import { mockScenario } from "../src/mock-scenario";
 
 test("Christmas generation uses the same nine editable briefs at every supported duration",()=>{
@@ -75,6 +75,23 @@ test("an optional opening investigation stays off the two-hour route and ambiguo
   draft.encounters.push(draft.encounters[0]);
   fillDraftRoute(draft,2);
   assert.equal(draft.oneOffRoute,undefined);
+});
+
+test("new guarded routes protect the immediate device and never substitute a later exit",()=>{
+  const draft=mockScenario({length:"one-off",oneOffHours:3,partyRange:{min:2,max:2}}).blueprint;
+  assert.throws(()=>draftGuard(draft),/distinct area/);
+  const entry=draft.encounters[3];
+  entry.areaId="inn";
+  delete entry.prep.passage;
+  assert.deepEqual(draftGuard(draft),{entry,to:"marsh"});
+  entry.prep.passage={to:"bell",defenders:"scouts",motive:"Keep watch",boundary:"Stay here",dc:10};
+  assert.throws(()=>draftGuard(draft),/passage.to/);
+  entry.prep.passage.to="marsh";
+  assert.equal(draftGuard(draft)?.entry.prep.passage?.dc,10);
+  draft.routes=[];
+  assert.throws(()=>draftGuard(draft),/adjacent/);
+  draft.oneOffRoute=draft.oneOffRoute!.filter(b=>b.kind!=="combat" || b.index===0);
+  assert.equal(draftGuard(draft),undefined);
 });
 
 test("the author gets duration-specific indices into separate encounter and puzzle arrays",()=>{
