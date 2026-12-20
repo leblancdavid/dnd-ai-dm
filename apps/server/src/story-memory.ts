@@ -626,7 +626,7 @@ export function puzzlePromptError(plan:CampaignPlan|null|undefined,area:string|n
       const options=[question,...suggestions].map(command);
       const offers=options.filter(s=>/\b(?:take|follow|traverse|walk along|cross on|commit to)\b/.test(s));
       const sides=["left","middle","right"].filter(side=>offers.some(s=>
-        new RegExp(`\\b${side} (?:path|trail)\\b`).test(s)));
+        new RegExp(`\\b${side} (?:(?:screened|tiled) )?(?:path|trail)\\b`).test(s)));
       if (sides.length && sides.length<3 && !offers.some(s=>/\bleft (?:or |and )?middle (?:or |and )?right\b/.test(s)))
         return "Ask which path the players choose without recommending a specific direction.";
     }

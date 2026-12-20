@@ -58,7 +58,7 @@ export function passageGate(plan:CampaignPlan,from:string,to:string,settled:Set<
     if (puzzle?.areaId!==from || !effect) continue;
     const sentence=effect.split(/(?<=[.!?])\s+/).at(-1)!;
     if (qualified(sentence)) continue;
-    const opens=sentence.match(/\b(?:hatch|latch|door|gate|path|passage|way|bridge|walkway) (?:opens|lifts|rises|lowers|is clear|unlocks) (?:toward|into|to) (?:the )?([^.!?]+)[.!?]?$/);
+    const opens=sentence.match(/\b(?:hatch|latch|door|doorway|gate|path|track|trail|route|exit|barrier|passage|way|bridge|walkway) (?:opens|lifts|rises|lowers|is clear|unlocks) (?:toward|into|to) (?:the )?([^.!?]+)[.!?]?$/);
     if (opens?.[1]===destination) return puzzle;
   }
 }

@@ -22,7 +22,7 @@ import { battleApproach, battleWarning } from "../src/story-roster";
 import { passageDecision, passageTerms } from "../src/story-passage";
 import { heardPuzzleFacts, preparedObservation, puzzleLead } from "../src/story-director";
 import { arrivalBrief, obstacleDecision, revealedExit, roundBrief, routeFocus, stalledDecision, turnBrief } from "../src/turn-brief";
-import { commitsChoice, inputDecision, inspectControls, keyClarification, lockedDecision, noteClarification, puzzleQuestion, socketClarification } from "../src/story-puzzles";
+import { commitsChoice, crossingDecision, inputDecision, inspectControls, keyClarification, lockedDecision, noteClarification, puzzleQuestion, socketClarification } from "../src/story-puzzles";
 
 const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third:"drain",
   purpose:"fill the reservoir",result:"The water climbs to the brass rim.",
@@ -352,6 +352,16 @@ test("a partial tune cannot open a passage; a recorded battle exposes only the n
   const play:CampaignPlay={plan,narrative:memory,session:{status:"active",number:1,decision:null},
     progress:{currentAreaId:from,visitedAreaIds:[from],revision:0,travelledPaths:[],elapsedMinutes:0,exploration:[],quests:[]}};
   const travel=()=>applyProgressCommand(play,{kind:"travel",revision:0,areaId:to,minutes:10},[]);
+  const proof=puzzles[second].mechanics!.proof!;
+  for(const noun of ["track","exit","barrier","trail","doorway","route"]) {
+    proof.result=`The ${noun} opens to ${destination}.`;
+    assert.equal(travel().ok,false,noun);
+  }
+  proof.result=`If the track opens to ${destination}.`;
+  assert.equal(travel().ok,true);
+  proof.result=`The track opens to another village.`;
+  assert.equal(travel().ok,true);
+  proof.result=`The door opens into ${destination}.`;
   assert.equal(travel().ok,false);
   assert.equal(play.progress!.elapsedMinutes,0);
   assert.equal(nextBattle(plan,memory,new Set([first])),undefined);
@@ -1440,6 +1450,22 @@ test("indoor crossings preserve the deduction, safe tests and the price after ei
   assert.deepEqual(footingTests(indoor),footingTests(outdoor));
   assert.equal(indoor.mechanics.bypassCost,outdoor.mechanics.bypassCost);
   assert.match(indoor.mechanics.orientation!,/shutters/);
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
+  plan.preparation!.puzzles=[indoor];
+  const move=(s:string)=>preparedMove(plan,"inn",s,new Set());
+  const menu=crossingDecision(indoor)!;
+  assert.equal(puzzlePromptError(plan,"inn",emptyMemory(),[],menu.question,menu.suggestions),undefined);
+  assert.ok(puzzlePromptError(plan,"inn",emptyMemory(),[],"What next?",["Take the left screened path"]));
+  assert.deepEqual(menu.suggestions,["Follow the left path","Follow the middle path","Follow the right path"]);
+  for(const s of menu.suggestions) {
+    assert.ok(move(s));
+    assert.deepEqual(move(s.replace("Follow","Take").replace("path","screened path.")),move(s));
+    assert.deepEqual(move(s.replace("path","tiled path")),move(s));
+  }
+  assert.equal(move("Take the left screened path if clear."),undefined);
+  plan.preparation!.puzzles=[outdoor];
+  assert.equal(move("Take the left screened path."),undefined);
   assert.doesNotMatch(JSON.stringify(indoor),/shale|slide/i);
   const wrong=indoor.mechanics.moves!.filter(m=>m.locksUntilBypass);
   assert.equal(wrong.length,2);
@@ -1781,6 +1807,7 @@ test("naming a consumable and its exact gate offers a price without pouring it",
   assert.equal(preparedMove(plan,"inn",request,new Set()),undefined);
   const offer=bypassDecision(puzzle,request,"Iris")!;
   assert.ok(offer.question.includes(puzzle.mechanics.bypassCost));
+  assert.equal(offer.suggestions[0],"Pour the oil into the funnel and accept that the oil is spent and the canal gate opens to the quay.");
   assert.equal(preparedMove(plan,"inn",offer.suggestions[0],new Set())?.kind,"bypassed");
   for(const other of [request.replace("oil","water"),request.replace("canal","garden"),
     "Pour the oil onto the stones.","Use the oil to open the canal gate if safe."])

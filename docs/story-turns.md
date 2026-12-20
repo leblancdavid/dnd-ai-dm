@@ -1003,6 +1003,16 @@ keeps the remote dispute open. A local conflict, a move that locks the
 crossing, or a commitment to follow a path gets no exception. Verify
 the crossing cases in `story-key-bank.test.ts`.
 
+After comparing both clues, `crossingDecision` offers all three paths in
+physical order and warns about the lock. A screened path is a valid
+description only at the tiled fork. Following it commits; testing the
+footing does not. `passageGate` also checks named tracks, trails and
+exits: “The track opens to Port” blocks travel to Port until resolution.
+A conditional opening or a different destination leaves that journey
+alone. The partial tune test exercises this through `applyProgressCommand`.
+`bypassConsent` keeps the whole cost in the suggested action, including
+both clauses when the backup opens a way and consumes an item.
+
 `puzzlePromptError` checks pitch recommendations for each instrument
 even before the first call. Offering a single safe gong test can hint
 at the last note. A report of a test already made is still allowed.

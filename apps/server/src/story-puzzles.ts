@@ -68,7 +68,10 @@ export function controlVocabulary(puzzle:Puzzle) {
     }
     const trail=label.match(/^(follow|test) (left|middle|right) path$/);
     if (trail && /\bfooting\b/.test(description)) {
-      for (const noun of ["path","trail"]) {
+      const nouns=["path","trail"];
+      if (/\bthree tiled paths bend out of sight behind screens\b/.test(command(puzzle.setup)))
+        nouns.push("screened path","tiled path");
+      for (const noun of nouns) {
         const target=`${trail[2]} ${noun}`;
         if (trail[1]==="test") {
           for (const prefix of ["test","test footing on","test footing of","check footing on","check footing of","probe"]) {
@@ -377,6 +380,15 @@ export function footingTests(puzzle:Puzzle) {
           move.response===`The first foothold on the ${position} path holds firm. Its far end is out of sight.`;
       })) return;
   return selection.positions.map(({index})=>({index,action:moves[index].action}));
+}
+
+export function crossingDecision(puzzle:Puzzle) {
+  if (!footingTests(puzzle)) return;
+  const suggestions=sides.map(side=>`Follow the ${side} path`);
+  const moves=puzzle.mechanics!.moves!;
+  if (!suggestions.every(action=>moves.filter(m=>!m.at && m.action===action &&
+      (m.effect==="advance" || m.locksUntilBypass)).length===1)) return;
+  return {question:"Which path will you follow? A wrong turn blocks all three. You can still test the footing from here.",suggestions};
 }
 
 function listeningTest(intent:string,puzzle:Puzzle) {
@@ -1114,6 +1126,14 @@ function bypassRequest(intent:string,action:string,cost?:string) {
   return request===label || request.startsWith(`${label} `);
 }
 
+export function bypassConsent(action:string,cost:string) {
+  const start=`${action.replace(/[.!]$/,"")} and accept`;
+  const sentence=`${start} that ${cost.replace(/^(The|A|An|You|Your|It|All|Both|Each|We) /,word=>word.toLowerCase())}`;
+  // Keep the shorter legacy wording when the conjunction would push the
+  // full price past the suggestion limit. Never clip a second obligation.
+  return sentence.length<=160 ? sentence : `${start} ${cost}`;
+}
+
 export function bypassDecision(puzzle:Puzzle,intent:string,actor:string,step=0) {
   const mechanics=puzzle.mechanics;
   if (!mechanics || /[?;"“”]|[.!]\s*\S/.test(intent)) return;
@@ -1124,7 +1144,7 @@ export function bypassDecision(puzzle:Puzzle,intent:string,actor:string,step=0) 
   if (matches?.length!==1 || matches[0].effect!=="bypass") return;
   const action=matches[0].action.replace(/[.!]$/,"");
   const price=mechanics.bypassCost;
-  const accept=`${action} and accept ${price}`;
+  const accept=bypassConsent(action,price);
   const quote=`${actor} cannot ${action[0].toLowerCase()+action.slice(1)} without accepting the cost.`;
   const question=`${action}? The cost: ${price} Do you accept it or step away?`;
   if (quote.length<=400 && question.length<=500 && acceptsBypass(accept,matches[0].action,price))
@@ -1148,7 +1168,7 @@ export function lockedDecision(puzzle:Puzzle,intent:string,actor:string,setting?
   const quote = !bank ? `${actor} cannot ${request}. The controls are still locked.` :
     payment ? `${actor} cannot ${backup.action.replace(/[.!]$/,"").toLowerCase()} without paying its price. The keys and pins are still locked.` :
     `${actor} cannot move the ${request.includes("pin") ? "pin" : "key"}. The steel bar locks all three keys and their pins.`;
-  const accept = `${backup.action.replace(/[.!]$/,"")} and accept ${price}`;
+  const accept = bypassConsent(backup.action,price);
   const question = `The backup reads: “${backup.action.replace(/[.!]$/,"")}.” The price: ${price} Do you accept that cost or step away?`;
   if (quote.length<=400 && question.length<=500) return {quote,question,suggestions:[accept.length<=160 ? accept : "Examine the backup","Step away"]};
 }

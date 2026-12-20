@@ -53,7 +53,7 @@ import { availableRoutes, openAction, pendingDecision, superseded, victoryDecisi
 import { preparation, preparationClarification } from "./story-readiness";
 import { finaleHere, remainingControls, settledPuzzles, storyProgression } from "./story-progression";
 import { actorMention, objectivePassage, command, followThrough, introductionQuestion, introExchange, subjectMatch, thwarted, matchesAction, objectiveCommand, interpret, witnessedResult, spokenQuestion, resemblesObjective, words } from "./story-intent";
-import { bypassDecision, compareHeardClues, comparisonQuestion, footingTests, inspectControls, inspectPreview, keyClarification, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, puzzleQuestion, relatedRecollection, selectorTerms, socketClarification, socketDecision, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
+import { bypassConsent, bypassDecision, compareHeardClues, comparisonQuestion, crossingDecision, footingTests, inspectControls, inspectPreview, keyClarification, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, puzzleQuestion, relatedRecollection, selectorTerms, socketClarification, socketDecision, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, sharedServing, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
 import { climaxArea, confrontationMenu, heardPuzzleFacts, localContacts, preparedObservation, puzzleLead, questionLead, requestedServing, witnessedReplies } from "./story-director";
 import { deferredOutcomes, interruptedExchange, sharedRequest, unansweredRound } from "./story-round";
@@ -595,7 +595,7 @@ export async function runDmTurn(args: SkillActions & {
           const station=args.plan.preparation!.puzzles[source.index];
           const choice=!lead && !device?.locked && controls.length===1 &&
             (!device || audience.length && audience.every(id=>device.witnesses?.includes(id)) && !superseded(args.memory,device.progress))
-            ? socketDecision(station,device?.setting) : undefined;
+            ? socketDecision(station,device?.setting) ?? crossingDecision(station) : undefined;
           const suggestions=choice?.suggestions ?? [lead?.suggestion ?? "Inspect the controls","Ask for a hint"];
           onEvent({type:"text",value:quote});
           const operation=lead ?
@@ -851,7 +851,7 @@ export async function runDmTurn(args: SkillActions & {
             next ? [next.suggestion,selector ? "Pull the signal lever" : socket ? "Pull the handle" : "Inspect the controls"] :
             choice ? choice.suggestions :
             socket ? ["Pull the handle","Lift the peg"] : selector ? ["Pull the signal lever","Inspect the selector"] :
-            ["Compare the result with the clues","Inspect the controls"],suggestionChecks:choice ? choice.suggestions.map(()=>null) : [null,null],
+            ["Compare the result with the clues",footingTests(puzzle) ? "Ask for a hint" : "Inspect the controls"],suggestionChecks:choice ? choice.suggestions.map(()=>null) : [null,null],
           ...guard,story:{puzzle:test,outcomes:[{action:0,status:"resolved",quote:passage}]}});
         if (result.ok || !args.resetDraft?.()) return {text:narration,toolEvents:[],promptRejected:!result.ok};
       }
@@ -869,7 +869,7 @@ export async function runDmTurn(args: SkillActions & {
       const passage = [!retry && !oriented && mechanic.orientation, test.reset && "The previous setting clears.", `${quote}${finding}`].filter(Boolean).join("\n\n");
       const locked = lockedKeys(args.plan!.preparation!.puzzles[test.index],boundMove?.action);
       const backup = locked && mechanic.moves?.find(m=>m.at===boundMove?.at && m.effect==="bypass")?.action;
-      const accept = backup && `${backup.replace(/[.!]$/,"")} and accept ${mechanic.bypassCost}`;
+      const accept = backup && bypassConsent(backup,mechanic.bypassCost);
       const next = !locked && !test.reset ? leadFor(test.index,passage) : undefined;
       onEvent({ type: "text", value: passage });
       const result = await ask.execute({ playerId: null, question: locked ?
