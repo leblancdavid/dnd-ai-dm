@@ -573,7 +573,7 @@ export function journeyOffer(plan:CampaignPlan,memory:NarrativeMemory,from:strin
     if (quote.length<=400 && !superseded(memory,quote))
       return {trip:{npc,from,to,actor,preparationId},person,destination,quote,unarmed:false,legacy:false};
   }
-  const request=intent.trim().match(/^ask ([\p{L}’-]+) to (?:accompany (?:us|the party) to|(?:come|travel|leave|depart) with (?:us|the party) (?:to|for)) (?:the )?([\p{L} -]+?)(, unarmed)?(?:,? (?:and|to) speak to [\p{L} -]+)?[.!]?$/iu);
+  const request=intent.trim().match(/^ask ([\p{L}’-]+) to (?:accompany (?:us|the party) to|(?:come|travel|leave|depart) with (?:us|you|the party) (?:to|for)) (?:the )?([\p{L} -]+?)(, unarmed)?(?:,? (?:and|to) speak to [\p{L} -]+)?[.!]?$/iu);
   const arrange=intent.trim().match(/^arrange for ([\p{L}’-]+) to (?:depart|travel|come) with (?:us|the party)(?: on the (?:ferry|boat|wagon|cart))? to (?:the )?([\p{L} -]+?)[.!]?$/iu);
   const cross=sharedCrossing(intent);
   const walk=intent.trim().match(/^ask ([\p{L}’-]+) to walk with (?:us|you|the party) to (?:the )?([\p{L} -]+?)(?: to speak with [\p{L}’-]+)?[.!]?$/iu);

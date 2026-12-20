@@ -1,6 +1,7 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import { authoredCheck, preparedBenefits } from "./story-benefits";
 import { passageTerms } from "./story-passage";
+import { preservesPassengers } from "./story-transport";
 import { npcPresence } from "./story-presence";
 import { storyProgression } from "./story-progression";
 import { passageOption } from "./story-options";
@@ -36,7 +37,7 @@ export function dmGuide({plan,memory,party,here,settled,victory,round,canCheck}:
   const journeys=round?.actions.length===1 && !round.results.length && !round.actions[0].plannedCheck &&
     !memory?.actions?.some(m=>m.conflict && openAction(m) || m.actionId===round.actions[0].actionId &&
       (!openAction(m) || m.proposedJourney || m.check || m.pendingCommand || m.steps?.some(s=>s.done)))
-    ? journeyOptions(plan,memory,here,party,settled) : [];
+    ? journeyOptions(plan,memory,here,party,settled).filter(leg=>preservesPassengers(round.actions[0].text,leg)) : [];
   const exits=plan.routes.flatMap(r=>{
     const to=r.from===here ? r.to : r.to===here ? r.from : undefined;
     if (!to) return [];

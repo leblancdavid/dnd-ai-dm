@@ -17,7 +17,7 @@ import { unavailableCover } from "./story-roster";
 import { accessInspection, equipmentOffer, namedTool, openingHandoff, permissionFor, permissionRequest, promisedCollection, witnessedOffer } from "./story-operations";
 import { ambiguousCustody, clauses, conflict, custodyLabel, interception, narratedTransfer, nonPossessive, permitsTransfer, receivedFrom, reciprocal, sharedServing, transfer, transferEvidence, witnessedInterception } from "./story-operations";
 
-import { groupEvidence, groupTravelSchema, saveGroup } from "./story-transport";
+import { groupEvidence, groupTravelSchema, preservesPassengers, saveGroup } from "./story-transport";
 const quote = z.string().trim().min(1).max(400);
 const index = z.number().int().min(0).max(15);
 const hints = ["notice", "compare", "fallback"] as const;
@@ -660,7 +660,7 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
     const option=plan && leg.from===view.areaId && journeyOptions(plan,memory,leg.from,party,new Set(resolved))
       .find(o=>o.npc===leg.npc && o.to===leg.to && o.preparationId===leg.preparationId);
     const hero=party.find(h=>h.playerId===actorIds[0]);
-    if (!option || entry.status!=="deferred" || entry.action!==0 || intents.length!==1 ||
+    if (!option || entry.status!=="deferred" || entry.action!==0 || intents.length!==1 || !preservesPassengers(intents[0],option) ||
         !hero || entry.quote!==proposedTripText(characterNarrationName(hero,party),option) || spoken!==entry.quote ||
         update.outcomes?.length!==1 || !actorIds[0] || !view.witnesses.includes(actorIds[0]) ||
         !party.every(h=>!h.playerId || view.witnesses.includes(h.playerId)) ||

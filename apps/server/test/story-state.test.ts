@@ -3246,6 +3246,15 @@ for (const example of [
   assert.equal(pendingJourney(plan,memory,from,witnesses),undefined);
   const settled=new Set<number>(),scene={plan,here:from,party,memory,settled};
   const option=journeyOptions(plan,memory,from,party,settled).find(o=>o.passengers===group)!;
+  const {clarifyJourney}=await import("../src/story-local");
+  const solo=journeyOptions(plan,memory,from,party,settled).find(o=>!o.passengers)!;
+  const clarify=(text:string,choice:typeof option)=>clarifyJourney({...scene,area,actions:[act("asking",text)],results:[]},choice);
+  for(const request of [`Ask ${guide} and the ${group} to accompany the party to ${destination}.`,
+      `Ask ${guide} to lead the ${group} to ${destination} with the party.`]) {
+    assert.equal(clarify(request,solo),undefined);
+    assert.deepEqual(clarify(request,option)?.prompt.suggestions,[option.request]);
+    assert.equal(clarify(request.replace(destination,"Other Harbor"),option),undefined);
+  }
   const menu={suggestions:[option.request],suggestionChecks:[null]};
   const {playView}=await import("../src/campaign-play-view");
   play.session.decision={...menu,operations:compileOptions(scene,menu),id:"offer",question:"Who will go?",
@@ -3289,6 +3298,7 @@ test("a companion is bound to one eligible leg before consent and rechecked on a
   const consent=accompaniment(turn)!;
   assert.equal(consent.trip.to,"island");
   const meeting={...action,text:"Ask Mara to accompany you across to meet Ira and the families."};
+  assert.deepEqual(accompaniment({...turn,actions:[{...action,text:"Ask Mara to come with you to Island Landing."}]})?.trip,consent.trip);
   assert.deepEqual(accompaniment({...turn,actions:[meeting]})?.trip,consent.trip);
   const walk={...action,text:"Ask Mara to walk with you to the landing to speak with Ira."};
   const walking=()=>accompaniment({...turn,actions:[walk]});

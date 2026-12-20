@@ -83,3 +83,18 @@ export function readyGroups(memory:NarrativeMemory,area:string,npc:number,witnes
 export function groupInvitation(person:string,destination:string,m:Group) {
   return `Ask ${person} to guide the party and the ${m.group} to ${destination}${m.vehicle ? ` by ${m.vehicle}` : ""}`;
 }
+
+// Clarifying a journey must not replace a group invitation with a trip
+// for the guide alone. Unassembled groups need ordinary adjudication.
+export function preservesPassengers(intent:string,leg:{person:string;passengers?:string;destination:string}) {
+  const text=command(intent);
+  const joint=text.match(/^(?:ask|invite) (\p{L}+) and (.+?) to (?:go|come|travel|accompany|join|depart)\b/u);
+  const guided=text.match(/^(?:ask|invite) (\p{L}+) to (?:bring|lead|guide|escort|accompany|take) (.+?) (?:from|to|with)\b/u);
+  if(!joint && !guided) return !leg.passengers || mentions(intent,leg.passengers);
+  const [,guide,group]=(joint ?? guided)!;
+  if(guide!==command(leg.person)) return false;
+  if(!joint && /^(?:us|you|party)$/.test(group)) return !leg.passengers;
+  if(!leg.passengers || group.replace(/^party and /,"")!==command(leg.passengers)) return false;
+  const destination=text.match(/ to (?!go |come |travel |accompany |join |depart |bring |lead |guide |escort |take )(.+?)(?: for | with | by |$)/u);
+  return !destination || destination[1]===command(leg.destination);
+}

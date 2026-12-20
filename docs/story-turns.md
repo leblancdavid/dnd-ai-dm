@@ -712,6 +712,12 @@ as a request for entry only. `story-adjudication.ts` rejects direct
 spoken permission following an unrelated social success on that guarded
 route. Permission still needs the specific passage roll and receipt.
 
+`preservesPassengers` filters both the DM's proposed journey options
+and the saved clarification. When a player asks a guide to bring a
+group, offering to take the guide alone can strand the group. Resolve
+assembly first if needed. The prepared group tests in `story-state.test.ts`
+check that a different exit or missing passengers cannot replace the request.
+
 The device compiler announces names in alphabetical order separately
 from physical positions. A rehearsal interpreted two parallel lists as
 a left-to-right mapping. `story-puzzles.ts` reads both the new list and
