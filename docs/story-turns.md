@@ -735,6 +735,13 @@ travelers before that phrase in the proposed group. A clarification
 still records no consent or departure. See the crossing example in
 `story-state.test.ts` and the historical replay comparison.
 
+When the narrator omits `groupTravel` after a request to guide a group,
+`waitingGroup` can recover preparation from an explicit statement that
+the named passengers wait at the current site ready to travel. It still
+requires `groupEvidence`, including an earlier public sighting. A guide's
+quoted offer is insufficient. The Summit Refuge case exercises this
+boundary. The prepared invitation and the journey remain separate turns.
+
 `preservesPassengers` filters both the DM's proposed journey options
 and the saved clarification. When a player asks a guide to bring a
 group, offering to take the guide alone can strand the group. Resolve

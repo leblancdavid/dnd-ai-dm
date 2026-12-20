@@ -3277,6 +3277,23 @@ for (const example of [
   trackActions(prior,area.name,{party:true,actions:[act("look","Look around")],results:[]},[seen],undefined,false,false,witnesses);
   const update={groupTravel:{npc:0,group,to,vehicle},outcomes:[{action:0,status:"resolved" as const,quote}]};
   const actions=[act("assemble",intent)];
+  if(!vehicle) {
+    const request=`Ask ${guide} to lead the ${group} through the open gate to ${destination} now.`;
+    const answer=`Ada asks ${guide} to lead the ${group} to ${destination}. ${guide} says, “I can help.”`;
+    const ready=`The ${group} wait at ${area.name}, ready to travel.`;
+    const recover=(quote:string,source=prior)=>rememberScene(source,view,quote,
+      {outcomes:[{action:0,status:"resolved",quote}]},[],plan,[act("guide",request)]);
+    const waiting=recover(`${answer} ${ready}`);
+    assert.equal(waiting.transports?.[0].group,group);
+    assert.equal(pendingJourney(plan,waiting,from,witnesses),undefined);
+    assert.equal(recover(answer).transports?.length ?? 0,0);
+    assert.equal(recover(`${answer} “${ready}”`).transports?.length ?? 0,0);
+    assert.equal(recover(`${answer} ${ready.replace(area.name,destination)}`).transports?.length ?? 0,0);
+    assert.equal(recover(`${answer} ${ready}`,{...prior,actions:[]}).transports?.length ?? 0,0);
+    const lead=`Lead ${guide} and the ${group} through the open gate to ${destination}.`;
+    assert.equal(preservesPassengers(lead,{person:guide,destination}),false);
+    assert.equal(preservesPassengers(lead,{person:guide,destination,passengers:group}),true);
+  }
   assert.equal(checkStoryUpdate(update,quote,plan,prior,view,[],party,[intent],["a"]),null);
   const hearsay=structuredClone(prior);
   hearsay.actions![0].evidence=`Ada says, “I see the ${group}.”`;

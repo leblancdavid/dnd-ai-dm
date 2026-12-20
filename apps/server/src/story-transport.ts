@@ -62,11 +62,30 @@ function boarding(plan:CampaignPlan,area:string,intent:string,quote:string) {
   return groupTravelSchema.safeParse({npc,group,vehicle,to:edge.from===area ? edge.to : edge.from}).data;
 }
 
+// A guide's promise alone cannot assemble passengers. Recover a missing
+// manifest only from explicit, unquoted readiness at the current location.
+function waitingGroup(plan:CampaignPlan,area:string,intent:string,quote:string) {
+  const request=intent.trim().match(/^ask ([\p{L}’-]+) to (?:lead|guide|escort) the ([\p{L}-]+(?: [\p{L}-]+){0,2}?)(?: through the open (?:gate|door))? to (?:the )?([\p{L} -]+?)(?: now)?[.!]?$/iu);
+  if(!request || /\b(?:and|or|if|unless|not|only|some|another|other|without|instead|before|after)\b/i.test(intent)) return;
+  const [,person,group,destination]=request;
+  const local=plan.areas.find(a=>a.id===area);
+  const targets=plan.areas.filter(a=>command(a.name)===command(destination));
+  const npc=plan.npcs.findIndex(n=>command(n.name.split(" ")[0])===command(person));
+  if(!local || targets.length!==1 || npc<0) return;
+  const line=quote.replace(/“[^”]*”|"[^"]*"/g,".");
+  const ready=line.match(/(?:^|[.!]\s+)The ([\p{L}-]+(?: [\p{L}-]+){0,2}) (?:remains?|waits?) at ([\p{L} -]+), ready to travel[.!]\s*$/iu);
+  if(!ready || command(ready[1])!==command(group) || command(ready[2])!==command(local.name) ||
+      !mentions(line,targets[0].name) || /\b(?:some|only|unless|if|instead|refuses?|cannot|not|departed|left)\b/i.test(line)) return;
+  return groupTravelSchema.safeParse({npc,group,to:targets[0].id}).data;
+}
+
 export function saveGroup(next:NarrativeMemory,plan:CampaignPlan,area:string,witnesses:string[],
   actions:SkillCheckRound["actions"],update:StoryUpdate) {
   const a=actions[0];
   if (actions.length!==1 || !a?.actionId || !witnesses.includes(a.playerId)) return;
-  const group=update.groupTravel ?? (plan.length==="one-off" && boarding(plan,area,a.text,update.outcomes?.[0]?.quote ?? ""));
+  const result=update.outcomes?.[0]?.quote ?? "";
+  const group=update.groupTravel ?? (plan.length==="one-off" &&
+    (boarding(plan,area,a.text,result) ?? waitingGroup(plan,area,a.text,result)));
   if (!group) return;
   const quote=groupEvidence(plan,area,next,witnesses,a.text,{...update,groupTravel:group});
   if (quote) next.transports=[...(next.transports ?? []).filter(t=>command(t.group)!==command(group.group)),
@@ -88,7 +107,8 @@ export function groupInvitation(person:string,destination:string,m:Group) {
 // for the guide alone. Unassembled groups need ordinary adjudication.
 export function preservesPassengers(intent:string,leg:{person:string;passengers?:string;destination:string}) {
   const text=command(intent);
-  const joint=text.match(/^(?:ask|invite) (\p{L}+) and (.+?) to (?:go|come|travel|accompany|join|depart)\b/u);
+  const joint=text.match(/^(?:ask|invite) (\p{L}+) and (.+?) to (?:go|come|travel|accompany|join|depart)\b/u) ??
+    text.match(/^(?:lead|bring|guide|escort|take) (\p{L}+) and (.+?)(?: through open (?:gate|door))? to /u);
   const guided=text.match(/^(?:ask|invite) (\p{L}+) to (?:bring|lead|guide|escort|accompany|take) (.+?) (?:from|to|with|across(?= \p{L}+ to ))\b/u);
   if(!joint && !guided) return !leg.passengers || mentions(intent,leg.passengers);
   const [,guide,group]=(joint ?? guided)!;
