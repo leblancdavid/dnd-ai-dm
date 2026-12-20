@@ -43,6 +43,12 @@ averaged 3.5. Reviewers still flagged repetitive device sequences and
 thin endings. These were targeted replays of existing plans and do not
 measure fresh generation reliability.
 
+Version 14 uses `earlierVictoryNotice` after simulated guard combat.
+An aftermath note beginning “After a concession” previously announced
+a bargain even after two failed appeals and a fight. Only a recorded
+victory and a clear exit justify the route notice. See the canal workers
+in `story-key-bank.test.ts`. Passage verification stays at version 13.
+
 Version 13 recognizes a direct request to pass carefully and a stated
 purpose such as “so we can help repair the wheel”. Require the prepared
 defenders and check, and match any named destination. The concession

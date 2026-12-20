@@ -32,7 +32,7 @@ import { arrive, firstArrival } from "./story-journey";
 import { applyProgressCommand } from "./campaign-progress";
 import { simulateBattle } from "./combat-simulation";
 import { closingTurn, pendingRelease, releaseDecision, unfinishedReminder } from "./story-state";
-import { blockedStations, clearedGuard, earlierBattles, localStation, travelObstacle, summonedAfter, travelParty } from "./story-route";
+import { blockedStations, earlierVictoryNotice, earlierBattles, localStation, travelObstacle, summonedAfter, travelParty } from "./story-route";
 import { passageTerms } from "./story-passage";
 import { canTakeCombatAction, combatConditions, encounterLayout, isMonsterKey } from "@dnd/rules-engine";
 import { adjacentExits, arrivalBrief, confrontationGuidance, roundBrief, routeFocus } from "./turn-brief";
@@ -58,7 +58,7 @@ const inputMode=inputModeSchema.parse(process.env.STORY_INPUT_MODE ?? "mixed");
 const live = !(prepareOnly && preparedAdventure) && (process.argv.includes("--live") || autonomous);
 const grade = process.argv.includes("--grade") || process.argv.includes("--benchmark");
 const intentAudit=process.argv.includes("--intent-audit");
-const evaluationVersion=13;
+const evaluationVersion=14;
 const repeatGrade=process.argv.includes("--repeat-grade");
 if(repeatGrade && (!grade || !autonomous)) throw new Error("--repeat-grade requires an autonomous graded game.");
 if(intentAudit && (!grade || !autonomous)) throw new Error("--intent-audit requires an autonomous graded game.");
@@ -693,10 +693,7 @@ async function* playtest(): AsyncGenerator<Beat> {
       }
       if (early!==undefined) {
         (memory.defeatedEncounters ??= []).push(early);
-        const effect=encounter.prep?.aftermath.split(/(?<=[.!?])\s+/)[0];
-        const cleared=clearedGuard(plan,area.id,memory,completed);
-        const passage=effect && !/\b(if|unless|later|would|could|when|will)\b/i.test(effect) ? effect :
-          cleared?.encounter===early ? cleared.notice : "The immediate threat is gone.";
+        const passage=earlierVictoryNotice(plan,early,memory,completed)!;
         append(passage);
         const recap=arrivalBrief(plan,memory,area.id,view.witnesses,true,completed,history);
         if (recap) {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { CampaignPlanSchema, CampaignPlaySchema, RULESET, type Character, type CampaignPlay } from "@dnd/shared";
 import { applyProgressCommand } from "../src/campaign-progress";
-import { battleHandoff, blockedStations, clearedGuard, guardedExit, missingStationInput, nextBattle, passageGate, preparedPassageGrant, recordPassage, recordDetour, travelObstacle } from "../src/story-route";
+import { battleHandoff, blockedStations, clearedGuard, earlierVictoryNotice, guardedExit, missingStationInput, nextBattle, passageGate, preparedPassageGrant, recordPassage, recordDetour, travelObstacle } from "../src/story-route";
 import { mockScenario } from "../src/mock-scenario";
 import { dependencyPassages, missingCastLocations, rehearsalPuzzles } from "../src/scenario";
 import { alternateEvidence, compileKeyBank, keyBankDraft, proposedBank, validatedBank } from "../src/story-key-bank";
@@ -883,13 +883,17 @@ test("an unresolved encounter survives detours and discoveries without replacing
   assert.equal(focus()?.observations,6);
   memory.actions!.push({...memory.actions![1],actionId:"seven",evidence:story.outcomes[0].quote});
   assert.equal(follow(),undefined);
+  plan.encounters[index].prep!.aftermath="After a concession, the workers lower a chain. After victory, the way is clear.";
+  assert.equal(earlierVictoryNotice(plan,index,memory,settled),undefined);
   memory.defeatedEncounters=[index];
+  assert.equal(earlierVictoryNotice(plan,index,memory,settled),"The workers have fallen. The way to High Lock Chamber is clear.");
   assert.doesNotMatch(brief(),/unresolvedApproach/);
   assert.match(brief(),/clearedApproach/);
   assert.equal(clearedGuard(plan,from,memory,settled)?.notice,"The workers have fallen. The way to High Lock Chamber is clear.");
   assert.equal(clearedGuard(plan,to,memory,settled),undefined);
   plan.routes=[];
   assert.equal(clearedGuard(plan,from,memory,settled),undefined);
+  assert.equal(earlierVictoryNotice(plan,index,memory,settled),"The immediate threat is gone.");
   assert.equal(follow(),undefined);
 });
 

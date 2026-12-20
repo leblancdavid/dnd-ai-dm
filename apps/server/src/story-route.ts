@@ -372,6 +372,20 @@ export function clearedGuard(plan:CampaignPlan,area:string,memory:NarrativeMemor
   if(cleared?.length===1) return cleared[0];
 }
 
+// Guard aftermath notes can describe negotiation first. Only a verified
+// open exit establishes passage after combat, regardless of sentence order.
+export function earlierVictoryNotice(plan:CampaignPlan,index:number,memory:NarrativeMemory,settled:Set<number>) {
+  const encounter=plan.encounters[index];
+  if (!encounter || !memory.defeatedEncounters?.includes(index)) return;
+  const fallback="The immediate threat is gone.";
+  if (encounter.prep?.passage || passageTerms(plan,index)) {
+    const cleared=clearedGuard(plan,encounter.areaId,memory,settled);
+    return cleared?.encounter===index ? cleared.notice : fallback;
+  }
+  const effect=encounter.prep?.aftermath.split(/(?<=[.!?])\s+/)[0];
+  return effect && !/\b(if|unless|later|would|could|when|will|concession|agreement|negotiation|permission)\b/i.test(effect) ? effect : fallback;
+}
+
 export function stationDependency(plan:CampaignPlan,index:number,settled:Set<number>) {
   if (plan.length!=="one-off" || settled.has(index)) return;
   const target=plan.preparation?.puzzles[index];

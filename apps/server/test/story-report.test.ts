@@ -521,6 +521,8 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
     assert.equal(verify(),0);
     start.evaluation.version=13;
     assert.equal(verify(),1);
+    start.evaluation.version=14;
+    assert.equal(verify(),1);
     setRequest("Ask the guards to let us pass to Old Mill so we can help repair the wheel.");
     assert.equal(verify(),1);
     setRequest("Ask the guards to let us pass to New Mill so we can help repair the wheel.");
