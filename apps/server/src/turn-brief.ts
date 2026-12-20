@@ -26,10 +26,10 @@ type Progress = CampaignPlayView["progress"];
 export function confrontationGuidance(difficulty:CampaignDifficulty="standard") {
   const guidance={
     story:"Make the danger explicit and point out a safe preparation the heroes can see, if one exists.",
-    standard:"Show a specific danger and what the party risks by rushing in. Give them a chance to use a clue, negotiate or prepare. Let them decide how to use what they learned.",
+    standard:"Show what the visible opposition threatens to do. Give the party a chance to use a clue, negotiate or prepare. Let them decide how to use what they learned.",
     challenging:"Show the warning signs and the stakes. Leave the tactical inference to the party.",
   };
-  return `${guidance[difficulty]} Honor earned advantages. When startingCover.party is false, nobody has earned a sheltered start. When true, the whole group shares that protection in its starting area. An unused supply stays where it was unless someone took it. Match the exact mix of opponents in the selected roster using story names; omit counts by role if uncertain. Never add obstacles to prolong a fight, hide an irreversible cost or choose for the heroes.`;
+  return `${guidance[difficulty]} Respect local safeguards. Never infer a hazard from scenery or elevation alone. If no terrain danger is established, use the opposition's actions alone. Honor earned advantages. When startingCover.party is false, nobody has earned a sheltered start. When true, the whole group shares that protection in its starting area. An unused supply stays where it was unless someone took it. Match the exact mix of opponents in the selected roster using story names; omit counts by role if uncertain. Never add obstacles to prolong a fight, hide an irreversible cost or choose for the heroes.`;
 }
 
 /** Both public travel paths use the same read-aloud material. Never turn an

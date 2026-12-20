@@ -34,6 +34,10 @@ listener trials. Narration averaged 3.4, coherence 4, pacing 2.8 and
 payoff 3.2. Gingerbread scored 2 on pacing. This is a reminder to check
 severe reviews independently even when every game ends cleanly.
 
+Version 12 supplies the simulation's confrontation narrator with local
+hazard limits. Passage verification still follows version 9. Keep
+comparisons with earlier versions unpaired.
+
 Version 11 exposes the live `cast_spell` resolver for a single public
 “Cast Cure Wounds on Gia” or “Use Healing Word on Gia” request. Earlier
 simulations could offer healing but only exposed checks and decisions.
@@ -261,6 +265,17 @@ same outcome's linked prose. Keep the command, area, subject and
 condition fixed. For malformed guard roles the compact draft can
 request just the noun from setup; the normal passage schema still
 validates the result. See `story-state.test.ts` and the provider test.
+
+When rehearsal cites a negotiated follow-up, edit the agreement and
+its effects together even if the reviewer mentions only the later scene.
+An agreement to light a beacon cannot establish that it shines. Include
+the local deed in the agreement sentence before showing the light elsewhere.
+
+When reviewing a confrontation warning, compare it with local hazards.
+One simulated warning inferred a fall from a high walkway despite
+protective railings. The simulation supplies the local hazard limits to
+the narrator; shared `confrontationGuidance` directs live and simulated
+warnings to use the visible opposition when terrain poses no known risk.
 
 `advanceDevelopments` can record a distant change privately. A return
 trigger requires a previous visit. If rehearsal expects the players to

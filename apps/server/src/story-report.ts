@@ -231,9 +231,9 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
           const intent=r.submissions![j].text;
           const bound=roll.challenge===`passage:${index}:${grant.actionId}`;
           const terms=map.passageTerms?.find(t=>t.encounter===index && t.from===from && t.to===to);
-          // Listener orientation and exploration healing leave passage rules unchanged.
+          // Listener orientation, healing and terrain context leave passage rules unchanged.
           const evaluation=start.evaluation?.version;
-          const version=evaluation===10 || evaluation===11 ? 9 : evaluation;
+          const version=evaluation===10 || evaluation===11 || evaluation===12 ? 9 : evaluation;
           if ((version===7 || version===8 || version===9) && terms?.preparedSetup &&
               (accessAppeal(intent,version) || inspectionAppeal(intent))) {
             const actor=start.heroes[start.seats.indexOf(grant.playerId)];
