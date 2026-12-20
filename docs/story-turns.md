@@ -1050,6 +1050,10 @@ description only at the tiled fork. Following it commits; testing the
 footing does not. “Take the right-hand tile path” is movement, while
 “take the right-hand path map” is a custody request. `checkStoryUpdate`
 rejects a narrated shutter drop without the wrong move that caused it.
+“The screen opens a path to the mill” names the same exit as “The
+path opens to the mill”. `openedDestination` binds both the gate and
+the travel suggestion, even when the proof notes an unused supply.
+Check the partial tune and revealed exit cases in `story-key-bank.test.ts`.
 `passageGate` also checks named tracks, trails and
 exits: “The track opens to Port” blocks travel to Port until resolution.
 A conditional opening or a different destination leaves that journey

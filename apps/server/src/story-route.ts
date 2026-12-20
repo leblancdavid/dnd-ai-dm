@@ -40,7 +40,12 @@ const qualified = (sentence:string) =>
 export function openedDestination(effect:string) {
   const sentence=effect.toLowerCase().split(/(?<=[.!?])\s+/).at(-1)!;
   if (qualified(sentence)) return;
-  return sentence.match(/\b(?:hatch|latch|door|doorway|gate|path|track|trail|route|exit|barrier|passage|way|bridge|walkway) (?:opens|lifts|rises|lowers|is clear|unlocks) (?:toward|into|to) (?:the )?([^.!?]+)[.!?]?$/)?.[1];
+  // A successful opening may also say which backup supply survived.
+  // Don't discard arbitrary trailing clauses: another exit or a collapse
+  // must not turn into an unambiguous travel invitation.
+  const opening=sentence.replace(/(?:,? and the |, leaving the )[\p{L} ’'-]+? (?:remains? )?(?:intact|whole|unused)[.!]?$/u,"");
+  const match=opening.match(/\b(?:(?:hatch|latch|door|doorway|gate|path|track|trail|route|exit|barrier|passage|way|bridge|walkway|crossing|shutter|panel|arch|screen) (?:opens|lifts|rises|lowers|is clear|unlocks)|doors open|(?:screen|shutter|gate|panel) opens (?:a|the) (?:path|door|passage|way)) (?:toward|into|to) (?:the )?([^.!?]+)[.!?]?$/u);
+  return match?.[1].replace(/^(?:runner )?path to (?:the )?/,"");
 }
 
 // A route is not a general lock on exploration. Require an authored physical

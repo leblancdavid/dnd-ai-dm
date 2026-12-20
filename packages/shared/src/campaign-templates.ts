@@ -68,7 +68,7 @@ const templateGroups: { name: string; templates: CampaignTemplateDraft[] }[] = [
         setting: "A Christmas market tucked inside a giant snow globe", tone: "Pulpy and fast-paced",
         opening: "The market tilts, the gates vanish under drifting snow, and a huge hand reaches for the globe.",
         causeAndClues: "A collector stole the globe. Snow traces a crack in its base. A label names the seal keeping the market inside.",
-        progression: "Fight wind-up guards at the key. Its last turn rights the globe or opens a voice tube while it tilts. The mayor there offers a song for safe return; show the collector's reply.",
+        progression: "Fight wind-up guards. The key's last turn levels the globe or opens a voice tube while tilted. Only by tube can the mayor offer a song for return and hear the collector agree.",
         payoff: "Show where the market settles and whether it opens on Christmas morning.",
       },
       {

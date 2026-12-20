@@ -134,6 +134,15 @@ revise the immediate result and later scene together. `resultFeedback`
 distinguishes multiple sentences from a failed physical assertion using
 the runtime verifier. See `story-state.test.ts`.
 
+In a targeted fresh run at `89752c5`, Gingerbread (three hours) and
+Nutcracker (four) were clean. Four-hour Missing Star verified but
+skipped a crossing; the listener received later devices' clues and
+failed the skipped puzzle. Four-hour Gingerbread timed out and Snow
+Globe failed preparation. The reviewer had imposed the result's
+180-character limit on a 300-character aftermath and asked for
+communication even on routes without a channel. `spokenPayoff` now
+distinguishes those limits and scopes promised exchanges to their route.
+
 Version 15 retries a ChatGPT transport interruption once within the
 original postgame request deadline. `group.err` records `retryTransport`.
 The first complete result stands, including a low grade or failed solve.

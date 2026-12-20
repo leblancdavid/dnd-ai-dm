@@ -982,6 +982,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           assert.equal(draft.priorEdits,undefined);
           assert.equal(draft.hostPremise,"premise" in expectedBrief ? expectedBrief.premise : expectedBrief.scenarioPrompt);
           assert.match(body.instructions,/promise or announcement alone/);
+          assert.match(body.instructions,/noBypassImage, up to 300 characters/);
           assert.doesNotMatch(body.instructions,/story\.(fact|groupTravel)\b/);
           assert.match(body.instructions,/later setbacks cannot erase another hero/);
           assert.match(body.instructions,/onSuccessfulPassage only after a successful bound Persuasion check/);

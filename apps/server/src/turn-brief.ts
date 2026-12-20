@@ -99,7 +99,8 @@ export function revealedExit(plan:CampaignPlan,area:string,index:number,result:s
   const destination=proof && openedDestination(proof);
   const opened=destination && (result===proof || result===mechanics?.bypassCost &&
     openedDestination(result.split(/,? and /i)[0])===destination) ? destination : undefined;
-  if (directions.length!==(opened ? 0 : 1)) return;
+  if (opened ? directions.length>1 || directions.length===1 && command(directions[0][1])!==command(opened)
+      : directions.length!==1) return;
   const name=command(opened ?? directions[0][1]);
   const matches=plan.areas.filter(a=>opened ? a.name.toLowerCase().replace(/^the /,"")===opened :
     command(a.name)===name || command(a.name).endsWith(` ${name}`));

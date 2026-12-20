@@ -362,10 +362,17 @@ test("a partial tune cannot open a passage; a recorded battle exposes only the n
     progress:{currentAreaId:from,visitedAreaIds:[from],revision:0,travelledPaths:[],elapsedMinutes:0,exploration:[],quests:[]}};
   const travel=()=>applyProgressCommand(play,{kind:"travel",revision:0,areaId:to,minutes:10},[]);
   const proof=puzzles[second].mechanics!.proof!;
-  for(const noun of ["track","exit","barrier","trail","doorway","route"]) {
+  for(const noun of ["track","exit","barrier","trail","doorway","route","panel","arch","shutter","crossing"]) {
     proof.result=`The ${noun} opens to ${destination}.`;
     assert.equal(travel().ok,false,noun);
   }
+  for(const line of [`The screen opens a path to ${destination}.`,`The hall doors open to ${destination}.`,
+    `The shutter opens the door to ${destination}.`,`The gate opens to ${destination}, and the spare cord remains intact.`]) {
+    proof.result=line;
+    assert.equal(travel().ok,false,line);
+  }
+  proof.result=`The screen might open a path to ${destination}.`;
+  assert.equal(travel().ok,true);
   proof.result=`If the track opens to ${destination}.`;
   assert.equal(travel().ok,true);
   proof.result=`The track opens to another village.`;
@@ -1372,6 +1379,10 @@ test("a public grant or a travelled detour clears only the earlier handoff, neve
   const path="The shutter lifts, revealing a path to the High Lock Chamber.";
   assert.equal(revealedExit(plan,from,1,path,settled)?.id,to);
   const gate=`The east gate opens to ${plan.areas.find(a=>a.id===to)!.name}`;
+  const screen=station.mechanics!.proof!.result=gate.replace("east gate opens","screen opens a path")+".";
+  assert.equal(revealedExit(plan,from,1,screen,settled)?.id,to);
+  const wedge=station.mechanics!.bypassCost=gate.replace("east gate","path")+", and the wedge breaks.";
+  assert.equal(revealedExit(plan,from,1,wedge,settled)?.id,to);
   station.mechanics!.proof!.result=`${gate}.`;
   const paid=station.mechanics!.bypassCost=`${gate.replace("east gate","gate")} and the spare line snaps.`;
   assert.equal(revealedExit(plan,from,1,`${gate}.`,settled)?.id,to);
