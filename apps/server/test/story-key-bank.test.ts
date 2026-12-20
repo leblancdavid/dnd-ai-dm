@@ -79,6 +79,7 @@ test("spoken circuit lists identify their ordering independently of physical pos
   for(const device of ["keys","sockets","crossing"] as const) {
     const orientation=compileKeyBank({...seed,device}).mechanics!.orientation!;
     assert.match(orientation,/Names in ABC order: drain, intake, vent\. Use clues for/);
+    if(device==="crossing") assert.match(orientation,/No retries\. Only the backup works/);
     const longest=compileKeyBank({...seed,device,sources:"testimony",purpose:"x".repeat(70),
       target:"a".repeat(16),other:"b".repeat(16),third:"c".repeat(16)}).mechanics!.orientation!;
     assert.ok(longest.length<=360,`${device}: ${longest.length}`);
@@ -1497,6 +1498,7 @@ test("indoor crossings preserve the deduction, safe tests and the price after ei
   assert.match(checkStoryUpdate({},closed,plan,emptyMemory(),view,[],[],[],[])!,/recorded wrong path/);
   assert.equal(checkStoryUpdate({},"The shutters block all three paths if you choose wrong.",plan,emptyMemory(),view,[],[],[],[]),null);
   assert.equal(puzzlePromptError(plan,"inn",emptyMemory(),[],menu.question,menu.suggestions),undefined);
+  assert.match(menu.question,/one chance/);
   assert.ok(puzzlePromptError(plan,"inn",emptyMemory(),[],"What next?",["Take the left screened path"]));
   assert.deepEqual(menu.suggestions,["Follow the left path","Follow the middle path","Follow the right path"]);
   for(const s of menu.suggestions) {

@@ -710,6 +710,15 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
   if(moving && area.id===plan.openingAreaId && !battleWon && !danger && !conflict &&
       compiled.effects.length && actions.every(a=>command(a.text)===`catch ${moving.plural}`))
     return shared(text,moving.question,moving.suggestions,compiled.outcomes);
+  if(!moving && area.id===plan.openingAreaId && !battleWon && !danger && !conflict && !puzzleScene &&
+      compiled.effects.length && actions.every(a=>a.text===actions[0].text)) {
+    const task=authoredCheck(plan,area.id,actions[0].text);
+    const snapshot=memory && {...memory,actions:memory.actions?.filter(r=>!actions.some(a=>a.actionId===r.actionId && a.playerId===r.playerId))};
+    const leads=task?.parallelObservations?.filter(label=>!authoredCheck(plan,area.id,label) &&
+      area.observations?.some(o=>!o.requires && (o.kind==="read" || o.kind==="ask" && o.publicIntroduction) &&
+        o.commands?.includes(label)) && preparedObservation(plan,area.id,snapshot,label,names[0],undefined,witnesses));
+    if(leads?.length) return shared(text,`What do you want to find out next at ${area.name}?`,leads.slice(0,4),compiled.outcomes);
+  }
   const target=solo && !compiled.effects.length && fasteningTarget(solo.text);
   return shared(text,cover ? "Do you use the sheltered approach or keep exploring here?" :
     `What do you do next at ${area.name} in light of that result?`,

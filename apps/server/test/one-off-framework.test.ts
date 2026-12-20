@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { CampaignPlaySchema, CHRISTMAS_ADVENTURES, NewCampaignSchema, ONE_OFF_PACING } from "@dnd/shared";
 import { campaignLobby } from "../src/campaign-lobby";
+import { benchmarkParty, BENCHMARK_PARTY } from "../src/combat-benchmark-party";
+import { localProposal } from "../src/story-local";
 import { emptyMemory, victoryDecision } from "../src/story-state";
 import { guardedMenu } from "../src/story-options";
 import { reviewCampaignEncounters, type RosterCache } from "../src/campaign-encounter-review";
@@ -118,6 +120,27 @@ test(`${entry.title}, ${hours}h: both arrangements survive storage and enforce t
     }
   }
   assert.notDeepEqual(arrangements[0],arrangements[1]);
+});
+
+test("after the opening rescue offer only available public leads, even on a mixed roll",async()=>{
+  const party=benchmarkParty(6,3,BENCHMARK_PARTY);
+  for(const entry of CHRISTMAS_ADVENTURES){
+    const {plan}=await generateScenario(NewCampaignSchema.parse({...family,preparedAdventure:entry.id,oneOffHours:1}));
+    const area=plan.areas.find(a=>a.id===plan.openingAreaId)!;
+    const task=plan.mainStory.milestones[0].skillChallenges![0];
+    const actions=party.slice(0,2).map((h,i)=>({playerId:h.playerId!,characterId:h.id,actionId:`a-${i}`,
+      text:task.commands![0],plannedCheck:task.check,suggestionIndex:1}));
+    const results=actions.map((a,i)=>({playerId:a.playerId,skill:task.check.skill,success:i===0,
+      challengeId:"check:0:0",summary:"Recorded check"}));
+    const next=()=>localProposal({plan,area,memory:emptyMemory(),party,actions,results,settled:new Set(),battleWon:false,puzzleScene:false});
+    const proposal=next();
+    assert.ok(proposal?.kind==="decision");
+    assert.deepEqual(proposal.prompt.suggestions,task.parallelObservations);
+    area.observations=area.observations!.filter(o=>o.kind!=="ask");
+    const withoutGuide=next();
+    assert.ok(withoutGuide?.kind==="decision");
+    assert.deepEqual(withoutGuide.prompt.suggestions,["Read the notice"]);
+  }
 });
 
 test("the earlier patrol and final battle pass roster review at all advertised levels and sizes",async()=>{

@@ -410,7 +410,7 @@ export function crossingDecision(puzzle:Puzzle) {
   if (!footingTests(puzzle)) return;
   const suggestions=sides.map(side=>`Follow the ${side} path`);
   if (!lockingChoices(puzzle,suggestions,0)) return;
-  return {question:"Which path will you follow? A wrong turn blocks all three. You can still test the footing from here.",suggestions};
+  return {question:"You can test the footing safely. Following a path is your one chance. A wrong turn blocks all three. Which path leads to your goal?",suggestions};
 }
 
 function lockingChoices(puzzle:Puzzle,actions:string[],step:number) {

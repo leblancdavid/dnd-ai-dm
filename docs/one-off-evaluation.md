@@ -64,6 +64,39 @@ without repeating the previous decision. Nutcracker's three-hour bypass
 required a live ending; its checkpoint failed and the victory peal went
 unmentioned. Keep that failure in the baseline.
 
+### Both arrangements (`7e998a0`)
+
+The same level, seats, seed and play profile took 228 minutes for 72
+serial attempts. The alternate four-hour Frostgate run stopped on an
+HTTP 503 after six submissions. Keep the missing summary and six
+unknown judgments in the denominator. A separate retry cannot replace it.
+
+| Arrangement | Verified | Clean | Severe reviews | Valid intents | Executable suggestions | Failed listeners |
+|---|---:|---:|---:|---:|---:|---:|
+| Standard | 36/36 | 29/36 | 2 | 421/436 | 403/404 | 5/630 |
+| Alternate | 35/36 | 29/36 | 0 | 390/401 | 360/366 | 5/606 |
+| Total | 71/72 | 58/72 | 2 | 811/837 | 763/770 | 10/1236 |
+
+Clean counts by hour were 14, 15, 13 and 16 of 18. Across 71 reviews,
+narration averaged 4.00, coherence 4.94, participation 4.93, agency 4.97,
+fairness 4.92, engagement 3.99, pacing 4.30 and payoff 4.82. Both severe
+reviews gave pacing 2, including a clean game. The 20 to 29 increase
+in standard clean games is descriptive: the revised plans have new hashes.
+
+Eight failed listeners committed a wrong path and two misassigned
+adjacent sockets. Several listeners cited the backup as a reason to
+commit a known wrong path. `crossingDecision` now distinguishes safe
+footing tests from the single crossing attempt. The backup is a paid
+way through, never a reset. Keep the original failures and seven-attempt
+limit. The unaided solve rate was 166/176 before this wording change.
+
+After a mixed rescue roll, “Examine the result” could lead to repeated
+deferrals. `localProposal` now checks the opening task's parallel
+observations against the available local readings and introductions.
+See the mixed roll regression in `one-off-framework.test.ts`. All 49
+recorded catch-only opening rounds yielded a notice option in local
+reconstruction; later play still needs independent evaluation.
+
 ## Generated Christmas templates
 
 Version 8 includes the approach description for a prepared guard encounter.

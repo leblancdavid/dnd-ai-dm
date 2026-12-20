@@ -180,7 +180,7 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>, practice=false
   if (seed.device==="crossing") {
     const tiled=seed.crossingSurface==="tiles";
     const fork=tiled ? "Three tiled paths bend out of sight behind screens." : "Three paths wind through loose shale.";
-    const risk=tiled ? "Take a wrong path and shutters block all three." : "Taking a wrong path blocks all three in a slide.";
+    const risk=tiled ? "A wrong turn shuts all shutters." : "A wrong turn blocks all paths.";
     const trail=(s:string)=>s.replace(/\bkeys\b/g,"paths").replace(/\bkey\b/g,"path")
       .replace(/\bserves\b/g,"leads to").replace(/\bserve\b/g,"lead to");
     const clues=evidence(trail(plaque),trail(book));
@@ -190,7 +190,7 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>, practice=false
       solution:`${trail(deduction)} ${step}.`,fallback:`${bypass}. ${cost}`,
       hints:{notice:`Compare the ${one} with the ${two}.`,compare:trail(compare)},
       mechanics:{steps:[step],bypassCost:cost,
-        orientation:`To ${purpose.replace(/[.!]$/,"")}, reach the ${target}. Left, middle and right paths go to different places. ${inventory} Use clues for order. Test the footing safely from here. ${risk} Only the backup works.`,
+        orientation:`To ${purpose.replace(/[.!]$/,"")}, reach the ${target}. Left, middle and right paths go to different places. ${inventory} Use clues for order. Test the footing safely from here. ${risk} No retries. Only the backup works.`,
         rule:`Testing the ${tiled ? "first tile" : "shale"} is safe. Following a path commits the crossing.`,
         misconception:"The destinations are not listed in path order.",
         partialFeedback:"A foothold tells you nothing about the destination.",
