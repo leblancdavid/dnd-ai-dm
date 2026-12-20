@@ -43,7 +43,11 @@ export function interpret(text: string, actor?: string) {
   // authorize touching it. Retain the adjective in the target for matching.
   const qualifiers=value.replace(/\bthe\s+near(?=\s+\p{L})/giu,"the nearby");
   const excluded = qualifiers.match(/\b(?:not|never|don't|won't|cannot|can't|avoid|except|without|rather than|instead of|away from|past|beyond|short of|near|around|towards?)\b.*/i)?.[0];
-  const condition = value.match(/\b(?:if|unless|when|until|before|after|once|might|would|could|maybe|should|or)\b.*/i)?.[0];
+  // An exact repetition count remains part of the command key. Only
+  // disambiguate a terminal count on a physical control, never a time clause.
+  const conditionalText=/^(?:ring|pull|press|turn|activate) (?:[\p{L}-]+ ){0,4}(?:bell|gong|rope|cord|button|lever|dial|switch) once[.!]?$/iu.test(value)
+    ? value.replace(/ once[.!]?$/i,"") : value;
+  const condition = conditionalText.match(/\b(?:if|unless|when|until|before|after|once|might|would|could|maybe|should|or)\b.*/i)?.[0];
   const [verb, ...rest] = command(value).split(" ");
   const [source, destination] = rest.join(" ").split(/\s+(?:to|onto|into|at|on)\s+/);
   const [object, from] = source.split(" from ");

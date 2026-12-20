@@ -627,7 +627,7 @@ export async function generateScenario(
   }
 }
 
-const finaleControls="Name the exact control or setting in every command. Avoid toward, towards, near, around, past, beyond and away from: these describe proximity without confirming contact. Use e.g. ‘Turn the beacon to sea’ or ‘Set the harbor dial’. Put the purpose in the explanation.";
+const finaleControls="Name the exact control or setting in every command. Prefer distinct names for distinct controls. A count goes last, e.g. ‘Press the signal button once’, never ‘Press the once button’. Avoid toward, towards, near, around, past, beyond and away from: these describe proximity without confirming contact. Use e.g. ‘Turn the beacon to sea’ or ‘Set the harbor dial’. Put the purpose in the explanation.";
 
 function validResult(result:string) {
   return !nonEvent(result) && witnessedResult(result,result);

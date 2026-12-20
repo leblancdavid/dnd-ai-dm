@@ -969,6 +969,12 @@ inspection after a public orientation explains the light, reset and
 lock risk. Keep the full orientation for a first inspection, a seated
 peg or a different preview rule.
 
+`interpret` keeps a terminal count in the action key for named physical
+controls. “Press the pump button once” can match that exact command.
+Leaving off the count, pressing twice or waiting until “once the crew
+leaves” cannot authorize it. Use distinct control names in new finales
+when possible. See the terminal count test in `story-state.test.ts`.
+
 For a socket puzzle, put public labels and the requested function in
 `socketBoard.vocabulary` so the read-aloud orientation can vary. Labels
 carry no positional meaning. `story-puzzles.ts` still reads the old

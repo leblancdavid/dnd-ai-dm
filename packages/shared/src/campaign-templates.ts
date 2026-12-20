@@ -76,7 +76,7 @@ const templateGroups: { name: string; templates: CampaignTemplateDraft[] }[] = [
         setting: "A riverside village lit by floating Christmas candles", tone: "Dreamlike and surreal",
         opening: "At midnight the same Christmas toast begins again, but a candle drifts farther downstream.",
         causeAndClues: "The lamplighter wished away a farewell. Shorter candles and a half-written letter show what the loop hasn't reset.",
-        progression: "Fight wax doubles at the pier. The lamplighter holds hands with a friend aboard the ferry. Ring once to sail now or twice to miss the tide and give everyone one more goodbye.",
+        progression: "Fight wax doubles at the pier. The lamplighter holds hands with a friend aboard the ferry. Ring the departure bell to sail now or the encore bell to miss the tide for one last round of goodbyes.",
         payoff: "Show their parting words across the rail and what changes each morning.",
       },
       {

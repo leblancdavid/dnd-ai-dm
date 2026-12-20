@@ -890,6 +890,19 @@ test("battle prerequisites survive reload and cannot be satisfied by previews or
   assert.equal(pendingBattlePuzzle(plan,new Set()),undefined);
 });
 
+test("a terminal count identifies one exact control action without accepting a time clause",()=>{
+  const {plan}=fixture();
+  const result="The lock opens and the water drains.";
+  for(const label of ["Ring the ferry bell","Press the pump button","Pull the signal rope"]) {
+    const objective={...plan.mainStory.climax!.routes![0].objective!,commands:[`${label} once`],result};
+    assert.ok(objectivePassage(`${label} once.`,objective,"Ben")?.endsWith(`once. ${result}`));
+    for(const other of [label,`${label} twice`,`${label} once the crew leaves`,`${label} once if safe`,
+        `${label} once and turn the dial`,`${label} once?`,`Once ready, ${label} once`])
+      assert.equal(objectivePassage(other,objective,"Ben"),undefined,other);
+    assert.equal(objectivePassage(`${label} once`,{...objective,commands:[label]},"Ben"),undefined);
+  }
+});
+
 test("physical citations cannot drop context; saved objective proof needs its original ledger entry", () => {
   const {plan,memory,play,progress} = fixture();
   progress.currentAreaId = "bell";
