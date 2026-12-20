@@ -1107,7 +1107,10 @@ indoor crossings test in `story-key-bank.test.ts`. For a single test require
 the side and a listed destination when one is supplied. Never confirm
 the far end in the response. The same rule applies to testing a key's
 spring for a named circuit. A spring test never presses the pin or
-confirms the circuit. A greeting can use the first occupation
+confirms the circuit. A commitment such as “Take the right path toward
+the gate” still needs an explicit side and a gate named in the public
+goal. A condition or additional operation prevents this shorthand.
+A greeting can use the first occupation
 in a compound role if the opening and public introduction both name it.
 `compareHeardClues` can relate two matching marks, a fixed destination
 and an exclusion, or a note with an earlier and later neighbor. It uses

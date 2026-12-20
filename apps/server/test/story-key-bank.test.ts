@@ -1530,6 +1530,17 @@ test("indoor crossings preserve the deduction, safe tests and the price after ei
   assert.equal(move(pair.replace("right","left")),undefined);
   plan.preparation!.puzzles=[outdoor];
   assert.equal(move(pair)?.moves?.length,2);
+  for(const [verb,object] of [["open","gate"],["lower","bridge"]]) {
+    plan.preparation!.puzzles=[compileKeyBank({...seed,device:"crossing",purpose:`${verb} the ${object} to the docks`})];
+    for(const side of ["left","middle","right"]) {
+      const request=`Take the ${side} path toward the ${object}`;
+      assert.deepEqual(move(request+"."),move(`Follow the ${side} path`));
+      assert.equal(move(request+" if safe."),undefined);
+      assert.equal(move(request+" and cross."),undefined);
+      assert.equal(move(`Take the ${side} path toward the hatch.`),undefined);
+    }
+  }
+  plan.preparation!.puzzles=[outdoor];
   assert.equal(move("Take the left screened path."),undefined);
   assert.equal(move("Safely tap the first tile of the right-hand path."),undefined);
   assert.doesNotMatch(JSON.stringify(indoor),/shale|slide/i);

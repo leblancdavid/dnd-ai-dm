@@ -474,10 +474,16 @@ function operation(intent: string, puzzle: Puzzle) {
       .replace(/^test the footing (?:of|on) the (left|middle|right) (path|trail) (?:safely|cautiously) from here[.!]?$/i,"test the footing of the $1 $2 from here")
       .replace(/^test the footing cautiously from here[.!]?$/i,"test the footing safely from here")
       .replace(/^test the footing of the paths( safely)?( from here)?[.!]?$/i,"test footing$1$2");
-    // A stated purpose cannot select a path. Only trim it after the player
-    // explicitly commits to a side at a release station.
-    if (/\brelease\b/i.test(puzzle.mechanics?.orientation ?? ""))
-      intent=intent.replace(/^((?:take|follow) the (?:left|middle|right) (?:path|trail)) towards? the release[.!]?$/i,"$1");
+    // A stated goal cannot select a side. Accept a named barrier only
+    // when opening it is the station's public purpose.
+    const goal=intent.match(/^((?:take|follow) the (?:left|middle|right) (?:path|trail)) towards? the (release|gate|door|hatch|bridge|shutter)[.!]?$/i);
+    if(goal) {
+      const obstacle=goal[2].toLowerCase();
+      const orientation=puzzle.mechanics?.orientation ?? "";
+      if(obstacle==="release" ? /\brelease\b/i.test(orientation) :
+          new RegExp(`^To (?:open|unlock|raise|lower) the ${obstacle}\\b`,"i").test(orientation))
+        intent=goal[1];
+    }
   }
   if (puzzle.mechanics?.socketBoard) {
     // A mistaken expectation about a safe preview is not a commitment.

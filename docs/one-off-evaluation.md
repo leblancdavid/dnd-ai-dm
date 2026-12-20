@@ -215,6 +215,16 @@ pacing 3.18 and payoff 3.86. All 328 listener trials passed, yet one
 reviewer took the alphabetical list for the socket order. Retain both
 signals when evaluating spoken clarity.
 
+The earlier `361159e` matrix (version 8) prepared 32/36, verified
+28/36 and finished 19/36 cleanly. Counts by duration were 9/7/4,
+8/8/6, 9/8/6 and 6/5/3. There were 612/654 correct and valid intentions,
+523/523 executable suggestions, four failed listener trials out of 506
+and eleven severe reviews. Narration averaged 3.63, coherence 3.72,
+pacing 2.94 and payoff 3.19. The four-hour Snow Globe party stalled
+at a crossing when “Take the middle path toward the gate” was deferred.
+The recorded request now resolves and passes evidence validation in
+isolation. Keep the incomplete game in the historical count.
+
 Version 15 retries a ChatGPT transport interruption once within the
 original postgame request deadline. `group.err` records `retryTransport`.
 The first complete result stands, including a low grade or failed solve.
