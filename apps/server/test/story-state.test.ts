@@ -2234,6 +2234,23 @@ test("victory cannot leave an unfinished request waiting for a dead player to wi
   assert.equal(memory.actions[0].evidence,"Ada stopped at the cellar door.");
 });
 
+test("even a deferred handoff cannot put a fixed object into a distant hero's hands",()=>{
+  const {plan,memory}=fixture();
+  const [site,away]=plan.areas;
+  site.discovery="Lifting the anvil shows it will not move.";
+  site.geography!.objects="Anvil, tongs and a hammer.";
+  const view={areaId:away.id,location:away.name,witnesses:["a","b"]};
+  memory.ledger=[{areaId:site.id,kind:"personal",subject:"smith",quote:"The smith points to the anvil.",witnesses:["a","b"]}];
+  const check=(line:string)=>checkStoryUpdate({},line,plan,memory,view,[]);
+  for(const line of ["Ada holds out the iron anvil to the guard.","A guard takes the anvil and says, “Thanks.”","The anvil is beside you."])
+    assert.match(check(line)!,/fixed object/);
+  for(const line of ["Ada tells the guard about the anvil.","Ada takes the anvil drawing.","The smith says, “Ben holds the anvil.”",
+    "The anvil is beside the forge back at the workshop.","Ada offers to lift the anvil."])
+    assert.equal(check(line),null);
+  site.discovery="The smith cannot lift the anvil.";
+  assert.equal(check("Ada holds the anvil."),null);
+});
+
 test("two witnessed harvests can be handed over together without duplicating a unique item",()=>{
   const {plan,memory}=fixture();
   const view={areaId:"inn",location:"Inn",witnesses:["a","b"]};

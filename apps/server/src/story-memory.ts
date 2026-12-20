@@ -655,11 +655,40 @@ export function priorReadings(plan:CampaignPlan,memory:NarrativeMemory|undefined
   }) ?? [];
 }
 
+// A speaker's inability to lift something is not a world rule. Require
+// an explicit fixed object at its prepared site plus public evidence there.
+function misplacedFixture(plan:CampaignPlan,memory:NarrativeMemory,view:View,spoken:string) {
+  if(!view.areaId || !view.witnesses.length || plan.length!=="one-off") return false;
+  const scene=spoken.replace(/“[^”]*”|"[^"]*"/g," ").split(/(?<=[.!?])\s+/);
+  for(const area of plan.areas) {
+    if(area.id===view.areaId || !area.geography?.objects) continue;
+    for(const match of (area.discovery ?? "").matchAll(/(?:^|[.;] )(?:(?:lifting|moving) the (\p{L}+) shows it will not move|the (\p{L}+) (?:cannot be moved|is immovable))(?=[.;]|$)/giu)) {
+      const item=(match[1] ?? match[2]).toLowerCase();
+      const listed=(a:typeof area)=>a.geography?.objects.split(/[,;.]/).some(s=>command(s.trim())===item);
+      if(!listed(area) || plan.areas.some(a=>a!==area && listed(a)) ||
+          memory.custody?.some(c=>c.item.split(" ").includes(item)) ||
+          memory.world?.some(f=>command(f.subject).split(" ").includes(item)) ||
+          !memory.ledger?.some(e=>e.areaId===area.id && view.witnesses.every(id=>e.witnesses.includes(id)) &&
+            ` ${command(e.quote)} `.includes(` ${item} `) && !superseded(memory,e.quote))) continue;
+      const held=new RegExp(`\\b(?:holds?(?: out)?|takes?|carries|hands?(?: over)?|lifts?) the (?:\\p{L}+ )?${item}(?=[.,!]| (?:to|from|and|for|in|into|out|over)\\b|$)`,"iu");
+      const here=new RegExp(`^the (?:\\p{L}+ )?${item} (?:is here|(?:is|rests|sits) beside (?:you|the \\p{L}+ here))\\b`,"iu");
+      if(scene.some(s=>{
+        const at=s.search(held);
+        if(/\b(?:if|unless|could|might|would|cannot|not|never|tries)\b/i.test(s)) return false;
+        return here.test(s) || at>=0 && !/\b(?:asks?|says?|remembers?|recalls?|tells?|wonders?|can|to)\b/i.test(s.slice(0,at));
+      })) return true;
+    }
+  }
+  return false;
+}
+
 export function checkStoryUpdate(update: StoryUpdate, text: string, plan: CampaignPlan | null,
   memory: NarrativeMemory | undefined, view: View, resolved: number[], party: Character[] = [], intents: string[] = [],
   actorIds: (string | undefined)[] = [], proof?:InspectionProof) {
   const { callback, puzzle } = update;
   const spoken = storyNarration(text).join(" ");
+  if(plan && memory && misplacedFixture(plan,memory,view,spoken))
+    return "Keep the fixed object at its recorded site. The party can discuss it here but cannot hold or hand it over.";
   if (plan && unavailableCover(plan,view.areaId,memory,view.witnesses,spoken))
     return "That cover requires a witnessed solve. Describe the current approach without granting it.";
   if (update.groupTravel && (plan?.length!=="one-off" || !view.areaId || intents.length!==1 ||
