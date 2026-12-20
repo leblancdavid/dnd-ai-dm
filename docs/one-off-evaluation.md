@@ -160,6 +160,14 @@ window may reveal a boat beyond a gate without making it reachable.
 Recheck the opening area and decision on the revised draft. The boat
 example in `story-state.test.ts` protects the decision and check bindings.
 
+`consequenceRepair` checks generated follow-ups before rehearsal. A
+duplicate subject suppresses the later ledger entry in `applyFollowUps`;
+an unknown area or condition makes it unreachable. Request only the
+broken fields, constrain IDs to the draft, and reject colliding subjects
+before applying any corrections. Never remove a route condition to make
+a consequence reachable. The mill shelter test in `story-state.test.ts`
+checks that invalid revisions leave the original draft intact.
+
 At `0fdcfd8`, version 6, three frozen-plan retests verified all three
 endings, 46/46 correct and valid intentions and 36/36 executable
 suggestions. Gift of Thaw (one hour) finished clean. Twelve Nights

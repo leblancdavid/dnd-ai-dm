@@ -6,7 +6,7 @@ import { checkStoryUpdate, decisionStorySchema, expandEvidence, openingContacts,
 import { achieved, applyFollowUps, branchEffects, combatChallenge, directorBrief, preparedObservation, puzzleLead, puzzleReturn } from "../src/story-director";
 import { arrivalBrief, obstacleDecision, sceneBlueprint, scenePacket, witnessedCast } from "../src/turn-brief";
 import { activePlayMs, oneOffDirection, restoredClock, setPlayClock } from "../src/one-off";
-import { dependencyPassages, finaleRehearsal, rosterPassages } from "../src/scenario";
+import { consequenceRepair, dependencyPassages, finaleRehearsal, rosterPassages } from "../src/scenario";
 import { CampaignEncounterReviewError } from "../src/campaign-encounter-review";
 import { comparisonQuestion, inspectControls, inspectPreview, witnessClue } from "../src/story-puzzles";
 import { assertedEvidence, causalResult, checkSetback, completedIntent, followThrough, helpExchange, inspectionResult, matchesAction, prematureEndingClaim, repeatedState } from "../src/story-intent";
@@ -127,6 +127,24 @@ test("only fully tested roster substitutions inside the original cast get narrow
     revision.passages);
   assert.equal(rosterPassages(draft,new CampaignEncounterReviewError(["unsafe","untested variant"],error.replacements)),undefined);
   assert.equal(rosterPassages(draft,new CampaignEncounterReviewError(["unsafe"],[{encounterIndex,monsterKeys:["wolf"]}])),undefined);
+});
+
+test("consequence corrections retain route gates and never overwrite another ledger key",()=>{
+  const draft=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}}).blueprint;
+  const original=structuredClone(draft);
+  const branch=draft.preparation.branches![0];
+  Object.assign(branch.followUps![0],{areaId:"elsewhere",condition:"water",subject:branch.subject});
+  const repair=consequenceRepair(draft)!;
+  assert.deepEqual(repair.paths,["areaId","condition","subject"].map(k=>`branches[0].followUps[0].${k}`));
+  const invalid=structuredClone(draft);
+  const edit={field0:"inn",field1:"channel-open",field2:"Mill shelter"};
+  for(const patch of [{field0:"missing"},{field1:""},{field1:"other"},{field2:"Mill pay"}]) {
+    assert.throws(()=>repair.apply({...edit,...patch}));
+    assert.deepEqual(draft,invalid);
+  }
+  repair.apply(edit);
+  assert.deepEqual(draft,original);
+  assert.equal(consequenceRepair(draft),undefined);
 });
 
 test("a rehearsal can repair named passages without rewriting the cast, controls or outcomes",()=>{
