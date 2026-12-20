@@ -415,7 +415,10 @@ async function repairEvidence(draft: Scenario, feedback: string, language: strin
       [...fixed,...tests.map(t=>({...t,effect:"test" as const}))];
     return ScenarioSchema.parse(repaired);
   }
-  if (/\b(?:trivial|obvious|dominant|too easy|excessive|redesign)\b/i.test(feedback)) {
+  // The rehearsal's positions are derived from live operations. A listener
+  // or reviewer misunderstanding them should never erase those operations.
+  const compiledBoard=selected.some(p=>p.mechanics.socketBoard || p.mechanics.keyBank);
+  if (!compiledBoard && /\b(?:trivial|obvious|dominant|too easy|excessive|redesign)\b/i.test(feedback)) {
     const item = puzzle.omit({areaId:true,title:true}).extend({ mechanics: mechanics.omit({keyBank:true,socketBoard:true}).extend({
       orientation:z.string().trim().min(12).max(1000),
       proof:mechanics.shape.proof.unwrap().omit({evidence:true}),
@@ -1270,7 +1273,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
           encounters:plan.encounters.map(({areaId,setup,monsterKeys,prep,alternatives})=>({areaId,setup,monsterKeys,alternatives,passage:prep?.passage,
             variants:prep?.partyVariants,trigger:prep?.trigger,aftermath:prep?.aftermath})),
           puzzles:rehearsalPuzzles(plan),events:plan.preparation?.developments,branches:plan.preparation?.branches});
-        const controls="For key banks, pinCommands are verified aliases of the indexed moves. For socket boards, positions shows actual engine results. Lift and pull are alternative actions from that selection. Check these consequences against the spoken rules, story and paid bypass. For passage verify the named defenders guard that exit, can grant passage without a price, and still uphold their boundary. Flag contradictions with alternatives or a required battle.";
+        const controls="For key banks, pinCommands are verified aliases of the indexed moves. For socket boards, positions shows actual engine results. Lift and pull are alternative actions from that selection, including wrong positions. Check these consequences against the spoken rules, story and paid bypass. Omit resolved doubts, consistent results and confirmations from blockers. For passage verify the named defenders guard that exit, can grant passage without a price, and still uphold their boundary. Flag contradictions with alternatives or a required battle.";
         const continuity="Check that opening and hook establish the visible targets of the opening decision at openingArea. Visibility through a window does not imply access. Track unique objects and people from their initial locations through each required handover. A route explanation saying an object is nearby does not move it. Defeating guards or gaining access is not a release, evacuation or delivery. If every victory requires one, establish who actually performs it and how, even when the party goes straight from combat to the final command. Flag missing transitions at the relevant arrival, encounters[i].aftermath or objective.explanation. Prefer a witnessed delivery by an authorized NPC or a locally executable choice. Never assume the heroes moved an object or accepted a bargain.";
         const audit=await review("adventure_rehearsal",`${instructions} ${preparationGuide} ${aftermathScope} ${controls} ${continuity} For loss coverage check: ${lossScope} Identify individual story.endings[i] by zero-based index.`,prompt,schema,120_000);
         return audit.blockers;

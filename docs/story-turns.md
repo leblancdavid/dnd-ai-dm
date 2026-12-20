@@ -721,6 +721,14 @@ device handoff and simulation warning use the same menu. Recheck the
 exit when compiling the selected action. A closed puzzle, defeated
 defenders or a different location must not offer this concession.
 
+For saved socket selectors, `story-puzzles.ts` binds “put the peg in
+the middle socket” to “select the middle socket” only with a single
+loose peg, three matching controls, a separate handle and an available
+lift at both steps. An explicit pull uses the response for that setting.
+The saved-selector test in `story-key-bank.test.ts` checks the cost and
+saved position on all three paths. In new preparation, `repairEvidence`
+keeps compiled socket and key controls intact during clue revisions.
+
 `preservesPassengers` filters both the DM's proposed journey options
 and the saved clarification. When a player asks a guide to bring a
 group, offering to take the guide alone can strand the group. Resolve

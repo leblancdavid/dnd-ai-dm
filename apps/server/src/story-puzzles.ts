@@ -50,10 +50,22 @@ export function controlVocabulary(puzzle:Puzzle) {
   const description = command(`${puzzle.setup} ${puzzle.mechanics?.orientation}`);
   const three = /\b(?:three|3) (?:\w+ )?sockets\b/.test(description) ||
     /\bleft\b.*\bmiddle\b.*\bright\b/.test(description);
+  // Some older boards store "Select" for all three physical placements.
+  // Require a single loose peg, a reversible selection and a separate pull.
+  const pegSelector=!puzzle.mechanics?.socketBoard && /\bloose peg\b/.test(description) &&
+    !/\bpegs\b/.test(description) && /\beach socket holds the peg\b/i.test(puzzle.mechanics?.rule ?? "") &&
+    command(puzzle.mechanics?.steps?.[1] ?? "")==="pull handle" &&
+    sides.every(side=>puzzle.mechanics?.moves?.some(m=>!m.at && !m.locksUntilBypass &&
+      ["test","advance"].includes(m.effect) && command(m.action)===`select ${side} socket`)) &&
+    [0,1].every(at=>puzzle.mechanics?.moves?.some(m=>m.at===at && m.effect==="reset" && command(m.action)==="lift peg"));
   for (const move of puzzle.mechanics?.moves ?? []) {
     if (move.effect === "bypass") continue;
     const label = command(move.action);
     const aliases = new Set([label]);
+    if(pegSelector && /^select (left|middle|right) socket$/.test(label) && !move.at) {
+      for(const verb of ["put peg in","place peg in","insert peg into"])
+        aliases.add(label.replace("select",verb));
+    }
     const trail=label.match(/^(follow|test) (left|middle|right) path$/);
     if (trail && /\bfooting\b/.test(description)) {
       for (const noun of ["path","trail"]) {
@@ -369,6 +381,11 @@ function listeningTest(intent:string,puzzle:Puzzle) {
 
 function operation(intent: string, puzzle: Puzzle) {
   intent=directRequest(intent);
+  const moves=puzzle.mechanics?.moves;
+  if (/\bpull\b/i.test(puzzle.mechanics?.orientation ?? "") &&
+      moves?.some(m=>command(m.action)==="pull handle") &&
+      !moves.some(m=>/^pull\b/.test(command(m.action)) && command(m.action)!=="pull handle"))
+    intent=intent.replace(/^((?:put|place) (?:the )?peg in (?:the )?(?:left|middle|right) socket (?:and|then|and then) pull)[.!]?$/i,"$1 the handle");
   // Resolve an exact device name before parsing a placement plus preview.
   // Keep the selected side and any conditions intact.
   if (puzzle.mechanics?.socketBoard && command(puzzle.title).endsWith(" peg"))
@@ -838,9 +855,22 @@ function sequence(puzzle: Puzzle, start: number, intent: string, setting?:string
 // that response (or infer a free reset on a device with a real cost).
 function demonstration(puzzle:Puzzle,intent:string,start:number,setting?:string) {
   const {rule,moves,steps} = puzzle.mechanics ?? {};
-  if (!moves || steps?.length !== 2 || start > 1 || !freeReset(puzzle)) return;
+  if (!moves || steps?.length !== 2 || start > 1) return;
   const parts = replacementPull(puzzle,operation(intent,puzzle).trim(),setting).split(/\s+(?:and then|and|then)\s+/i);
   if (parts.length !== 2 || /[?;"“”]|[.!]\s*\S/.test(intent) || interpret(intent).excluded || interpret(intent).condition) return;
+  // A saved selector can model the failed pull as its own step-zero reset.
+  if (!start && command(parts[1])==="pull handle") {
+    const placements=moves.flatMap((m,i)=>!m.at && m.effect==="test" && selectorPeg(puzzle,m.action) &&
+      selected(m.action,parts[0],puzzle) ? [i] : []);
+    const pulls=moves.flatMap((m,i)=>!m.at && command(m.action)==="pull handle" &&
+      (m.effect==="reset" || m.effect==="test" && !m.locksUntilBypass && /\bpeg pops loose\b/i.test(m.response)) ? [i] : []);
+    if(placements.length===1 && pulls.length===1) {
+      const indices=[placements[0],pulls[0]];
+      const quote=indices.map(i=>moves[i].response).join(" ");
+      if(quote.length<=280) return {moves:indices,quote,reset:true};
+    }
+  }
+  if (!freeReset(puzzle)) return;
   const tests = moves.flatMap((m,i) => m.at === 0 && m.effect === "test" && /^test \w+ socket$/.test(command(m.action)) &&
     selected(m.action,parts[0],puzzle) && (!start || reselect(puzzle,start,i)) ? [i] : []);
   if (tests.length !== 1) return;
@@ -1308,7 +1338,7 @@ function candidateMove(plan: CampaignPlan | null, areaId: string | null, request
     };
     const demo = demonstration(puzzle,intent,at,physical?.setting);
     if (demo) {
-      candidates.push({index,moves:demo.moves,quote:demo.quote,kind:"test",reset:at > 0,...reposition(demo.moves[0])});
+      candidates.push({index,moves:demo.moves,quote:demo.quote,kind:"test",reset:at > 0 || !!demo.reset,...reposition(demo.moves[0])});
       return;
     }
     const chain = sequence(puzzle,at,intent,physical?.setting);
@@ -1681,6 +1711,12 @@ export function socketFinding(puzzle:Puzzle,event:Event) {
 
 /** Compose only from validated move coordinates. Keep the exact feedback
  * together so one citation proves both the actor and the ordered effects. */
+function selectorPeg(puzzle:Puzzle,action:string) {
+  const label=command(action);
+  return /^select (left|middle|right) socket$/.test(label) &&
+    controlVocabulary(puzzle).get(label)?.has(label.replace("select","place peg in"));
+}
+
 export function preparedPassage(puzzle:Puzzle,event:Event,actor:string):string|undefined {
   if (event.reposition==="lift" && event.moves && event.moves.length>1 &&
       puzzle.mechanics?.socketBoard?.reset==="free" && socketPreview(puzzle,puzzle.mechanics.moves?.[event.moves[0]]?.action)) {
@@ -1698,6 +1734,10 @@ export function preparedPassage(puzzle:Puzzle,event:Event,actor:string):string|u
   }
   if (event.kind==="test" && event.moves?.length===1) {
     const tap=puzzle.mechanics?.moves?.[event.moves[0]];
+    if (tap && selectorPeg(puzzle,tap.action) && tap.response===event.quote) {
+      const line=`${actor} places the peg in the ${command(tap.action).slice(7)}. ${event.quote}`;
+      if(line.length<=400 && puzzleActionEvidence(puzzle,event,actor,line)) return line;
+    }
     if (tap?.effect==="test" && tap.attempt && tap.response===event.quote &&
         (/^test (?:(low|middle|high) (bell|gong)|(left|middle|right) (path|key))$/.test(command(tap.action)) && !tap.locksUntilBypass ||
          tap.locksUntilBypass && /^(?:ring (low|middle|high) bell|strike (low|middle|high) gong|follow (left|middle|right) path)$/.test(command(tap.action)))) {
@@ -1751,7 +1791,7 @@ export function preparedPassage(puzzle:Puzzle,event:Event,actor:string):string|u
   const locked=event.moves?.length && puzzle.mechanics?.moves?.[event.moves.at(-1)!]?.locksUntilBypass;
   if (event.kind === "test" && event.moves?.length === 2 && !locked) {
     const label = puzzle.mechanics?.moves?.[event.moves[0]]?.action;
-    const position = label && command(label).match(/^test (\w+) socket$/)?.[1];
+    const position = label && (selectorPeg(puzzle,label) ? command(label).split(" ")[1] : command(label).match(/^test (\w+) socket$/)?.[1]);
     if (!position) return;
     const result = `${actor} places the peg in the ${position} socket, then pulls the handle. ${event.quote}${socketFinding(puzzle,event)}`;
     return result.length <= 400 && puzzleActionEvidence(puzzle,event,actor,result) ? result : undefined;
@@ -1766,6 +1806,10 @@ export function preparedPassage(puzzle:Puzzle,event:Event,actor:string):string|u
     }
     if (!move || !["advance","reset"].includes(move.effect)) return;
     const label = command(move.action);
+    if (selectorPeg(puzzle,label)) {
+      phrases.push(`places the peg in the ${label.slice(7)}`);
+      continue;
+    }
     const verb = label.match(/^(place|select|press|turn|slide|move|insert|pull|reset|push|lift|open|close|raise|lower|ring|strike|follow) (.+)$/);
     if (verb) {
       const object = verb[2].replace(/^peg in (\w+) socket$/,"peg in the $1 socket");
@@ -1918,7 +1962,7 @@ export function puzzleTransition(puzzle: Puzzle, start: number, event: Event, in
     const demo = demonstration(puzzle,intents[0],start,setting);
     if (!demo || demo.quote !== event.quote || event.moves.some((m,i) => m !== demo.moves[i]) ||
         event.steps || event.cost || event.alternative) return "Use only the reversible demonstration for this setting.";
-    event.reset = start > 0;
+    event.reset = start > 0 || !!demo.reset;
     return null;
   }
   if (!event.moves?.length) {

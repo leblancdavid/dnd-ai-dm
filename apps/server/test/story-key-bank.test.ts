@@ -29,6 +29,40 @@ const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third
   bypass:"Use the spare tank",cost:"The last tank of clean water empties."};
 const positions = ["left","middle","right"];
 
+test("a saved socket selector accepts physical placements and charges only an explicit failed pull",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
+  const p=compileKeyBank({...seed,device:"sockets"});
+  plan.preparation!.puzzles=[p];
+  p.setup="A loose peg, three sockets and a handle stand by the pump.";
+  delete p.mechanics.socketBoard;
+  p.mechanics.orientation="Place the peg. Pull to pump water.";
+  p.mechanics.rule="Each socket holds the peg.";
+  p.mechanics.steps=["Select the middle socket","Pull the handle"];
+  p.mechanics.moves=[
+    ...positions.map(side=>({at:0,action:`Select the ${side} socket`,response:`The ${side} marker lights.`,
+      effect:side==="middle" ? "advance" as const : "test" as const})),
+    ...[0,1].map(at=>({at,action:"Lift the peg",effect:"reset" as const,response:"The marker goes dark."})),
+    {at:0,action:"Pull the handle",effect:"test",response:"The pump stalls for ten minutes. The peg pops loose."},
+    {at:1,action:"Pull the handle",effect:"advance",response:seed.result}];
+  const run=(text:string)=>preparedMove(plan,"inn",text,new Set());
+  for(const side of positions) {
+    const place=`Put the peg in the ${side} socket`;
+    const preview=run(place)!;
+    assert.equal(preview.kind,side==="middle" ? "progress" : "test");
+    assert.doesNotMatch(preparedPassage(p,preview,"Ada")!,/minutes|pull/);
+    const pull=run(`${place} and pull.`)!;
+    assert.equal(pull.kind,side==="middle" ? "solved" : "test");
+    assert.equal(pull.reset,side!=="middle");
+    const saved=rememberScene(emptyMemory(),{areaId:"inn",location:"Pump house",witnesses:["a"]},pull.quote,{puzzle:pull},[],plan);
+    assert.equal(saved.mechanisms?.[0].setting,side==="middle" ? "Select the middle socket" : undefined);
+    assert.match(preparedPassage(p,pull,"Ada")!,side==="middle" ? /brass rim/ : /ten minutes/);
+    assert.equal(run(`${place} and pull if the light is green`),undefined);
+  }
+  plan.preparation!.puzzles=[{...p,setup:"Three pegs and a handle."}];
+  assert.equal(run("Put the peg in the middle socket."),undefined);
+});
+
 test("spoken circuit lists identify their ordering independently of physical positions",()=>{
   for(const device of ["keys","sockets","crossing"] as const) {
     const orientation=compileKeyBank({...seed,device}).mechanics!.orientation!;

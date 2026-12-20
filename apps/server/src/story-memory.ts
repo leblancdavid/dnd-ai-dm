@@ -1333,9 +1333,11 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
       const done = prior?.completedSteps ?? 0;
       const apparatus = plan?.preparation?.puzzles[event.index];
       const beforeHandle = event.moves?.length === 2 ? apparatus?.mechanics?.moves?.[event.moves[0]].action : prior?.setting;
-      const setting = lastMove?.effect === "reset" || event.reset && /^(?:lift|remove|withdraw) /i.test(lastMove?.action ?? "")
+      const released=event.kind==="test" && command(finalMove?.action ?? "")==="pull handle" &&
+        (finalMove?.effect==="reset" || finalMove?.effect==="test" && !finalMove.locksUntilBypass && /\bpeg pops loose\b/i.test(finalMove.response));
+      const setting = released || lastMove?.effect === "reset" || event.reset && /^(?:lift|remove|withdraw) /i.test(lastMove?.action ?? "")
         ? undefined : event.kind==="solved" && /^pull (?:signal )?(?:handle|lever)$/.test(command(lastMove?.action ?? "")) &&
-          /^(?:(?:place peg in|test) \w+ socket|select \w+)$/.test(command(beforeHandle ?? "")) ? beforeHandle :
+          /^(?:(?:place peg in|test|select) \w+ socket|select \w+)$/.test(command(beforeHandle ?? "")) ? beforeHandle :
           event.kind === "test" && lastMove?.effect === "advance" ? prior?.setting : lastMove?.action ?? prior?.setting;
       const locked = event.kind==="test" && apparatus && (lockedKeys(apparatus,setting) || locksBoard(apparatus,event));
       next.mechanisms = [{ index: event.index, progress: event.quote, setting, witnesses:view.witnesses,
