@@ -9,7 +9,7 @@ import { blockedStations, missingStationInput } from "./story-route";
 import { locationEvidence, npcNames, npcPresence } from "./story-presence";
 import { actorMention, preparedSequence, subjectMatch, command, thwarted, checkSetback, causalResult, matchesAction, objectiveCommand, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence, introductionQuestion, introExchange, executesUnconfirmed, fasteningPassage, approachedFastening, nonEvent } from "./story-intent";
 import { climaxArea, direct, localContacts, observationSubject, oppositionAt, record, requestedServing } from "./story-director";
-import { caughtObjectFinding, helpAndAsk, helpExchange } from "./story-intent";
+import { approachedSpeaker, caughtObjectFinding, helpAndAsk, helpExchange } from "./story-intent";
 import { validRescueCall } from "./story-benefits";
 import { pulledClear } from "./moving-items";
 import type { InspectionProof } from "./story-round";
@@ -210,15 +210,17 @@ export function expandEvidence(note: z.infer<typeof decisionStorySchema>, draft:
   }
   // Two identical questions can have one audible reply. Require both
   // speakers as the grammatical subject, not just a mention in the answer.
+  const speaker=actors.length===2 && approachedSpeaker(actors[0].text);
   if (actors.length===2 && outcomes.length===2 && outcomes[0].action!==outcomes[1].action &&
       outcomes.every(o=>o.action<2 && !o.together && o.status==="resolved" && o.quote===outcomes[0].quote) &&
-      actors[0].text===actors[1].text && /^ask [\p{L} ’'-]+[.?]?$/iu.test(actors[0].text) &&
-      !/\b(?:and|then|while|if|privately|alone)\b/i.test(actors[0].text)) {
+      actors[0].text===actors[1].text && (speaker || /^ask [\p{L} ’'-]+[.?]?$/iu.test(actors[0].text) &&
+      !/\b(?:and|then|while|if|privately|alone)\b/i.test(actors[0].text))) {
     const [a,b]=actors.map(actor=>command(actor.name));
     const request=command(actors[0].text);
     const line=outcomes[0].quote;
+    const reply=speaker ? line.split(/(?<=[.!?])\s+/)[1]?.match(/^(\p{L}+) (?:says|answers|replies)\W+[“"][^“”"]{8,}[”"]/iu) : undefined;
     if (a && b && a!==b && [a+" and "+b,b+" and "+a].some(pair=>command(line.split(/[.!?]/)[0])===`${pair} ${request}`) &&
-        /\b(?:says|answers|replies)\W+[“"][^“”"]{8,}[”"]/i.test(line))
+        (speaker ? reply?.[1]===speaker : /\b(?:says|answers|replies)\W+[“"][^“”"]{8,}[”"]/i.test(line)))
       for (const outcome of outcomes) outcome.together=[0,1];
   }
   const parsed = storyUpdateSchema.safeParse(references ? { ...rest, outcomes } : rest);

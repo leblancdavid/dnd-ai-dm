@@ -264,6 +264,13 @@ export function resemblesObjective(text:string, objective:{commands:string[];res
 }
 
 /** A direction for the narrator, not authorization for a state change or a free success. */
+// A shared citation can cover a short approach and a question. Presence
+// and any required journey are still checked against the scene.
+export function approachedSpeaker(text:string) {
+  if (/\b(?:if|unless|then|while|alone|privately|before|after|or|and .+ and)\b/i.test(text)) return;
+  return text.trim().match(/^go to (\p{L}+) (?:by|at|beside) the [\p{L} -]+ and ask about [\p{L} ’'-]+[.?]?$/iu)?.[1];
+}
+
 export function spokenQuestion(text:string) {
   // Calling across is the means of asking, not a separate movement or
   // a second task. Preserve other coordinated instructions for validation.

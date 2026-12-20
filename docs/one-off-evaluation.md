@@ -178,6 +178,14 @@ other treated balancing a tray as keeping it. Reconstructing the
 two turn receipts checks the validators only. Keep both failed games
 in the results even when those reconstructions pass.
 
+Fresh four-hour Snow Globe at `e51418f` prepared in 282 seconds,
+verified and finished cleanly without a severe review. All 17 suggestions
+were executable; 16/18 intentions were correct and valid. Both misses
+were the same approach and question submitted by two heroes. Deferral
+and later withdrawal interrupted the finale (pacing and intent 3/5).
+At `a6f1ae4`, replay diagnostics matched the earlier baseline exactly:
+34 differences over 5,104 Christmas turns and 16 over 4,078 historical turns.
+
 Version 15 retries a ChatGPT transport interruption once within the
 original postgame request deadline. `group.err` records `retryTransport`.
 The first complete result stands, including a low grade or failed solve.

@@ -1060,6 +1060,13 @@ only the acting hero's matching attribution from the NPC presence
 check. The reply still needs a local speaker. The outcome cannot grant
 passage without the usual successful check. Likewise, “keep it level”
 describes balance; “keep the basket” still needs custody evidence.
+
+Two identical requests to approach a named person at a landmark and
+ask about a topic can share a paragraph. `expandEvidence` requires both
+heroes as subjects, the full request in order and that person's direct
+reply immediately afterward. It supplies both outcome indices. Presence,
+travel and individual checks still apply. See the shared question test
+in `story-state.test.ts`.
 “The screen opens a path to the mill” names the same exit as “The
 path opens to the mill”. `openedDestination` binds both the gate and
 the travel suggestion, even when the proof notes an unused supply.

@@ -1927,6 +1927,11 @@ test("only an expressly shared question can share the reply citation",()=>{
   assert.equal(expandEvidence(note,'Ada asks about the immediate problem. Mara replies, “Ben should wait.”',actors)?.outcomes?.[0].together,undefined);
   actors[0].text="Ask about the immediate problem privately";
   assert.equal(expandEvidence(note,quote,actors)?.outcomes?.[0].together,undefined);
+  const visit="Ada and Ben go to Mara by the dock and ask about the tide. Mara replies, “The tide is turning.”";
+  for(const actor of actors) actor.text="Go to Mara by the dock and ask about the tide.";
+  assert.deepEqual(expandEvidence(note,visit,actors)?.outcomes?.map(o=>o.together),[[0,1],[0,1]]);
+  for(const invalid of [visit.replace("Mara replies","Jo replies"),visit.replace("by the dock ",""),visit.replace(" and Ben","")])
+    assert.equal(expandEvidence(note,invalid,actors)?.outcomes?.[0].together,undefined);
 });
 
 test("asking volunteers to give their names does not transfer property",()=>{
