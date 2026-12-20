@@ -97,6 +97,11 @@ the server and simulator call `blockAfterDeath` to mark that hero's ordinary
 unfinished work blocked. Preserve evidence, completed steps, pending rolls,
 paid effects, disputed actions and escort decisions. Never mark it successful
 or withdrawn. See the victory regression in `story-state.test.ts`.
+An unconscious hero may recover, so leave ordinary requests open. The
+exception is a deferred single commitment to a mechanism the entire party
+witnessed being bypassed at its exact price. That choice is no longer
+available even after healing. Preserve the cost and block the stale move;
+see the downed hero test in `story-key-bank.test.ts`.
 
 If the narrator cites just the first sentence of a checked action followed
 by an inspection, `expandEvidence` can recover the unique complete actor

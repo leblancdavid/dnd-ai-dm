@@ -11,7 +11,7 @@ import { preparations,readyRoute } from "./story-readiness";
 import { preparedSequence, command, completed, completedIntent, directRequest, interpret, matchesAction, objectiveCommand, subjectMatch, checkSetback, witnessedResult, confirmsVerb, causalResult, followThrough, helpAndAsk, nonEvent, thwarted } from "./story-intent";
 import { clauses, contestedActions, deliveryTarget, permissionRequest, reciprocal, recordTransfer, servingQuote, sharedServing, stepEvidence, transfer, transferEvidence } from "./story-operations";
 import { applyFollowUps, branchEffects, climaxArea, oppositionAt, witnessedTerms } from "./story-director";
-import { requestsControl } from "./story-puzzles";
+import { commitsChoice, preparedMove, requestsControl } from "./story-puzzles";
 import { heroStatus } from "./story-benefits";
 import { characterNarrationName } from "./story-narration";
 import { caughtBeforeDeadline } from "./moving-items";
@@ -1382,6 +1382,22 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
 export const openAction = (entry: Action) => ["pending", "attempted", "awaiting-roll", "deferred", "interrupted", "pending-effect"].includes(entry.status)
   || (entry.status === "partial" && (!entry.steps?.length || entry.steps.some(s => !s.done)));
 
+// An unconscious seat cannot withdraw a stale commitment. A witnessed,
+// paid bypass makes that particular move impossible even after recovery.
+function bypassedCommitment(play:CampaignPlay,action:Action,party:Character[]) {
+  if(!play.plan || action.status!=="deferred" || action.check || action.steps?.length ||
+      action.witnesses?.length!==party.length || !party.every(h=>action.witnesses!.includes(h.playerId!))) return false;
+  const sites=play.plan.areas.filter(a=>a.name===action.location);
+  if(sites.length!==1) return false;
+  const event=preparedMove(play.plan,sites[0].id,action.intent,new Set());
+  if(!event || event.kind==="bypassed" || event.moves?.length!==1) return false;
+  const puzzle=play.plan.preparation?.puzzles[event.index];
+  const saved=play.narrative?.mechanisms?.filter(m=>m.index===event.index);
+  return !!puzzle && commitsChoice(puzzle,event) && saved?.length===1 && saved[0].outcome==="bypassed" &&
+    !!saved[0].cost && saved[0].cost===puzzle.mechanics?.bypassCost &&
+    action.witnesses.every(id=>saved[0].witnesses?.includes(id));
+}
+
 /** Only after a recorded climactic outcome. Retain the original evidence,
  * audience, costs and completed steps; death is neither success nor consent. */
 export function blockAfterDeath(play:CampaignPlay,party:Character[],result:"victory"|"defeat"="defeat") {
@@ -1391,13 +1407,15 @@ export function blockAfterDeath(play:CampaignPlay,party:Character[],result:"vict
   if(result==="defeat" ? dead.size!==party.length : !party.some(h=>heroStatus(h)==="standing")) return false;
   let changed=false;
   for (const action of play.narrative?.actions ?? []) {
-    if (!dead.has(action.playerId) || !openAction(action) ||
-        action.status==="pending-effect" || action.status==="awaiting-roll" || action.pendingCommand) continue;
+    if (!canWithdraw(action)) continue;
     if(result==="victory" && (action.conflict || action.proposedJourney || action.nextJourney || action.nextEscort ||
         action.release || !action.witnesses?.includes(action.playerId))) continue;
+    const died=dead.has(action.playerId);
+    if(!died && !(result==="victory" && party.some(h=>h.playerId===action.playerId && heroStatus(h)!=="standing") &&
+        bypassedCommitment(play,action,party))) continue;
     action.status="blocked";
     changed=true;
-    action.evidence ??= "The hero died before finishing this action.";
+    action.evidence ??= died ? "The hero died before finishing this action." : "The party already used the backup.";
   }
   return changed;
 }

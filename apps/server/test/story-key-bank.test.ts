@@ -8,7 +8,7 @@ import { dependencyPassages, missingCastLocations, rehearsalPuzzles } from "../s
 import { alternateEvidence, compileKeyBank, keyBankDraft, proposedBank, validatedBank } from "../src/story-key-bank";
 import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions } from "../src/story-memory";
 import { bypassDecision, footingTests, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, stationRequest, unnamedControl, writtenClue } from "../src/story-puzzles";
-import { checkDisposition, controlSnapshot, emptyMemory, recoveryDecision, trackActions, withdrawIntent } from "../src/story-state";
+import { blockAfterDeath, checkDisposition, controlSnapshot, emptyMemory, recoveryDecision, trackActions, withdrawIntent } from "../src/story-state";
 import { applyRoundEffects } from "../src/story-effects";
 import { climaxBlock, earlierEncounterHere, finaleHere, progressionQuestion, progressionTrace, remainingControls, storyProgression } from "../src/story-progression";
 import { actionCheckId, storyAdjudication } from "../src/story-adjudication";
@@ -1493,6 +1493,27 @@ test("indoor crossings preserve the deduction, safe tests and the price after ei
   const wrong=indoor.mechanics.moves!.filter(m=>m.locksUntilBypass);
   assert.equal(wrong.length,2);
   for(const m of wrong) assert.match(m.response,/shutters block all three paths/);
+});
+
+test("victory blocks only a downed hero's obsolete commitment after a witnessed paid bypass",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
+  const puzzle=compileKeyBank({...seed,device:"crossing"});
+  plan.preparation!.puzzles=[puzzle];
+  const memory=emptyMemory(),witnesses=["a","b"];
+  const play:CampaignPlay={plan,narrative:memory,session:{status:"active",number:1,decision:null}};
+  const party=[{playerId:"a",hp:0,life:{status:"stable"}},{playerId:"b",hp:4}] as Character[];
+  const entry={playerId:"a",actionId:"path",intent:"Take the middle path",status:"deferred" as const,
+    location:plan.areas.find(a=>a.id===puzzle.areaId)!.name,witnesses,evidence:"Ada pauses."};
+  memory.actions=[entry,{...entry,actionId:"test",intent:"Test the middle path"},
+    {...entry,actionId:"standing",playerId:"b"},{...entry,actionId:"private",witnesses:["a"]}];
+  memory.mechanisms=[{index:0,outcome:"bypassed",cost:seed.cost,witnesses:["b"],progress:seed.cost}];
+  assert.equal(blockAfterDeath(play,party,"victory"),false);
+  memory.mechanisms[0].witnesses=witnesses;
+  assert.equal(blockAfterDeath(play,party,"victory"),true);
+  assert.deepEqual(memory.actions.map(a=>a.status),["blocked","deferred","deferred","deferred"]);
+  assert.equal(entry.evidence,"Ada pauses.");
+  assert.equal(memory.mechanisms[0].cost,seed.cost);
 });
 
 test("an environmental crossing hides the route until chosen and binds evidence to the chosen path",()=>{
