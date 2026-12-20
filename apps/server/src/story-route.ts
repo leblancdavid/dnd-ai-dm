@@ -360,6 +360,18 @@ export function missingStationInput(plan:CampaignPlan,index:number,settled:Set<n
   return stationDependency(plan,index,settled)?.input;
 }
 
+// The peaceful alternative expires on victory. Do not infer that the
+// defenders died, that a second obstacle opened or that anyone travelled.
+export function clearedGuard(plan:CampaignPlan,area:string,memory:NarrativeMemory|undefined,settled:Set<number>) {
+  const cleared=memory?.defeatedEncounters?.flatMap(index=>{
+    const terms=passageTerms(plan,index);
+    if(!terms || terms.from!==area || travelObstacle(plan,area,terms.to,memory,settled)) return [];
+    const destination=plan.areas.find(a=>a.id===terms.to);
+    return destination ? [{...terms,notice:`The ${terms.defenders} have fallen. The way to ${destination.name} is clear.`}] : [];
+  });
+  if(cleared?.length===1) return cleared[0];
+}
+
 export function stationDependency(plan:CampaignPlan,index:number,settled:Set<number>) {
   if (plan.length!=="one-off" || settled.has(index)) return;
   const target=plan.preparation?.puzzles[index];

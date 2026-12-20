@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { CampaignPlanSchema, CampaignPlaySchema, RULESET, type Character, type CampaignPlay } from "@dnd/shared";
 import { applyProgressCommand } from "../src/campaign-progress";
-import { battleHandoff, blockedStations, guardedExit, missingStationInput, nextBattle, passageGate, preparedPassageGrant, recordPassage, recordDetour, travelObstacle } from "../src/story-route";
+import { battleHandoff, blockedStations, clearedGuard, guardedExit, missingStationInput, nextBattle, passageGate, preparedPassageGrant, recordPassage, recordDetour, travelObstacle } from "../src/story-route";
 import { mockScenario } from "../src/mock-scenario";
 import { dependencyPassages, missingCastLocations, rehearsalPuzzles } from "../src/scenario";
 import { alternateEvidence, compileKeyBank, keyBankDraft, proposedBank, validatedBank } from "../src/story-key-bank";
@@ -825,6 +825,7 @@ test("an unresolved encounter survives detours and discoveries without replacing
   const party=witnesses.map(playerId=>({playerId})) as Character[];
   const brief=()=>turnBrief(plan,progress,undefined,memory,party,false);
   assert.match(brief(),/unresolvedApproach/);
+  assert.doesNotMatch(brief(),/clearedApproach/);
   assert.equal(stalledDecision(plan,memory,view,settled,{...story,fact:"A new clue."},prompt),undefined);
   assert.equal(stalledDecision(plan,memory,view,settled,story,{...prompt,suggestions:["One","Two","Three","Four"]}),undefined);
   memory.actions![0].witnesses=["a"];
@@ -837,6 +838,11 @@ test("an unresolved encounter survives detours and discoveries without replacing
   assert.equal(follow(),undefined);
   memory.defeatedEncounters=[index];
   assert.doesNotMatch(brief(),/unresolvedApproach/);
+  assert.match(brief(),/clearedApproach/);
+  assert.equal(clearedGuard(plan,from,memory,settled)?.notice,"The workers have fallen. The way to High Lock Chamber is clear.");
+  assert.equal(clearedGuard(plan,to,memory,settled),undefined);
+  plan.routes=[];
+  assert.equal(clearedGuard(plan,from,memory,settled),undefined);
   assert.equal(follow(),undefined);
 });
 

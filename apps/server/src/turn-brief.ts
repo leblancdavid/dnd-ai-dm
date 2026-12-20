@@ -16,7 +16,7 @@ import { puzzleActionEvidence, solvedMoves, writtenClue } from "./story-puzzles"
 import { characterNarrationName } from "./story-narration";
 import { unansweredQuote } from "./story-round";
 import { openingQuestionsOnly } from "./moving-items";
-import { blockedStations, encounterPassage, guardedApproach, nextBattle, travelObstacle } from "./story-route";
+import { blockedStations, clearedGuard, encounterPassage, guardedApproach, nextBattle, travelObstacle } from "./story-route";
 import { rosterView } from "./story-roster";
 import { clauses, interactions, transfer } from "./story-operations";
 import { audiencePace, oneOffDirection } from "./one-off";
@@ -569,6 +569,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
     ? plan.mainStory.climax?.requiredBattle : undefined;
   const roster=pressure && party.length ? rosterView(plan,plan.mainStory.climax!.encounterIndex,party.length,memory,view.witnesses) : undefined;
   const guard=area && guardedApproach(plan,area.id,memory,settled);
+  const cleared=area && !guard && clearedGuard(plan,area.id,memory,settled);
   const focus=!scene && battleWon===false && routeFocus(plan,memory,view,step);
   const settledHere = [...settled].some(i => plan.preparation?.puzzles[i]?.areaId === view.areaId);
   const stations=direction && witnessedStations(plan,memory,view.witnesses,party);
@@ -714,6 +715,8 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
         guidance:"Only if access is established and the hero actually opens this object, describe these contents. Do not renew motion or award a catch."} : undefined,
       availableLead: source && {lead:source.lead,suggestion:source.suggestion, direction:"After answering, offer this source if still unread or unheard. Never give its answer before the party consults it."},
       transition: priorArea && priorArea !== view.location ? `Bridge from ${priorArea} to ${view.location} with one physical landmark. Account for belongings and unfinished work.` : undefined,
+      clearedApproach:cleared ? {result:cleared.notice,
+        instruction:"The combat victory supersedes the negotiation alternative. Do not invent a reply, new permission or return to duty by defeated defenders. If addressed, show the unanswered request and the available exit. Wait for travel."} : undefined,
       guardedApproach:guard && {objective:guard.objective,trigger:guard.prep?.trigger,
         passage:guard.prep?.passage && {request:`Ask the ${guard.prep.passage.defenders} for passage`,
           limit:guard.prep.passage.boundary,

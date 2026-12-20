@@ -759,6 +759,13 @@ and describe one final state for the cart. This advice awards no check.
 must isolate that target. With two objects in view, name the owner of
 the finding explicitly. See the wheel cases in `story-state.test.ts`.
 
+After an earlier combat victory, `clearedGuard` checks the local route
+and any remaining barriers before identifying an open exit. The private
+turn brief retires the alternative negotiation. A conditional aftermath
+can otherwise leave a party asking fallen guards for permission. Victory
+alone proves neither death nor travel. See the Warehouse Towpath test
+in `story-key-bank.test.ts`.
+
 `preservesPassengers` filters both the DM's proposed journey options
 and the saved clarification. When a player asks a guide to bring a
 group, offering to take the guide alone can strand the group. Resolve

@@ -32,7 +32,7 @@ import { arrive, firstArrival } from "./story-journey";
 import { applyProgressCommand } from "./campaign-progress";
 import { simulateBattle } from "./combat-simulation";
 import { closingTurn, pendingRelease, releaseDecision, unfinishedReminder } from "./story-state";
-import { blockedStations, earlierBattles, localStation, travelObstacle, summonedAfter, travelParty } from "./story-route";
+import { blockedStations, clearedGuard, earlierBattles, localStation, travelObstacle, summonedAfter, travelParty } from "./story-route";
 import { passageTerms } from "./story-passage";
 import { canTakeCombatAction, combatConditions, encounterLayout, isMonsterKey } from "@dnd/rules-engine";
 import { adjacentExits, arrivalBrief, confrontationGuidance, roundBrief, routeFocus } from "./turn-brief";
@@ -692,7 +692,9 @@ async function* playtest(): AsyncGenerator<Beat> {
       if (early!==undefined) {
         (memory.defeatedEncounters ??= []).push(early);
         const effect=encounter.prep?.aftermath.split(/(?<=[.!?])\s+/)[0];
-        const passage=effect && !/\b(if|unless|later|would|could|when|will)\b/i.test(effect) ? effect : "The immediate threat is gone.";
+        const cleared=clearedGuard(plan,area.id,memory,completed);
+        const passage=effect && !/\b(if|unless|later|would|could|when|will)\b/i.test(effect) ? effect :
+          cleared?.encounter===early ? cleared.notice : "The immediate threat is gone.";
         append(passage);
         const recap=arrivalBrief(plan,memory,area.id,view.witnesses,true,completed,history);
         if (recap) {
