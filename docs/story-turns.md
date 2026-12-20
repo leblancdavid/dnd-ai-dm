@@ -1079,6 +1079,10 @@ and warn before commitment. See the arrival and musical exchange tests.
 For sockets, “pull the handle with the peg where it is” commits only
 a recognized saved preview and incurs the normal wrong-pull cost.
 For a safe path preview, a named destination is a hypothesis. Require
+explicit sides for a pair of footing tests, or an explicit request for
+each path. `pathSweep` verifies the recorded order and responses against
+`footingTests`; it cannot include a crossing or change a lock. See the
+indoor crossings test in `story-key-bank.test.ts`. For a single test require
 the side and a listed destination when one is supplied. Never confirm
 the far end in the response. The same rule applies to testing a key's
 spring for a named circuit. A spring test never presses the pin or

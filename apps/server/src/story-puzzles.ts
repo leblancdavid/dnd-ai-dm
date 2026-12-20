@@ -1269,6 +1269,19 @@ function neutralLamp(puzzle:Puzzle,index:number) {
 
 /** Recognize only explicit, unambiguous choices. Observations and creative
  * methods still go through normal adjudication. */
+function pathSweep(puzzle:Puzzle,intent:string) {
+  const pair=intent.trim().match(/^test the footing (?:of|on) the (left|middle|right) and (left|middle|right) paths(?: from here)?[.!]?$/i);
+  const all=/^test the footing (?:of|on) (?:each path|all three paths)(?: from here)?[.!]?$/i.test(intent.trim());
+  if(!pair && !all) return;
+  const tests=footingTests(puzzle);
+  const positions=pair ? pair.slice(1).map(s=>s.toLowerCase()) : sides;
+  if(!tests || new Set(positions).size!==positions.length) return;
+  const moves=positions.map(s=>tests.find(t=>command(t.action)===`test ${s} path`)?.index ?? -1);
+  const table=puzzle.mechanics!.moves!;
+  if(moves.some(i=>i<0 || table[i].at || table[i].pendingCommand)) return;
+  return {moves,quote:moves.map(i=>table[i].response).join(" ")};
+}
+
 // A sweep is only a sequence of authored, reversible tests. Never substitute
 // a selection, full press or inferred pin response for a missing test.
 function keySweep(puzzle:Puzzle,intent:string) {
@@ -1414,7 +1427,7 @@ function candidateMove(plan: CampaignPlan | null, areaId: string | null, request
       });
       return;
     }
-    const sweep = at===0 && keySweep(puzzle,intent);
+    const sweep = at===0 && (keySweep(puzzle,intent) ?? pathSweep(puzzle,intent));
     if (sweep) {
       candidates.push({index,kind:"test",...sweep});
       return;
@@ -1522,7 +1535,7 @@ export function isControlRequest(plan:CampaignPlan|null, area:string|null|undefi
   return plan?.preparation?.puzzles.some(p => p.areaId === area && requestsControl(p,text));
 }
 export function requestsControl(p:Puzzle,text:string) {
-  return !!(handleRequest(p,text) || keySweep(p,text) || unnamedControl(p,text) || missingSetting(p,text) || p.mechanics?.moves?.some(m => {
+  return !!(handleRequest(p,text) || keySweep(p,text) || pathSweep(p,text) || unnamedControl(p,text) || missingSetting(p,text) || p.mechanics?.moves?.some(m => {
       const request = command(namedControl(operation(text,p),p));
       const label = command(m.action);
       if (m.effect === "bypass") return bypassRequest(request,label,p.mechanics?.bypassCost) || request===label || request.startsWith(`${label} `);
@@ -1849,6 +1862,13 @@ export function preparedPassage(puzzle:Puzzle,event:Event,actor:string):string|u
     if (line.length<=400 && puzzleActionEvidence(puzzle,event,actor,line)) return line;
     return;
   }
+  if(event.kind==="test" && event.moves && event.moves.length>1 && footingTests(puzzle)) {
+    const attempts=event.moves.map(i=>puzzle.mechanics!.moves![i]?.attempt);
+    if(attempts.some(a=>!a)) return;
+    const line=`${attempts.map(a=>`${actor} ${a}`).join(" ")} ${event.quote}`;
+    if(line.length<=400 && puzzleActionEvidence(puzzle,event,actor,line)) return line;
+    return;
+  }
   if (event.kind==="test" && event.moves?.length===3 && bankSide(puzzle)) {
     const finding=puzzle.mechanics?.keyBank?.directPins ? " The springs give no sign of which circuit each pin serves." : "";
     const line=`${actor} tests the left key, tests the middle key and tests the right key. ${event.quote}${finding}`;
@@ -2037,6 +2057,13 @@ export function puzzleTransition(puzzle: Puzzle, start: number, event: Event, in
   if (!moves || !steps) return null;
   if (lockedKeys(puzzle,setting) && event.kind !== "clue" && event.kind !== "bypassed")
     return "The controls are locked. Offer the backup and its price; wait for explicit acceptance.";
+  if(!start && event.kind==="test" && event.moves && event.moves.length>1 && footingTests(puzzle)) {
+    const sweep=intents.length===1 && pathSweep(puzzle,intents[0]);
+    if(!sweep || event.quote!==sweep.quote || event.moves.length!==sweep.moves.length ||
+        event.moves.some((m,i)=>m!==sweep.moves[i]) || event.reset || event.steps || event.cost || event.alternative || event.pin)
+      return "Use only the reversible footing tests this hero requested, in order.";
+    return null;
+  }
   if (!start && event.kind==="test" && event.moves?.length===3 && bankSide(puzzle)) {
     const sweep=intents.length===1 && keySweep(puzzle,intents[0]);
     if (!sweep || event.quote!==sweep.quote || event.moves.some((m,i)=>m!==sweep.moves[i]) ||

@@ -162,6 +162,14 @@ same stairs triggered a false custody dispute. Test both `conflict`
 and `checkStoryUpdate` when adding movement language: resolving the
 request alone can still leave its narrated outcome inadmissible.
 
+A separate fresh four-hour Snow Globe game at `46df65a` (version 16)
+verified and met the clean-game definition, with 26/29 valid intentions
+and 24/24 executable suggestions. Its severe pacing grade (2/5)
+included repeated deferrals for testing two paths from the fork.
+This completes historical coverage of all 36 combinations across
+revisions. It does not qualify any single revision or establish that
+the current editable briefs reliably generate playable games.
+
 Version 15 retries a ChatGPT transport interruption once within the
 original postgame request deadline. `group.err` records `retryTransport`.
 The first complete result stands, including a low grade or failed solve.

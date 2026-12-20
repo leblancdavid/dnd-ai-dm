@@ -776,9 +776,10 @@ export async function runDmTurn(args: SkillActions & {
     const finalMove=mechanic?.moves?.[test?.moves?.at(-1) ?? -1];
     const boundMove = finalMove?.locksUntilBypass ? finalMove : mechanic?.moves?.[test?.moves?.[0] ?? -1];
     const attempt = boundMove?.attempt;
-    const localTest=test?.kind==="test" && test.moves?.length===1 && !test.reset && !test.cost &&
-      local && args.plan?.preparation?.puzzles[test.index]?.areaId===local.id &&
-      footingTests(args.plan.preparation.puzzles[test.index])?.some(t=>t.index===test.moves![0]);
+    const safePaths=test?.kind==="test" && local && args.plan?.preparation?.puzzles[test.index]?.areaId===local.id &&
+      footingTests(args.plan.preparation.puzzles[test.index]);
+    const localTest=safePaths && test?.moves?.length && !test.reset && !test.cost &&
+      test.moves.every(index=>safePaths.some(t=>t.index===index));
     if (test && boundMove && mechanic?.orientation &&
         hero && ask && heroStatus(hero) === "standing" && args.localCheck && !solo.plannedCheck && !args.progress?.explorationSpells?.length &&
         !args.memory?.actions?.some(a => a.conflict && openAction(a) &&

@@ -1513,7 +1513,20 @@ test("indoor crossings preserve the deduction, safe tests and the price after ei
   assert.equal(move("Take the right-hand tile path if clear."),undefined);
   assert.deepEqual(move("Safely tap the first tile of the right-hand path."),move("Test the right path"));
   assert.equal(move("Tap the first tile of the right path and cross."),undefined);
+  const pair="Test the footing of the left and right paths from here";
+  for(const request of [pair,"Test the footing on all three paths."]) {
+    const test=move(request)!;
+    assert.equal(test.kind,"test");
+    assert.equal(test.moves?.length,request===pair ? 2 : 3);
+    assert.equal(puzzleTransition(indoor,0,test,[request]),null);
+    assert.ok(preparedPassage(indoor,test,"Ada"));
+    assert.ok(puzzleTransition(indoor,0,{...test,moves:test.moves!.slice().reverse()},[request]));
+    assert.ok(puzzleTransition(indoor,0,test,["Test the right path"]));
+  }
+  assert.equal(move(`${pair} and follow the left path.`),undefined);
+  assert.equal(move(pair.replace("right","left")),undefined);
   plan.preparation!.puzzles=[outdoor];
+  assert.equal(move(pair)?.moves?.length,2);
   assert.equal(move("Take the left screened path."),undefined);
   assert.equal(move("Safely tap the first tile of the right-hand path."),undefined);
   assert.doesNotMatch(JSON.stringify(indoor),/shale|slide/i);
