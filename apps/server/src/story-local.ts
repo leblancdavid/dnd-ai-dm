@@ -6,7 +6,7 @@ import { checkStoryUpdate, uncoveredActions, type StoryUpdate } from "./story-me
 import { characterNarrationName } from "./story-narration";
 import { caughtItemQuote, groupInspection, helpCommand, movingRequest, openingQuestionsOnly } from "./moving-items";
 import { clauses, equipmentOffer, namedTool, openingHandoff, permissionFor } from "./story-operations";
-import { puzzleQuestion, socketDecision, writtenClue } from "./story-puzzles";
+import { clueDecision, puzzleQuestion, socketDecision, writtenClue } from "./story-puzzles";
 import { informationRound, proofFor, type InspectionProof } from "./story-round";
 import { blockedStations, preparedPassageGrant, travelObstacle, travelParty } from "./story-route";
 import { currentOption, preparedAppeal } from "./story-options";
@@ -317,8 +317,10 @@ function sharedReadings({plan,area,actions,memory,settled}:LocalRound,names:stri
   const quote=clues.join(" ");
   if(remaining.size || !quote || quote.length>400) return;
   const story:StoryUpdate={outcomes:outcomes.sort((a,b)=>a.action-b.action),fact,puzzle:{index,kind:"clue",quote}};
-  return {text:[...paragraphs,...clues].join("\n\n"),prompt:{playerId:null,question,story,
-    suggestions:["Compare the clues","Examine the controls"],suggestionChecks:[null,null]}};
+  const choice=clueDecision(p);
+  const suggestions=choice?.suggestions ?? ["Compare the clues","Examine the controls"];
+  return {text:[...paragraphs,...clues].join("\n\n"),prompt:{playerId:null,question:choice?.question ?? question,story,
+    suggestions,suggestionChecks:suggestions.map(()=>null)}};
 }
 
 // The DM owns the NPC's decision. Only the server selects the requested

@@ -1025,6 +1025,11 @@ both clauses when the backup opens a way and consumes an item.
 `puzzlePromptError` checks pitch recommendations for each instrument
 even before the first call. Offering a single safe gong test can hint
 at the last note. A report of a test already made is still allowed.
+`clueDecision` offers all three positions or pitches in physical order
+after a combined reading, with a fourth option to compare clues. Offer
+the closing gongs only after a recorded first call and two shared facts.
+For a locking choice, require one advance and two wrong moves that lock,
+and warn before commitment. See the arrival and musical exchange tests.
 For sockets, “pull the handle with the peg where it is” commits only
 a recognized saved preview and incurs the normal wrong-pull cost.
 See the musical exchange and socket tests in `story-key-bank.test.ts`.

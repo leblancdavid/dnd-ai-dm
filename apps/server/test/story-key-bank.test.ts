@@ -22,7 +22,7 @@ import { battleApproach, battleWarning } from "../src/story-roster";
 import { passageDecision, passageTerms } from "../src/story-passage";
 import { heardPuzzleFacts, preparedObservation, puzzleLead } from "../src/story-director";
 import { arrivalBrief, obstacleDecision, revealedExit, roundBrief, routeFocus, stalledDecision, turnBrief } from "../src/turn-brief";
-import { commitsChoice, crossingDecision, inputDecision, inspectControls, keyClarification, lockedDecision, noteClarification, puzzleQuestion, socketClarification } from "../src/story-puzzles";
+import { clueDecision, commitsChoice, crossingDecision, inputDecision, inspectControls, keyClarification, lockedDecision, noteClarification, puzzleQuestion, socketClarification } from "../src/story-puzzles";
 
 const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third:"drain",
   purpose:"fill the reservoir",result:"The water climbs to the brass rim.",
@@ -196,6 +196,15 @@ test("arrival offers only the source names announced at this specific device",()
     assert.ok(proposal?.kind==="decision",device);
     assert.equal(proposal.prompt.story.puzzle?.quote,writtenClue(puzzle,pair,"Ada")!.quote.replace("Ada reads","Ada and Ben read"));
     assert.deepEqual(proposal.prompt.story.outcomes?.map(o=>o.together),[[0,1],[0,1]]);
+    const {question,suggestions,suggestionChecks}=proposal.prompt;
+    assert.equal(suggestions.length,4,device);
+    assert.deepEqual(suggestionChecks,[null,null,null,null]);
+    assert.equal(suggestions[3],"Compare the clues");
+    assert.equal(puzzlePromptError(plan,"inn",memory,[],question,suggestions),undefined);
+    assert.deepEqual(suggestions.slice(0,3).map(s=>s.split(" ").at(-2)),device==="echoes" ?
+      ["low","middle","high"] : ["left","middle","right"]);
+    for(const s of suggestions.slice(0,3)) assert.ok(preparedMove(plan,"inn",s,new Set()),s);
+    if(device!=="sockets") assert.match(question,/wrong/i);
     assert.equal(firstArrival(play,seats,undefined),undefined);
     puzzle.clues="The papers are torn.";
     assert.equal(firstArrival(play,seats,recap()),undefined);
@@ -1677,6 +1686,13 @@ test("a musical exchange commits the first note, persists the second-stage lock 
   assert.equal(move(`${first} as the opening note if safe.`),undefined);
   assert.deepEqual(move(`Complete the committed ${instrument} note.`),move(first));
   play(`Play a committed ${instrument} note.`,true);
+  const gong=clueDecision(puzzle,1)!;
+  assert.deepEqual(gong.suggestions,["Strike the low gong","Strike the middle gong","Strike the high gong","Compare the clues"]);
+  assert.equal(prompt(gong.question,gong.suggestions),undefined);
+  for(const s of gong.suggestions.slice(0,3)) assert.ok(move(s),s);
+  const incomplete=structuredClone(puzzle);
+  incomplete.mechanics.moves=incomplete.mechanics.moves!.filter(m=>m.action!==gong.suggestions[1]);
+  assert.equal(clueDecision(incomplete,1),undefined);
   assert.deepEqual(move("Ring the middle gong."),move("Strike the middle gong."));
   assert.equal(move("Ring the middle gong if safe."),undefined);
   assert.equal(memory.mechanisms?.[0].completedSteps,1);

@@ -385,10 +385,31 @@ export function footingTests(puzzle:Puzzle) {
 export function crossingDecision(puzzle:Puzzle) {
   if (!footingTests(puzzle)) return;
   const suggestions=sides.map(side=>`Follow the ${side} path`);
-  const moves=puzzle.mechanics!.moves!;
-  if (!suggestions.every(action=>moves.filter(m=>!m.at && m.action===action &&
-      (m.effect==="advance" || m.locksUntilBypass)).length===1)) return;
+  if (!lockingChoices(puzzle,suggestions,0)) return;
   return {question:"Which path will you follow? A wrong turn blocks all three. You can still test the footing from here.",suggestions};
+}
+
+function lockingChoices(puzzle:Puzzle,actions:string[],step:number) {
+  const moves=puzzle.mechanics?.moves?.filter(m=>m.at===step && actions.includes(m.action)) ?? [];
+  return moves.length===3 && new Set(moves.map(m=>m.action)).size===3 &&
+    moves.filter(m=>m.effect==="advance" && !m.locksUntilBypass).length===1 &&
+    moves.filter(m=>m.effect==="test" && m.locksUntilBypass).length===2;
+}
+
+// After hearing both sources, players can act directly or compare them.
+// Use physical order throughout, independent of the solution and move order.
+export function clueDecision(puzzle:Puzzle,step=0) {
+  if (puzzle.writtenSources?.length!==2 || step<0 || step>1) return;
+  const choice=!step && (socketDecision(puzzle) ?? crossingDecision(puzzle));
+  if (choice) return {...choice,suggestions:[...choice.suggestions,"Compare the clues"]};
+  const keys=puzzle.mechanics?.keyBank && !step;
+  if (!keys && !/\bfirst and last calls\b/i.test(puzzle.mechanics?.orientation ?? "")) return;
+  const suggestions=keys ? sides.map(side=>`Press the ${side} key`) :
+    ["low","middle","high"].map(pitch=>step ? `Strike the ${pitch} gong` : `Ring the ${pitch} bell`);
+  if (!lockingChoices(puzzle,suggestions,step)) return;
+  const question=keys ? "Which key will you press? A wrong press locks the keys. You can test a spring first." :
+    `Which ${step ? "gong will you strike for the last call" : "bell will you ring for the first call"}? A wrong note locks the instruments. You can test a pitch first.`;
+  return {question,suggestions:[...suggestions,"Compare the clues"]};
 }
 
 function listeningTest(intent:string,puzzle:Puzzle) {

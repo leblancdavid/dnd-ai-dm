@@ -53,7 +53,7 @@ import { availableRoutes, openAction, pendingDecision, superseded, victoryDecisi
 import { preparation, preparationClarification } from "./story-readiness";
 import { finaleHere, remainingControls, settledPuzzles, storyProgression } from "./story-progression";
 import { actorMention, objectivePassage, command, followThrough, introductionQuestion, introExchange, subjectMatch, thwarted, matchesAction, objectiveCommand, interpret, witnessedResult, spokenQuestion, resemblesObjective, words } from "./story-intent";
-import { bypassConsent, bypassDecision, compareHeardClues, comparisonQuestion, crossingDecision, footingTests, inspectControls, inspectPreview, keyClarification, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, puzzleQuestion, relatedRecollection, selectorTerms, socketClarification, socketDecision, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
+import { bypassConsent, bypassDecision, clueDecision, compareHeardClues, comparisonQuestion, crossingDecision, footingTests, inspectControls, inspectPreview, keyClarification, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, puzzleQuestion, relatedRecollection, selectorTerms, socketClarification, socketDecision, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, sharedServing, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
 import { climaxArea, confrontationMenu, heardPuzzleFacts, localContacts, preparedObservation, puzzleLead, questionLead, requestedServing, witnessedReplies } from "./story-director";
 import { deferredOutcomes, interruptedExchange, sharedRequest, unansweredRound } from "./story-round";
@@ -645,15 +645,18 @@ export async function runDmTurn(args: SkillActions & {
         const {index,p}=reading;
         const device=args.memory?.mechanisms?.find(m=>m.index===index);
         const next = leadFor(index,clue.finding);
+        const choice=clue.second && !device && !next && controls.length===1 ? clueDecision(p) : undefined;
+        const inspect=footingTests(p) ? "Test the footing safely from here" : "Examine the controls";
+        const suggestions=choice?.suggestions ?? [next?.suggestion ?? "Compare the clues",inspect];
         const orientation = p.mechanics?.orientation;
         const passage = orientation && !history.some(m=>m.role==="assistant" && !m.privateTo && m.content.includes(orientation))
           && !device?.locked && !lockedKeys(p,device?.setting) && !superseded(args.memory,orientation) ? `${orientation}\n\n${clue.quote}` : clue.quote;
         onEvent({type:"text",value:passage});
         const answer = await ask.execute({playerId:null,
-          question:next ? `${next.lead} Do you follow that lead or examine the controls?` :
-            !device?.locked && puzzleQuestion(p,device?.completedSteps) ||
+          question:next ? `${next.lead} Do you follow that lead or ${inspect.toLowerCase()}?` :
+            choice?.question || !device?.locked && puzzleQuestion(p,device?.completedSteps) ||
             `What does that tell you about ${p.title}, and what do you still need to check?`,
-          suggestions:[next?.suggestion ?? "Compare the clues","Examine the controls"],suggestionChecks:[null,null],
+          suggestions,suggestionChecks:suggestions.map(()=>null),
           story:{puzzle:{index,kind:"clue",quote:clue.finding},outcomes:[{action:0,status:"resolved",quote:clue.quote}]}});
         if (answer.ok || !args.resetDraft?.()) return {text:passage,toolEvents:[],promptRejected:!answer.ok};
       }
@@ -828,18 +831,20 @@ export async function runDmTurn(args: SkillActions & {
             (args.scene?.playerIds ?? [solo.playerId]).every(id => p.witnesses.includes(id))) &&
           puzzle.hints?.notice;
         const lifted=test.reset && command(boundMove.action)==="lift peg";
-        const choice=!next && !notice && !lock && !solved && (socket || lifted) &&
-          args.plan?.preparation?.puzzles.filter(p=>p.areaId===local?.id).length===1
-          ? socketDecision(puzzle,lifted ? undefined : boundMove.action) : undefined;
+        const single=!next && !notice && !lock && !solved &&
+          args.plan?.preparation?.puzzles.filter(p=>p.areaId===local?.id).length===1;
+        const choice=single && (socket || lifted) ? socketDecision(puzzle,lifted ? undefined : boundMove.action) :
+          single && music && test.kind==="progress" && local && args.plan && heardPuzzleFacts(args.plan,test.index,args.memory,
+            {areaId:local.id,location:local.name,witnesses:args.scene?.playerIds ?? context.party.flatMap(h=>h.playerId ? [h.playerId] : [])},
+            history).length===2 ? clueDecision(puzzle,1) : undefined;
         const result = await ask.execute({playerId:null,question:warning ? warning.question : backup ? backup.question : onward ?
           `Do you take the route to ${onward.name} or stay here to prepare?` :
           remaining ? remaining.question :
           test.kind==="bypassed" ? `How do you proceed after using the backup at ${puzzle.title}?` :
           solved ? `What do you do next at ${local?.name ?? puzzle.title}?` :
-          music ? music : next ? `${next.lead} ${selector ? "Do you check the route first or pull the signal lever now?" : socket ?
+          choice ? choice.question : music ? music : next ? `${next.lead} ${selector ? "Do you check the route first or pull the signal lever now?" : socket ?
             "Do you check that clue before committing, or pull the handle now?" : "Do you follow that lead or try another setting?"}` :
           notice ? `${notice} Do you check a clue first or continue with this setting?` :
-          choice ? choice.question :
           socket ? "The handle is still up. Do you pull it or lift the peg to try another socket?" :
           selector ? "Do you pull the signal lever or change the selection first?" :
           test.reset ? "Which setting do you want to try next?" :
@@ -847,9 +852,8 @@ export async function runDmTurn(args: SkillActions & {
           suggestions:warning ? warning.suggestions : backup ? backup.suggestions : onward ? [`Travel to ${onward.name}`,"Look around"] :
             remaining ? remaining.suggestions :
             solved ? ["Look around","Discuss the next step"] :
-            music ? [next?.suggestion ?? "Compare the clues","Ask for a hint"] :
+            choice ? choice.suggestions : music ? [next?.suggestion ?? "Compare the clues","Ask for a hint"] :
             next ? [next.suggestion,selector ? "Pull the signal lever" : socket ? "Pull the handle" : "Inspect the controls"] :
-            choice ? choice.suggestions :
             socket ? ["Pull the handle","Lift the peg"] : selector ? ["Pull the signal lever","Inspect the selector"] :
             ["Compare the result with the clues",footingTests(puzzle) ? "Ask for a hint" : "Inspect the controls"],suggestionChecks:choice ? choice.suggestions.map(()=>null) : [null,null],
           ...guard,story:{puzzle:test,outcomes:[{action:0,status:"resolved",quote:passage}]}});
