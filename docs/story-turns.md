@@ -270,6 +270,13 @@ the route question. The distinct moving objects test checks both seat
 orders. `helpCommand` preserves the named helper and deadline when
 matching “stop the sliding …” to a prepared intervention.
 
+An independent observer can inspect the supply while a group catch is
+rolled. Keep motion evidence with the observer and avoid repeating the
+exterior description when the catcher already inspected it. On a miss,
+the observer can still see the exterior. A public notice at the destination
+requires a matching authored arrival, readable notice and local landmark.
+See the plural catch and destination notice tests in `prepared-adventure.test.ts`.
+
 `visibleObservation` in `story-director.ts` binds a hands-off look or a
 room-qualified reading only to a unique unconditional arrival observation
 with a matching command. Secondary discoveries use the same subject lookup

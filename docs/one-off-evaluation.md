@@ -1473,6 +1473,33 @@ object's destination. One contradicted an earlier opening and inspection
 after several deferrals. Keep the latter as a severe finding even though
 the final quest proof was valid.
 
+### Christmas pilot repeatability
+
+Batches 32 and 33 used the same clean `59d73d9` revision, version 5,
+four level-3 mixed heroes, Standard, five player profiles, restart and
+listener checks. Each batch used mixed input on seeds 211, 419, 587 and
+691 and custom on 211 and 419. Batch 32 recovered all three affected
+batch-31 profiles without losing a previously clean game. Batch 33
+finished 29/30 clean. Both batches together:
+
+| Input | Clean / scheduled | Correct and valid | Selected suggestions executable | Narration / payoff | p95 response |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mixed | 40/40 | 434/436 | 400/400 | 4.80 / 4.88 | 79 ms |
+| Custom | 19/20 | 174/180 | — | 4.40 / 4.85 | 7,207 ms |
+
+The missing custom ending was a rejected group catch beside an inspection,
+before the battle. Preserve it in the denominator. No severe reviews.
+Every encountered listener puzzle was solved unaided (59/59). Every
+battle gave each hero an action opportunity and ended in victory (59/59).
+Repeated seeds are not independent combat trials. Standard remains easier
+than the target. Custom adjudication and narration remain below target.
+Both mixed objections concerned withholding a deduction. Keep them scored.
+The subsequent opening fixes have targeted replay coverage only.
+
+Use mixed input for [two independent adult rehearsals](christmas-rehearsal.md).
+These simulations cannot establish enjoyment, comprehension by children,
+duration, or the rate of games needing manual host intervention.
+
 Historical replay on `2cdb6fc` covered 4,078 saved turns from rounds
 18–27, 29, 30b and 31–39. Sixteen differences remained, identical to the
 previous pass. Ten concern saved state (step wording or grouping, opposition,

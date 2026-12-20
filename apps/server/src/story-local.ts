@@ -120,10 +120,8 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
       [items.outside,items.inside,items.arrival,items.motion,items.concealed].some(s=>s && superseded(memory,s))) return;
   const parsed=actions.map(a=>groupInspection(area,a.text) ? {kind:"group" as const} : movingRequest(items,area.name,a.text));
   const group=parsed.findIndex(p=>p?.kind==="group");
-  const splitCatch=group!==-1 && parsed.length===2 && parsed[1-group]?.kind==="catch";
   if(group!==-1 && parsed.some((p,i)=>i!==group && p?.kind!=="follow" &&
-      !splitCatch &&
-      !(p?.kind==="observe" && parsed.length===2 && groupInspection(area,actions[group].text)?.motion))) return;
+      !(parsed.length===2 && (p?.kind==="catch" || p?.kind==="observe")))) return;
   const groupRoll=group===-1 ? undefined : results.find(r=>r.playerId===actions[group].playerId);
   const caughtMotion=group!==-1 && groupInspection(area,actions[group].text)?.motion && groupRoll?.success;
   // Two people reaching for the nearest object may mean the same one.
@@ -138,7 +136,7 @@ function movingItemRound({plan,area,memory,actions,results}:LocalRound,names:str
     parsed.findIndex(p=>p?.kind==="observe" && p.destination) : -1;
   const motion=(index:number)=>route!==-1 ? (index===route ? items.motion : undefined) :
     motionReaders.length===2 && actions.length===2 && details.length===2 ? details[index] : items.motion;
-  const exteriorSeen=parsed.some((p,i)=>p?.kind==="catch" && p.verb && p.verb!=="open" &&
+  const exteriorSeen=groupRoll?.success && !caughtMotion || parsed.some((p,i)=>p?.kind==="catch" && p.verb && p.verb!=="open" &&
     results.some(r=>r.playerId===actions[i].playerId && r.success));
   const outcomes:NonNullable<StoryUpdate["outcomes"]>=[];
   for(const [action,a] of actions.entries()) {

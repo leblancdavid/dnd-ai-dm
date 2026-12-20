@@ -248,7 +248,7 @@ test("a plural catch and inspection needs the group check and cannot grant indiv
     if(plural==="bottles") {
       Object.assign(area.movingItems!,{plural,singular:"bottle",direction,destination:"the mill",
         arrival:"The bottles drift past a small rock.",outside:"The label shows a tiny blue boat.",
-        motion:"Each tug sends ripples toward the mill.",topics:["the strange pull"]});
+        motion:"Each tug sends ripples toward the mill. The corks are floating beside the wheel.",topics:["the strange pull","where the cork went","the missing corks"]});
       Object.assign(plan.mainStory.milestones[0].skillChallenges![0],{commands:["Catch the bottles"],
         success:"The bottles stay intact.",setback:"The bottles drift away."});
       Object.assign(plan.preparation!.branches![0],{commands:["Catch the bottles"],subject:plural});
@@ -295,6 +295,8 @@ test("a plural catch and inspection needs the group check and cannot grant indiv
     }
     for(const [catcher,requests] of [
       [1,[`Follow the sliding ${plural} ${direction}.`,`Catch and inspect the ${plural} sliding ${direction}.`]],
+      [0,[`Catch and inspect the ${direction}-sliding ${plural}.`,
+        `Examine the ${direction}-sliding ${plural} for clues to where the ${plural==="bottles"?"corks":"lights"} went.`]],
       [0,[`Catch the sliding ${plural} and inspect what is pulling them ${direction}.`,
         `Examine the ${plural} sliding ${direction} for a clue to ${area.movingItems!.topics![0]}.`]],
     ] as const) {
@@ -761,7 +763,7 @@ test("an opening witness can answer custom questions and attempt a requested cat
     const deadline=`Ask ${helper} to stop the ${plural} before they reach ${destination}.`;
     const other=helper==="Jo"?deadline:`Ask ${helper} to stop the ${plural} before they reach the icing.`;
     const sliding=deadline.replace(`the ${plural}`,`the sliding ${plural}`);
-    for(const texts of [[deadline,other],[other,other],[other,sliding],[sliding,sliding]]) {
+    for(const texts of [[deadline,other],[other,other],[other,sliding],[sliding,sliding],[other.replace("the icing","the pink icing"),other]]) {
       const {memory,round,proposal}=prepare(2,destination,emptyMemory(),texts);
       assert.ok(proposal?.kind==="decision");
       const turn={plan,progress,memory,party,view,round,stages:[],victory:false,privateTurn:false,
@@ -908,6 +910,33 @@ test("compatible cleanup saves both changes and leaves conflicting uses for adju
       assert.equal(prepare(second,after,first).proposal,undefined);
     }
     assert.equal(prepare(clear+" if safe",emptyMemory(),both).proposal,undefined);
+  }
+});
+
+test("two readers at a moving supply's destination hear the same complete public notice",async()=>{
+  const generated=await generateScenario(christmas);
+  const {plan}=generated,area=plan.areas[0],party=benchmarkParty(2,3,BENCHMARK_PARTY);
+  const witnesses=party.map(h=>h.playerId!),view={areaId:area.id,location:area.name,witnesses};
+  const progress=campaignLobby(christmas,generated).play.progress!;
+  const notice=area.observations!.find(o=>o.steadyToRead)!;
+  for(const [place,label] of [["cake stall","delivery list"],["ferry dock","timetable"]]) {
+    if(place==="ferry dock") {
+      Object.assign(area.movingItems!,{destination:`the ${place}`,arrival:"A timetable flaps above the landing."});
+      Object.assign(notice,{subjects:[label],commands:["Read the timetable"],finding:"The ferry leaves at noon. The last crossing is at dusk."});
+    }
+    const memory=emptyMemory();
+    const actions=party.map((h,i)=>({characterId:h.id,playerId:witnesses[i],actionId:`read-${i}`,
+      text:`Read the ${label} ${i?"beside":"at"} the ${place}.`}));
+    const round={actions,party:true,results:[]};
+    trackActions(memory,area.name,round,undefined,undefined,false,false,witnesses,party.map(h=>h.name));
+    const p=localProposal({plan,area,memory,party,actions,results:[],settled:new Set(),battleWon:false,puzzleScene:false});
+    assert.ok(p?.kind==="decision");
+    const turn={plan,progress,memory,party,view,round,stages:[],victory:false,privateTurn:false,
+      text:p.text,update:p.prompt.story,question:p.prompt.question};
+    assert.ok(assessTurn(turn).accepted);
+    const saved=commitTurn(turn,true);
+    assert.equal(saved.actions?.filter(a=>a.evidence?.includes(notice.finding)).length,2);
+    assert.equal(preparedObservation(plan,area.id,emptyMemory(),`Read the ${label} beside the castle.`,"Ada"),undefined);
   }
 });
 

@@ -52,6 +52,14 @@ export function observationSubject(plan:CampaignPlan,memory:NarrativeMemory|unde
 
 function visibleObservation(area:CampaignPlan["areas"][number],text:string) {
   const request=text.trim().replace(/[.!]$/,"").toLowerCase();
+  const notice=request.match(/^read the ([\p{L} -]+) (?:at|beside) (the [\p{L} -]+)$/u);
+  if(notice && notice[2]===area.movingItems?.destination && !interpret(notice[1]).clarify) {
+    const matches=area.observations?.filter(o=>o.kind==="read" && !o.requires && o.steadyToRead &&
+      o.subjects[0].toLowerCase()===notice[1] && o.commands?.some(c=>c.toLowerCase()===`read the ${notice[1]}`) &&
+      area.movingItems?.arrival.toLowerCase().includes(` ${notice[1]} `));
+    if(matches?.length===1) return matches[0];
+    return;
+  }
   // Require an authored watch command. A static description of a detail
   // alone cannot establish what happens to it.
   const watch=request.match(/^(?:inspect|examine) the ([\p{L} -]+) and watch what happens to the ([\p{L} -]+)$/u);

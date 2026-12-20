@@ -14,9 +14,13 @@ const normalize=(s:string)=>s.trim().replace(/[.!]$/,"").replace(/’/g,"'").toL
 // and deadline when comparing the submission with an authored command.
 export function helpCommand(items:Supply|undefined,text:string) {
   const line=normalize(text);
-  if(!items || !/^ask [\p{L} ’'-]+ to stop the sliding /u.test(line)) return line;
-  return line.replace(` to stop the sliding ${items.plural} before they reach `,
+  if(!items || !/^ask [\p{L} ’'-]+ to stop the /u.test(line)) return line;
+  const request=line.replace(` to stop the sliding ${items.plural} before they reach `,
     ` to stop the ${items.plural} before they reach `);
+  const hazard=items.hazard && normalize(items.hazard);
+  if(hazard && request.endsWith(` to stop the ${items.plural} before they reach the ${hazard}`))
+    return request.slice(0,-hazard.length)+hazard.split(" ").at(-1);
+  return request;
 }
 
 // A plural interception needs the plan's group check. Never treat a
@@ -98,6 +102,12 @@ export function movingRequest(items:Supply,location:string,input:string):Request
   const topics=items.topics?.map(normalize).filter(s=>/^[\p{L} '-]+$/u.test(s) &&
     !/\b(?:and|or|if|then|unless|without|before|after)\b/i.test(s)) ?? [];
   const purposes=[""," for clues"," for a clue"," for a cause or clue"," for what is moving them",
+    ...topics.flatMap(topic=>{
+      const noun=topic.match(/^where the (\p{L}+) went$/u)?.[1];
+      if(!noun) return [];
+      const forms=topics.includes(`the missing ${noun}s`) ? [topic,`where the ${noun}s went`] : [topic];
+      return forms.flatMap(t=>[` for clues to ${t}`,` for a clue to ${t}`]);
+    }),
     ...topics.flatMap(topic=>[` for a clue to ${topic}`,` for a visible connection to ${topic}`,
        ` for a source of ${topic}`,` for the cause of ${topic}`,` to investigate ${topic}`])];
   const catchOne=text.match(/^catch and (open|inspect|examine) (.+)$/);
