@@ -170,6 +170,14 @@ This completes historical coverage of all 36 combinations across
 revisions. It does not qualify any single revision or establish that
 the current editable briefs reliably generate playable games.
 
+Two frozen four-hour Snow Globe retests at `9c2efaf` ended early
+with severe reviews, before reaching the earlier trouble spots.
+Both had two players choosing the same checked action. One rejection
+confused a hero with a distant resident of the same given name; the
+other treated balancing a tray as keeping it. Reconstructing the
+two turn receipts checks the validators only. Keep both failed games
+in the results even when those reconstructions pass.
+
 Version 15 retries a ChatGPT transport interruption once within the
 original postgame request deadline. `group.err` records `retryTransport`.
 The first complete result stands, including a low grade or failed solve.

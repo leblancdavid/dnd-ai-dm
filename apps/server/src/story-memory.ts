@@ -777,11 +777,14 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
       if(names.length>1) for(const o of update.outcomes ?? []) {
         const id=actorIds[o.action];
         const hero=id && party.find(h=>h.playerId===id);
-        if(!hero || !view.witnesses.includes(id) || hero.hp<=0 || o.status!=="resolved") continue;
+        if(!hero || !view.witnesses.includes(id) || hero.hp<=0 || !["resolved","success","failure"].includes(o.status)) continue;
         const actor=characterNarrationName(hero,party);
         if(command(actor)!==names[1] || !o.quote.startsWith(`${actor} asks `)) continue;
-        const target=command(intents[o.action] ?? "").match(/^ask (\p{L}+) (?:where|who|why|when|how|what|whether|about)\b/u);
+        const request=command(intents[o.action] ?? "");
+        const passage=request.match(/^ask (\p{L}+) for passage$/u);
+        const target=passage ?? (o.status==="resolved" && request.match(/^ask (\p{L}+) (?:where|who|why|when|how|what|whether|about)\b/u));
         if(!target || !command(o.quote).startsWith(`${names[1]} asks ${target[1]} `)) continue;
+        if(passage && !`${command(o.quote)} `.startsWith(`${names[1]} asks ${target[1]} for passage `)) continue;
         dialogue=dialogue.replace(o.quote,()=>o.quote.slice(actor.length));
       }
       const actsHere = dialogueHere(dialogue,names) || dialogue.split(/(?<=[.!?])\s+/).some(s=>{

@@ -122,6 +122,8 @@ export function custodyLabel(memory:NarrativeMemory | undefined,item:string) {
 }
 
 export function nonPossessive(verb:string,object:string) {
+  // Keeping a load level describes its posture, not its owner.
+  if (/^keeps?$/.test(verb) && /^(?:(?:it|them) level|(?:[\p{L}-]+ ){1,5}(?:steady|balanced|upright))$/u.test(object)) return true;
   if (/^gives?$/.test(verb) && (object==="first aid" || aidRequest(`give ${object}`))) return true;
   if (/^gives?$/.test(verb) && /^(?:their|his|her|my|our|your) names?(?: for [\p{L} ]+)?$/u.test(object)) return true;
   if (/^keeps?$/.test(verb) && /^(?:clear(?: of\b.*)?|[\p{L} -]+ clear of [\p{L} -]+)$/u.test(object)) return true;

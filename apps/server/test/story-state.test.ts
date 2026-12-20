@@ -2068,6 +2068,12 @@ test("a private speech citation cannot move a local witness or publish their rep
   assert.match(ask(`${question} Mara replies, “It was here.”`)!,/arrival/);
   assert.match(ask(question,"Ask the bakers where they saw the boat.")!,/arrival/);
   assert.match(ask(question.replace("Mara",plan.npcs[0].name))!,/arrival/);
+  const appeal=(quote:string,intent="Ask the sailors for passage")=>checkStoryUpdate(
+    {outcomes:[{action:0,status:"failure",quote}]},quote,plan,gone,view,[],namesake,[intent],["a"]);
+  const refused="Mara asks the sailors for passage, but they refuse.";
+  assert.equal(appeal(refused),null);
+  assert.match(appeal(`${refused} Mara replies, “Go home.”`)!,/arrival/);
+  assert.match(appeal(refused,"Ask the bakers for passage")!,/arrival/);
   const relay="Ben tells Iris that Mara says the grain is ready.";
   assert.equal(checkStoryUpdate({},relay,plan,gone,view,[]),null);
   assert.match(checkStoryUpdate({},`${relay} Mara nods.`,plan,gone,view,[])!,/arrival/);
@@ -2333,6 +2339,13 @@ test("matching hospitality requests require one witnessed gift, not a conflict o
   assert.ok(check());
   assert.ok(conflict(actions.map(a=>({...a,text:"Give Mara the bowl of soup."}))));
   assert.ok(conflict(actions.map(a=>({...a,text:"Give Mara a silver key."}))));
+});
+
+test("keeping a load level is distinct from keeping the load",()=>{
+  for(const object of ["it level","the basket steady","the mast upright"])
+    assert.equal(transfer(`Keep ${object}.`),undefined);
+  assert.ok(transfer("Keep the basket."));
+  assert.ok(transfer("Keep the spirit level from Ben."));
 });
 
 test("matching stair descents are movement and cannot open a custody dispute",()=>{
