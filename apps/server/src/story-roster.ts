@@ -22,21 +22,25 @@ export function earnedTeamBonus(state:CombatState,byRound:number) {
 
 /** Public handoff for a local, mandatory battle. Caller verifies that the
  * station has just opened and no prior encounter or preparation is pending. */
-export function battleWarning(plan:CampaignPlan,areaId:string,station:number,size:number) {
+export function battleWarning(plan:CampaignPlan,areaId:string,station:number,size:number,
+  canInspect?:(text:string)=>boolean) {
   const climax=plan.mainStory.climax,battle=climax?.requiredBattle;
   const warning=battle?.warning;
   if (!warning || !climax || battle.afterPuzzle!==station || plan.length!=="one-off" ||
       plan.encounters[climax.encounterIndex]?.areaId!==areaId ||
-      plan.preparation?.puzzles[station]?.areaId!==areaId ||
-      !plan.areas.find(a=>a.id===areaId)?.observations?.some(o=>!o.requires &&
-        (o.kind==="read" || o.kind==="inspect") && o.commands?.includes(warning.inspect))) return;
+      plan.preparation?.puzzles[station]?.areaId!==areaId) return;
+  const commands=plan.areas.find(a=>a.id===areaId)?.observations?.flatMap(o=>!o.requires &&
+    (o.kind==="read" || o.kind==="inspect") ? o.commands ?? [] : []) ?? [];
+  const inspect=commands.includes(warning.inspect) ? warning.inspect : canInspect && commands.find(canInspect);
+  if(!inspect) return;
   const count=rosterView(plan,climax.encounterIndex,size).opponentCount;
   if (!count || !warning.text.includes("{count}")) return;
   const bonus=teamBonus(plan.encounters[climax.encounterIndex],size);
   const text=warning.text.replaceAll("{count}",String(count))+
     (bonus ? ` ${bonus.goal}, and ${bonus.reward}` : "");
   if (contradictsRoster(text,count)) return;
-  return {warning:text,question:warning.question,suggestions:[warning.confront,warning.inspect]};
+  return {warning:text,question:inspect===warning.inspect ? warning.question : "How do you respond to the threat?",
+    suggestions:[warning.confront,inspect]};
 }
 
 // Saved plans can describe several table sizes in one paragraph. Select

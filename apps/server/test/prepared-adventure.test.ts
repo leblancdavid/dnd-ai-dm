@@ -13,7 +13,7 @@ import { assessTurn, commitTurn } from "../src/story-replay";
 import { reviewCampaignEncounters } from "../src/campaign-encounter-review";
 import { campaignLobby } from "../src/campaign-lobby";
 import { agreedTravel } from "../src/story-journey";
-import { preparedObservation } from "../src/story-director";
+import { confrontationMenu, preparedObservation } from "../src/story-director";
 import { checkStoryUpdate, puzzlePromptError, rememberScene } from "../src/story-memory";
 import { loadAdventure } from "../src/prepared-adventure";
 import { generateScenario } from "../src/scenario";
@@ -704,6 +704,21 @@ test("the Christmas rail needs a shared solve and never survives the bypass",asy
   assert.equal(battleWarning(plan,"shop",0,2),undefined);
   assert.match(battleWarning(plan,"tower",0,2)!.warning,/3 tin guards/);
   assert.doesNotMatch(battleWarning(plan,"tower",0,5)!.warning,/toy band/);
+  const revised=structuredClone(plan);
+  const warning=revised.mainStory.climax!.requiredBattle!.warning!;
+  warning.inspect="Inspect the absent ladder";
+  const tower=revised.areas.find(a=>a.id==="tower")!;
+  const reading={kind:"read" as const,subjects:["notice"],commands:["Read the notice"],
+    finding:"The notice lists the tower's opening hours.",question:"What do you examine in the tower?",
+    suggestions:["Look around","Step back"]};
+  tower.observations=[reading];
+  const menu=()=>confrontationMenu(revised,"tower",0,2,memory,witnesses);
+  assert.deepEqual(menu()?.suggestions,[warning.confront,"Read the notice"]);
+  assert.equal(menu()?.warning,battleWarning(plan,"tower",0,2)?.warning);
+  tower.observations=[{...reading,requires:"The ladder falls."}];
+  assert.equal(menu(),undefined);
+  tower.observations=[{...reading,kind:"collect"}];
+  assert.equal(menu(),undefined);
   for(const n of [6,7,8])
     assert.match(battleWarning(plan,"tower",0,n)!.warning,/3 tin guards.*round 4.*toy band/);
   const view={areaId:"tower",location:"Star Tower",witnesses};

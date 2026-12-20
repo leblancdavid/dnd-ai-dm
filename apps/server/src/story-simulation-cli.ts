@@ -22,7 +22,7 @@ import { env } from "./env";
 import { mockScenario } from "./mock-scenario";
 import { generateScenario } from "./scenario";
 import { commitsChoice, preparedMove, preparedPassage, writtenClue } from "./story-puzzles";
-import { branchEffects, climaxArea, combatChallenge, record, retireOpposition } from "./story-director";
+import { branchEffects, climaxArea, combatChallenge, confrontationMenu, record, retireOpposition } from "./story-director";
 import { resolveSkillCheck } from "./exploration-checks";
 import { buildTools, type ToolContext } from "./tools";
 import { checkStoryUpdate, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "./story-memory";
@@ -39,7 +39,7 @@ import { followThrough, objectiveCommand, prematureEndingClaim, repeatedState } 
 import { authoredCheck, availableCover, heroStatus, preparedBenefits, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
 import { earlierEncounterHere, finaleHere, progressionQuestion, progressionTrace, settledPuzzles, storyProgression, waitingFor } from "./story-progression";
 import { journalHash, restartStory } from "./story-restart";
-import { battleWarning, contradictsRoster, rosterView, unavailableCover } from "./story-roster";
+import { contradictsRoster, rosterView, unavailableCover } from "./story-roster";
 import { storyLanguageGuidance } from "./story-language";
 import { auditInstructions, intentAuditSchema } from "./story-intent-audit";
 
@@ -416,7 +416,7 @@ async function* playtest(): AsyncGenerator<Beat> {
       const station=plan.mainStory.climax?.requiredBattle?.afterPuzzle;
       const authored=step.phase==="final-battle" && station!==undefined &&
         memory.mechanisms?.some(m=>m.index===station && m.outcome && players.every(p=>m.witnesses?.includes(p.id)))
-        ? battleWarning(plan,area.id,station,party.length) : undefined;
+        ? confrontationMenu(plan,area.id,station,party.length,memory,players.map(p=>p.id)) : undefined;
       const intro=authored ?? (finale || plan.encounters[encounterIndex].prep?.partyVariants?.length
         ? await introduceOpposition(encounterIndex)
         : {warning:rosterView(plan,encounterIndex,party.length).setup,

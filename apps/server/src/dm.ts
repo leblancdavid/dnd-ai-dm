@@ -55,9 +55,9 @@ import { finaleHere, remainingControls, settledPuzzles, storyProgression } from 
 import { actorMention, objectivePassage, command, followThrough, introductionQuestion, introExchange, subjectMatch, thwarted, matchesAction, objectiveCommand, interpret, witnessedResult, spokenQuestion, resemblesObjective, words } from "./story-intent";
 import { bypassDecision, compareHeardClues, comparisonQuestion, inspectControls, inspectPreview, keyClarification, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, puzzleQuestion, relatedRecollection, selectorTerms, socketClarification, socketDecision, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, sharedServing, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
-import { climaxArea, heardPuzzleFacts, localContacts, preparedObservation, puzzleLead, questionLead, requestedServing, witnessedReplies } from "./story-director";
+import { climaxArea, confrontationMenu, heardPuzzleFacts, localContacts, preparedObservation, puzzleLead, questionLead, requestedServing, witnessedReplies } from "./story-director";
 import { deferredOutcomes, interruptedExchange, sharedRequest, unansweredRound } from "./story-round";
-import { battleWarning, rosterView } from "./story-roster";
+import { rosterView } from "./story-roster";
 import { unavailableStations } from "./story-route";
 import { inputDecision } from "./story-puzzles";
 
@@ -790,7 +790,8 @@ export async function runDmTurn(args: SkillActions & {
         const warning=solved && args.plan && local && !args.scene && args.battleWon===false &&
           step?.phase==="final-puzzle" && step.puzzle===test.index &&
           storyProgression(args.plan,args.memory,new Set([...settled,test.index]),local.id).phase==="final-battle"
-          ? battleWarning(args.plan,local.id,test.index,context.party.filter(h=>h.playerId).length) : undefined;
+          ? confrontationMenu(args.plan,local.id,test.index,context.party.filter(h=>h.playerId).length,
+              args.memory,context.party.flatMap(h=>h.playerId ? [h.playerId] : []),solo.actionId) : undefined;
         const narration=orient ? `${mechanic.orientation}\n\n${passage}` : warning ? `${passage}\n\n${warning.warning}` : passage;
         onEvent({type:"text",value:narration});
         const onward = solved && args.plan && local && args.battleWon === false &&

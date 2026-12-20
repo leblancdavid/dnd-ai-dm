@@ -8,7 +8,7 @@ import { freeEvidence, witnessClue, witnessReply, writtenClue } from "./story-pu
 import { servingQuote, sharedServing } from "./story-operations";
 import { groupInspection, helpCommand } from "./moving-items";
 import { inspectedGroupResult, preparedBenefits } from "./story-benefits";
-import { earnedTeamBonus, teamBonus } from "./story-roster";
+import { battleWarning, earnedTeamBonus, teamBonus } from "./story-roster";
 
 type View = { areaId?: string | null; location: string; witnesses: string[] };
 type Entry = NonNullable<NarrativeMemory["ledger"]>[number];
@@ -143,6 +143,14 @@ export function publicAnswers(plan:CampaignPlan,memory:NarrativeMemory|undefined
     });
     return asked.length ? [{actions:asked,speaker:o.subjects[0],account:o.finding}] : [];
   }) ?? [];
+}
+
+// An unmatched inspection label shouldn't discard a roster-correct warning.
+// A replacement must be playable here without a roll or a state change.
+export function confrontationMenu(plan:CampaignPlan,areaId:string,station:number,size:number,
+  memory:NarrativeMemory|undefined,audience:string[],actionId?:string) {
+  return battleWarning(plan,areaId,station,size,text=>!!audience.length &&
+    !!preparedObservation(plan,areaId,memory,text,"Hero",actionId,audience));
 }
 
 /** Prepared first observations and witnessed recalls. Changes and danger need adjudication. */

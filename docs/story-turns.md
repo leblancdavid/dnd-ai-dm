@@ -646,6 +646,13 @@ from unconditional findings. Keep timing clauses intact and apply current
 state before describing anything. This lookup does not grant a discovery.
 See the folded flag and whistle cases in `story-endurance.test.ts`.
 
+`confrontationMenu` keeps an authored battle warning when its inspection
+label is missing from the local commands but another unconditional read
+or inspection passes `preparedObservation`. Both live turns and the
+simulation use this check. Throwing away the whole warning previously
+let a replacement narration award unearned cover. See the tower notice
+test in `prepared-adventure.test.ts` for gated and collection exclusions.
+
 “Lift the peg, place it in the middle socket, and pull the handle” is a
 single submission on a board with a free lift and a seated peg. Check the
 prior setting before evaluating the placement and pull. Apply the same rule
