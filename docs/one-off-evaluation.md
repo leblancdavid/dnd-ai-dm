@@ -86,6 +86,12 @@ committed it. Preserve those failed trials. Across the four games,
 executable, and no review was severe. Narration, coherence and pacing
 averaged 4, payoff 4.25. This was a targeted run, not a catalog estimate.
 
+Version 16 adds Spare the Dying to the single public spell requests
+handled by `simulationHealing`. The live resolver checks known cantrips
+including class defaults. A stable hero remains unconscious at zero HP;
+this cannot fulfill a deferred healing request. See `story-simulation-healing.test.ts`.
+Keep version 15 runs separate in paired comparisons.
+
 Version 15 retries a ChatGPT transport interruption once within the
 original postgame request deadline. `group.err` records `retryTransport`.
 The first complete result stands, including a low grade or failed solve.

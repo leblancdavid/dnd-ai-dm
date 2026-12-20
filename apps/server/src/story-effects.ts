@@ -31,13 +31,13 @@ type RoundEffects = {
 };
 
 export function healingRequest(party:Character[],action:SkillCheckRound["actions"][number],witnesses:string[]) {
-  const match=/^(?:cast|use) (cure wounds|healing word) on ([\p{L} ’'-]+)[.!]?$/iu.exec(action.text.trim());
+  const match=/^(?:cast|use) (cure wounds|healing word|spare the dying) on ([\p{L} ’'-]+)[.!]?$/iu.exec(action.text.trim());
   if(!match || action.plannedCheck || action.operation || !witnesses.includes(action.playerId)) return;
   const casters=party.filter(h=>h.playerId===action.playerId);
   const targets=party.filter(h=>h.playerId && witnesses.includes(h.playerId) &&
     h.name.toLowerCase()===match[2].toLowerCase());
   if(casters.length!==1 || targets.length!==1) return;
-  return {caster:casters[0],target:targets[0],spell:match[1].toLowerCase()==="cure wounds" ? "cure_wounds" : "healing_word"};
+  return {caster:casters[0],target:targets[0],spell:match[1].toLowerCase().replaceAll(" ","_")};
 }
 
 const healingCast=z.object({ok:z.literal(true),spell:z.string(),casterId:z.string(),targetId:z.string(),

@@ -40,6 +40,32 @@ test("public healing uses the declared caster and spends once across retries",as
   assert.ok(context.party[2].hp>0);
 });
 
+test("Spare the Dying stabilizes once without a slot, waking the patient or healing",()=>{
+  const {context,action,cast,witnesses,caster}=setup();
+  caster.slotsUsed=[4,2];
+  action.text="Cast Spare the Dying on Lin";
+  const input={...cast,spell:"spare_the_dying" as const};
+  const care=simulationHealing(context,[action],witnesses)!;
+  assert.equal(care.tool.resolve({...input,slotLevel:1}).ok,false);
+  const first=care.tool.resolve(input);
+  assert.ok(first.ok,JSON.stringify(first));
+  assert.equal(care.tool.resolve(input),first);
+  assert.equal(context.party[2].life?.status,"stable");
+  assert.equal(context.party[2].hp,0);
+  assert.deepEqual(context.party[1].slotsUsed,[4,2]);
+  assert.equal(simulationHealing(context,[action],witnesses)!.tool.resolve(input).ok,false);
+});
+
+test("an unknown cantrip cannot stabilize a dying patient",()=>{
+  const {context,action,cast,witnesses,caster}=setup();
+  caster.cantrips=["sacred_flame"];
+  action.text="Use Spare the Dying on Lin.";
+  const care=simulationHealing(context,[action],witnesses)!;
+  assert.equal(care.tool.resolve({...cast,spell:"spare_the_dying"}).ok,false);
+  assert.equal(care.receipt(),undefined);
+  assert.equal(context.party[2].life,undefined);
+});
+
 test("no healing on speculation, ambiguous patients, missing seats or exhausted slots",()=>{
   const {context,action,cast,witnesses,other,caster}=setup();
   const attempt=()=>simulationHealing(context,[action],witnesses);

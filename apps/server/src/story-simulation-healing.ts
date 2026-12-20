@@ -22,7 +22,7 @@ export function simulationHealing(context:ToolContext,actions:Submission[],witne
   const resolve=(input:Parameters<typeof tool.resolve>[0])=>{
     if(input.casterId!==caster.id || input.targetId!==targetId || input.spell!==spell ||
         Object.entries(input).some(([key,value])=>value!=null && !["casterId","targetId","spell","slotLevel"].includes(key)) ||
-        input.slotLevel!==undefined && input.slotLevel!==1)
+        input.slotLevel!==undefined && (spell==="spare_the_dying" || input.slotLevel!==1))
       return fail("Use the declared healing spell, caster and patient at base level.");
     if(receipt) return receipt;
     const result=tool.resolve(input);
