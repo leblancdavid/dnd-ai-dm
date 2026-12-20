@@ -8,7 +8,7 @@ import { freeEvidence, witnessClue, witnessReply, writtenClue } from "./story-pu
 import { gatheredShares, servingQuote, sharedServing } from "./story-operations";
 import { groupInspection, helpCommand } from "./moving-items";
 import { inspectedGroupResult, preparedBenefits } from "./story-benefits";
-import { battleWarning, challengeAtVictory, earnedTeamBonus, teamBonus } from "./story-roster";
+import { arrivalDescription, battleWarning, challengeAtVictory, earnedTeamBonus, teamBonus } from "./story-roster";
 
 type View = { areaId?: string | null; location: string; witnesses: string[] };
 type Entry = NonNullable<NarrativeMemory["ledger"]>[number];
@@ -190,7 +190,8 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
   if (/[?;"“”]|[.!]\s*\S/.test(intent)) return;
   const lift = command(intent).match(/^(?:carefully )?lift ((?:\p{L}+ ){0,2}(\p{L}+))(?: (?:and |to )(?:inspect|look|check) (behind|under|beneath|underneath)(?: it)?)?$/u);
   const survey=surveyRequest(intent);
-  const area = plan.areas.find(a => a.id === areaId);
+  const site = plan.areas.find(a => a.id === areaId);
+  const area = site && {...site,description:arrivalDescription(plan,site)};
   const explicit=area && publicInspection(area,intent);
   if(explicit?.subjects[0].includes(" and ") && explicit.subjects[0].split(" and ").some(s=>
       memory?.world?.some(f=>command(f.subject)===command(s)) || memory?.custody?.some(c=>command(c.item)===command(s)))) return;

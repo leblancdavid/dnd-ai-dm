@@ -41,7 +41,7 @@ import { followThrough, objectiveCommand, prematureEndingClaim, repeatedState } 
 import { authoredCheck, availableCover, heroStatus, preparedBenefits, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
 import { earlierEncounterHere, finaleHere, progressionQuestion, progressionTrace, settledPuzzles, storyProgression, waitingFor } from "./story-progression";
 import { journalHash, restartStory } from "./story-restart";
-import { contradictsRoster, rosterView, unavailableCover } from "./story-roster";
+import { arrivalDescription, contradictsRoster, rosterView, unavailableCover } from "./story-roster";
 import { storyLanguageGuidance } from "./story-language";
 import { auditInstructions, intentAuditSchema } from "./story-intent-audit";
 
@@ -571,7 +571,8 @@ async function* playtest(): AsyncGenerator<Beat> {
       emit({travel:{from:area.id,to:id,carried:passengers.map(h=>h.name),arrivals:crossing},passage:memory.passages?.[priorCount]});
       const arrivalStart = history.length;
       const firstVisit = !before.visitedAreaIds.includes(id);
-      append(`${travelers.walkers} ${travelers.verb} from ${area.name} to ${exit.name}${travelers.carrying}. ${crossing.length ? crossing.join(" ") : exit.description}${firstVisit ? ` ${plan.areas.find(a => a.id === id)!.description}` : ""}`);
+      const description=firstVisit ? arrivalDescription(plan,plan.areas.find(a=>a.id===id)!) : "";
+      append(`${travelers.walkers} ${travelers.verb} from ${area.name} to ${exit.name}${travelers.carrying}. ${crossing.length ? crossing.join(" ") : exit.description}${firstVisit ? ` ${description}` : ""}`);
       const settled = settledPuzzles(memory, travel.progress);
       const blocked=blockedStations(plan,memory,settled);
       const puzzle = plan.preparation?.puzzles.find((p,index) => p.areaId === id && !settled.has(index) && !blocked.has(index) &&

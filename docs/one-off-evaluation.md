@@ -107,6 +107,14 @@ including class defaults. A stable hero remains unconscious at zero HP;
 this cannot fulfill a deferred healing request. See `story-simulation-healing.test.ts`.
 Keep version 15 runs separate in paired comparisons.
 
+Three frozen four-hour trials at `c48cd21` (version 16) verified all
+three endings with 55/55 correct and valid intentions, 52/52 executable
+suggestions, 12/12 unaided solves and no severe reviews. Nutcracker
+and Snow Globe were clean. Reindeer disclosed the concealed opposition
+in its saved arrival description. Narration, coherence and payoff each
+averaged 4; pacing averaged 3.67. These runs reused plans and cannot
+establish fresh generation reliability.
+
 Version 15 retries a ChatGPT transport interruption once within the
 original postgame request deadline. `group.err` records `retryTransport`.
 The first complete result stands, including a low grade or failed solve.

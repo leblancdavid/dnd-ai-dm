@@ -17,7 +17,7 @@ import { characterNarrationName } from "./story-narration";
 import { unansweredQuote } from "./story-round";
 import { openingQuestionsOnly } from "./moving-items";
 import { blockedStations, clearedGuard, encounterPassage, guardedApproach, nextBattle, openedDestination, travelObstacle } from "./story-route";
-import { rosterView } from "./story-roster";
+import { arrivalDescription, rosterView } from "./story-roster";
 import { clauses, interactions, transfer } from "./story-operations";
 import { audiencePace, oneOffDirection } from "./one-off";
 
@@ -315,7 +315,7 @@ export function scenePacket(plan: CampaignPlan, area: CampaignPlan["areas"][numb
   if (cached) return cached;
   const conversation = mode === "conversation";
   const packet = JSON.stringify({
-    mode, location: area.name, description: area.description, discovery: area.discovery,
+    mode, location: area.name, description: arrivalDescription(plan,area), discovery: area.discovery,
     continuity:conversation ? "Keep witnessed reactions and earlier answers true. Someone who reacted to a sound can be unsure of its words or source without denying they heard it." : undefined,
     geography: conversation ? undefined : area.geography,
     people: plan.npcs.flatMap((n,i) => n.areaId === local ?

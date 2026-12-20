@@ -379,6 +379,7 @@ import { consistencyError, rememberOpening, rememberScene, viewpoint, type Story
 import { closingTurn, endingError, decisionKey, emptyMemory, openAction, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, victoryDecision, withdrawCheck } from "./story-state";
 import { preparedMove, preparedPassage, writtenClue } from "./story-puzzles";
 import { achieved, combatChallenge, linkEffects, preparedObservation, record, retireOpposition } from "./story-director";
+import { arrivalDescription } from "./story-roster";
 import { objectivePassage } from "./story-intent";
 import { env } from "./env";
 import { httpOrigin, localNetwork } from "./lan";
@@ -3293,7 +3294,7 @@ app.patch("/api/table/progress", async (request, reply) => {
     const menu=firstArrival(play,rosterIds(players),recap || undefined);
     if (menu && openDecision(play,menu,players,true)) {
       const area=play.plan?.areas.find(a=>a.id===command.areaId);
-      if (area) cue.unshift(area.description);
+      if (area && play.plan) cue.unshift(arrivalDescription(play.plan,area));
       if (!cue.includes(menu.question)) cue.push(menu.question);
     }
   }

@@ -4,6 +4,25 @@ import { availableCover } from "./story-benefits";
 
 const numbers=["zero","one","two","three","four","five","six","seven","eight"];
 
+/** Older plans sometimes put the hidden roster in the public arrival.
+ * Keep the barrier visible and leave the reveal to the local mechanism. */
+export function arrivalDescription(plan:CampaignPlan,area:CampaignPlan["areas"][number]) {
+  const {description}=area;
+  const climax=plan.mainStory.climax,battle=climax?.requiredBattle;
+  if(plan.length!=="one-off" || !battle || !climax || battle.afterPuzzle===undefined ||
+      plan.encounters[climax.encounterIndex]?.areaId!==area.id ||
+      plan.preparation?.puzzles[battle.afterPuzzle]?.areaId!==area.id) return description;
+  const parts=description.split(/(?<=[.!?])\s+/);
+  let changed=false;
+  const visible=parts.map(sentence=>{
+    const hidden=sentence.match(/^(?:the )?(.+?) (?:stand|wait|hide|are hidden) behind (?:the |a )?((?:[\p{L}'’-]+ ){0,2}closed (?:screen|curtain|door|shutter))[.!]?$/iu);
+    if(!hidden || !battle.identities?.some(name=>name.toLowerCase()===hidden[1].toLowerCase())) return sentence;
+    changed=true;
+    return `The ${hidden[2]} blocks your view.`;
+  });
+  return changed ? visible.join(" ") : description;
+}
+
 // Protect reads final HP. Legacy prose can accidentally promise an audit
 // of every round, contradicting the record of a fall followed by healing.
 export function challengeAtVictory(encounter:CampaignPlan["encounters"][number]) {

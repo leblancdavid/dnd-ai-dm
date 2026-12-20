@@ -119,6 +119,12 @@ rule. This narrow safeguard covers direct possession and placement
 claims; it cannot identify every paraphrase or indirect inspection.
 See the fixed anvil regression in `story-state.test.ts`.
 
+For older plans `arrivalDescription` masks a standalone sentence
+identifying the final opponents behind a closed barrier at the final
+device. Use it in live travel, simulation and room surveys. Keep the
+authored plan intact for the actual reveal and battle warning. See the
+mill door case in `prepared-adventure.test.ts`.
+
 `combatChallenge` scores protection from each hero's hit points at victory.
 Healing a fallen hero before the last blow can earn it. `challengeAtVictory`
 corrects older claims about standing throughout combat for the narrator

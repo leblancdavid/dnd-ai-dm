@@ -3,7 +3,7 @@ import test from "node:test";
 import { CampaignPlaySchema, NewCampaignSchema, PREPARED_ADVENTURES, encounterMonsters, type SkillCheckRound } from "@dnd/shared";
 import { benchmarkParty, BENCHMARK_PARTY } from "../src/combat-benchmark-party";
 import { localProposal } from "../src/story-local";
-import { battleWarning, rosterView, unavailableCover } from "../src/story-roster";
+import { arrivalDescription, battleWarning, rosterView, unavailableCover } from "../src/story-roster";
 import { availableCover, recordedStabilization, stabilizationTarget } from "../src/story-benefits";
 import { transfer } from "../src/story-operations";
 import { actionCheckId, storyAdjudication } from "../src/story-adjudication";
@@ -709,6 +709,23 @@ test("previous discoveries leave follow-up menus only for a shared audience",asy
   const follow=(ids:string[])=>preparedObservation(plan,"shop",saved,"Ask Nell about the goose","Ben","n",ids)!.prompt;
   assert.deepEqual(follow(view.witnesses).suggestions,["Travel to Star Tower"]);
   assert.ok(follow([...view.witnesses,"c"]).suggestions.includes("Inspect the torn sack"));
+});
+
+test("a closed barrier conceals only the prepared opponents at the final device",async()=>{
+  const {plan}=await generateScenario(christmas);
+  const concealed=structuredClone(plan);
+  const tower=concealed.areas.find(a=>a.id==="tower")!;
+  concealed.mainStory.climax!.requiredBattle!.identities=["brass sentries"];
+  tower.description="A winch creaks. Brass sentries wait behind the mill’s closed door.";
+  concealed.preparation!.puzzles[0].areaId="shop";
+  assert.equal(arrivalDescription(concealed,tower),tower.description);
+  concealed.preparation!.puzzles[0].areaId=tower.id;
+  assert.equal(arrivalDescription(concealed,tower),"A winch creaks. The mill’s closed door blocks your view.");
+  assert.match(tower.description,/Brass sentries/);
+  for(const line of ["Brass sentries wait behind the open door.","Millers hide behind the closed door."]) {
+    tower.description=line;
+    assert.equal(arrivalDescription(concealed,tower),line);
+  }
 });
 
 test("the Christmas rail needs a shared solve and never survives the bypass",async()=>{
