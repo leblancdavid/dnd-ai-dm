@@ -318,6 +318,17 @@ purpose such as “so we can help repair the wheel”. Require the prepared
 defenders and check, and match any named destination. The concession
 grants only passage. Keep earlier evaluations on their original rules.
 
+At `d22ddc3` the version 13 generated matrix prepared 28/36, verified
+24/36 and finished 20/36 cleanly. Counts by duration were 6/6/4,
+6/4/4, 8/8/7 and 8/6/5. Seven sessions had severe reviews. All 475
+listener trials passed and all 348 suggestions were executable, but
+only 448/485 intentions were correct and valid. Four-hour Sleigh
+Express stored the opening bell and then deferred a valid final gong
+call twice. Replay of the original request now opens the gate, while
+the wrong pitch retains its own response. See the musical exchange
+regression in `story-key-bank.test.ts`. Keep the failed game in the
+baseline; isolated move checks do not establish end-to-end recovery.
+
 Version 12 supplies the simulation's confrontation narrator with local
 hazard limits. Passage verification still follows version 9. Keep
 comparisons with earlier versions unpaired.

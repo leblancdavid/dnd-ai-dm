@@ -91,6 +91,17 @@ export function controlVocabulary(puzzle:Puzzle) {
       }
     }
     const pitch=label.match(/^(ring|strike|test) (low|middle|high) (bell|gong)$/);
+    // The second call is the last of two commitments, not the middle
+    // pitch of the three-note tune. Keep the pitch and instrument exact.
+    if(move.at===1 && pitch?.[1]==="strike" && pitch[3]==="gong" &&
+        puzzle.mechanics?.steps?.length===2 && /^ring (low|middle|high) bell$/.test(command(puzzle.mechanics.steps[0])) &&
+        /^strike (low|middle|high) gong$/.test(command(puzzle.mechanics.steps[1])) &&
+        /\b(?:first and last calls|final call)\b/.test(description)) {
+      for(const role of ["last","final","second"]) {
+        aliases.add(`${label} for ${role} call`);
+        for(const verb of ["play","sound"]) aliases.add(`${verb} ${role} call on ${pitch[2]} gong`);
+      }
+    }
     if (pitch && /\bpitch\b/.test(description)) {
       aliases.add(`${pitch[1]} ${pitch[3]} for ${pitch[2]} note`);
       if (pitch[1]==="test" && move.effect==="test" && !move.locksUntilBypass) {

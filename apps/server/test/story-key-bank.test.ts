@@ -1785,6 +1785,16 @@ test("a musical exchange commits the first note, persists the second-stage lock 
   play("Test the high gong",false);
   assert.equal(memory.mechanisms?.[0].setting,first);
   assert.deepEqual(move(`${last.replace("Strike","Continue striking")} firmly for the final call.`),move(last));
+  for(const pitch of ["low","middle","high"]){
+    const strike=`Strike the ${pitch} gong`;
+    const expected=move(strike);
+    assert.ok(expected);
+    assert.deepEqual(move(`Play the final call on the ${pitch} gong.`),expected);
+    assert.deepEqual(move(`${strike} for the second call.`),expected);
+    assert.equal(move(`Select the ${pitch} gong for the second call.`),undefined);
+    assert.equal(move(`Play the final call on the ${pitch} gong if safe.`),undefined);
+    assert.equal(move(`${strike} for the second note.`),undefined);
+  }
   assert.equal(move(`Complete the committed ${instrument} note.`),undefined);
   memory=emptyMemory();
   assert.equal(move(`Play a soft test on the ${instrument}.`)?.kind,"test");
@@ -1804,6 +1814,7 @@ test("a musical exchange commits the first note, persists the second-stage lock 
   assert.equal(move(`If safe, ${pitched(first)}.`),undefined);
   assert.equal(move("Test the low bell and then ring it."),undefined);
   assert.equal(move(last),undefined);
+  assert.equal(move(`Play the final call on ${last.replace("Strike ","")}.`),undefined);
   const wrongFirst=puzzle.mechanics.moves!.find(m=>m.at===0 && m.locksUntilBypass &&
     puzzle.mechanics.moves!.some(n=>n.at===1 && n.response===m.response))!;
   assert.equal(move(`${first} as the final call`),undefined);

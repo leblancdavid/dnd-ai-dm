@@ -1095,6 +1095,11 @@ at the last note. A report of a test already made is still allowed.
 `clueDecision` offers all three positions or pitches in physical order
 after a combined reading, with a fourth option to compare clues. Offer
 the closing gongs only after a recorded first call and two shared facts.
+On a two-call bell and gong device, “play the final call on the low
+gong” and “strike the low gong for the second call” use the same move.
+`controlVocabulary` preserves the recorded pitch response, including a
+wrong commitment. Selecting a gong, adding a condition or asking for
+the second *note* of a longer tune does not commit that call.
 For a locking choice, require one advance and two wrong moves that lock,
 and warn before commitment. See the arrival and musical exchange tests.
 For sockets, “pull the handle with the peg where it is” commits only
