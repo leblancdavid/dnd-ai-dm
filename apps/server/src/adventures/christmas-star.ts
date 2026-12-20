@@ -174,6 +174,7 @@ const scenario={
         skillChallenges:[
           {areaId:"square",commands:["Catch the parcels","Save the parcels"],trigger:"The stack slides toward the icing.",check:openingCheck,
             parallelObservations:["Read the delivery list","Inspect the list","Ask Pip about the star","Ask Pip about the lights","Ask Pip what needs attention"],
+            sharedMiss:"The string slips through their fingers.",
             success:"The parcels land safely in Pip’s sack. The wrapping stays dry.",setback:"The parcels land in the icing. Pip starts wrapping them again."},
           {areaId:"tower",commands:["Secure the snow sack","Tie the snow sack"],trigger:"The sack above the platform swings loose.",
             check:{skill:"athletics",dc:10,reason:"Secure the heavy snow sack above the platform."},

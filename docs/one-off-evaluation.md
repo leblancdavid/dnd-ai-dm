@@ -5,6 +5,14 @@ boundaries and how to turn a live failure into a regression test.
 
 ## Checking the Christmas table
 
+Batch 34 (8cdd7a9, version 5, mixed party and input, Standard level 3,
+6–8 seats, seed 419) had 14/15 clean verified endings, 160/163 correct and
+valid intentions and 150/150 executable suggestions. The eight-seat impatient
+run stopped on two conflicting catch consequences. Version 6 independently
+checks the partner's bound success before accepting a personal `sharedMiss`
+instead of the collective setback. Keep the original failure. Compare only
+like evaluation versions and plan hashes.
+
 Use `STORY_PARTIES=balanced` for the fighter, cleric, rogue, wizard rotation
 used by the encounter reviewer. `mixed` in `story-simulation-cli.ts` means
 alternating fighters and wizards, including earlier logs with that composition.

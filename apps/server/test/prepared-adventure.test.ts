@@ -801,6 +801,52 @@ test("an opening witness can answer custom questions and attempt a requested cat
   }
 });
 
+test("two catches on the same stack preserve both rolls and change the world once",async()=>{
+  for(const plural of ["parcels","bottles"]) {
+    const generated=await generateScenario(christmas),{plan}=generated;
+    const progress=campaignLobby(christmas,generated).play.progress!;
+    const area=plan.areas[0],party=benchmarkParty(8,3,BENCHMARK_PARTY);
+    const task=plan.mainStory.milestones[0].skillChallenges![0],branch=plan.preparation!.branches![0];
+    const text=`Catch the ${plural}`;
+    if(plural==="bottles") {
+      Object.assign(task,{commands:[text],success:"The bottles land safely in the cart.",
+        sharedMiss:"The glass slips through their fingers.",setback:"The bottles shatter on the stones."});
+      Object.assign(branch,{commands:[text],subject:plural,success:"The brewer keeps the bottles.",failure:"The brewer sweeps up the glass."});
+      Object.assign(area.movingItems!,{singular:"bottle",plural});
+    }
+    const view={location:area.name,areaId:area.id,witnesses:party.map(h=>h.playerId!)};
+    const actions=party.slice(0,2).map((h,i)=>({playerId:h.playerId!,characterId:h.id,actionId:`action-${i}`,
+      text,plannedCheck:task.check,suggestionIndex:1}));
+    for(const winner of [0,1]) {
+      const memory=emptyMemory();
+      const results=actions.map((a,i)=>({playerId:a.playerId,skill:task.check.skill,success:i===winner,
+        challengeId:"check:0:0",summary:"Recorded check"})).reverse();
+      const round={actions,results,party:true};
+      const compile=()=>localProposal({plan,area,memory,party,actions,results,settled:new Set(),battleWon:false,puzzleScene:false});
+      const proposal=compile();
+      assert.ok(proposal?.kind==="decision");
+      const update=proposal.prompt.story;
+      assert.ok(proposal.text.includes(task.sharedMiss!) && proposal.text.includes(task.success));
+      assert.ok(!proposal.text.includes(task.setback));
+      const turn={plan,progress,memory,party,view,round,stages:[],victory:false,privateTurn:false,
+        text:proposal.text,update,question:proposal.prompt.question};
+      const verdict=assessTurn(turn);
+      assert.ok(verdict.accepted,JSON.stringify(verdict));
+      const saved=commitTurn(turn,true);
+      assert.deepEqual(saved.branchResults,[{subject:plural,outcome:"success"}]);
+      assert.equal(saved.benefits?.length,1);
+      for(const [i,a] of actions.entries())
+        assert.equal(saved.actions?.find(r=>r.actionId===a.actionId)?.status,i===winner?"success":"failure");
+      const old=task.sharedMiss;
+      delete task.sharedMiss;
+      assert.equal(compile(),undefined);
+      task.sharedMiss=old;
+      results[0].challengeId="check:0:1";
+      assert.equal(compile(),undefined);
+    }
+  }
+});
+
 test("a parcel roll and a public lead keep separate results and the correct branch",async()=>{
   const {plan}=await generateScenario(christmas);
   const area=plan.areas[0],party=benchmarkParty(2,3,BENCHMARK_PARTY);

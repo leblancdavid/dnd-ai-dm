@@ -57,7 +57,7 @@ const inputMode=inputModeSchema.parse(process.env.STORY_INPUT_MODE ?? "mixed");
 const live = !(prepareOnly && preparedAdventure) && (process.argv.includes("--live") || autonomous);
 const grade = process.argv.includes("--grade") || process.argv.includes("--benchmark");
 const intentAudit=process.argv.includes("--intent-audit");
-const evaluationVersion=5;
+const evaluationVersion=6;
 const repeatGrade=process.argv.includes("--repeat-grade");
 if(repeatGrade && (!grade || !autonomous)) throw new Error("--repeat-grade requires an autonomous graded game.");
 if(intentAudit && (!grade || !autonomous)) throw new Error("--intent-audit requires an autonomous graded game.");
@@ -1000,8 +1000,13 @@ for await (const beat of playtest()) {
   if (view.areaId) for (const roll of round.results) {
     const action=actions.find(a=>a.playerId===roll.playerId);
     const expected=action && authoredCheck(plan,view.areaId,action.text);
+    // Independently verify that a partner really earned the shared result.
+    const shared=expected?.sharedMiss && action && actions.length===2 && round.results.length===2 &&
+      expected.commands?.includes(action.text) && actions.every(a=>!a.operation && a.text===action.text) &&
+      round.results.some(r=>r.success && r.playerId!==roll.playerId && r.challengeId===roll.challengeId &&
+        r.skill===expected.check.skill && actions.some(a=>a.playerId===r.playerId));
     if (expected && roll.success!==undefined && (!accepted || !roll.challengeId ||
-        !text.includes(roll.success ? expected.success : expected.setback)))
+        !text.includes(roll.success ? expected.success : shared ? expected.sharedMiss! : expected.setback)))
       flag("lostBenefits",`Unfulfilled prepared check for ${roll.playerId}`);
   }
   if (accepted) for (const [index,action] of actions.entries())

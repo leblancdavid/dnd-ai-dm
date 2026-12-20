@@ -7,7 +7,7 @@ import { currentFact, decisionKey, openAction, superseded, unverifiedEnding } fr
 import { freeEvidence, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 import { servingQuote, sharedServing } from "./story-operations";
 import { groupInspection, helpCommand } from "./moving-items";
-import { inspectedGroupResult } from "./story-benefits";
+import { inspectedGroupResult, preparedBenefits } from "./story-benefits";
 import { earnedTeamBonus, teamBonus } from "./story-roster";
 
 type View = { areaId?: string | null; location: string; witnesses: string[] };
@@ -501,8 +501,12 @@ export function branchEffects(plan: CampaignPlan, memory: NarrativeMemory, view:
     const local = view.areaId === branch.areaId;
     const arrival = clock && prior?.phase === "dispatched" && view.areaId === branch.affects;
     if (!local && !arrival && !branch.requestAreas?.includes(view.areaId ?? "")) continue;
+    const attempts=round && local && outcomes?.length===2 && outcomes.some(o=>o.status==="failure") &&
+      outcomes.some(o=>o.status==="success") && preparedBenefits(plan,branch.areaId,round.actions,round.results);
+    const winner=attempts && attempts.find(e=>"sharedAttempt" in e && e.success);
     const outcome = round && outcomes?.find(o => {
       const action = round.actions[o.action];
+      if(winner && (action?.playerId!==winner.playerId || o.status!=="success" || !o.quote.includes(winner.consequence))) return false;
       const group=action && local && view.areaId===plan.openingAreaId &&
         groupInspection(plan.areas.find(a=>a.id===view.areaId),action.text);
       if(group && actors?.[o.action] && matches(group.task,branch.commands) && ["success","failure"].includes(o.status) &&

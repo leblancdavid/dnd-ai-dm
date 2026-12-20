@@ -176,7 +176,7 @@ export function challengeId(plan:CampaignPlan, area:string, text:string, check:C
 }
 
 export function preparedBenefits(plan:CampaignPlan, area:string, actions:SkillCheckRound["actions"], rolls:SkillCheckRound["results"]) {
-  return rolls.flatMap(roll => {
+  const effects=rolls.flatMap(roll => {
     const action = actions.find(a => a.playerId === roll.playerId);
     if (!action || roll.success === undefined) return [];
     const id = roll.challengeId === undefined && action.plannedCheck
@@ -188,6 +188,17 @@ export function preparedBenefits(plan:CampaignPlan, area:string, actions:SkillCh
     return [{id,playerId:roll.playerId, consequence:roll.success ? c.success : c.setback,
       areaId:c.coverAt ?? area, cover:!!c.coverAt && roll.success, success:roll.success}];
   });
+  // An authored shared attempt has one physical result, even if the
+  // individual checks disagree. Bind both checks before changing the cost.
+  if(actions.length===2 && rolls.length===2 && effects.length===2 && effects[0].id===effects[1].id &&
+      effects[0].playerId!==effects[1].playerId && effects[0].success!==effects[1].success &&
+      actions[0].text===actions[1].text && actions.every(a=>!a.operation)) {
+    const task=authoredCheck(plan,area,actions[0].text);
+    const miss=task?.sharedMiss;
+    if(miss && task.commands?.includes(actions[0].text))
+      return effects.map(e=>({...e,sharedAttempt:true,consequence:e.success ? e.consequence : miss}));
+  }
+  return effects;
 }
 
 // Mixed rolls on one physical task need compatible consequences. Accept
@@ -239,7 +250,7 @@ export function recordedOutcomes(plan:CampaignPlan,area:string,round:Pick<SkillC
   if (sameTask && (effects[0].playerId===effects[1].playerId ||
       round.actions[0].text!==round.actions[1].text || !names[0] || !names[1] || names[0]===names[1])) return;
   const pair=sameTask && effects[0].success===effects[1].success;
-  if (sameTask && !pair) {
+  if (sameTask && !pair && !("sharedAttempt" in effects[0])) {
     // Never reorder attempts to manufacture a successful final state.
     const first=effects.find(e=>e.playerId===round.actions[0].playerId);
     const second=effects.find(e=>e.playerId===round.actions[1].playerId);
@@ -275,6 +286,7 @@ export function recordedOutcomes(plan:CampaignPlan,area:string,round:Pick<SkillC
     if (quote.length>400) return;
     outcomes.push({action,status:success ? "success" : "failure",quote,...(pair && {together:[0,1]})});
   }
+  if ("sharedAttempt" in effects[0]) outcomes.sort((a,b)=>Number(a.status==="success")-Number(b.status==="success"));
   return {outcomes,effects};
 }
 
