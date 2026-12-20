@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CampaignPlanSchema, CHRISTMAS_ADVENTURES, NewCampaignSchema, ONE_OFF_PACING } from "@dnd/shared";
+import { CampaignPlaySchema, CHRISTMAS_ADVENTURES, NewCampaignSchema, ONE_OFF_PACING } from "@dnd/shared";
+import { campaignLobby } from "../src/campaign-lobby";
+import { emptyMemory, victoryDecision } from "../src/story-state";
+import { guardedMenu } from "../src/story-options";
 import { reviewCampaignEncounters, type RosterCache } from "../src/campaign-encounter-review";
 import { checkProseIssues, generateScenario } from "../src/scenario";
 import { battleWarning } from "../src/story-roster";
@@ -41,7 +44,9 @@ test(`${entry.title}, ${hours}h: both arrangements survive storage and enforce t
   for(const alternatePuzzles of [undefined,true]){
     const brief=NewCampaignSchema.parse({...family,preparedAdventure:entry.id,oneOffHours:hours,alternatePuzzles});
     const {scenario,plan:source}=await generateScenario(brief);
-    const plan=CampaignPlanSchema.parse(JSON.parse(JSON.stringify(source)));
+    const lobby=campaignLobby(brief,{scenario,plan:source});
+    const play=CampaignPlaySchema.parse(JSON.parse(JSON.stringify(lobby.play)));
+    const plan=play.plan!;
     assert.deepEqual(plan,source);
     const story=stories[entry.storyId];
     assert.equal(scenario.title,entry.title);
@@ -79,12 +84,24 @@ test(`${entry.title}, ${hours}h: both arrangements survive storage and enforce t
       const terms=passageTerms(plan,0)!;
       assert.equal(travelObstacle(plan,terms.from,terms.to,undefined,settled)?.kind,"guard");
       assert.equal(travelObstacle(plan,terms.to,terms.from,undefined,settled),undefined);
+      const offer=guardedMenu({plan,here:terms.from,settled});
+      assert.equal(offer?.suggestionChecks[0]?.skill,"persuasion");
+      assert.equal(offer?.suggestionChecks[0]?.dc,plan.encounters[0].prep?.passage?.dc);
     }
     const climax=plan.mainStory.climax!;
     const area=plan.encounters[climax.encounterIndex].areaId;
     for(let size=2;size<=8;size++)assert.ok(battleWarning(plan,area,puzzles.length-1,size));
     const routes=climax.routes!;
     assert.equal(routes.length,2);
+    const progress={...play.progress!,currentAreaId:area};
+    for(const outcome of ["solved","bypassed"] as const){
+      const memory=emptyMemory();
+      memory.mechanisms=puzzles.map((_,index)=>({index,outcome,progress:outcome}));
+      assert.equal(victoryDecision(plan,memory,["climax"],progress,false),undefined);
+      const menu=victoryDecision(plan,memory,["climax"],progress,true);
+      assert.deepEqual(menu?.suggestions,routes.map(r=>r.objective!.commands[0]));
+      assert.ok(menu?.question.includes(story.truth));
+    }
     for(const [i,r] of routes.entries()){
       const objective=r.objective!;
       assert.ok(objectivePassage(objective.commands[0],objective,"Ada"));
