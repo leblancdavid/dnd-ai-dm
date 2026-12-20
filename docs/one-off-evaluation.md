@@ -186,6 +186,16 @@ and later withdrawal interrupted the finale (pacing and intent 3/5).
 At `a6f1ae4`, replay diagnostics matched the earlier baseline exactly:
 34 differences over 5,104 Christmas turns and 16 over 4,078 historical turns.
 
+Of two frozen four-hour Snow Globe runs at `a6f1ae4`, one was clean
+(12/12 valid intentions, 11/11 executable suggestions). The other
+reached its ending but failed verification after repeated deferral
+(17/20 and 17/17). The first-visit notes put a speaker in the square
+while the cast placed her elsewhere. At `3b3bdef` a third frozen plan
+finished cleanly (16/16 and 15/15), with pacing 4/5, but repeated the
+opening disruption. Rehearsal now sees the opening area's private
+discovery and can cite it for repair without rewriting public narration.
+Keep cast locations authoritative and preserve independent local leads.
+
 Version 15 retries a ChatGPT transport interruption once within the
 original postgame request deadline. `group.err` records `retryTransport`.
 The first complete result stands, including a low grade or failed solve.

@@ -286,6 +286,12 @@ test("a rehearsal can repair named passages without rewriting the cast, controls
     "openingScene: Duplicate sighting.","openingHook: Keep the pilot at the landing."])!;
   const openingScene="Through the lock gate you see the boat.",openingHook="A pilot waves from the landing.";
   assert.deepEqual(opening.apply([openingScene,openingHook]),{...draft,openingScene,openingHook});
+  const firstVisit=dependencyPassages(draft,["areas[0].discovery: The tide already rose in the hook."])!;
+  const tideMark="Fresh seaweed marks the high water line. Ask the ferrymen about the flooded road.";
+  const revised=firstVisit.apply([tideMark]);
+  assert.equal(revised.blueprint.areas[0].discovery,tideMark);
+  assert.equal(revised.openingHook,draft.openingHook);
+  assert.equal(dependencyPassages(draft,["areas[1].discovery: Change a distant discovery."]),undefined);
   assert.equal(dependencyPassages(draft,["openingDecision.suggestions: Replace the offered action."]),undefined);
   const option=dependencyPassages(draft,["openingDecision.suggestions[2]: The boat has left. Inspect the dock instead."])!;
   const alternate=option.apply(["Inspect the dock."]);
@@ -2070,6 +2076,7 @@ test("a private speech citation cannot move a local witness or publish their rep
   const ask=(quote:string,intent="Ask the sailors where they saw the boat.")=>checkStoryUpdate(
     {outcomes:[{action:0,status:"resolved",quote}]},quote,plan,gone,view,[],namesake,[intent],["a"]);
   assert.equal(ask(`${question} The sailors point downstream.`),null);
+  assert.equal(ask("Mara asks the sailors if a boat is available. The sailors nod.","Ask the sailors if a boat is available."),null);
   assert.match(ask(`${question} Mara replies, “It was here.”`)!,/arrival/);
   assert.match(ask(question,"Ask the bakers where they saw the boat.")!,/arrival/);
   assert.match(ask(question.replace("Mara",plan.npcs[0].name))!,/arrival/);

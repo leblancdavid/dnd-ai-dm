@@ -784,7 +784,7 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
         if(command(actor)!==names[1] || !o.quote.startsWith(`${actor} asks `)) continue;
         const request=command(intents[o.action] ?? "");
         const passage=request.match(/^ask (\p{L}+) for passage$/u);
-        const target=passage ?? (o.status==="resolved" && request.match(/^ask (\p{L}+) (?:where|who|why|when|how|what|whether|about)\b/u));
+        const target=passage ?? (o.status==="resolved" && request.match(/^ask (\p{L}+) (?:where|who|why|when|how|what|whether|if|about)\b/u));
         if(!target || !command(o.quote).startsWith(`${names[1]} asks ${target[1]} `)) continue;
         if(passage && !`${command(o.quote)} `.startsWith(`${names[1]} asks ${target[1]} for passage `)) continue;
         dialogue=dialogue.replace(o.quote,()=>o.quote.slice(actor.length));
