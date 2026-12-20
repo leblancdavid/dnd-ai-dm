@@ -700,6 +700,16 @@ identified by a witnessed role or a description repeated in the finding.
 The river pilot test in `story-key-bank.test.ts` checks limited audiences,
 ambiguous speakers, conditional accounts and extra actions.
 
+At a guarded exit, `obstacleDecision` can offer a separate Persuasion
+attempt after two public conversations with the defenders. Asking for
+information earns no passage. The canal test in `story-key-bank.test.ts`
+also checks that a private conversation cannot trigger this offer.
+
+The device compiler announces names in alphabetical order separately
+from physical positions. A rehearsal interpreted two parallel lists as
+a left-to-right mapping. `story-puzzles.ts` reads both the new list and
+older socket descriptions so existing saves keep their control vocabulary.
+
 When comparing a witnessed spring or foothold test with two heard clues,
 `compareHeardClues` distinguishes physical feedback from the mapping the
 players must deduce. Only the exact non-informative test qualifies; a

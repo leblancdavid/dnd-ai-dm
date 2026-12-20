@@ -29,6 +29,14 @@ const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third
   bypass:"Use the spare tank",cost:"The last tank of clean water empties."};
 const positions = ["left","middle","right"];
 
+test("spoken circuit lists identify their ordering independently of physical positions",()=>{
+  for(const device of ["keys","sockets","crossing"] as const) {
+    const orientation=compileKeyBank({...seed,device}).mechanics!.orientation!;
+    assert.match(orientation,/Names in alphabetical order: drain, intake, vent\./);
+    assert.doesNotMatch(orientation,/right (?:serve|paths lead to) drain/);
+  }
+});
+
 test("fill missing cast locations in order without relocating a known witness",()=>{
   const {npcs,areas}=mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}}).blueprint;
   const cast=[{...npcs[0],name:"Tess",areaId:undefined},npcs[0],{...npcs[0],name:"Kit",areaId:undefined}];
@@ -413,6 +421,26 @@ function guardedRoute() {
   const settled=new Set([0,1,2,3]);
   return {plan,index,final,origin,from,to,witnesses,settled};
 }
+
+test("repeated public questions offer a separate prepared appeal while the exit is guarded",()=>{
+  const {plan,index,from,to,settled,witnesses}=guardedRoute();
+  plan.encounters[index].prep!.passage={to,defenders:"workers",motive:"Keep the canal safe.",boundary:"They stay here.",dc:15};
+  const location=plan.areas[0].name;
+  const memory=emptyMemory();
+  const ask=()=>obstacleDecision(plan,memory,{areaId:from,location,witnesses},settled,
+    "Ask the workers about the canal.",{action:0,status:"resolved",quote:"Ada asks the workers about the canal. They describe the current."});
+  assert.equal(ask(),undefined);
+  memory.actions=[{actionId:"prior",playerId:"a",location,status:"resolved",intent:"Ask the workers about the boats.",
+    witnesses:["a"],evidence:"Ada asks the workers about the boats. They point upstream."}];
+  assert.equal(ask(),undefined);
+  memory.actions[0].witnesses=witnesses;
+  const offer=ask()!;
+  assert.equal(offer.suggestions[0],"Ask the workers for passage");
+  assert.equal(offer.suggestionChecks[0]?.dc,15);
+  assert.equal(nextBattle(plan,memory,settled),index);
+  memory.defeatedEncounters=[index];
+  assert.equal(ask(),undefined);
+});
 
 test("a future inspection in a passage request earns access without performing the inspection",()=>{
   const {plan,index,from,to,settled,witnesses}=guardedRoute();

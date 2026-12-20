@@ -11,6 +11,7 @@ import { finaleHere, progressionQuestion, settledPuzzles, storyProgression, wait
 import { climaxArea, direct, directorBrief, localContacts, publicAnswers, puzzleLead, puzzleReturn, readingFollowUps, recalledAnswers, witnessedTerms } from "./story-director";
 import { command, directRequest, inspectionKey, interpret, objectiveCommand } from "./story-intent";
 import { challengeArea } from "./story-benefits";
+import { passageOption, preparedAppeal } from "./story-options";
 import { puzzleActionEvidence, solvedMoves, writtenClue } from "./story-puzzles";
 import { characterNarrationName } from "./story-narration";
 import { unansweredQuote } from "./story-round";
@@ -217,6 +218,24 @@ export function obstacleDecision(plan:CampaignPlan, memory:NarrativeMemory|undef
   if (site) return {question:`Access is still contested at the ${site}. Do you confront the opposition, prepare here or step back?`,
     suggestions:["Confront the opposition","Look for cover","Step back"],suggestionChecks:[null,null,null]};
   if (guardedApproach(plan,view.areaId,memory,settled)) {
+    // Two public exchanges can establish a useful moment to offer the
+    // actual appeal. Neither exchange is itself a roll or a concession.
+    const scene={plan,here:view.areaId,memory,settled};
+    const option=passageOption(scene);
+    if (option?.prepared && outcome.status==="resolved") {
+      const defenders=command(option.terms.defenders);
+      const addressed=(request:string,reply:string)=>["ask","tell"].some(verb=>
+        command(request).startsWith(`${verb} ${defenders} `)) &&
+        ` ${command(reply)} `.includes(` ${defenders} `);
+      if (addressed(intent,outcome.quote) && memory?.actions?.some(a=>
+          a.location===view.location && a.status==="resolved" && a.evidence &&
+          view.witnesses.every(id=>a.witnesses?.includes(id)) &&
+          addressed(a.intent,a.evidence) && !superseded(memory,a.evidence))) {
+        const check=preparedAppeal(scene,option.text);
+        if (check) return {question:`Do you ask the ${option.terms.defenders} for passage, confront them or step back?`,
+          suggestions:[option.text,"Confront the opposition","Step back"],suggestionChecks:[check,null,null]};
+      }
+    }
     const refusal=/\b(?:won['’]t|can['’]t|will not|cannot|refuses? to) (?:let (?:you|the party) (?:through|pass|by)|allow passage|stand aside)\b/i;
     if (!refusal.test(outcome.quote) || !/\b(?:guard|watcher|sentry|soldier|patrol|keeper)s?\b/i.test(outcome.quote)) return;
     return {question:"The way ahead is still guarded. Do you confront the opposition, prepare here or step back?",

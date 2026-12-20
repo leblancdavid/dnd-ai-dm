@@ -94,6 +94,8 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>, practice=false
   const {areaId,title,target,other,third,purpose,result,bypass,cost} = seed;
   const hash = createHash("sha256").update(JSON.stringify([areaId,title,target,other,third])).digest();
   const circuits = [target,other,third];
+  const inventory=`Names in alphabetical order: ${[...circuits].sort().join(", ")}.`;
+  const positionsBrief=`Left, middle and right each have a different hidden name. ${inventory}`;
   const sources=seed.sources ?? (seed.device==="crossing" ? "survey" : "workshop");
   const [one,two]={
     workshop:["plaque","logbook"],testimony:["deposition","witness statement"],
@@ -184,7 +186,7 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>, practice=false
       solution:`${trail(deduction)} ${step}.`,fallback:`${bypass}. ${cost}`,
       hints:{notice:`Compare the ${one} with the ${two}.`,compare:trail(compare)},
       mechanics:{steps:[step],bypassCost:cost,
-        orientation:`To ${purpose.replace(/[.!]$/,"")}, reach the ${target}. The left, middle and right paths lead to ${[...circuits].sort().join(", ")}, one each in unknown order. Test the footing safely from here. Taking a wrong path blocks all three in a slide. Only the backup remains then.`,
+        orientation:`To ${purpose.replace(/[.!]$/,"")}, reach the ${target}. The left, middle and right paths each lead somewhere different. ${inventory} Test the footing safely from here. Taking a wrong path blocks all three in a slide. Only the backup remains then.`,
         rule:"Testing the shale is safe. Following a path commits the crossing.",
         misconception:"The destinations are not listed in path order.",
         partialFeedback:"A foothold tells you nothing about the destination.",
@@ -208,7 +210,7 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>, practice=false
       solution:`${sockets(deduction)} ${select}, then pull the handle.`,
       hints:{notice:`Read both the ${one} and the ${two}.`,compare:sockets(compare)},
       mechanics:{socketBoard:{reset:"free",commit:"handle",previews:[...previews],...(!practice && {wrongCommit:"lock" as const})},
-        orientation:`To ${purpose.replace(/[.!]$/,"")}, find the ${target} socket. Left, middle and right serve ${[...circuits].sort().join(", ")}, one each in unknown order. Place the peg to preview a light on the glass strip. Lift to reset. Pull the handle to commit. ${practice ? "Wrong pulls allow free retries." : "A wrong pull locks the board until bypass."}`,
+        orientation:`To ${purpose.replace(/[.!]$/,"")}, find the ${target} socket. ${positionsBrief} Place the peg to preview a light on the glass strip. Lift to reset. Pull the handle to commit. ${practice ? "Wrong pulls allow free retries." : "A wrong pull locks the board until bypass."}`,
         rule:practice ? "Resting the peg previews its channel’s color. A wrong commitment opens the demonstration for that channel and can be reset freely." :
           "The light identifies only the position. Lift the peg freely before pulling. A wrong pull locks the peg and handle until bypass.",
         misconception:"The colors distinguish positions, not their functions.",partialFeedback:"Lift the peg to clear the selection.",
@@ -223,7 +225,7 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>, practice=false
           {at:1,action:"Lift the peg",effect:"test",response:"The peg comes free. No socket is selected."},backup(1)]}};
   }
   const setup = `${pair} sit beside three spring keys. Each key pushes down the exposed pin beneath it. Pressing that pin directly has the same effect. Backup instructions read: “${bypass.replace(/[.!]$/,"")}. The price: ${cost}”`;
-  const orientation = `To ${purpose.replace(/[.!]$/,"")}, press the ${target} key. Left, middle and right serve ${[...circuits].sort().join(", ")}, one each in unknown order. Light tests are safe. A wrong press locks all keys and pins. Only the backup will work then. Read the ${one} and ${two}.`;
+  const orientation = `To ${purpose.replace(/[.!]$/,"")}, press the ${target} key. ${positionsBrief} Light tests are safe. A wrong press locks all keys and pins. Only the backup will work then. Read the ${one} and ${two}.`;
   const clues = evidence(plaque,book);
   const step = `Press the ${answer} key`;
   return {areaId,title,setup,clues,writtenSources,
