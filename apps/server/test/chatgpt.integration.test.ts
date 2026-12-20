@@ -971,6 +971,11 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         }
         if (body.text?.format.name === "adventure_rehearsal") {
           const draft = JSON.parse(body.input[0].content);
+          assert.match(body.instructions,/cast\.knows and cast\.suspects/);
+          const witness=mockScenario(brief).blueprint.npcs[0];
+          assert.equal(draft.cast[0].role,witness.role);
+          assert.equal(draft.cast[0].knows,witness.conversation!.knows);
+          assert.equal(draft.cast[0].suspects,witness.conversation!.suspects);
           if (draftRequests===2) assert.equal(draft.story.climax.routes[0].objective.aftermath,
             "Mara Vell watches the flood recede from the ferry steps. Later, she serves breakfast to the ferrymen again.");
           assert.ok(!draft.story.climax.routes[0].objective.commands.includes("Free the bell if Mara agrees"));

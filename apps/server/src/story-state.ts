@@ -407,6 +407,29 @@ function branchCoda(plan:CampaignPlan,memory:NarrativeMemory,witnesses:string[])
   }
 }
 
+// A completed act of help can be recalled without inventing repayment.
+// Leave ambiguous favors, future obligations and separate audiences to the DM.
+function recalledHelp(plan:CampaignPlan,memory:NarrativeMemory,witnesses:string[],party:Character[]) {
+  const favors=memory.relationships?.filter(r=>r.facet==="favor") ?? [];
+  if(!favors.length) return "";
+  if(favors.length!==1) return;
+  const [favor]=favors;
+  const hero=favor.hero && party.find(h=>h.id===favor.hero && h.playerId && witnesses.includes(h.playerId));
+  const recipient=plan.npcs[favor.npc]?.name.split(" ")[0];
+  if(!hero || !recipient || party.some(h=>h.name.split(" ")[0]===recipient) ||
+      plan.npcs.filter(n=>n.name.split(" ")[0]===recipient).length!==1 ||
+      !witnesses.every(id=>favor.witnesses.includes(id)) || superseded(memory,favor.quote) ||
+      /\b(?:if|unless|would|will|owe\w*|promise\w*|agree\w*|offer\w*|later|tomorrow|in return)\b|['’]ll\b/i.test(favor.quote)) return;
+  const actor=characterNarrationName(hero,party);
+  const prefix=`${actor} helps ${recipient} `;
+  const sentence=favor.quote.split(/(?<=[.!?])\s+/)[0];
+  if(!sentence.startsWith(prefix) || /\b(?:and|but|or|not|never)\b/i.test(sentence) ||
+      !/^[\p{L} -]+\.$/u.test(sentence.slice(prefix.length)) ||
+      !memory.actions?.some(a=>a.playerId===hero.playerId && a.status==="resolved" && a.evidence===favor.quote &&
+        witnesses.every(id=>a.witnesses?.includes(id)) && command(a.intent).startsWith(`help ${command(recipient)} `))) return;
+  return `Earlier, ${actor} helped ${recipient} ${sentence.slice(prefix.length)}`;
+}
+
 /** Only a public one-shot with a saved proof and a speakable prepared coda
  * can close immediately. Leave instructions and conditional costs to the DM. */
 export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, stages:(StoryStage|null)[],
@@ -422,7 +445,9 @@ export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, sta
       narrative.actions?.some(a => a.conflict || openAction(a)) ||
       witnessedTerms(narrative,witnesses) ||
       narrative.commitments?.some(c=>c.phase==="accepted" || c.phase==="dispatched") ||
-      narrative.relationships?.some(r=>["promise","grievance","favor","trade","broken","fulfilled"].includes(r.facet))) return;
+       narrative.relationships?.some(r=>["promise","grievance","trade","broken","fulfilled"].includes(r.facet))) return;
+  const help=recalledHelp(plan,narrative,witnesses,party);
+  if(help===undefined) return;
   const source = narrative.actions?.find(a => a.actionId === finale.proof!.actionId);
   const objective = plan.mainStory.climax.routes?.[finale.route]?.objective;
   const ending=publicAftermath(plan,finale.route);
@@ -432,7 +457,8 @@ export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, sta
     e.areaId===battle.areaId && e.subject===bonus.goal);
   const celebration=receipt && receipt.quote===bonus?.earnedQuote &&
     witnesses.every(id=>receipt.witnesses.includes(id)) ? bonus.publicCoda : undefined;
-  const callback=ending?.later && [branchCoda(plan,narrative,witnesses),celebration].filter(Boolean).join(" ");
+  if(help && !ending?.later) return;
+  const callback=ending?.later && [help,branchCoda(plan,narrative,witnesses),celebration].filter(Boolean).join(" ");
   const epilogue=callback && ending?.later ? ending.text.replace(ending.later,`${callback} ${ending.later}`) : ending?.text;
   if (narrative.actions?.some(a=>a.release)) return;
   if (epilogue && plan.mainStory.climax.routes?.some(r=>{

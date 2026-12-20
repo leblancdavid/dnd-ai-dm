@@ -632,6 +632,14 @@ choice to step back. It earns no dialogue, agreement, farewell or travel.
 and compound actions for adjudication. The two-miner regression is in
 `story-key-bank.test.ts`.
 
+`preparedEnding` can recall one completed favor before the chosen
+route's later routine. Require a shared, resolved help action by the
+recorded hero with the same public evidence as the favor. Recall only
+the completed help; a thank-you establishes no repayment. Ambiguity,
+private witnesses or a future obligation still require live narration.
+See the net-mending case in `story-state.test.ts`. This preserves the
+chosen ending when an unrelated act of kindness occurred earlier.
+
 A paid bypass may repeat the entire normal result (“The hatch opens to
 the dock and the spare line snaps”). `checkStoryUpdate` excludes one
 exact recorded payment from the same device's ordinary move detection.

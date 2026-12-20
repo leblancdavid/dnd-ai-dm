@@ -945,6 +945,30 @@ test("physical citations cannot drop context; saved objective proof needs its or
   assert.equal(close()?.epilogue,coda);
   assert.equal(close()?.route,1);
   {
+    const helped=structuredClone(saved);
+    const people=party.map(h=>({...h,id:`hero-${h.playerId}`}));
+    const npc=helped.plan!.npcs[0].name.split(" ")[0];
+    const note=`Ben helps ${npc} mend the nets. ${npc} smiles.`;
+    const later=`Later, ${npc} mends nets by the fire every evening.`;
+    helped.plan!.mainStory.climax!.routes![1].objective!.aftermath=`${coda} ${later}`;
+    const favor={npc:0,hero:"hero-b",quote:note,facet:"favor" as const,witnesses:view.witnesses};
+    helped.narrative!.relationships=[favor];
+    const finish=()=>preparedEnding(helped,helped.progress!,["climax"],true,view.witnesses,people);
+    assert.equal(finish(),undefined);
+    const action={playerId:"b",actionId:"nets",intent:`Help ${npc} mend the nets.`,location:"Dock",
+      status:"resolved" as const,evidence:note,witnesses:view.witnesses};
+    helped.narrative!.actions!.push(action);
+    assert.equal(finish()?.epilogue,`${coda} Earlier, Ben helped ${npc} mend the nets. ${later}`);
+    action.witnesses=["b"];
+    assert.equal(finish(),undefined);
+    action.witnesses=view.witnesses;
+    favor.hero="hero-a";
+    assert.equal(finish(),undefined);
+    favor.hero="hero-b";
+    favor.quote=action.evidence=note+" Ben promises to return.";
+    assert.equal(finish(),undefined);
+  }
+  {
     const rescue=structuredClone(saved);
     const site=rescue.plan!.areas.find(a=>a.id==="bell")!;
     site.description="A young mare stands tethered by the trough.";

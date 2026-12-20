@@ -82,8 +82,8 @@ const templateGroups: { name: string; templates: CampaignTemplateDraft[] }[] = [
       {
         id: "nutcracker-night-watch", name: "The Nutcracker Night Watch",
         setting: "A toy workshop where carved figures wake at midnight on Christmas Eve", tone: "Heroic and hopeful",
-        opening: "Nutcrackers sound the alarm. Mice have taken the last bundle of gifts!",
-        causeAndClues: "A blocked chimney stranded the mice's parcels. Tiny slips and soot prints map a mail chute inside the walls.",
+        opening: "Nutcrackers sound the alarm. The last bundle is gone! Something scratches inside the wall.",
+        causeAndClues: "Mice took the gifts after a blocked chimney stranded their parcels. Tiny slips and soot prints map a mail chute.",
         progression: "Mice, sentries and gifts await at the chute. Fight rogue sweepers there. Use the last spring to power the sorter and lose the alarm, or power the alarm and sort by hand until dawn.",
         payoff: "Show the first gifts reaching both sides and who takes the next watch together.",
       },

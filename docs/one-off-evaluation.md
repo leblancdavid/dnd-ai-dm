@@ -277,6 +277,12 @@ protective railings. The simulation supplies the local hazard limits to
 the narrator; shared `confrontationGuidance` directs live and simulated
 warnings to use the visible opposition when terrain poses no known risk.
 
+For opening testimony, `adventure_rehearsal` receives each speaker's
+role, knowledge, suspicions and mistaken belief. An alarm keeper who
+heard scratching can report it and suspect mice. Knowing the private
+solution does not make the keeper an eyewitness. Repair the opening
+or hook without changing the first decision or the witness's knowledge.
+
 `advanceDevelopments` can record a distant change privately. A return
 trigger requires a previous visit. If rehearsal expects the players to
 see a remote puzzle event when it happens, `dependencyPassages` can
