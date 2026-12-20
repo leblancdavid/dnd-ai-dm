@@ -2227,7 +2227,7 @@ async function runTurnChain(
       tools: buildTools(context, (input, handoff, story) => {
         if (aftermath && !currentScene && !handoff && !play.session.partyScenes?.length && !secretActions.length &&
             play.plan && storyStages && input.playerId === null && !input.responders && !input.suggestionAudiences) {
-          input = victoryDecision(play.plan,play.narrative,storyStages,progress,battleWon,view.witnesses) ?? input;
+          input = victoryDecision(play.plan,play.narrative,storyStages,progress,battleWon,view.witnesses,party) ?? input;
         }
         if (stagedDecision || stagedSkillCheck) return "A prompt is already queued.";
         const scenes = stagedScenes ?? play.session.partyScenes;
@@ -2754,7 +2754,7 @@ async function runTurnChain(
       const nextScene = nextScenes?.[0];
       const promptPlay = { ...play, session: { ...(scenePlay?.session ?? play.session) } };
       const choice = returningToStory && !nextScene && !secretActions.length && play.plan && storyStages &&
-        victoryDecision(play.plan,nextMemory ?? play.narrative,storyStages,updatedProgress ?? progress,battleWon,view.witnesses);
+        victoryDecision(play.plan,nextMemory ?? play.narrative,storyStages,updatedProgress ?? progress,battleWon,view.witnesses,party);
       const { ask_player } = buildTools(context, (input) => {
         if (input.playerId !== null || input.responders || (input.scene && input.scene !== nextScene?.location)) {
           return "Ask one shared question for the heroes in the current scene.";

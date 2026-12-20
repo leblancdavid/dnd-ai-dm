@@ -673,6 +673,13 @@ such as finding a valve beyond a gate earns no search result. The canal
 workers test in `story-key-bank.test.ts` keeps payments, conditions and
 other destinations outside that shortcut.
 
+After a battle, `victoryDecision` gives a standing player first say when
+their unfinished public step names one of two options spending the same
+resource. Both options remain available. The prompt commits neither and
+does not close the earlier request. Private work, multiple claimants and
+incapacitated authors leave the shared choice intact. See the final
+charge test in `story-state.test.ts`.
+
 When comparing a witnessed spring or foothold test with two heard clues,
 `compareHeardClues` distinguishes physical feedback from the mapping the
 players must deduce. Only the exact non-informative test qualifies; a

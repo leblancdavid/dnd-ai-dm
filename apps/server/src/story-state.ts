@@ -199,7 +199,7 @@ export function availableRoutes(plan: CampaignPlan, memory: NarrativeMemory | un
 /** Present the authored tradeoffs, not an outcome. Conditional and private
  * routes need the narrator's audience-specific treatment. */
 export function victoryDecision(plan:CampaignPlan, memory:NarrativeMemory|undefined, stages:(StoryStage|null)[],
-  progress:Pick<CampaignProgress,"currentAreaId"|"exploration">, won:boolean, witnesses:string[] = []) {
+  progress:Pick<CampaignProgress,"currentAreaId"|"exploration">, won:boolean, witnesses:string[] = [],party:Character[]=[]) {
   if (!won || !plan.mainStory.climax?.requiredBattle || progress.currentAreaId !== climaxArea(plan) ||
       memory?.finale || stages.length !== plan.mainStory.milestones.length || stages.at(-1) !== "climax" ||
       stages.slice(0,-1).some(s => s !== "resolved")) return;
@@ -229,6 +229,25 @@ export function victoryDecision(plan:CampaignPlan, memory:NarrativeMemory|undefi
     .replace(/^After defeating the (?:opposition|defenders), ([a-z])/,(_,letter:string) => letter.toUpperCase()));
   const question = `One option: ${explanations[0]} The other: ${explanations[1]} Which approach do you take?`;
   if (question.length > 500 || unverifiedEnding(question)) return;
+  // A public proposal interrupted by battle is not a commitment. Give its
+  // author first say before a different seat spends the last shared use.
+  const resource=routes[0].objective?.resource;
+  if(party.length && resource && resource===routes[1].objective?.resource) {
+    const location=plan.areas.find(a=>a.id===progress.currentAreaId)?.name;
+    const owners=new Set(memory?.actions?.flatMap(a=>{
+      if(a.status!=="partial" || a.conflict || a.location!==location || !sameAudience(a,witnesses) ||
+        !a.evidence || !canWithdraw(a) || !a.steps?.length) return [];
+      const matches=routes.filter(r=>a.steps!.some(step=>!step.done &&
+        objectiveCommand(step.text.replace(/^use it to /i,""),r.objective!)));
+      return matches.length===1 ? [a.playerId] : [];
+    }));
+    const hero=owners.size===1 && party.find(h=>h.playerId && owners.has(h.playerId) && heroStatus(h)==="standing");
+    if(hero && hero.playerId) {
+      const reminder=`${characterNarrationName(hero,party)}, your earlier plan is still open. `;
+      return {playerId:hero.playerId,question:reminder.length+question.length<=500 ? reminder+question : question,
+        suggestions,suggestionChecks:[null,null]};
+    }
+  }
   return {playerId:null,question,suggestions,suggestionChecks:[null,null]};
 }
 

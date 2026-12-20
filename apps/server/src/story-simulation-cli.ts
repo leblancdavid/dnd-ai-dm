@@ -703,7 +703,7 @@ async function* playtest(): AsyncGenerator<Beat> {
       const index = plan.mainStory.milestones.length - 1;
       play.progress!.storyCheckpoints = [...(play.progress!.storyCheckpoints ?? []).filter(c => c.index !== index),{index,stage:"climax"}];
       append("The defenders fall. The heroes win the battle.");
-      pendingPrompt = victoryDecision(plan,memory,campaignStoryStages(plan,play.progress!),play.progress!,battleWon,view.witnesses);
+      pendingPrompt = victoryDecision(plan,memory,campaignStoryStages(plan,play.progress!),play.progress!,battleWon,view.witnesses,party);
       handoff = pendingPrompt?.question ?? "What do you do now the way is clear?";
       const offered = [handoff,...pendingPrompt?.suggestions ?? []].join(" ");
       publicQuestions.set(history.length-1,offered);

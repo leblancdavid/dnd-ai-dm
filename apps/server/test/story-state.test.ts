@@ -743,6 +743,33 @@ test("only a confirmed victory offers distinct public routes without committing 
   assert.equal(choice(),undefined);
 });
 
+test("a witnessed unfinished use of the last resource gets first say after victory",()=>{
+  const {plan,memory,progress}=fixture();
+  progress.currentAreaId="bell";
+  const location=plan.areas.find(a=>a.id==="bell")!.name;
+  for(const route of plan.mainStory.climax!.routes!) route.objective!.resource="the final charge";
+  const witnesses=["a","b"];
+  const party=witnesses.map((playerId,i)=>({playerId,name:i?"Ben":"Ada",hp:10})) as Character[];
+  const ask=()=>victoryDecision(plan,memory,["climax"],progress,true,witnesses,party);
+  memory.actions=[{playerId:"b",actionId:"prior",location,witnesses,status:"partial",
+    intent:"Reach the switch and use it to divert the surge.",evidence:"Ben cannot reach the switch yet.",
+    steps:[{text:"Reach the switch",done:false},{text:"use it to divert the surge.",done:false}]}];
+  assert.equal(ask()?.playerId,"b");
+  assert.deepEqual(ask()?.suggestions,["Free the bell","Divert the surge"]);
+  assert.equal(memory.finale,undefined);
+  party[1].hp=0;
+  assert.equal(ask()?.playerId,null);
+  party[1].hp=10;
+  memory.actions[0].witnesses=["b"];
+  assert.equal(ask()?.playerId,null);
+  memory.actions[0].witnesses=witnesses;
+  memory.actions.push({...memory.actions[0],playerId:"a",actionId:"other"});
+  assert.equal(ask()?.playerId,null);
+  memory.actions.pop();
+  memory.actions[0].status="abandoned";
+  assert.equal(ask()?.playerId,null);
+});
+
 test("new one-offs rehearse distinct public closing images for each route",()=>{
   const {plan} = fixture();
   const [bell,channel] = plan.mainStory.climax!.routes!.map(r=>r.objective!);
