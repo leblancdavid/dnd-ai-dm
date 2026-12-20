@@ -460,6 +460,29 @@ export function liveRouteImage(plan:CampaignPlan,memory:NarrativeMemory) {
   return image.text;
 }
 
+// Only an explicitly disposable spare can use the ordinary aftermath.
+// A deferred cost, an unwitnessed payment or a changed resource needs live narration.
+function bypassReminders(plan:CampaignPlan,memory:NarrativeMemory,witnesses:string[]) {
+  const broken=new Set<string>();
+  for(const m of memory.mechanisms ?? []) {
+    if(m.outcome!=="bypassed" && !m.cost) continue;
+    const device=plan.preparation?.puzzles[m.index]?.mechanics;
+    const spare=device?.brokenSpare;
+    if(!spare || broken.has(spare) || m.outcome!=="bypassed" || !m.cost || m.cost!==device.bypassCost ||
+        m.progress!==m.cost || !witnesses.every(id=>m.witnesses?.includes(id)) ||
+        !wordsIn(m.cost,`${spare} breaks`) || superseded(memory,m.cost) ||
+        !device.moves?.some(move=>move.effect==="bypass" && !move.pendingCommand &&
+          move.action===`Break the ${spare}` && move.response===m.cost) ||
+        memory.world?.some(f=>wordsIn(f.subject,spare)) || memory.custody?.some(c=>wordsIn(c.item,spare))) return;
+    broken.add(spare);
+  }
+  if(!broken.size) return "";
+  const items=Array.from(broken,s=>`the ${s}`);
+  const last=items.pop()!;
+  return items.length ? `Along the way, ${items.join(", ")} and ${last} were broken.` :
+    `Along the way, ${last} was broken.`;
+}
+
 export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, stages:(StoryStage|null)[],
   won:boolean, witnesses:string[],party:Character[]=[]) {
   const {plan,narrative} = play;
@@ -469,13 +492,14 @@ export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, sta
       party.some(h=>h.playerId && witnesses.includes(h.playerId) && heroStatus(h)==="dying") ||
       stages.length !== plan.mainStory.milestones.length || stages.at(-1) !== "climax" ||
       play.session.partyScenes?.length || !witnesses.length ||
-      narrative.mechanisms?.some(m => m.outcome === "bypassed") || narrative.transports?.length ||
+      narrative.transports?.length ||
       narrative.actions?.some(a => a.conflict || openAction(a)) ||
       witnessedTerms(narrative,witnesses) ||
       narrative.commitments?.some(c=>c.phase==="accepted" || c.phase==="dispatched") ||
        narrative.relationships?.some(r=>["promise","grievance","trade","broken","fulfilled"].includes(r.facet))) return;
   const help=recalledHelp(plan,narrative,witnesses,party);
-  if(help===undefined) return;
+  const losses=bypassReminders(plan,narrative,witnesses);
+  if(help===undefined || losses===undefined) return;
   const source = narrative.actions?.find(a => a.actionId === finale.proof!.actionId);
   const objective = plan.mainStory.climax.routes?.[finale.route]?.objective;
   const ending=publicAftermath(plan,finale.route);
@@ -485,8 +509,8 @@ export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, sta
     e.areaId===battle.areaId && e.subject===bonus.goal);
   const celebration=receipt && receipt.quote===bonus?.earnedQuote &&
     witnesses.every(id=>receipt.witnesses.includes(id)) ? bonus.publicCoda : undefined;
-  if(help && !ending?.later) return;
-  const callback=ending?.later && [help,branchCoda(plan,narrative,witnesses),celebration].filter(Boolean).join(" ");
+  if((help || losses) && !ending?.later) return;
+  const callback=ending?.later && [help,losses,branchCoda(plan,narrative,witnesses),celebration].filter(Boolean).join(" ");
   const epilogue=callback && ending?.later ? ending.text.replace(ending.later,`${callback} ${ending.later}`) : ending?.text;
   if (!objective || !epilogue || !source?.witnesses?.includes(source.playerId) ||
       source.location !== plan.areas.find(a => a.id === progress.currentAreaId)?.name ||

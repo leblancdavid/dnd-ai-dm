@@ -1519,7 +1519,8 @@ test("indoor crossings preserve the deduction, safe tests and the price after ei
   assert.deepEqual(move("Safely tap the first tile of the right-hand path."),move("Test the right path"));
   assert.equal(move("Tap the first tile of the right path and cross."),undefined);
   const pair="Test the footing of the left and right paths from here";
-  for(const request of [pair,"Test the footing on all three paths."]) {
+  for(const request of [pair,"Test the footing on all three paths.","Test the footing of the paths safely from here."]) {
+    assert.equal(unnamedControl(indoor,request),undefined);
     const test=move(request)!;
     assert.equal(test.kind,"test");
     assert.equal(test.moves?.length,request===pair ? 2 : 3);

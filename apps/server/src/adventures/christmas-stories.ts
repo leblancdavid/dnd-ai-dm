@@ -7,6 +7,8 @@ import type { AdventureStory } from "../one-off-framework";
 export const stories:Record<ChristmasStoryId,AdventureStory>={
   "missing-christmas-star":{
     places:["Hollybrook Bakery","Chimney Walk","Hearth Workshop"],
+    trail:"Up among the chimney pots, the snow smells of burnt sugar. Soot freckles the white roofs.",
+    patrol:"Halt! We have enough trouble with sparks that bite. Who sent you?",
     rescue:["biscuits","a bucket of flour","Clem stacks the rescued biscuits into a golden tower.","The biscuits vanish in the flour, leaving five little star prints."],
     finale:"sockets",stage:"A cold brass bird lies under the hearth lantern, its wings wrapped around a star.",
     witness:["Clem","baker","I opened the oven and the soot flew OUT into the wind! Look at those tiny boot prints."],
@@ -24,6 +26,8 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
   },
   "midnight-sleigh-express":{
     places:["Caboose","Parcel Siding","Summit Points"],
+    trail:"Mail sacks sway on their hooks. Somewhere uphill, a runner squeals against a rail.",
+    patrol:"Last train’s gone. What business have you up the mountain?",
     rescue:["tickets","a cocoa mug","Nico punches a tiny moon into each dry ticket.","Nico hangs the cocoa-stained tickets on a string to dry."],
     finale:"keys",stage:"The loaded sleigh waits at the points. A wire runs from a receipt printer down to Pine End.",
     witness:["Nico","conductor","That bell belongs on the lead sleigh. It rang three times, the signal for a missing stop!"],
@@ -41,6 +45,8 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
   },
   "gingerbread-uprising":{
     places:["Fair Square","Sugar Arcade","Fair Hall"],
+    trail:"A row of sugar mice peeps out of a pastry shop. One squeaks, “Is it safe to come out yet?”",
+    patrol:"No sharp edges past this post! What brings you here?",
     rescue:["ribbons","an inkpot","Posy knots the bright ribbons into prize bows.","The ribbons splash into the ink and turn midnight blue."],
     finale:"crossing",stage:"The castle still blocks the ovens. Its windows are full of worried faces.",
     witness:["Posy","baker","My cake just asked for a lawyer. And the castle has planted both feet in front of the ovens!"],
@@ -52,12 +58,14 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     truth:"Wish sugar woke the exhibits and the castle blocked the ovens to save its people from the tasting.",
     foes:"enchanted cutters",threat:"They snap at anything that moves, stamping stars in the floor.",loss:"The ovens stay blocked and the castle keeps watch.",
     choices:[
-      ["dance","Give the castle the dance floor for good and lose the winter dances.","The dance lever rises and the castle marches off the oven doors onto the dance floor as Basil swaps tasting for a parade.","Basil pins a parade ribbon on the smallest soldier. Later, the castle leads the parade every Christmas morning and the dancers trade their shoes for skates."],
-      ["bakery","Give the castle the bakery tables for good and lose the pie fair.","The bakery lever rises and the castle steps clear of the ovens onto the tables as Basil replaces tasting with a parade.","Basil offers the castle a tiny brass address plate. Later, the bakers sell pies door to door and the castle leads the parade every Christmas morning."]
+      ["dance","Give the castle the dance floor for good and lose the winter dances.","The dance lever rises and the castle marches clear of the ovens to its permanent home on the dance floor as Basil swaps tasting for a parade.","Basil pins a parade ribbon on the smallest soldier. Later, the castle leads the parade every Christmas morning and the dancers trade their shoes for skates."],
+      ["bakery","Give the castle the bakery tables for good and lose the pie fair.","The bakery lever rises and the castle steps clear of the ovens to its permanent home on the tables as Basil replaces tasting with a parade.","Basil offers the castle a tiny brass address plate. Later, the bakers sell pies door to door and the castle leads the parade every Christmas morning."]
     ]
   },
   "last-carol-at-frostgate":{
     places:["Choir Loft","Memorial Walk","Horn Tower"],
+    trail:"Sea mist beads on the carved names of sailors. From far below comes the soft knock of boats against the pier.",
+    patrol:"Speak softly. Even a whisper comes back hungry. Why must you pass?",
     rescue:["song sheets","a puddle","Iona clips the dry song sheets into the choir book.","The ink runs and Iona starts copying the music again."],
     finale:"echoes",stage:"Two great horns point out to sea. Silver sails gleam beyond the fishing fleet.",
     witness:["Iona","choir singer","I know every voice in this choir. That one sounds like a wave breaking on stone."],
@@ -75,6 +83,8 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
   },
   "reindeer-on-strike":{
     places:["Radio Hut","Feed Gallery","Cloud Runway"],
+    trail:"Empty oat sacks flutter from the rafters. A reindeer nose leaves a foggy oval on the far window.",
+    patrol:"The team won’t budge until somebody listens. What’s your plan?",
     rescue:["carrots","a drain","Kit ties the rescued carrots into a crunchy bouquet.","The carrots rattle down the drain and Kit starts peeling more."],
     finale:"keys",stage:"The team waits by the loaded sleigh, hooves planted firmly on the runway lock.",
     witness:["Kit","dispatcher","I got a list of demands by radio. The last line was a very loud crunch."],
@@ -92,6 +102,8 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
   },
   "gift-of-thaw":{
     places:["Valley Market","Apple Walk","Orchard Hearth"],
+    trail:"One side of the path crunches underfoot. On the other, snowdrops nod in the wet grass.",
+    patrol:"Keep those hands where we can see them. Are you here for the gift?",
     rescue:["apples","a stone step","Fern displays the unbruised apples in a wreath of leaves.","The apples bruise on the step and Fern sets them aside for sauce."],
     finale:"sockets",stage:"Families huddle beside a gift bound to the roots by golden threads.",
     witness:["Fern","fruit seller","My apples froze solid, but look at that twig. It thinks spring is here already."],
@@ -109,6 +121,8 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
   },
   "snow-globe-heist":{
     places:["Market Square","Glass Arcade","Seal Room"],
+    trail:"A giant thumbprint arches over the rooftops. Snow drifts sideways through the arcade.",
+    patrol:"We’ve been shaken enough for one night. Why should we let you through?",
     rescue:["paper stars","a slush pile","Tess hangs the crisp paper stars above the stall.","The paper stars soak up slush and sag into little white boats."],
     finale:"keys",stage:"A key sits in the seal beside a voice tube. A giant ear presses against the glass.",
     witness:["Tess","stall keeper","A hand as wide as the sky picked us up. I can see a shelf full of other globes!"],
@@ -126,6 +140,8 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
   },
   "twelve-nights-of-christmas":{
     places:["River Inn","Candle Walk","Ferry Pier"],
+    trail:"The river glitters with floating candles. Behind you, the same laugh rings out twice, hiccup and all.",
+    patrol:"Haven’t we met eleven times already? Remind us why you’re here.",
     rescue:["letters","a pool of wax","Lark slips the rescued letters into a dry mailbag.","Wax seals the letters together and Lark starts easing them apart."],
     finale:"echoes",stage:"The captain leans over the rail beside the two ferry bells. The mooring rope pulls tight.",
     witness:["Lark","innkeeper","I have raised this cup twelve times. Each time the candle gets a little shorter."],
@@ -143,6 +159,8 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
   },
   "nutcracker-night-watch":{
     places:["Toy Workshop","Ribbon Walk","Packing Room"],
+    trail:"Red ribbon unwinds from a spool overhead. Something tiny sneezes behind the skirting board.",
+    patrol:"Watchword, please! Or a very good reason to be up this late.",
     rescue:["buttons","a floor grate","Otto sews the rescued buttons onto the watch coats.","The buttons bounce through the grate and Otto reaches for spare toggles."],
     finale:"crossing",stage:"A second sorter guards both loads. A mouse points to the last spring between the alarm and the bagger.",
     witness:["Otto","watch captain","The last bundle vanished between two ticks of the clock. Now the wall is squeaking!"],

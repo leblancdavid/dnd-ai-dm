@@ -53,6 +53,16 @@ export function observationSubject(plan:CampaignPlan,memory:NarrativeMemory|unde
 
 function visibleObservation(area:CampaignPlan["areas"][number],text:string) {
   const request=text.trim().replace(/[.!]$/,"").toLowerCase();
+  // A landmark can distinguish two copies of a document. Only collapse
+  // labels explicitly attached to the same freely readable observation.
+  const document=request.match(/^(?:read|inspect|examine) the ([\p{L} -]+)$/u);
+  if(document && !interpret(request).clarify && !/\b(?:and|then|or|if|unless|without)\b/.test(document[1])) {
+    const entries=area.observations?.filter(o=>o.subjects.some(s=>s.toLowerCase()===document[1]));
+    const entry=entries?.[0];
+    if(entries?.length===1 && entry?.kind==="read" && !entry.requires && !entry.steadyToRead &&
+        entry.subjects.some(s=>/\b(?:beside|pointing to|that points to)\b/i.test(s)) &&
+        entry.commands?.some(c=>command(c)===`read ${command(entry.subjects[0])}`)) return entry;
+  }
   const notice=request.match(/^read the ([\p{L} -]+) (?:at|beside) (the [\p{L} -]+)$/u);
   if(notice && notice[2]===area.movingItems?.destination && !interpret(notice[1]).clarify) {
     const matches=area.observations?.filter(o=>o.kind==="read" && !o.requires && o.steadyToRead &&

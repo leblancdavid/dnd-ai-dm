@@ -176,6 +176,8 @@ const puzzle = z.object({
     steps: z.array(z.string().trim().min(1).max(140)).min(1).max(4).optional(),
     rule: detail, misconception: detail, distinguishingTest: detail, partialFeedback: detail,
     alternative: detail, bypassCost: detail,
+    brokenSpare:z.string().regex(/^[a-z]+(?: [a-z]+){0,3}$/).max(60).optional()
+      .describe("Public spare broken by an immediate bypass. Only when all route aftermaths remain valid without it."),
   }),
   hints: z.object({
     notice: z.string().trim().min(1).max(200).describe("A gentle nudge toward an observable detail."),

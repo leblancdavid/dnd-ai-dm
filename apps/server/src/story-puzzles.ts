@@ -253,7 +253,7 @@ export function compareHeardClues(facts:string[],result?:string) {
   if(!a || !b || a[1]===b[1] || a[2]!==b[2] || a[3].startsWith("cannot")===b[3].startsWith("cannot")) return;
   if(a[2]==="path" && clauses.every(c=>c?.[3].endsWith(" to")))
     return a[4]===b[4] ? undefined :
-      "Which clue gives a known destination? What does the other clue rule out?";
+      "One clue gives a known destination. The other rules out a different destination on a different path. Each destination belongs to just one path.";
   const verb=a[2]==="socket" && clauses.every(c=>c?.[3].includes("play")) ? "plays" : "controls";
   return `One clue tells you what a ${a[2]} ${verb}. The other rules out just one possibility for a different ${a[2]}. Try naming what still fits there.`;
 }
@@ -357,6 +357,11 @@ export function unboundPreview(puzzle:Puzzle,setting:string,intent:string) {
  * Use the spoken ordering, never the move order (which can reveal the answer).
  * The new submission still has to resolve independently to one exact move. */
 export function unnamedControl(puzzle:Puzzle,intent:string,step=0) {
+  if(!step && pathSweep(puzzle,intent)) return;
+  return controlPositions(puzzle,intent,step);
+}
+
+function controlPositions(puzzle:Puzzle,intent:string,step:number) {
   if (!step && puzzle.mechanics?.socketBoard && /^(?:place|put|insert|set) (?:the )?peg (?:in|into) (?:a|the) socket(?: to preview (?:the )?(?:glass strip|light))? without pulling (?:the )?handle[.!]?$/i.test(intent))
     intent="Choose a socket for the peg";
   if (puzzle.mechanics?.socketBoard && /^(?:choose|select) (?:a |the )?socket and place (?:the )?peg to preview (?:its )?(?:setting|light)[.!]?$/i.test(intent))
@@ -396,7 +401,7 @@ export function unnamedControl(puzzle:Puzzle,intent:string,step=0) {
 // supplies. Following a path can lock every exit and is never a preview.
 export function footingTests(puzzle:Puzzle) {
   const moves=puzzle.mechanics?.moves;
-  const selection=unnamedControl(puzzle,"Test the footing safely from here");
+  const selection=controlPositions(puzzle,"Test the footing safely from here",0);
   if(!moves || selection?.object!=="path" || selection.positions.length!==3 ||
       !selection.positions.every(({index,position})=>{
         const move=moves[index];
@@ -1290,7 +1295,7 @@ function neutralLamp(puzzle:Puzzle,index:number) {
  * methods still go through normal adjudication. */
 function pathSweep(puzzle:Puzzle,intent:string) {
   const pair=intent.trim().match(/^test the footing (?:of|on) the (left|middle|right) and (left|middle|right) paths(?: from here)?[.!]?$/i);
-  const all=/^test the footing (?:of|on) (?:each path|all three paths)(?: from here)?[.!]?$/i.test(intent.trim());
+  const all=/^test the footing (?:of|on) (?:each path|all three paths|the paths)(?: safely)?(?: from here)?[.!]?$/i.test(intent.trim());
   if(!pair && !all) return;
   const tests=footingTests(puzzle);
   const positions=pair ? pair.slice(1).map(s=>s.toLowerCase()) : sides;

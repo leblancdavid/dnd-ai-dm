@@ -47,6 +47,8 @@ export type AdventureStory = {
   witness:Speaker;
   keeper:Speaker;
   scene:string;
+  trail:string;
+  patrol:string;
   quest:string;
   trace:string;
   record:string;
@@ -93,6 +95,13 @@ const devices=[
   {device:"sockets",room:"Switch Hall",target:"screen",other:"clock",third:"bell",sources:"correspondence",reasoning:"adjacency",spare:"singing clock"},
 ] as const;
 
+const stationDetail={
+  crossing:"Three ribbons of tile curl away behind painted screens.",
+  echoes:"The brass gongs gleam like three small moons.",
+  keys:"Three springs quiver under a row of keys.",
+  sockets:"A loose peg rolls against the rim of the glass strip.",
+};
+
 export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRoster,patrolRoster}:Framework) {
   const {route,puzzles:count,encounters}=draftPacing(hours);
   const last=count-1,finalIndex=encounters-1;
@@ -123,7 +132,8 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
   startArea.observations=[
     {kind:"ask",publicIntroduction:true,subjects:[guide,role],commands:[ask,`Ask ${guide} what needs attention`],
       finding:`${guide} says, “${account} Try ${first}.”`,question:"Where will you look next?",suggestions:[read,travel]},
-    {kind:"read",subjects:["notice"],commands:[read,"Inspect the notice"],finding:`${s.trace} A fresh arrow on the notice points to ${first}.`,
+    {kind:"read",subjects:["notice",`notice pointing to ${first}`,`notice that points to ${first}`],readableAfter:[items],
+      commands:[read,"Inspect the notice"],finding:`${s.trace} A fresh arrow on the notice points to ${first}.`,
       question:"What do you make of the trail?",suggestions:[ask,travel]}];
   const areas:Area[]=[startArea];
   const puzzles:Blueprint["preparation"]["puzzles"]=[];
@@ -134,15 +144,15 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
     const next=stations[i+1];
     const back=`Travel to ${areas.at(-1)!.name}`;
     if(id==="trail"){
-      const area=location(id,name,`A framed record hangs beside a clear path to ${end}.`,"framed record, path",
+      const area=location(id,name,`${s.trail} A framed record hangs beside a clear path to ${end}.`,"framed record, path",
         "Check the record or follow the trail.","The writing is faded but legible.",s.record,`The path leads to ${end}.`);
-      area.observations=[{kind:"read",commands:["Read the record","Inspect the record"],subjects:["record","framed record"],
-        finding:s.record,question:"Where now?",suggestions:[`Travel to ${end}`,back]}];
+      area.observations=[{kind:"read",commands:["Read the record","Inspect the record"],subjects:["record","framed record","framed record beside the path"],
+        finding:s.record,question:`Do you follow the path to ${end} or turn back?`,suggestions:[`Travel to ${end}`,back]}];
       areas.push(area);
       continue;
     }
     if(id==="patrol"){
-      const setup=`Tin sentries block the exit to ${next.name}. One raises a hand. “State your business!”`;
+      const setup=`Tin sentries block the exit to ${next.name}. One raises a hand. “${s.patrol}”`;
       const goal=`Reach ${next.name} by persuasion or victory.`;
       areas.push(location(id,name,setup,"tin sentries, shields",goal,"The sentries guard the exit.",`Their orders are to stop the ${s.foes}.`,
         `Only passage or victory clears the exit to ${next.name}.`));
@@ -160,10 +170,12 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
     const cost=final ? `${opening} without cover and the ${d.spare} breaks.` : `The ${d.spare} breaks and the gate opens to ${next.name}.`;
     const puzzle=compileKeyBank(keyBankDraft.parse({...d,areaId:id,title:`${s.places[0]}: ${d.room}`,crossingSurface:"tiles",purpose,result,
       bypass:`Break the ${d.spare}`,cost}));
+    puzzle.mechanics!.brokenSpare=d.spare;
     puzzles.push(puzzle);
     const sources=puzzle.writtenSources!;
     const record=i===0 ? ` A framed record reads: ${s.record}` : "";
-    const feature=final ? `${keeper}, the ${job}, stands beside a closed screen. ${s.stage} A note hangs above the screen.` : `A closed gate bars the way to ${next.name}.`;
+    const feature=final ? `${s.stage} ${keeper}, the ${job}, stands beside a closed screen. “${s.keeper[2]}” A note hangs above the screen.` :
+      `${i===0 ? s.trail : stationDetail[d.device]} A closed gate bars the way to ${next.name}.`;
     const area=location(id,name,`${feature} A spare ${d.spare} sits within reach.${record}`,
       `${puzzle.setup} ${final ? `note, snow sack, screen, ${s.choices.map(c=>c[0]+" lever").join(" and ")} behind the screen` : "gate"}`,`Use the clues or pay the price to ${purpose}.`,
       puzzle.mechanics!.rule,`Both the ${sources[0]} and the ${sources[1]} can be read freely. ${final ? `The note says: ${s.truth}` : record}`,
@@ -188,7 +200,9 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
     npcs:cast.map(({name,role})=>({name,role,description:`The ${role} on duty at ${name===guide ? start : end}.`})),
     hooks:[s.quest,s.scene,`A notice points to ${first}.`],
     blueprint:{environment:setting,openingAreaId:"start",areas,npcs:cast,oneOffRoute:route,
-      routes:stations.map(({id,name},i)=>({from:areas[i].id,to:id,partyTravelMinutes:1,description:`A short passage links ${areas[i].name} and ${name}.`})),
+      routes:stations.map(({id},i)=>({from:areas[i].id,to:id,partyTravelMinutes:1,
+        description:id==="final" ? "The air hums like a plucked string." : id==="patrol" ? "Metal heels click in time." :
+          i===0 ? "Tiny lanterns light the way." : i===1 ? "The passage smells of pine." : "Frost ferns lace the walls."})),
       encounters:hours===1 ? [investigate,finale] : hours===2 ? [finale,investigate] : [...fights,finale],
       mainStory:{conflict:s.truth,stakes:s.loss,milestones:[{areaId:stations[0].id,objective:s.quest,
         clue:{revelation:s.truth,discovery:"Read the record and the note.",fallback:"The note above the final screen is freely visible."},

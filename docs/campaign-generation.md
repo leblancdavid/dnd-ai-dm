@@ -21,6 +21,21 @@ one exit. The final battle gates both choices. Only solving the final
 mechanism raises cover. Changing the roster table requires rerunning the
 engine review for both encounters.
 
+For a new story, write a sensory detail for the first trail, the
+sentries' challenge and a first-person account the keeper can safely
+say on arrival. Check that all three make sense before and after an
+optional rescue. Declare stable reading aliases on the same observation
+and list only branch subjects that cannot change the document in
+`readableAfter`. A new landmark must be local to that observation.
+
+The builder marks each expendable backup with `brokenSpare`. Only use
+this for immediate breakage that cannot affect either prepared ending.
+`preparedEnding` requires matching recorded costs and witnesses for
+every broken spare. It recalls the loss alongside the chosen outcome;
+other costs, pending promises and older campaigns without this field
+retain live endings after bypass. Check both outcomes with every
+backup spent and with missing or contradictory evidence.
+
 Run `node --import tsx --test test/one-off-framework.test.ts` from `apps/server`
 to check both arrangements, route gates, clue readings, accepted bypasses,
 saved plans, battle warnings and objective commands. These tests do not

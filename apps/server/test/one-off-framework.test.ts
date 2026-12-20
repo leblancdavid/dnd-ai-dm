@@ -4,7 +4,8 @@ import { CampaignPlaySchema, CHRISTMAS_ADVENTURES, NewCampaignSchema, ONE_OFF_PA
 import { campaignLobby } from "../src/campaign-lobby";
 import { benchmarkParty, BENCHMARK_PARTY } from "../src/combat-benchmark-party";
 import { localProposal } from "../src/story-local";
-import { emptyMemory, victoryDecision } from "../src/story-state";
+import { emptyMemory, preparedEnding, trackActions, victoryDecision } from "../src/story-state";
+import { achieved } from "../src/story-director";
 import { guardedMenu } from "../src/story-options";
 import { reviewCampaignEncounters, type RosterCache } from "../src/campaign-encounter-review";
 import { checkProseIssues, generateScenario } from "../src/scenario";
@@ -117,9 +118,48 @@ test(`${entry.title}, ${hours}h: both arrangements survive storage and enforce t
       assert.ok(objectivePassage(objective.commands[0],objective,"Ada"));
       assert.ok(!objectivePassage(routes[1-i].objective!.commands[0],objective,"Ada"));
       assert.equal(objective.aftermath,story.choices[i][3]);
+      const memory=emptyMemory();
+      const view={areaId:area,location:plan.areas.find(a=>a.id===area)!.name,witnesses:["a","b"]};
+      memory.mechanisms=puzzles.map((p,index)=>({index,outcome:"bypassed",progress:p.mechanics!.bypassCost,
+        cost:p.mechanics!.bypassCost,witnesses:view.witnesses}));
+      const text=objective.commands[0],quote=objectivePassage(text,objective,"Ada")!;
+      const round={party:true,actions:[{text,actionId:"finish",playerId:"a"}],results:[]};
+      const results=[{action:0,quote,status:"resolved" as const}];
+      memory.finale=achieved(plan,view,round,results,undefined,true,["Ada"],0);
+      trackActions(memory,view.location,round,results,undefined,false,false,view.witnesses,["Ada"]);
+      const close=()=>preparedEnding({...play,narrative:memory},progress,["climax"],true,view.witnesses);
+      const ending=close();
+      assert.equal(ending?.evidence,objective.result);
+      for(const p of puzzles) assert.ok(ending!.epilogue.includes(p.mechanics!.brokenSpare!));
+      memory.mechanisms[0].witnesses=["a"];
+      assert.equal(close(),undefined);
+      memory.mechanisms[0].witnesses=view.witnesses;
+      memory.mechanisms[0].cost="Something else broke.";
+      assert.equal(close(),undefined);
     }
   }
   assert.notDeepEqual(arrangements[0],arrangements[1]);
+});
+
+test("two readers can identify the same local document by its landmark after a rescue",async()=>{
+  const party=benchmarkParty(2,3,BENCHMARK_PARTY);
+  for(const entry of CHRISTMAS_ADVENTURES){
+    const {plan}=await generateScenario(NewCampaignSchema.parse({...family,preparedAdventure:entry.id,oneOffHours:1}));
+    const story=stories[entry.storyId];
+    for(const area of plan.areas.slice(0,2)){
+      const start=area.id===plan.openingAreaId;
+      const memory=emptyMemory();
+      if(start) memory.ledger=[{areaId:area.id,kind:"branch",subject:story.rescue[0],quote:story.rescue[2],witnesses:[]}];
+      const requests=start ? ["notice",`notice that points to ${story.places[1]}`] : ["framed record","framed record beside the path"];
+      const actions=party.map((h,i)=>({playerId:h.playerId!,characterId:h.id,actionId:`a-${i}`,text:`Examine the ${requests[i]}.`}));
+      const read=()=>localProposal({plan,area,memory,party,actions,results:[],settled:new Set(),battleWon:false,puzzleScene:false});
+      const answer=read();
+      assert.ok(answer?.kind==="decision",entry.title);
+      assert.ok(answer.text.includes(start ? story.trace : story.record));
+      actions[1].text="Examine the framed record beside the waterfall.";
+      assert.equal(read(),undefined);
+    }
+  }
 });
 
 test("after the opening rescue offer only available public leads, even on a mixed roll",async()=>{
