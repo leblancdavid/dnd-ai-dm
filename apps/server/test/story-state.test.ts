@@ -17,7 +17,7 @@ import { advanceDevelopments, availableRoutes, checkDisposition, currentFact, de
 import { checkpointExcerpt, spokenNames } from "../src/story-narration";
 import { missingSetting, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, resumeOperation, writtenClue } from "../src/story-puzzles";
 import { bindCustody, clauses, conflict, interactions, transfer, waitingHandoff, witnessedPickup } from "../src/story-operations";
-import { availableCover, benefitError, challengeId, preparedBenefits, saveBenefits } from "../src/story-benefits";
+import { accessChallenge, availableCover, benefitError, challengeId, preparedBenefits, recordedOutcomes, saveBenefits } from "../src/story-benefits";
 import { localContacts, pairedObservations, recalledAnswers, retireOpposition, witnessedReplies, witnessedTerms } from "../src/story-director";
 import { npcPresence } from "../src/story-presence";
 import { objectivePassage } from "../src/story-intent";
@@ -377,8 +377,6 @@ test("a witnessed change prompts the earlier owner without transferring credit o
   memory.actions[0].status="pending-effect";
   assert.equal(recoveryDecision(memory,witnesses,witnesses,true),undefined);
 });
-import {recordedOutcomes} from "../src/story-benefits";
-import {accessChallenge} from "../src/story-benefits";
 import {closingTurn} from "../src/story-state";
 import {relatedRecollection,bypassDecision,unboundPreview} from "../src/story-puzzles";
 
@@ -725,6 +723,22 @@ test("opening the final choice requires an executable and unambiguous prepared c
   assert.match(finaleRehearsal(plan)!,/ambiguous/);
   routes[0].objective!.commands[0] = "Free the bell if Ben agrees";
   assert.match(finaleRehearsal(plan)!,/executable/);
+});
+
+test("a failed trail inspection retains the prepared direction on the named terrain",()=>{
+  const {plan}=fixture();
+  const check={skill:"survival" as const,dc:12,reason:"Follow the prints in the mud."};
+  const setback="Rain blurs the prints, but they still lead to the ferry.";
+  plan.mainStory.milestones[0].skillChallenges=[{areaId:"inn",commands:["Study the tracks"],
+    trigger:"The ferry crew examines the tracks.",check,success:"The prints reveal a shortcut.",setback}];
+  const text="Study the tracks in the mud.";
+  const id=challengeId(plan,"inn",text,check);
+  assert.equal(id,"check:0:0");
+  const round={actions:[{playerId:"a",actionId:"look",text,plannedCheck:check}],
+    results:[{playerId:"a",challengeId:id,skill:check.skill,success:false,summary:"Failed"}]};
+  assert.ok(recordedOutcomes(plan,"inn",round,["Ada"])?.outcomes[0].quote.endsWith(setback));
+  for(const other of ["Study the tracks in the sand.","Study the tracks in the mud and follow them.","Study the trail in the mud."])
+    assert.equal(challengeId(plan,"inn",other,check),null);
 });
 
 test("only a confirmed victory offers distinct public routes without committing either one", () => {

@@ -688,6 +688,12 @@ named landing can establish consent for one adjacent leg; the social
 purpose is still pending. The companion test in `story-state.test.ts`
 covers ambiguous destinations and reserved speakers.
 
+`trailInspection` in `story-benefits.ts` binds a Survival command with
+the same terrain as its authored check reason. Without that binding a
+failed roll could erase an established direction. The ferry tracks test
+in `story-state.test.ts` checks that the full setback survives and a
+different surface or a second action cannot inherit the result.
+
 When comparing a witnessed spring or foothold test with two heard clues,
 `compareHeardClues` distinguishes physical feedback from the mapping the
 players must deduce. Only the exact non-informative test qualifies; a

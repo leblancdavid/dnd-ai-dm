@@ -155,6 +155,15 @@ function assisting(plan:CampaignPlan,area:string,text:string,c:Challenge) {
   });
 }
 
+// A suggestion may repeat the ground named in the authored Survival check.
+// Match only the exact task plus that location, never a new destination.
+function trailInspection(text:string,c:Challenge) {
+  if(c.check.skill!=="survival" || c.coverAt || !/^[\p{L} -]+[.!]?$/u.test(text.trim())) return false;
+  const match=command(text).match(/^((?:study|trace|inspect|examine) (?:tracks|prints|footprints|marks|trail)) ((?:in|on) [\p{L}-]+)$/u);
+  return !!match && c.commands?.some(label=>command(label)===match[1]) &&
+    command(c.check.reason).endsWith(` ${match[2]}`);
+}
+
 /** Bind at roll time. A successful roll of the same skill is not authority
  * to grant an unrelated discovery, even on the same object. */
 export function challengeId(plan:CampaignPlan, area:string, text:string, check:Challenge["check"]) {
@@ -168,7 +177,7 @@ export function challengeId(plan:CampaignPlan, area:string, text:string, check:C
     const exact = text.trim() === c.trigger.trim();
     const assisted=help && (!help.helper || ` ${command(c.trigger)} `.includes(` ${help.helper} `)) &&
       c.commands?.some(label=>command(label)===help.task);
-    if (!exact && !assisted && c !== access?.challenge && c !== inspection && !assisting(plan,area,text,c) &&
+    if (!exact && !assisted && c !== access?.challenge && c !== inspection && !trailInspection(text,c) && !assisting(plan,area,text,c) &&
         (interpret(text).clarify || !matchesAction(text,c.commands ?? [c.check.reason]))) return [];
     return [`check:${i}:${j}`];
   }) ?? []);
@@ -296,7 +305,7 @@ export function recordedOutcomes(plan:CampaignPlan,area:string,round:Pick<SkillC
     const actor=names[action];
     const request=directRequest(submission.text).replace(/^I /i,"");
     if (!actor || earned.length!==1 || !task) return;
-    const boundInspection=pair && compoundInspection(plan,area,submission.text)===task ||
+    const boundInspection=trailInspection(request,task) || pair && compoundInspection(plan,area,submission.text)===task ||
       interpret(request).verb==="compare" && investigationChallenge(plan,area,submission.text)===task;
     if (!boundInspection && interpret(submission.text).clarify) return;
     if (!boundInspection && !assisting(plan,area,request,task) && (!task.commands?.some(c=>command(c)===command(request)) ||
