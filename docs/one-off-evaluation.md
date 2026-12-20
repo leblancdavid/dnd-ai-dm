@@ -249,6 +249,14 @@ requests both possible outcomes again when either depends on interpreting
 prior state. This is a preparation safeguard for new plans. It does
 not rewrite stored outcomes. See `story-state.test.ts`.
 
+Fresh Gingerbread at `d113025` (version 17) prepared in 234–295 seconds
+and finished cleanly at all four durations. Ten puzzles were solved
+unaided, all 49 suggestions were executable and 52/56 intentions were
+correct and valid. Both shorter games deferred paired inspections
+and scored 3/5 for pacing and intent. The three- and four-hour games
+had 32/32 valid intentions. All four scored 4/5 for narration.
+These are four independent drafts with one game apiece.
+
 Version 15 retries a ChatGPT transport interruption once within the
 original postgame request deadline. `group.err` records `retryTransport`.
 The first complete result stands, including a low grade or failed solve.

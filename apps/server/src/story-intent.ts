@@ -357,6 +357,8 @@ export function helpExchange(intent:string,quote:string,actor?:string) {
 }
 
 export function followThrough(text: string) {
+  if (situatedLook(text))
+    return "Start with the hero's name (both names for a shared look) and the complete look request in order. In the next sentence, say what they see, naming both objects or the sought item and its location. Use only established visible details. If the view is blocked or the item absent, say so. Looking does not move anyone or take anything.";
   if (/^ask \p{L}+ to (?:call|contact|reach) \p{L}+ (?:through|over|via|using) the [\p{L} -]+[.!]?$/iu.test(text.trim()) &&
       !/\b(?:if|and|then|or|unless|before|after)\b/i.test(text))
     return "Show the request and the local person's response. Only use a working, established connection. If someone answers remotely, name the channel in the reply attribution itself, e.g. Jo answers through the tube. Do not imply arrival or promise an answer.";
@@ -686,8 +688,30 @@ export function causalResult(intent: string, quote: string, objective: Objective
     confirmsVerb(performed, assertion, actor ?? subject.join(" "));
 }
 
+export function situatedLook(text:string) {
+  if(!/^look (?:near|through) [\p{L} -]+[.!]?$/iu.test(text.trim())) return;
+  const line=command(text);
+  if (/\b(?:then|or|if|unless|before|after|without|while|instead|my|your|own|not)\b/.test(line)) return;
+  const view=line.match(/^look through ((?:[\p{L}-]+ ){0,2}(?:doors?|windows?|gate|arch|opening)) at ([\p{L}-]+(?: [\p{L}-]+){0,2}) and ([\p{L}-]+(?: [\p{L}-]+){0,2})$/u);
+  if(view && !/\band\b/.test(view.slice(1).join(" ")) && !/\band (?:open|take|move|press|turn|pull|push|read|cross|enter)\b/.test(line))
+    return {kind:"view",place:view[1],first:view[2],second:view[3]};
+  const search=line.match(/^look near ([\p{L}-]+(?: [\p{L}-]+){0,3}) for ([\p{L}-]+(?: [\p{L}-]+){0,3})$/u);
+  if(search && !/\band\b/.test(line)) return {kind:"search",place:search[1],first:search[2]};
+}
+
 export function inspectionResult(intent: string, quote: string): boolean {
   if (!/^(?:inspect|investigate|check|examine|search|study|read|look)$/.test(interpret(intent).verb)) return true;
+  const look=situatedLook(intent);
+  if(look && !/[“”"]/.test(quote)) {
+    const [attempt,finding]=quote.split(/(?<=[.!?])\s+/);
+    if(finding && command(attempt).replace(/^(?:\p{L}+ )(?:and \p{L}+ )?looks? /u,"look ")===command(intent) &&
+        !nonEvent(finding) && !thwarted(finding)) {
+      const detail=command(finding);
+      if(look.second && [look.first,look.second].some((a,i)=>new RegExp(
+        `^${a} (?:blocks?|obscures?|hides?|stands? in front of|stands? between ${look.place} and) ${i ? look.first : look.second}$`,"u").test(detail))) return true;
+      if(look.kind==="search" && new RegExp(`^${look.first} (?:lies?|rests?|glitters?|sparkles?|is scattered) (?:near|by|beside|under) ${look.place}$`,"u").test(detail)) return true;
+    }
+  }
   const target = command(intent).replace(/ (?:more )?(?:closely|carefully)$/,"").replace(/^look for (?:marks|traces|stains|scratches|clues|signs of wear) on /,"inspect ")
     .replace(/^\w+ (?:at |under |inside |over |around )?/,"").split(/ (?:for|with|and|to|before|beside|next to) /)[0];
   const subject = words(target).at(-1);

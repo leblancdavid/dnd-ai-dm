@@ -1110,6 +1110,12 @@ spring for a named circuit. A spring test never presses the pin or
 confirms the circuit. A commitment such as “Take the right path toward
 the gate” still needs an explicit side and a gate named in the public
 goal. A condition or additional operation prevents this shorthand.
+For “look through the window at the sail and the wheel”, a finding
+such as “The sail blocks the wheel” relates both targets. `situatedLook`
+also recognizes searches beside a named landmark. Only matching requests
+can share narration. See `story-replay.test.ts` for changed viewpoints,
+unrelated findings and additional actions.
+
 A greeting can use the first occupation
 in a compound role if the opening and public introduction both name it.
 `compareHeardClues` can relate two matching marks, a fixed destination

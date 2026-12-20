@@ -1,7 +1,7 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import { accessChallenge, authoredCheck, challengeId, heroStatus, investigationChallenge, recordedOutcomes } from "./story-benefits";
 import { observationSubject, pairedObservations, preparedObservation, publicInspection } from "./story-director";
-import { actorMention, approachedSpeaker, command, completedIntent, inspectionKey, interpret, matchesAction, nonEvent, objectiveCommand, subjectMatch, surveyRequest, words } from "./story-intent";
+import { actorMention, approachedSpeaker, command, completedIntent, inspectionKey, interpret, matchesAction, nonEvent, objectiveCommand, situatedLook, subjectMatch, surveyRequest, words } from "./story-intent";
 import type { StoryUpdate } from "./story-memory";
 import { checkDisposition, clarificationDecision, controlSnapshot, openAction, superseded, unverifiedEnding } from "./story-state";
 import { characterNarrationName } from "./story-narration";
@@ -155,7 +155,7 @@ export function sharedRequest(actions:SkillCheckRound["actions"],results:SkillCh
       !/\b(?:and .+ and|then|after|before|if|unless|or|without|my|your|own)\b/i.test(first)) return true;
   const [short,long]=first.length<=second.length ? [first,second] : [second,first];
   if (!/^[\p{L} ’'-]+$/u.test(long) || /\b(?:my|mine|your|own|if|unless|instead|then|before|after|without|or)\b/i.test(long)) return false;
-  if (first===second) return !!approachedSpeaker(first) || /^(?:look (?:closely )?at the .+|show the .+ to the others)$/i.test(first);
+  if (first===second) return !!approachedSpeaker(first) || !!situatedLook(first) || /^(?:look (?:closely )?at the .+|show the .+ to the others)$/i.test(first);
   // The room qualifier must name this exact scene. Never treat a different
   // vantage point or an extra inspected object as a shared observation.
   return !!location && /^(?:inspect|examine|study|look (?:closely )?at) the /i.test(short) &&

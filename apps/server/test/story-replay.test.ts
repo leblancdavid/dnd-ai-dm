@@ -649,6 +649,17 @@ test("shared narration tolerates apostrophe typography but preserves separate ch
     assert.equal(sharedRequest([actions[0],{playerId:"b",text}],[]),false);
   const joint=(text:string,other=text)=>sharedRequest([{playerId:"a",text},{playerId:"b",text:other}],[],"The Outer Dock");
   assert.ok(joint("Look closely at the cracked hull."));
+  const view="Look through the cabin window at the sail and the wheel.";
+  const search="Look near the landing for the silver dust.";
+  assert.ok(joint(view) && joint(search));
+  assert.ok(!joint(view,view.replace("window","door")));
+  assert.ok(!joint("Look through the cabin window at the sail and take the wheel."));
+  assert.ok(!joint("Look near the landing for the silver dust if safe."));
+  const sight=`Ada and Ben ${view.toLowerCase()} The sail blocks the wheel.`;
+  assert.ok(inspectionResult(view,sight));
+  assert.ok(!inspectionResult(view,sight.replace("blocks the wheel","blocks the hatch")));
+  assert.ok(inspectionResult(search,`Ada and Ben ${search.toLowerCase()} Silver dust glitters beside the landing.`));
+  assert.ok(!inspectionResult(search,`Ada and Ben ${search.toLowerCase()} Silver dust glitters beside the tower.`));
   assert.ok(joint("Go to Mara by the dock and ask about the tide."));
   assert.ok(joint("Go to the workshop entrance and inspect the brass latch."));
   assert.ok(!joint("Go to the workshop entrance and inspect the latch and turn it."));
