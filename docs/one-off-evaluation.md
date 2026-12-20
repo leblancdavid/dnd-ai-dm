@@ -26,6 +26,8 @@ its plan hash. A changed arrangement is a different plan.
 
 ### Repeatable catalog checks
 
+For human testing see [Christmas host rehearsals](christmas-rehearsal.md#nine-ready-to-play-stories).
+
 From `apps/server`, use the same trial runner as editable briefs. `Ready`
 and `ReadyAlternate` select the flexible prepared catalog. Each schedule
 uses one level-3, balanced cooperative party of 6–8 per story across all

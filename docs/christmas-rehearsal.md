@@ -1,4 +1,40 @@
-# The Christmas Star That Sneezed: host rehearsal
+# Christmas host rehearsals
+
+## Nine ready-to-play stories
+
+Confirm live narration works in a disposable campaign before inviting a
+group. Loading an authored adventure is local; a successful load alone
+doesn't test the provider.
+
+For the first comparison, run **The Midnight Sleigh Express** twice with
+independent adult groups. At `#/dm` select the ready-to-play entry, one
+hour, level 3, six balanced heroes including a healer, Standard, blank
+flavor and the default puzzles. Choose **Load adventure** and join at
+`#/play`. Use fresh campaigns and the same settings for both groups.
+Allow extra setup time. Check everyone's comfort with possible hero death.
+
+* Time from opening narration. Let players choose suggestions or use
+  their own words. If players split between examining evidence and
+  questioning a witness, ask each what they learned. Record any missing
+  answer without supplying it.
+* Have someone reconnect. Check whether the party can describe the
+  current decision, the clues, and the consequences of a wrong attempt
+  aloud. Record confusion, hints and any manual repair.
+* During battle, note who gets to act and whether the group can explain
+  its tactics. At the end ask what changed, what it cost and whether
+  anyone felt left out. Record a fair defeat as a valid outcome.
+* Use [Recording results](#recording-results) below. Require two
+  independent repair-free adult tables before supervised child testing.
+  Keep timing, story, arrangement and provider interruptions in anonymous
+  notes alongside the results.
+
+For a longer follow-up, try **The Gingerbread Uprising** at three hours
+with eight heroes. Check whether players understand the patrol's concern,
+recognize both peaceful and combat options, and have resources left at
+the finale. For returning players try **Use alternate puzzles for a
+returning group**. Keep these results separate from the initial comparison.
+
+## The Christmas Star That Sneezed
 
 Start with two separate adult tables. Allow extra time for character creation.
 The one-hour target covers the adventure itself. For the first group, try
