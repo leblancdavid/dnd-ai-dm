@@ -981,6 +981,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           assert.equal(draft.priorEdits,undefined);
           assert.doesNotMatch(body.instructions,/story\.(fact|groupTravel)\b/);
           assert.match(body.instructions,/later setbacks cannot erase another hero/);
+          assert.match(body.instructions,/onSuccessfulPassage only after a successful bound Persuasion check/);
           assert.match(body.instructions,/retreat or defeat at either stage/);
           assert.match(body.instructions,/cast\.knows and cast\.suspects/);
           const witness=mockScenario(brief).blueprint.npcs[0];

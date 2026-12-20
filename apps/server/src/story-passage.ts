@@ -235,6 +235,10 @@ export function passageTarget(plan:CampaignPlan,area:string,text:string,reason:s
   if (options.length===1) return options[0];
 }
 
+export function passageConcession(defenders:string) {
+  return `The ${defenders} agree to let the party through.`;
+}
+
 export function passageDecision(terms: Terms, round: SkillCheckRound, actors: string[], witnesses: string[],destination?:string,plan?:CampaignPlan) {
   const {actions,results} = round;
   const rolls=new Map(results.map(r=>[r.playerId,r]));
@@ -257,9 +261,9 @@ export function passageDecision(terms: Terms, round: SkillCheckRound, actors: st
       appeal(entry.text, terms.defenders,refused,destination);
     if (!entry.actionId || !actors[action] || !witnesses.includes(entry.playerId) || !attempt ||
         entry.plannedCheck && (!roll || entry.plannedCheck.skill !== "persuasion")) return;
-    const response = !roll ? "hear the request" : roll.success ? "agree to let the party through" :
-      refused ? "refuse passage" : `refuse ${actors[action]}’s appeal`;
-    const quote = `${actors[action]} ${attempt}. The ${terms.defenders} ${response}.`;
+    const response = !roll ? "hear the request" : refused ? "refuse passage" : `refuse ${actors[action]}’s appeal`;
+    const reply=roll?.success ? passageConcession(terms.defenders) : `The ${terms.defenders} ${response}.`;
+    const quote = `${actors[action]} ${attempt}. ${reply}`;
     if (quote.length > 400) return;
     outcomes.push({action,quote,status:!roll ? "resolved" as const : roll.success ? "success" as const : "failure" as const});
   }

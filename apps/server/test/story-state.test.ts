@@ -213,6 +213,11 @@ test("a rehearsal can repair named passages without rewriting the cast, controls
   const signal=structuredClone(draft);
   const links=signal.blueprint.preparation.branches![0].followUps!;
   links.push({...links[0],subject:"beacon",outcome:"negotiation",change:"The beacon shines."});
+  const reports=dependencyPassages(signal,["branches[0].followUps: Both reports assume a shared meal."])!;
+  const notices=["The workers put the bowls away.","The workers save a seat for the keeper."];
+  assert.deepEqual(reports.apply(notices).blueprint.preparation.branches![0],{
+    ...signal.blueprint.preparation.branches![0],followUps:links.map((link,i)=>({...link,change:notices[i]}))});
+  assert.equal(dependencyPassages(signal,["branches[9].followUps: Both reports assume a meal."]),undefined);
   const agreed=dependencyPassages(signal,["branches[0].followUps[1].change: The keeper never lit the beacon."])!;
   assert.deepEqual(agreed.passages.map(p=>p.path),["branches[0].negotiation","branches[0].followUps[1].change"]);
   const keeper=agreed.apply(["The keeper agrees and lights the beacon.","A light shines across the marsh."]);

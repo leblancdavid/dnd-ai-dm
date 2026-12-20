@@ -22,6 +22,7 @@ export const preparationGuide = [
   "Engine limits: This is an unplayed adventure. Hero actions, rolls, earned benefits and travel are recorded during play. Never require those records in a plan.",
   "Each skill challenge needs a possible success and setback. Check that later setbacks cannot erase another hero’s earned benefit. Cite the specific conflicting field.",
   "Travel requires adjacent legs. Group journeys require local assembly, a guide and consent. No offscreen trips or capacity tracking.",
+  "The engine speaks onSuccessfulPassage only after a successful bound Persuasion check. Do not script a second concession in the plan. Check that the defenders can grant that exit without payment and their terms match the alternatives.",
   guidance.passage, guidance.controls, guidance.ending,
   "Every mandatory change must have a reachable, witnessed cause. Avoid dependencies on untracked logistics. A development tied to an NPC reserves that person until shown, preventing voluntary accompaniment. Keep departure events local. Never script someone following the party, arriving elsewhere or speaking at the destination inside a background change. Stage essential witnesses at their destination and let optional travelers decide in play.",
 ].join(" ");

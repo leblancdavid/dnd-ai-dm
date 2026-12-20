@@ -36,8 +36,8 @@ const templateGroups: { name: string; templates: CampaignTemplateDraft[] }[] = [
         setting: "A city square hosting a Christmas gingerbread fair", tone: "Playful and mischievous",
         opening: "A gingerbread castle fled with the mayor's sash. It now blocks the ovens.",
         causeAndClues: "Wish sugar woke the exhibits. Crumbs and the judges' menu show why the gingerbread folk fear the midnight tasting.",
-        progression: "Parley at the drawbridge. The ovens, castle and residents are inside the fair hall. Fight the enchanted cutters there. Give up the hall for a permanent home or spend its winter fuel on one warm night.",
-        payoff: "Show what replaces the tasting and where the castle spends Christmas morning.",
+        progression: "Parley at the drawbridge. Fight enchanted cutters in the fair hall beside the ovens and castle. The mayor offers the hall as a home or its winter fuel for one warm night.",
+        payoff: "Either choice makes the mayor replace tasting with a parade. Show the castle's Christmas morning.",
       },
       {
         id: "last-carol-at-frostgate", name: "The Last Carol at Frostgate",
@@ -52,8 +52,8 @@ const templateGroups: { name: string; templates: CampaignTemplateDraft[] }[] = [
         setting: "A flying reindeer depot above a snow-covered forest", tone: "Fast and funny",
         opening: "The depot radio crackles. “The reindeer locked the runway! They're demanding snack breaks!”",
         causeAndClues: "A chart and icy feed buckets reveal the missing rest stops.",
-        progression: "At the runway the team and pilot await with a loaded sleigh. Fight clockwork substitutes. Choose the hills or islands on the flight board. Either button restores safe stops and launches the agreed flight before the squall.",
-        payoff: "Radio back who got gifts, who waits and how routes change next year.",
+        progression: "The team and pilot wait on the runway with a loaded sleigh. Fight clockwork substitutes. Press hills or islands on the flight board. Either button restores rest stops and sends the pilot to deliver gifts before the squall.",
+        payoff: "The pilot radios back who got gifts, who waits and next year's change.",
       },
       {
         id: "gift-of-thaw", name: "The Gift of the Thaw",
@@ -76,7 +76,7 @@ const templateGroups: { name: string; templates: CampaignTemplateDraft[] }[] = [
         setting: "A riverside village lit by floating Christmas candles", tone: "Dreamlike and surreal",
         opening: "At midnight the same Christmas toast begins again, but a candle drifts farther downstream.",
         causeAndClues: "The lamplighter wished away a farewell. Shorter candles and a half-written letter show what the loop hasn't reset.",
-        progression: "Fight wax doubles at the pier. The lamplighter holds hands with a friend aboard the ferry. Ring the departure bell to sail now or the encore bell to miss the tide for one last round of goodbyes.",
+        progression: "Fight wax doubles at the pier. The lamplighter's friend pilots the ferry. The departure bell releases the rope to sail now. The encore bell delays sailing a tide for one last goodbye.",
         payoff: "Show their parting words across the rail and what changes each morning.",
       },
       {

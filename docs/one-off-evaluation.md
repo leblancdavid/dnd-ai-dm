@@ -296,6 +296,12 @@ area, `dependencyPassages` can rewrite only the observable change there.
 It cannot relocate the event or change its trigger. Unknown locations
 still require structural correction. See the boatmen in `story-state.test.ts`.
 
+Rehearsal sees the conditional `onSuccessfulPassage` line so it can
+check the defenders' terms without asking for a second concession.
+For a grouped `branches[i].followUps` citation, only the existing
+change sentences are editable. Preserve the outcome, subject, location
+and condition of every report. See the workers' meal in `story-state.test.ts`.
+
 Check the shortest legal path when editing a template. For example,
 preparing a flight board does not establish that the pilot agreed to
 rest stops or that anyone selected them. Make activating the stops part
