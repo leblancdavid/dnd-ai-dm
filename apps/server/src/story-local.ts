@@ -1,6 +1,6 @@
 import type { CampaignPlan, Character, NarrativeMemory, RequestDecisionInput, SkillCheckRound } from "@dnd/shared";
 import { accessChallenge, authoredCheck, compoundInspection, fasteningTarget, firstAidPatient, heroStatus, inspectedGroupResult, investigationChallenge, recordedOutcomes, rescueDecision } from "./story-benefits";
-import { localContacts, preparedObservation } from "./story-director";
+import { localContacts, preparedObservation, publicAccount } from "./story-director";
 import { aidRequest, command, fasteningPassage, interpret, matchesAction, witnessedResult, words } from "./story-intent";
 import { checkStoryUpdate, uncoveredActions, type StoryUpdate } from "./story-memory";
 import { characterNarrationName } from "./story-narration";
@@ -39,6 +39,36 @@ function freshRequests(memory:NarrativeMemory,area:LocalRound["area"],actions:Ac
         pending.controlSnapshot===controls && pending.witnesses?.length===witnesses.length &&
         witnesses.every(id=>pending.witnesses!.includes(id));
     });
+}
+
+// Before a name has been spoken, a role or visible description can identify
+// the sole opening speaker. Never infer a private answer from that identity.
+function openingGreeting({plan,area,memory,actions,results}:LocalRound,names:string[],witnesses:string[]) {
+  const request=actions[0].text.trim().match(/^(?:talk|speak) to the (\p{L}+|person in the [\p{L}-]+ [\p{L}-]+)[.!]?$/iu);
+  if(!request || !memory?.openingAccount || memory.finale || results.length || actions.length>2 ||
+      plan.openingAreaId!==area.id || !freshRequests(memory,area,actions,witnesses) ||
+      memory.actions?.length!==actions.length ||
+      !witnesses.every(id=>memory.openingAccount!.witnesses.includes(id)) ||
+      !actions.every(a=>a.text===actions[0].text) || authoredCheck(plan,area.id,actions[0].text)) return;
+  const label=command(request[1]);
+  if(!` ${command(memory.openingAccount.text)} `.includes(` ${label} `)) return;
+  const speakers=plan.npcs.filter(n=>n.areaId===area.id);
+  const entries=area.observations?.filter(o=>o.kind==="ask" && o.publicIntroduction && !o.requires);
+  if(speakers.length!==1 || entries?.length!==1) return;
+  const [entry]=entries;
+  const contacts=localContacts(plan,memory,{areaId:area.id,location:area.name,witnesses},entry.subjects[0]);
+  if(contacts.length!==1 || !contacts[0].names.includes(command(entry.subjects[0])) ||
+      memory.relationships?.some(r=>r.npc===contacts[0].index && r.facet!=="objective") ||
+      !publicAccount(entry.finding,contacts[0].names) || superseded(memory,entry.finding) ||
+      unverifiedEnding(entry.finding)) return;
+  const detail=label.match(/^person in (.+)$/)?.[1];
+  if(detail ? !` ${command(entry.finding)} `.includes(` ${detail} `) :
+      command(speakers[0].role).split(" ").at(-1)!==label) return;
+  const quote=`${names.join(" and ")} ${names.length===1?"talks":"talk"} to the ${request[1]}. ${entry.finding}`;
+  if(quote.length>400) return;
+  const outcomes=actions.map((_,action)=>({action,quote,status:"resolved" as const,
+    ...(actions.length===2 && {together:[0,1]})}));
+  return {quote,outcomes,entry};
 }
 
 // Several seats may request the same intervention. The NPC's authored
@@ -423,6 +453,10 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
     !uncoveredActions(actions,party,text,story,memory,proof).length;
   const shared=(text:string,question:string,suggestions:string[],outcomes:StoryUpdate["outcomes"]):Proposal=>
     ({kind:"decision",text,prompt:{playerId:null,question,suggestions,suggestionChecks:suggestions.map(()=>null),story:{outcomes}}});
+
+  const greeting=!danger && !conflict && !battleWon && openingGreeting(turn,names,witnesses);
+  if(greeting && valid(greeting.quote,{outcomes:greeting.outcomes}))
+    return shared(greeting.quote,greeting.entry.question,greeting.entry.suggestions,greeting.outcomes);
 
   // Leaving room for a conversation neither starts it nor settles it.
   const space=actions[0].text.trim().match(/^give ([\p{L}’'-]+) and ([\p{L}’'-]+) (?:a quiet moment|some space|space) to talk[.!]?$/iu);

@@ -694,6 +694,12 @@ failed roll could erase an established direction. The ferry tracks test
 in `story-state.test.ts` checks that the full setback survives and a
 different surface or a second action cannot inherit the result.
 
+`openingGreeting` in `story-local.ts` resolves identical first greetings
+with one shared public introduction. The speaker must be unique and
+identified by a witnessed role or a description repeated in the finding.
+The river pilot test in `story-key-bank.test.ts` checks limited audiences,
+ambiguous speakers, conditional accounts and extra actions.
+
 When comparing a witnessed spring or foothold test with two heard clues,
 `compareHeardClues` distinguishes physical feedback from the mapping the
 players must deduce. Only the exact non-informative test qualifies; a

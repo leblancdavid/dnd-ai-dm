@@ -113,7 +113,7 @@ export function publicInspection(area:CampaignPlan["areas"][number],text:string)
   if(choices?.length===1) return choices[0];
 }
 
-function publicAccount(finding:string,names:string[]) {
+export function publicAccount(finding:string,names:string[]) {
   return names.some(n=>command(finding).startsWith(n+" ")) && /[“"][^“”"]{8,}[”"]/.test(finding) &&
     !/\b(?:secret|privately|promise|give|accept|agree|hand over)\b/i.test(finding);
 }

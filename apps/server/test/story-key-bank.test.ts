@@ -8,7 +8,7 @@ import { dependencyPassages, missingCastLocations, rehearsalPuzzles } from "../s
 import { alternateEvidence, compileKeyBank, keyBankDraft, proposedBank, validatedBank } from "../src/story-key-bank";
 import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions } from "../src/story-memory";
 import { bypassDecision, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, stationRequest, unnamedControl, writtenClue } from "../src/story-puzzles";
-import { checkDisposition, emptyMemory, recoveryDecision, trackActions, withdrawIntent } from "../src/story-state";
+import { checkDisposition, controlSnapshot, emptyMemory, recoveryDecision, trackActions, withdrawIntent } from "../src/story-state";
 import { applyRoundEffects } from "../src/story-effects";
 import { climaxBlock, earlierEncounterHere, finaleHere, progressionQuestion, progressionTrace, remainingControls, storyProgression } from "../src/story-progression";
 import { actionCheckId } from "../src/story-adjudication";
@@ -445,6 +445,44 @@ test("a future inspection in a passage request earns access without performing t
   assert.equal(travelObstacle(plan,from,to,memory,settled),undefined);
   assert.equal(memory.passages?.[0].grant?.actionId,"two");
   assert.equal(memory.defeatedEncounters,undefined);
+});
+
+test("joint greetings use only the unique visible speaker's unconditional introduction",()=>{
+  const {plan,witnesses,settled}=guardedRoute();
+  const area=plan.areas[0];
+  plan.openingAreaId=area.id;
+  plan.npcs=[{...plan.npcs[0],areaId:area.id,name:"Rae",role:"River pilot"}];
+  const finding='Rae adjusts a green cap. "The ferry needs a new rope."';
+  area.observations=[{kind:"ask",publicIntroduction:true,subjects:["Rae"],finding,
+    question:"What do you ask the pilot?",suggestions:["Ask Rae about the rope","Inspect the ferry"]}];
+  const party=witnesses.map(playerId=>({playerId,id:playerId,name:playerId==="a"?"Ada":"Ben",hp:10})) as Character[];
+  const memory=emptyMemory();
+  memory.openingAccount={text:"The pilot waves. The person in the green cap smiles.",witnesses};
+  const greet=(text:string)=>{
+    const actions=witnesses.map(playerId=>({playerId,characterId:playerId,actionId:playerId,text}));
+    memory.actions=actions.map(({playerId,actionId})=>({playerId,actionId,intent:text,location:area.name,
+      status:"pending",witnesses,controlSnapshot:controlSnapshot(memory)}));
+    return localProposal({plan,area,party,settled,memory,actions,results:[],puzzleScene:false,battleWon:false});
+  };
+  const request="Talk to the pilot.";
+  for(const text of [request,"Talk to the person in the green cap."]) {
+    const answer=greet(text);
+    assert.equal(answer?.kind,"decision");
+    if(answer?.kind==="decision") {
+      assert.ok(answer.text.endsWith(finding));
+      assert.deepEqual(answer.prompt.story.outcomes?.map(o=>o.together),[[0,1],[0,1]]);
+    }
+  }
+  assert.equal(greet("Talk to the person in the red cap."),undefined);
+  assert.equal(greet("Talk to the pilot and take the rope."),undefined);
+  memory.openingAccount.witnesses=["a"];
+  assert.equal(greet(request),undefined);
+  memory.openingAccount.witnesses=witnesses;
+  area.observations[0].requires="The pilot has been rescued.";
+  assert.equal(greet(request),undefined);
+  delete area.observations[0].requires;
+  plan.npcs.push({...plan.npcs[0],name:"Tess"});
+  assert.equal(greet(request),undefined);
 });
 
 test("giving two nearby people room to talk completes only the heroes' own actions",()=>{
