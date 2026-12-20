@@ -408,12 +408,17 @@ test("a solved device does not imply a separate sheltered approach was earned",(
   const memory=emptyMemory();
   memory.mechanisms=[{index:3,outcome:"solved",progress:"The door opens.",witnesses}];
   const approach=()=>battleApproach(plan,final,memory,witnesses)!.leverage;
+  const protection=()=>battleApproach(plan,final,memory,witnesses)!.startingCover;
+  assert.deepEqual(protection(),{party:false});
   assert.equal(approach(),"The walkway is narrow.");
   memory.benefits=[{id:"check:0:0",areaId:to,cover:true,spent:false,consequence,witnesses:["a"]}];
+  assert.deepEqual(protection(),{party:false});
   assert.equal(approach(),"The walkway is narrow.");
   memory.benefits[0].witnesses=witnesses;
+  assert.deepEqual(protection(),{party:true,evidence:consequence});
   assert.ok(approach().includes(consequence));
   memory.benefits[0].spent=true;
+  assert.deepEqual(protection(),{party:false});
   assert.equal(approach(),"The walkway is narrow.");
 });
 

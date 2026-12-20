@@ -1901,6 +1901,7 @@ function campaignBlueprint(plan: CampaignPlan, partySize: number, progress?: Cam
           return {
             ...encounter,
             setup:selected.setup,monsterKeys:selected.monsterKeys,opponentCount:selected.opponentCount,
+            startingCover:selected.approach?.startingCover,
             prep: encounter.prep && {
               act: encounter.prep.act,
               trigger: encounter.prep.trigger,

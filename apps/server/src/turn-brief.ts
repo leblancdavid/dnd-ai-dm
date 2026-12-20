@@ -28,7 +28,7 @@ export function confrontationGuidance(difficulty:CampaignDifficulty="standard") 
     standard:"Show a specific danger and what the party risks by rushing in. Give them a chance to use a clue, negotiate or prepare. Let them decide how to use what they learned.",
     challenging:"Show the warning signs and the stakes. Leave the tactical inference to the party.",
   };
-  return `${guidance[difficulty]} Honor earned advantages. Available shelter is not an earned starting position. An unused supply stays where it was unless someone took it. Match the exact mix of opponents in the selected roster using story names; omit counts by role if uncertain. Never add obstacles to prolong a fight, hide an irreversible cost or choose for the heroes.`;
+  return `${guidance[difficulty]} Honor earned advantages. When startingCover.party is false, nobody has earned a sheltered start. When true, the whole group shares that protection in its starting area. An unused supply stays where it was unless someone took it. Match the exact mix of opponents in the selected roster using story names; omit counts by role if uncertain. Never add obstacles to prolong a fight, hide an irreversible cost or choose for the heroes.`;
 }
 
 /** Both public travel paths use the same read-aloud material. Never turn an
@@ -358,7 +358,19 @@ function endingAccounts(plan:CampaignPlan,memory:NarrativeMemory|undefined,seats
   const relationships=memory?.relationships?.filter(r=>seats.length && seats.every(id=>r.witnesses.includes(id)) &&
     !superseded(memory,r.quote) && !earlierTerms?.accounts.some(a=>a.npc===r.npc && a.quote===r.quote))
     .map(({npc,facet,quote})=>({person:person(npc),facet,quote}));
-  return {relationships,earlierTerms:earlierTerms && {...earlierTerms,
+  // A short action citation can end before the other person's answer.
+  // Keep public replies distinct from promises, movement and transfers.
+  const shared=(ids?:string[])=>seats.length>0 && seats.every(id=>ids?.includes(id));
+  const lines=[
+    ...memory?.scenes.flatMap(s=>shared(s.witnesses) ? [...s.recent].reverse() : []) ?? [],
+    ...memory?.actions?.flatMap(a=>shared(a.witnesses) && seats.includes(a.playerId) &&
+      (a.status==="resolved" || a.status==="success") && a.evidence ? [a.evidence] : []) ?? [],
+  ];
+  const replies=[...new Set(lines.filter(line=>/\b(?:says|replies|answers|calls|adds),? [“"][^“”"]+[”"]/iu.test(line) &&
+    !superseded(memory,line)))].slice(0,6);
+  return {relationships,dialogue:replies.length ? {replies,
+    guidance:"These are earlier spoken words. Preserve answers and exchanges that already happened. A stated intention alone does not establish a later deed."} : undefined,
+    earlierTerms:earlierTerms && {...earlierTerms,
     accounts:earlierTerms.accounts.map(({npc,kind,quote})=>({person:person(npc),kind,quote}))}};
 }
 
@@ -682,6 +694,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
       endingEvidence:accounts ? {
         objective:quest?.title,
         earlierTerms:accounts.earlierTerms,
+        dialogue:accounts.dialogue,
         inspections:(battleWon || memory?.finale) && publicInspections(memory,view.witnesses),
         contributions:party.flatMap(hero=>{
           if (!hero.playerId || !view.witnesses.includes(hero.playerId)) return [];

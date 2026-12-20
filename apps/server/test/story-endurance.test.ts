@@ -116,6 +116,16 @@ test("live victory narration sees the earned consequence and shared receipts wit
   objective.aftermath="The unbroken windows shine at sunset.";
   plan.mainStory.climax!.routes![1].consequence="The crowd celebrates the other choice.";
   const packet=()=>publicPayoff(plan,areaId!,memory,party);
+  const reply="The ferry keeper says, “Thank you for saying goodbye.”";
+  const acceptance="Ben shares the invitation. A sailor replies, “We accept.”";
+  memory.scenes=[{location:"Dock",witnesses,facts:[],recent:[reply]},
+    {location:"Cabin",witnesses:["b"],facts:[],recent:["The captain says, “Secret orders.”"]}];
+  memory.actions.push({...memory.actions[0],actionId:"invite",evidence:acceptance},
+    {...memory.actions[0],actionId:"private",evidence:"A sailor replies, “Hidden answer.”",witnesses:["a"]});
+  assert.deepEqual(JSON.parse(packet()!).dialogue.replies,[reply,acceptance]);
+  assert.doesNotMatch(packet()!,/Secret orders|Hidden answer/);
+  memory.actions.splice(-2);
+  memory.scenes=[];
   rememberOpening(plan,memory,"A cracked lantern hangs from the rail.",["a"]);
   assert.doesNotMatch(packet()!,/cracked lantern/);
   memory.openingAccount!.witnesses=witnesses;

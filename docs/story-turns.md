@@ -576,6 +576,18 @@ For a battle with an authored `coverAt` check, `battleApproach` uses the
 matching unspent benefit and its witnesses when describing sheltered access.
 A solved device alone cannot establish that a separate precaution was taken.
 Named puzzle outcomes still describe their own physical changes.
+The private confrontation brief carries `startingCover.party` for a
+prepared cover opportunity. Use the same `availableCover` record as
+combat setup. A successful preparation protects the group's starting
+zone; it does not travel with an individual hero.
+
+When an action citation ends with a question, the answer can survive in
+the scene's recent narration. `endingAccounts` in `turn-brief.ts` passes
+up to six distinct, witnessed replies to both closing paths so that the
+ending can acknowledge an exchange even when it never became a promise.
+Keep attribution and distinguish spoken plans from completed deeds.
+`story-endurance.test.ts` covers a farewell, an acceptance and two replies
+that must remain private.
 
 In a room with a spring-key station and a socket board, “Examine the controls”
 can establish the two devices without selecting one. The named inspections

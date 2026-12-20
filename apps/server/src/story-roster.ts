@@ -70,7 +70,7 @@ export function battleApproach(plan:CampaignPlan,index:number,memory:NarrativeMe
   const site=plan.encounters[index].areaId;
   const coverChecks=plan.mainStory.milestones.flatMap((m,i)=>m.skillChallenges?.flatMap((c,j)=>
     c.coverAt===site ? [`check:${i}:${j}`] : []) ?? []);
-  const cover=coverChecks.length ? availableCover(memory,site,audience) : undefined;
+  const cover=availableCover(memory,site,audience);
   // A named station may precede the final prerequisite. Use its actual
   // public result instead of supplying both hypothetical outcomes.
   const leverage=battle.leverage.split(/(?<=[.!?])\s+/).flatMap(s=>{
@@ -88,7 +88,9 @@ export function battleApproach(plan:CampaignPlan,index:number,memory:NarrativeMe
       return cover && coverChecks.includes(cover.id) ? [cover.consequence] : [];
     return (!/^solving\b/i.test(s) || outcome==="solved") && (!/^bypassing\b/i.test(s) || outcome==="bypassed") ? [s] : [];
   }).join(" ");
-  return {outcome,progress:receipt?.progress,leverage};
+  const startingCover=cover ? {party:true,evidence:cover.consequence} :
+    coverChecks.length || battle.solveCover ? {party:false} : undefined;
+  return {outcome,progress:receipt?.progress,leverage,startingCover};
 }
 
 // Older definitions express conditional cover in the encounter setup.
