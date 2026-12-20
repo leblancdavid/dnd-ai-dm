@@ -5,7 +5,7 @@ import { campaignLobby } from "../src/campaign-lobby";
 import { benchmarkParty, BENCHMARK_PARTY } from "../src/combat-benchmark-party";
 import { localProposal } from "../src/story-local";
 import { emptyMemory, preparedEnding, trackActions, victoryDecision } from "../src/story-state";
-import { achieved } from "../src/story-director";
+import { achieved, witnessedReplies } from "../src/story-director";
 import { guardedMenu } from "../src/story-options";
 import { reviewCampaignEncounters, type RosterCache } from "../src/campaign-encounter-review";
 import { checkProseIssues, generateScenario } from "../src/scenario";
@@ -158,6 +158,34 @@ test("two readers can identify the same local document by its landmark after a r
       assert.ok(answer.text.includes(start ? story.trace : story.record));
       actions[1].text="Examine the framed record beside the waterfall.";
       assert.equal(read(),undefined);
+    }
+  }
+});
+
+test("a public rescue leaves both the independent reading and the witness account available",async()=>{
+  const party=benchmarkParty(2,3,BENCHMARK_PARTY);
+  for(const entry of CHRISTMAS_ADVENTURES){
+    const {plan}=await generateScenario(NewCampaignSchema.parse({...family,preparedAdventure:entry.id,oneOffHours:1}));
+    const area=plan.areas[0], [account,notice]=area.observations!;
+    const branch=plan.preparation!.branches![0];
+    for(const quote of [branch.success,branch.failure]){
+      const memory=emptyMemory();
+      memory.ledger=[{areaId:area.id,kind:"branch",subject:branch.subject,quote,witnesses:[]}];
+      memory.world=[{subject:branch.subject,quote,witnesses:[],history:[],version:1}];
+      const actions=party.map((h,i)=>({playerId:h.playerId!,characterId:h.id,actionId:`a-${i}`,text:[notice,account][i].commands![0]}));
+      const read=()=>localProposal({plan,area,memory,party,actions,results:[],settled:new Set(),battleWon:false,puzzleScene:false});
+      const answer=read();
+      assert.ok(answer?.kind==="decision",entry.title);
+      assert.ok(answer.text.includes(notice.finding) && answer.text.includes(account.finding));
+      actions[0].text=`Look at the ${notice.subjects[2]}.`;
+      actions[1].text="Inspect the wall.";
+      const replies=()=>witnessedReplies(plan,area.id,memory,actions,party,actions.map(a=>a.playerId));
+      assert.deepEqual(replies(),[{index:0,answer:notice.finding}]);
+      actions[1].text=account.commands![0];
+      memory.world[0].quote=`${account.subjects[0]} has gone home.`;
+      assert.equal(read(),undefined);
+      memory.ledger[0].subject="another incident";
+      assert.deepEqual(replies(),[]);
     }
   }
 });

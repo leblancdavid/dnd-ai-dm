@@ -1171,6 +1171,16 @@ subjects as well. For example, wet wrapping paper leaves the delivery list
 readable. An unlisted change, combat or conflicting world fact still blocks
 the prepared reading. See the ferry notice in `prepared-adventure.test.ts`.
 
+The same declaration can preserve an opening witness's public introduction.
+For example, if one hero reads a notice while another interviews the helper
+after a rescue, the helper's name in the rescue outcome can otherwise
+block the whole round. Require the helper's own authored success or failure
+in both public branch and world records. A changed account, grievance or
+prior callback still blocks the introduction. If a separate custom action
+requires narration, `witnessedReplies` supplies the full available finding
+for a stable document so its direction cannot stand in for the clue.
+See the mixed rescue test in `one-off-framework.test.ts`.
+
 Several heroes may choose the same physical rescue. One miss cannot destroy
 the very object the other just saved. `preparedBenefits` in `story-benefits.ts`
 uses a challenge's optional `sharedMiss` only for distinct heroes with

@@ -130,7 +130,7 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
   const startArea=location("start",start,s.scene,`${guide}, notice, ${items}, ${hazard}`,s.quest,
     trigger,`${account} The notice points to ${first}.`,`${first} is accessible without a roll.`);
   startArea.observations=[
-    {kind:"ask",publicIntroduction:true,subjects:[guide,role],commands:[ask,`Ask ${guide} what needs attention`],
+    {kind:"ask",publicIntroduction:true,readableAfter:[items],subjects:[guide,role],commands:[ask,`Ask ${guide} what needs attention`],
       finding:`${guide} says, “${account} Try ${first}.”`,question:"Where will you look next?",suggestions:[read,travel]},
     {kind:"read",subjects:["notice",`notice pointing to ${first}`,`notice that points to ${first}`],readableAfter:[items],
       commands:[read,"Inspect the notice"],finding:`${s.trace} A fresh arrow on the notice points to ${first}.`,

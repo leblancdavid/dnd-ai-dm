@@ -369,11 +369,23 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
       suggestions:lead ? [lead,"Discuss the next step"] : ["Discuss the next step"],suggestionChecks:lead ? [null,null] : [null],
       story:{outcomes:[{action:0,status:"resolved" as const,quote:text}]}}};
   }
-  const unchanged=kind==="read" && !requires && !recall && choices[0].readableAfter;
+  const unchanged=(kind==="read" || kind==="ask" && publicIntroduction) &&
+    !requires && !recall && choices[0].readableAfter;
   if (!decisionKey(question) || unverifiedEnding([finding,question,...suggestions].join(" ")) || superseded(memory, finding) ||
       memory?.ledger?.some(e => e.areaId === areaId && ((!recall && e.quote === finding) ||
         e.kind === "branch" && !(unchanged && unchanged.includes(e.subject)) || e.kind === "combat")) ||
-      memory?.world?.some(f => f !== prerequisite && subjects.some(alias => command(`${f.subject} ${f.quote}`).includes(command(alias))))) return;
+      memory?.world?.some(f => {
+        if(f===prerequisite) return false;
+        // A helper named in a rescue result can still give an unchanged
+        // introduction. Require the exact public outcome in both records.
+        if(publicIntroduction && unchanged && unchanged.includes(f.subject) && !f.witnesses.length &&
+            !subjects.some(s=>command(f.subject).includes(command(s))) &&
+            memory.ledger?.some(e=>e.kind==="branch" && e.areaId===areaId && e.subject===f.subject &&
+              e.quote===f.quote && !e.witnesses.length) &&
+            plan.preparation?.branches?.some(b=>b.areaId===areaId && b.subject===f.subject &&
+              b.npc===speaker?.index && [b.success,b.failure].includes(f.quote))) return false;
+        return subjects.some(alias=>command(`${f.subject} ${f.quote}`).includes(command(alias)));
+      })) return;
   const action = recall ? "recalls the" : { inspect: "examines the", collect: "takes the", test: "tests the",
     read:verb==="read" ? "reads the" : "examines the", ask: "asks" }[kind];
   const label=explicit || detail || subjectHere && subjectHere!==subject ? intent.trim().replace(/^(?:I )?(?:read|inspect|examine|study|look (?:closely )?at|check) (?:the )?/i,"").replace(/[.!]$/,"") :
@@ -410,11 +422,18 @@ export function witnessedReplies(plan:CampaignPlan,areaId:string,memory:Narrativ
   const snapshot={...memory,actions:memory.actions?.filter(r=>!actions.some(a=>a.actionId===r.actionId &&
     a.playerId===r.playerId && r.status==="pending" && !r.check && !r.conflict && !r.evidence))};
   return actions.flatMap((a,index)=>{
-    if (a.plannedCheck || !audience.includes(a.playerId) || !/^ask\b/i.test(a.text)) return [];
+    if (a.plannedCheck || !audience.includes(a.playerId)) return [];
+    const ask=/^ask\b/i.test(a.text);
+    const document=!ask && actions.length>1 && plan.areas.find(area=>area.id===areaId)?.observations?.find(o=>
+      o.kind==="read" && !o.requires && o.readableAfter?.length &&
+      o.subjects.some(s=>command(s)===command(a.text).replace(/^(?:read|examine|inspect|look at) /,"")));
+    if(!ask && !document) return [];
     const hero=party.find(h=>h.playerId===a.playerId && h.id===a.characterId && h.hp>0);
     if (!hero) return [];
     const reply=preparedObservation(plan,areaId,snapshot,a.text,characterNarrationName(hero,party),undefined,audience);
     const story=reply?.prompt.story;
+    if(document && story && "fact" in story && story.fact===document.finding)
+      return [{index,answer:document.finding}];
     return story && "callback" in story && story.callback ? [{index,answer:story.callback.quote}] : [];
   });
 }
