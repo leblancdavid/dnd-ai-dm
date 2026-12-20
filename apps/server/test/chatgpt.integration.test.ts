@@ -701,6 +701,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   let challenge = "";
   let refreshes = 0;
   let draftRequests = 0;
+  let roleRepairs = 0;
   let flavorRequests=0;
   let repairs = 0, attemptsAfterRepair = 0, malformedRevision = true, imageAttempts = 0;
   let interruptedAudit=false;
@@ -920,6 +921,12 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             endings:[mockScenario(brief).blueprint.mainStory.endings[0]]})},
             {type:"response.completed",response:{output:[]}});
         }
+        if (body.text?.format.name === "guard_role") {
+          roleRepairs++;
+          assert.equal(JSON.parse(body.input[0].content).passage.defenders,"river scouts");
+          return events({type:"response.output_text.delta",delta:JSON.stringify({eligible:true,defenders:"scouts"})},
+            {type:"response.completed",response:{output:[]}});
+        }
         if (body.text?.format.name === "guarded_exit") {
           assert.equal(JSON.parse(body.input[0].content).to,"marsh");
           return events({type:"response.output_text.delta",delta:JSON.stringify({eligible:true,
@@ -1027,6 +1034,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
              Reflect.deleteProperty(draft.blueprint,"detourGuidance");
            }
             if (draftRequests === 2) {
+              draft.blueprint.encounters[3].prep.passage={to:"marsh",defenders:"river scouts",
+                dc:10,motive:"Protect travelers",boundary:"Stay at the inn"};
               Reflect.deleteProperty(draft.blueprint.mainStory,"endings");
               Reflect.deleteProperty(draft.blueprint.encounters[0],"alternatives");
               draft.blueprint.mainStory.climax.routes![0].objective!.aftermath = "Show the change at the ferry steps.";
@@ -1674,6 +1683,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(customPlan.encounters[customClimax.encounterIndex]!.setup, "The homunculi stir beside the bell seal.");
   assert.equal(customClimax.requiredBattle?.opposition, "The homunculi attack anyone reaching for the seal.");
   assert.equal(draftRequests, 6);
+  assert.equal(roleRepairs,1);
   assert.equal(repairs,2);
   assert.equal(imageAttempts,2);
   assert.equal(interruptedAudit,true);

@@ -252,6 +252,16 @@ the launch can become impossible. Likewise a silent alarm can be a
 concrete price even with people on watch. Re-run the host brief at all
 four durations after edits; old frozen plans retain their own premises.
 
+An optional follow-up in `applyFollowUps` tests the branch outcome
+and an optional finale condition. It cannot also test a later choice
+to transfer an item. In a two-hour Gift of Thaw trial, alternate
+repairs kept moving one blanket between a child and a woodpile.
+`dependencyPassages` now groups the cited custody problem with the
+same outcome's linked prose. Keep the command, area, subject and
+condition fixed. For malformed guard roles the compact draft can
+request just the noun from setup; the normal passage schema still
+validates the result. See `story-state.test.ts` and the provider test.
+
 `advanceDevelopments` can record a distant change privately. A return
 trigger requires a previous visit. If rehearsal expects the players to
 see a remote puzzle event when it happens, `dependencyPassages` can

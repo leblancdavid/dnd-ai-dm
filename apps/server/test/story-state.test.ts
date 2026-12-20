@@ -198,6 +198,13 @@ test("a rehearsal can repair named passages without rewriting the cast, controls
   draft.blueprint.preparation.branches![0].followUps=[{areaId:"inn",subject:"workers",outcome:"success",
     condition:"bell-released",change:"The workers leave."}];
   const before=structuredClone(draft);
+  const linked=dependencyPassages(draft,["branches[0].followUps[0].change: Transfer requires another choice.",
+    "branches[0].success: Preserve custody."])!;
+  assert.deepEqual(linked.passages.map(p=>p.path),["branches[0].success","branches[0].followUps[0].change"]);
+  const revision=linked.apply(["The guide points out the path.","The workers mark the path."]);
+  assert.deepEqual(revision.blueprint.preparation.branches![0],{...before.blueprint.preparation.branches![0],
+    success:"The guide points out the path.",followUps:[{...before.blueprint.preparation.branches![0].followUps![0],
+      change:"The workers mark the path."}]});
   const repair=dependencyPassages(draft,["areas[0].scene.consequence: Conflicting retreat.",
     "story.endings[0]: Missing lasting loss.","branches[0].followUps[0].change: Premature outcome."])!;
   const lines=["The workers retreat to the gate.","Later, the workers eat outside the closed hall.","The workers ready the carts."];
