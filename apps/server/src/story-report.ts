@@ -5,6 +5,7 @@ import { journalHash } from "./story-restart";
 import { passageGrant } from "./story-route";
 import { accessAppeal, inspectionAppeal, matchesPreparedRequest } from "./story-passage";
 import { auditCounts } from "./story-intent-audit";
+import { transportExit } from "./provider-interruption";
 
 const count = z.number().int().nonnegative();
 const score = z.number().int().min(1).max(5);
@@ -733,6 +734,7 @@ export function storyReport(logs:string[]) {
         if (!finished || !diagnosis) diagnostics.push({runId:row.matrixRun.runId,planHash:row.matrixRun.planHash,
           termination:"interrupted",gameVerified:false,reasons:["missing-summary"],withdrawals:0,failedChecks:0,retries:0});
         else if (row.matrixRun.status!==0) diagnosis.reasons.push("child-exit");
+        if(row.matrixRun.status===transportExit) diagnostics.at(-1)!.reasons.push("provider-interruption");
         if (!finished) {
           repeats.length=0;
           completeAudit(expected,undefined);

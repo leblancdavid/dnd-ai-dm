@@ -53,6 +53,48 @@ These checks cover one party profile. They cannot certify harder combat,
 novel actions, repeatability or real play duration. Repeat the same
 frozen schedules before drawing conclusions about consistency.
 
+Exit 76 stops the matrix and catalog after a recognized provider transport
+failure escapes the allowed retries. The failed child remains in the log
+with `provider-interruption`; report all unstarted cells as missing.
+Exit 75 remains the sign-in stop. Preserve interrupted runs and use a
+fresh output root for a later attempt.
+
+### Second two-arrangement sweep (`b2d2956`, evaluation 17)
+
+All 72 plans loaded. Provider errors stopped 16 games and interrupted
+part of a seventeenth game's review. The original logs predate exit 76.
+All 56 games with a summary had a verified ending. Of 72 scheduled, 53
+were clean (27 ordinary, 26 alternate). The 56 reviews had zero severe
+scores. No claim of meeting the 95% target follows from this partial run.
+
+| Story (8 scheduled each) | Verified | Clean | Narration | Pacing | Payoff |
+|---|---:|---:|---:|---:|---:|
+| Missing Star | 6 | 5 | 4.17 | 4.33 | 5.00 |
+| Sleigh Express | 6 | 6 | 4.33 | 4.83 | 5.00 |
+| Gingerbread | 7 | 7 | 4.29 | 4.29 | 4.86 |
+| Frostgate | 6 | 6 | 4.00 | 4.17 | 4.67 |
+| Reindeer | 7 | 6 | 4.29 | 4.57 | 5.00 |
+| Gift of Thaw | 6 | 6 | 4.00 | 4.00 | 4.83 |
+| Snow Globe | 6 | 6 | 4.17 | 4.67 | 4.67 |
+| Twelve Nights | 6 | 6 | 4.33 | 4.67 | 5.00 |
+| Nutcracker | 6 | 5 | 4.00 | 3.83 | 4.83 |
+
+Each duration had 14 verified endings of 18 scheduled; clean counts were
+13, 14, 13 and 13. Narration averaged 4.18, coherence 4.93, participation
+4.96, fairness 4.93, engagement 4.09, pacing 4.38 and payoff 4.88.
+One of 957 listener trials failed: a listener placed the excluded socket
+on the forbidden end. Retain that judgment. Independent audits counted
+725/774 correct and valid intentions (26 incorrect, 23 unknown) and
+689/703 executable suggestions (one rejected, 13 unknown).
+
+22 incorrect intentions involved incomplete notice readings. Reconstructing
+the submissions on revised plans returned 21 full local findings and one
+verbatim finding for live narration. Remaining errors concerned a trail,
+two equipment deposits and who knew a song line. The Nutcracker review
+also flagged an unearned confession. A separate one-hour Frostgate attempt
+at `993fe5e` failed on the provider request before live validation.
+Keep the original outcomes; local reconstructions cannot replace reviews.
+
 ### Patrol and finale together
 
 From `apps/server`, run the offline benchmark with trials per branch,

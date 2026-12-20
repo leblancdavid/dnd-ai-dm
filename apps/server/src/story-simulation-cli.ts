@@ -7,7 +7,7 @@ import { generateObject } from "ai";
 import { openai } from "@ai-sdk/openai";
 import { generateWithChatGpt } from "./chatgpt-responses";
 import { decisionOrder, inputModeSchema, partyTravelCommand, playerMenu, requestPlayerChoice, requestSimulationDraft } from "./story-player-choice";
-import { auditRequest } from "./provider-interruption";
+import { auditRequest, interruptedRequest, transportExit } from "./provider-interruption";
 import { ChatGptSignInRequired, chatGptStatus } from "./chatgpt-auth";
 import { CampaignDifficultySchema, DEFAULT_CAMPAIGN_DIFFICULTY, CampaignPlanSchema, CampaignPlaySchema, campaignConclusion, campaignStoryStages, NewCampaignSchema, RULESET, ScenarioSchema, type CampaignPlay, type ChatMessage, type CombatState,
   PREPARED_ADVENTURES, StoryLanguageSchema, STORY_STAGE_PERCENT, encounterMonsters, type Player, type RequestDecisionInput, type SkillCheckRound } from "@dnd/shared";
@@ -77,6 +77,10 @@ function disconnected():never {
 // Stop this child on mid-game sign-out before starting another profile.
 function liveFailure(error:unknown):never {
   if(error instanceof ChatGptSignInRequired) disconnected();
+  if(interruptedRequest(error)) {
+    console.error(error);
+    process.exit(transportExit);
+  }
   throw error;
 }
 if (live && env.dmMode==="chatgpt" && !chatGptStatus().connected) disconnected();
@@ -176,7 +180,7 @@ if (matrix) {
     const dirty=run.dirty || after.status!==0 || !!after.stdout || revision.status!==0 || revision.stdout.trim()!==run.revision;
     console.log(JSON.stringify({matrixRun:{...run,dirty,elapsedMs:Date.now()-started,status:result.status,
       signal:result.signal,error:result.error?.message}}));
-    if (result.status===75) process.exit(75);
+    if (result.status===75 || result.status===transportExit) process.exit(result.status);
     if (result.status !== 0) failed++;
   }
   console.log(JSON.stringify({profiles:new Set(schedule.map(s=>s.personality)).size,scheduled:schedule.length,
@@ -1272,6 +1276,7 @@ if (autonomous) journalSpeech();
 const elapsedSessionMs = Math.round(performance.now()-sessionStart);
 if (autonomous) emit({sessionEndMs:elapsedSessionMs,openIds:memory.actions?.filter(openAction).map(a=>a.actionId) ?? []});
 let gradingError:string|undefined;
+let interruptedAudit=false;
 let gradingStage="story_review";
 if (grade) try {
   const score = z.number().int().min(1).max(5);
@@ -1399,6 +1404,7 @@ if (grade) try {
   // A failed evaluator should fail the benchmark without losing the session metrics.
   failures++;
   gradingError = error instanceof Error ? error.name : "unknown";
+  interruptedAudit=interruptedRequest(error);
   console.error(JSON.stringify({gradingError,gradingStage}));
 }
 // Keep optional independent diagnostics outside the existing release grade.
@@ -1418,6 +1424,7 @@ if(intentAudit) try {
   emit({intentAudit:audit});
 } catch(error) {
   emit({intentAuditError:error instanceof Error ? error.name : "unknown"});
+  interruptedAudit ||= interruptedRequest(error);
 }
 const durations = samples.map(s => s.durationMs).sort((a,b) => a-b);
 const percentile = (p:number) => durations[Math.ceil(p*durations.length)-1] ?? null;
@@ -1460,7 +1467,8 @@ emit({ turns: sequence, endingBranches: autonomous ? 0 : 4, failures, gradingErr
     medianProviderTurnMs: median(samples.flatMap(s => s.requests ? s.validated ?? [] : [])),
   } }),
   model: live ? (env.dmMode === "chatgpt" ? env.chatGptModel || "ChatGPT default" : env.model) : "scripted" });
-if (failures) process.exitCode = 1;
+if (interruptedAudit) process.exitCode=transportExit;
+else if (failures) process.exitCode = 1;
 if (process.argv.includes("--table")) {
   // Run the full HTTP + event-stream scenario in its isolated test database.
   const table = spawnSync(process.execPath, ["--import", "tsx", "--test", "test/chatgpt.integration.test.ts"], {

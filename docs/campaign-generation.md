@@ -24,7 +24,13 @@ engine review for both encounters.
 For a new story, write a sensory detail for the first trail, the
 sentries' challenge and a first-person account the keeper can safely
 say on arrival. Check that all three make sense before and after an
-optional rescue. Declare stable reading aliases on the same observation
+optional rescue. Patrol dialogue should ask for the heroes' purpose and
+reflect the defenders' motive. Avoid inventing entry conditions such as
+weapon deposits or passwords: players reasonably try to satisfy them.
+Give a speaking bystander a local role and limits on what they know.
+For example, a noise behind a wall should not become an unplanned
+confession by someone who has never appeared at that location.
+Declare stable reading aliases on the same observation
 and list only branch subjects that cannot change the document in
 `readableAfter`. A new landmark must be local to that observation.
 

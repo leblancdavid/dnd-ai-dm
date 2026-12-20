@@ -133,7 +133,7 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
     {kind:"ask",publicIntroduction:true,readableAfter:[items],subjects:[guide,role],commands:[ask,`Ask ${guide} what needs attention`],
       finding:`${guide} says, “${account} Try ${first}.”`,question:"Where will you look next?",suggestions:[read,travel]},
     {kind:"read",subjects:["notice",`notice pointing to ${first}`,`notice that points to ${first}`],readableAfter:[items],
-      commands:[read,"Inspect the notice"],finding:`${s.trace} A fresh arrow on the notice points to ${first}.`,
+      commands:[read,"Inspect the notice"],finding:`The notice reads, “${s.trace}” A fresh arrow points to ${first}.`,
       question:"What do you make of the trail?",suggestions:[ask,travel]}];
   const areas:Area[]=[startArea];
   const puzzles:Blueprint["preparation"]["puzzles"]=[];
