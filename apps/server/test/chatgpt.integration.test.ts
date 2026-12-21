@@ -1551,7 +1551,20 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     assert.equal(draftRequests,0);
     assert.match(flavored.scenario.openingScene,/sparrow/);
     assert.match(flavored.scenario.worldIntroduction,/snow/);
-    assert.deepEqual(flavored.plan,original.plan);
+    // Both opening lengths carry the selected public setting. All other
+    // plan data, including every observation and encounter, stays identical.
+    const detail=flavored.scenario.worldIntroduction.slice(original.scenario.worldIntroduction.length).trim();
+    assert.match(detail,/snow/);
+    assert.deepEqual(flavored.plan,{...original.plan,prepared:{
+      ...original.plan.prepared,shortWorld:`${original.plan.prepared!.shortWorld} ${detail}`,
+    }});
+    const {refreshAdventure}=await import("../src/prepared-adventure");
+    const {campaignLobby}=await import("../src/campaign-lobby");
+    const {campaign}=campaignLobby(input,flavored);
+    const refreshed=refreshAdventure(flavored.plan,{...campaign,joinCode:"LOCAL"});
+    assert.equal(refreshed?.scenario.worldIntroduction,flavored.scenario.worldIntroduction);
+    assert.equal(refreshed?.scenario.openingScene,flavored.scenario.openingScene);
+    assert.equal(flavorRequests,1);
   });
   await t.test("consent tool stages a witnessed invitation without moving anyone or publishing tool events",async()=>{
     const {runDmTurn}=await import("../src/dm");
