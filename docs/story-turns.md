@@ -60,15 +60,41 @@ full-name collisions remain possible sources of ambiguity. The NPC
 courier regression in `story-state.test.ts` also verifies that an
 additional unauthorized player pickup still fails.
 
+`decisionGroups` in `campaign-play-view.ts` groups the leaders' completed
+public answers by explicit destination. The live adapter uses the same groups
+as the snapshot and event stream. Staying in one room needs no follow requests.
+If every leader names the same destination, the other seats travel with them.
+If leaders head to different places or some stay, the remaining seats choose
+a group. A group describes intent; it cannot open a locked route. Detection is
+conservative: conditional, compound or indirect travel requests may need DM
+clarification. Test the eight-seat rotation in `table.integration.test.ts`.
+
 `story-journey.ts` handles a shared move only on a one-off route with
-`partyTravelMinutes`. Every standing seat must name the same adjacent destination
-or explicitly follow a leader who does. Silence, conflicting plans, split scenes
+`partyTravelMinutes`. Every leader must name the same adjacent destination.
+Silence, conflicting plans, split scenes
 and ambiguous names leave the round for normal adjudication. Host travel and
 simulations use the same progress validation and `arrive` for cargo and witnesses.
 The simulator chooses an exit for the table; it cannot measure human agreement.
 `onArrival` offers public commands on first entry; `publicReply` permits a local
 witness's unconditional account. Keep gated evidence in `requires`. Verify with
 `prepared-adventure.test.ts` and the Christmas party API test.
+
+The nine flexible Christmas adventures introduce the world, community and
+party before the incident. `one-off-framework.ts` keeps visible objects in
+the scene and their findings in observations. A witness, an object and a
+notice give three free leads. Close study can earn extra evidence. A first
+arrival can show a glint in soot; only an inspection identifies the feather.
+Keep the private explanation out of the quest, narration and final choice.
+State the cost of each choice even if the party skipped the investigation.
+`one-off-framework.test.ts` checks spoken order, hidden findings, recovery
+and concurrent leads. `opening-round.integration.test.ts` blocks network
+requests and plays through the first two locations with four heroes.
+
+An older save may have three interrupted actions after a recorded check
+while a fourth seat stayed put. `opening-recovery.ts` can reassemble an
+untouched public opening at startup only if the saved roll, hero, check terms,
+audience and recorded intentions agree. It validates the local proposal before
+committing the missing outcomes and next prompt. It never rerolls.
 
 `story-round.ts` can combine a recorded physical check and an independent
 reading or public reply when `parallelObservations` explicitly names that

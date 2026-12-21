@@ -806,7 +806,7 @@ export default function TableView({ session, onLeave }: Props) {
   const countdown = secondsLeft === null ? null :
     <DecisionCountdown seconds={secondsLeft} paused={campaignSession.status === "paused"} />;
   const decisionBlocksHost = Boolean(decision &&
-    (!decision.automatic || pendingDecisionIds.length !== decision.playerIds.length + (rotation?.followerIds.length ?? 0)));
+    (!decision.automatic || decision.waitingPlayerIds.length !== decision.playerIds.length));
   const isMyDecision = decision?.waitingPlayerIds.includes(state.me.id);
   const answeredDecision = decision?.playerIds.includes(state.me.id) && !isMyDecision;
   const inLobby = campaignSession.status === "lobby";
@@ -868,13 +868,20 @@ export default function TableView({ session, onLeave }: Props) {
     : null;
   const myScene = campaignSession.partyScenes?.find(({ playerIds }) => playerIds.includes(state.me.id));
   const groupStatus = myScene && myScene.location !== decision?.scene ? `Your group: ${myScene.location}` : null;
+  const listHeroes = (ids: string[]) => new Intl.ListFormat("en").format(ids.map(heroLabelForSeat));
   const decisionStatus = decision ? [
-    decision.scene,
-    ...tablePlayers.filter(({ id }) => decision.playerIds.includes(id))
-      .map(({ id, name }) => `${showPlayerNames ? heroLabelForSeat(id) : name}: ${decision.waitingPlayerIds.includes(id) ? "waiting" : "answered"}`),
-    rotation?.waitingFollowerIds.length ? `${rotation.waitingFollowerIds.length} choosing whom to follow` : null,
+    !streamMode && decision.scene,
+    pendingDecisionIds.length ? `${rotation?.groups ? "Choosing a group" : decision.skillCheck ? "Waiting for a roll from" : "Waiting for"}: ${listHeroes(pendingDecisionIds)}` : "All responses in",
     groupStatus,
   ].filter(Boolean).join(" · ") : "";
+  const groupOverview = isDm && rotation?.groups && !paused && !narrating && !resolving &&
+    (!streamMode || !campaignSession.partyScenes?.length) && (
+      <div className="decision-groups">
+        {rotation.groups.map(group=><span key={group.leaderIds[0]}>
+          <strong>{group.destination ?? "Staying here"}</strong> · {listHeroes([...group.leaderIds,...group.memberIds])}
+        </span>)}
+      </div>
+    );
 
   let turnClass = "turn-free";
   let turnKicker = "Free play";
@@ -901,7 +908,7 @@ export default function TableView({ session, onLeave }: Props) {
     turnKicker = isDm ? "Player decisions" : isMyDecision ? "Your decision"
       : isWaitingToFollow ? "Choose whom to follow" : answeredDecision || rotation?.ownChoice ? "Answer submitted" : "Decision pending";
     if (isWaitingToFollow) {
-      turnText = "Other heroes lead this prompt. Follow one of them or stay put.";
+      turnText = "The party is splitting up. Choose which group to join.";
     } else if (isDm || isMyDecision) {
       turnText = decisionStatus;
     } else {
@@ -1603,12 +1610,14 @@ export default function TableView({ session, onLeave }: Props) {
                 {paused ? "The session is paused."
                    : narrating ? "The next prompt will appear after narration."
                     : resolving ? "The Dungeon Master is resolving the scene…"
-                   : initiativePending ? "Waiting for players to roll initiative."
+                   : initiativePending ? `Waiting for initiative: ${waitingForInitiative.map(characterLabel).join(", ")}`
                   : decision ? decisionStatus
-                    : pendingReaction ? "Waiting for a player to answer a combat prompt."
-                      : pendingAttack ? pendingAttack.damage ? "Waiting for a damage roll." : "Waiting for a Bardic Inspiration choice."
+                    : pendingReaction ? `Waiting for ${reactionTargetLabel ?? "a player"} to respond.`
+                      : pendingAttack ? `Waiting for ${currentLabel ?? "the attacker"}: ${pendingAttack.damage ? "damage roll" : "Bardic Inspiration"}.`
+                      : sharedCombat && currentLabel ? `${currentLabel}’s turn`
                   : "Follow along here and play on your own device."}
               </span>
+              {groupOverview}
             </div>
             {countdown}
             {paused && (
@@ -1721,6 +1730,7 @@ export default function TableView({ session, onLeave }: Props) {
           <div className="turn-status" role="status">
             <span className="turn-kicker">{turnKicker}</span>
             {turnText && <span className="turn-text">{turnText}</span>}
+            {groupOverview}
           </div>
           {(!showDecisionPrompt || tab !== "Story") && countdown}
           {isDm && paused && (
@@ -2042,31 +2052,27 @@ export default function TableView({ session, onLeave }: Props) {
                      </button>
                    </div>
                  )}
-                 {decision && rotation && (isWaitingToFollow || rotation.ownChoice) && !combat && (
+                 {decision && rotation?.groups && (isWaitingToFollow || rotation.ownChoice) && !combat && (
                    <section className="panel" aria-labelledby="follow-question">
-                     <h2 id="follow-question" tabIndex={-1}>Choose whom to follow</h2>
+                     <h2 id="follow-question" tabIndex={-1}>Choose your group</h2>
                      {rotation.ownChoice ? (
                         <p role="status">{chosenLeaderId ? `You chose to follow ${heroLabelForSeat(chosenLeaderId)}.` : "You chose to stay put."}</p>
                      ) : (
                        <>
                          <p>{decision.question}</p>
-                         <p className="muted small">These heroes lead this prompt. You can wait to see their public choices before choosing.</p>
+                         <p className="muted small">The heroes have different plans. Pick a group to go with.</p>
                          <ul className="roster">
-                           {decision.playerIds.map((id) => {
-                              const name = heroLabelForSeat(id);
-                             const answer = rotation.publicAnswers.find(({ playerId }) => playerId === id);
+                           {rotation.groups.map(({destination,leaderIds,memberIds}) => {
+                             const id=leaderIds[0];
                              return (
                                <li key={id} className="roster-item">
-                                 <span className="roster-main"><strong>{name}</strong> · {answer?.text ??
-                                   (decision.waitingPlayerIds.includes(id) ? "Still deciding" : "No public choice")}</span>
+                                 <span className="roster-main"><strong>{destination ?? "Staying here"}</strong> · {listHeroes([...leaderIds,...memberIds])}</span>
                                  <button type="button" className="ghost-button" disabled={busy || paused || resolving || secondsLeft === 0}
-                                   onClick={() => void runControl(() => api.followDecision(session.token, decision.id, id))}>Follow {name}</button>
+                                   onClick={() => void runControl(() => api.followDecision(session.token, decision.id, id))}>{destination ? `Go to ${destination}` : "Stay here"}</button>
                                </li>
                              );
                            })}
                          </ul>
-                         <button type="button" className="ghost-button" disabled={busy || paused || resolving || secondsLeft === 0}
-                           onClick={() => void runControl(() => api.followDecision(session.token, decision.id, null))}>Stay put</button>
                        </>
                      )}
                    </section>
@@ -2759,7 +2765,7 @@ export default function TableView({ session, onLeave }: Props) {
               players={state.players}
               characterLabel={showPlayerNames ? characterLabel : undefined}
               activeCombatantId={current?.id ?? null}
-              waitingPlayerIds={decision?.waitingPlayerIds}
+              waitingPlayerIds={pendingDecisionIds}
               myPlayerId={state.me.id}
               isDm={isDm}
               combatActive={Boolean(combat)}

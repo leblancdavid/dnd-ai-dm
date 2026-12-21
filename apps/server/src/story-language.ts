@@ -9,7 +9,8 @@ const guidance: Record<StoryLanguage, string> = {
 export const sceneClarityGuidance = [
   "Anchor each new scene in the heroes' position and point of view. Place important people, hazards, and exits relative to that position in the order the heroes encounter them.",
   "Use a clear subject and verb for each new action. Name the object again if a pronoun could refer to more than one thing. Use the same words for recurring objects; distinguish separate objects explicitly (such as the chain the party recovered and a second chain attached to a shutter).",
-  "Say what changed, who or what caused it when the heroes can tell, and why it matters right now. For a clue or puzzle, distinguish what the heroes see from what it might mean. Give them a concrete next step or a clear trade-off without revealing the solution.",
+  "Describe the ordinary rhythm of the place and the detail that breaks it. Let players hear, touch or see the consequence of their action. Connect simultaneous actions through the surroundings or a witness’s reaction.",
+  "Let the players make the deduction. Describe evidence, not its interpretation. A witness can tell what they saw or want, not an itinerary. Leave identity, cause and motive open until established. Offer different things to investigate in the menu, without prescribing a next step in the prose. Give a hint when requested.",
 ].join(" ");
 
 export const characterPronounGuidance =

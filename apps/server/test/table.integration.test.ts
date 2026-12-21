@@ -1265,8 +1265,6 @@ describe("campaign plans and session decisions", () => {
       for (const { token, state: { me } } of players) {
         if (prompt.playerIds.includes(me.id)) {
           assert.equal((await api("POST", `/api/table/decisions/${prompt.id}/answer`, { token, body: { kind: "nothing" } })).status, 202);
-        } else if (prompt.rotation?.followerIds.includes(me.id)) {
-          assert.equal((await api("POST", `/api/table/decisions/${prompt.id}/follow`, { token, body: { leaderId: prompt.playerIds[0] } })).status, 202);
         }
       }
       await settled(host.token);
@@ -1292,7 +1290,7 @@ describe("campaign plans and session decisions", () => {
     assert.equal(everyone.rotation, undefined);
   });
 
-  it("rotates eight seats through shared prompts and saves follow choices independently of leader answers", async () => {
+  it("rotates eight seats, asking followers only after public actions split the group", async () => {
     const { getCampaignPlay } = await import("../src/db");
     const created = await api("POST", "/api/campaigns", { body: { setting: "A fork in the road", tone: "tense" } });
     assert.equal(created.status, 200, JSON.stringify(created.body));
@@ -1316,7 +1314,17 @@ describe("campaign plans and session decisions", () => {
     await startSession(host.token);
     const first = (await settled(host.token)).play.session.decision!;
     assert.deepEqual(first.playerIds, ids.slice(0, 3));
-    assert.deepEqual(first.rotation?.waitingFollowerIds, ids.slice(3));
+    assert.deepEqual(first.rotation?.waitingFollowerIds, []);
+    const {decisionGroups}=await import("../src/campaign-play-view");
+    const original=getCampaignPlay(host.state.campaign.id).session.decision!;
+    const groups=(lines:string[],secret=false)=>decisionGroups({...original,answers:lines.map((content,i)=>({
+      playerId:ids[i],input:{kind:"custom",content,secret:secret && i===0},
+    }))});
+    assert.deepEqual(groups(["Go to the window","Go to the wharf if it is safe","Read the map"]).map(g=>g.destination),[null]);
+    assert.deepEqual(groups(["Travel to Wharf","Go to the inn","I head to the wharf."]).map(g=>g.leaderIds),
+      [[ids[0],ids[2]],[ids[1]]]);
+    assert.deepEqual(groups(["Go to Wharf","Go to Inn","Read the map"],true),[]);
+    assert.equal((await follow(players[3].token, first.id, ids[0])).status,409);
     assert.equal((await answer(players[3].token, first.id)).status, 403);
     assert.equal((await follow(players[3].token, first.id, ids[4])).status, 400);
     assert.equal((await follow(players[0].token, first.id, ids[1])).status, 403);
@@ -1324,10 +1332,13 @@ describe("campaign plans and session decisions", () => {
     assert.equal((await answer(players[1].token, first.id, { kind: "custom", secret: true, content: "I hide the map." })).status, 409);
     assert.equal((await answer(players[1].token, first.id, { kind: "suggestion", index: 0, secret: true })).status, 409);
     assert.equal((await table(players[1].token)).play.session.decision?.ownAnswer, undefined);
-    assert.equal((await answer(players[1].token, first.id, { kind: "pass" })).status, 202);
-    assert.equal((await answer(players[2].token, first.id)).status, 202);
+    assert.equal((await answer(players[1].token, first.id, {kind:"custom",content:"I go to the wharf."})).status, 202);
+    assert.deepEqual((await table(host.token)).play.session.decision?.rotation?.waitingFollowerIds,[]);
+    assert.equal((await answer(players[2].token, first.id,{kind:"custom",content:"Travel to Wharf"})).status, 202);
     const waiting = (await table(players[3].token)).play.session.decision!;
     assert.deepEqual(waiting.waitingPlayerIds, []);
+    assert.deepEqual(waiting.rotation?.groups?.map(g=>g.leaderIds),[[ids[0]],ids.slice(1,3)]);
+    assert.deepEqual(waiting.rotation?.waitingFollowerIds,ids.slice(3));
     assert.deepEqual(waiting.rotation?.publicAnswers.map(({ playerId }) => playerId), ids.slice(0, 3));
     assert.equal((await follow(players[3].token, first.id, ids[0])).status, 202);
     assert.equal((await follow(players[3].token, first.id, null)).status, 409);
@@ -1365,9 +1376,8 @@ describe("campaign plans and session decisions", () => {
       assert.deepEqual(prompt.playerIds, leaders.map((index) => ids[index]));
       if (round === 2) break;
       for (const { token, state: { me } } of players) {
-        const response = prompt.playerIds.includes(me.id)
-          ? await answer(token, prompt.id)
-          : await follow(token, prompt.id, prompt.playerIds[0]);
+        if (!prompt.playerIds.includes(me.id)) continue;
+        const response = await answer(token, prompt.id);
         assert.equal(response.status, 202);
       }
     }

@@ -1151,7 +1151,7 @@ export async function runDmTurn(args: SkillActions & {
         establishedAnswer:!args.recordedChecks?.some(r=>r.playerId===playerId) ? replies.find(r=>r.index===index)?.answer : undefined,
       }))) + (exactObjective ? " Write the action result before calling ask_player. No additional narration." :
         (args.storyDetail === "rich" ? " Give turning points room: a physical change, a personal reaction, then the stakes." :
-        " Lead with the change. One sentence for a simple pickup; otherwise 2–3 for routine results. Use one fresh sensory detail grounded in the scene.") +
+        " Lead with the change. Keep simple pickups brief. Give investigation and arrivals room for a physical detail and a reaction. Show what the hero notices and leave the inference to the players.") +
         (lead ? ` Begin verbatim with this public action: ${JSON.stringify(lead)} Follow immediately with the reply in the same paragraph.` : "") +
         (shared ? " Both heroes made the same request. For a shared observation or other joint work, write one paragraph starting with both names and the requested verbs and objects in order. Give each finding, physical change or reply once. Offer a fresh lead. Cite paragraph 0 with together:[0,1] on BOTH outcomes. If a step is blocked, preserve it. For independent work give separate paragraphs and citations." : "") +
         (!solo && !shared && args.skillActions.every(a=>/^(inspect|examine|search|study|read|check)$/.test(interpret(a.text).verb)) ?

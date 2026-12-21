@@ -82,7 +82,7 @@ const skillChallenges = z.array(z.object({
   check: PlannedSkillCheckSchema,
   success: detail.describe("What the heroes gain or can do differently on success."),
   setback: detail.describe("A concrete cost or complication on failure and a way play can continue."),
-  sharedMiss: detail.optional().describe("Personal miss when heroes attempt the same 'Catch the …' command together and a teammate succeeds. The shared setback applies only if everyone fails."),
+  sharedMiss: detail.optional().describe("Personal miss when heroes attempt the same 'Catch the …' or 'Study the …' command together and a teammate succeeds. The shared setback applies only if everyone fails."),
 })).min(2).max(4).describe("Distinct opportunities for consequential skill checks on the act's main route.");
 const milestone = z.object({ areaId: key, objective: detail, skillChallenges: skillChallenges.optional() });
 const clue = z.object({ revelation: detail, discovery: detail, fallback: detail });
@@ -673,6 +673,7 @@ export type PlayerDecisionView = {
   rotation?: {
     followerIds: string[];
     waitingFollowerIds: string[];
+    groups?: { destination: string | null; leaderIds: string[]; memberIds: string[] }[];
     ownChoice?: { leaderId: string | null };
     publicAnswers: { playerId: string; text: string }[];
   };

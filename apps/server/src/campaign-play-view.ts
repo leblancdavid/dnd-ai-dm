@@ -42,6 +42,35 @@ export function decisionAnswerText(decision: PlayerDecision, input: AnswerDecisi
   }
 }
 
+// Derive the groups from submitted public intentions so reloads and imports
+// need no second copy of the roster. This never grants permission to travel.
+export function decisionGroups(decision: PlayerDecision) {
+  const rotation=decision.rotation;
+  if (!rotation || decision.answers.length!==decision.partyPlayerIds.length) return [];
+  const groups=new Map<string,{destination:string|null;leaderIds:string[];memberIds:string[]}>();
+  for (const playerId of decision.partyPlayerIds) {
+    const input=decision.answers.find(a=>a.playerId===playerId)?.input;
+    if (!input || "secret" in input && input.secret) return [];
+    const text=decisionAnswerText(decision,input)?.trim().replace(/\s+/g," ") ?? "";
+    // Only explicit, unconditional departures. Don't interpret inspecting a
+    // door, discussing a trip, or operating a puzzle path as leaving a scene.
+    const move=text.match(/^(?:I\s+)?(?:(?:travel|go|head|walk|run|ride|return|move|sail|fly)\s+(?:back\s+)?(?:to|into)|enter|leave for|split off (?:to|toward))\s+(?:the\s+)?([\p{L}\p{N} ’'-]{1,80})[.!]?$/iu);
+    const destination=move && (/^travel to /i.test(text) && input.kind==="suggestion" ||
+      !/\b(if|unless|after|before|then|and|or|when|while|until|without|with|to|for|inspect|ask|read|check|help|look|see|find|try|search)\b/i.test(move[1]) &&
+      !/\b(window|door|counter|bench|table|shelf|notice|lever|switch|button|keypad|oven|wall|sign|code|password)$/i.test(move[1]))
+      ? move[1].trim() : null;
+    const key=destination?.toLowerCase() ?? "";
+    const group=groups.get(key) ?? {destination,leaderIds:[],memberIds:[]};
+    group.leaderIds.push(playerId);
+    groups.set(key,group);
+  }
+  for (const {playerId,leaderId} of rotation.choices) {
+    const group=[...groups.values()].find(g=>leaderId===null ? !g.destination : g.leaderIds.includes(leaderId));
+    group?.memberIds.push(playerId);
+  }
+  return [...groups.values()];
+}
+
 export function explorationRollOptions(play: CampaignPlay, hero: Character, ability: ToolCheck["ability"]) {
   return {
     foresight: encounterHeroWards(play).some(({ heroId, spell }) => heroId === hero.id && spell === "foresight"),
@@ -84,6 +113,7 @@ export function playView(play: CampaignPlay, viewerId: string, role: Player["rol
   const rotation = decision?.rotation;
   const ownFollow = rotation?.choices.find(({ playerId }) => playerId === viewerId);
   const canSeeQuestion = role === "dm" || playerIds.includes(viewerId) || rotation?.followerIds.includes(viewerId);
+  const groups=decision && canSeeQuestion ? decisionGroups(decision) : [];
   const offered = decision && canSeeQuestion ? decision.suggestions.flatMap((text, index) =>
     role === "dm" || canChooseSuggestion(decision, index, viewerId) ? [{ text, index }] : []) : [];
   const pendingCheck = canSeeQuestion ? decision?.skillCheck : undefined;
@@ -121,7 +151,8 @@ export function playView(play: CampaignPlay, viewerId: string, role: Player["rol
         waitingPlayerIds: playerIds.filter((id) => !answered.has(id)),
         rotation: rotation && {
           followerIds: rotation.followerIds,
-          waitingFollowerIds: rotation.followerIds.filter((id) => !rotation.choices.some(({ playerId }) => playerId === id)),
+          waitingFollowerIds: groups.length>1 ? rotation.followerIds.filter((id) => !rotation.choices.some(({ playerId }) => playerId === id)) : [],
+          ...(groups.length>1 && {groups}),
           ownChoice: ownFollow && { leaderId: ownFollow.leaderId },
           publicAnswers: canSeeQuestion ? decision.answers.flatMap(({ playerId, input }) => {
             const text = decisionAnswerText(decision, input);

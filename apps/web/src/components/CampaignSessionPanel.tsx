@@ -107,7 +107,7 @@ export default function CampaignSessionPanel({
         <div className="decision-progress">
           <h3>{prompt.scene ?? (prompt.skillCheck ? "Skill check" : prompt.playerId === null ? "Party decision" : "Individual decision")}</h3>
           <p>{prompt.question}</p>
-          {prompt.rotation && <p className="muted small">The seats at the front of this scene’s queue lead. After the prompt, they move to the back. The others can follow a leader or stay put.</p>}
+          {prompt.rotation && <p className="muted small">Leaders rotate after each prompt. Everyone else chooses a group only if the party splits.</p>}
           <ul className="roster">
             {prompt.playerIds.map((id) => {
               const name = playerLabel(id);
@@ -128,7 +128,7 @@ export default function CampaignSessionPanel({
               const needsChoice = prompt.rotation?.waitingFollowerIds.includes(id);
               return (
                 <li key={id} className="roster-item">
-                  <span className="roster-main"><strong>{name}</strong> · {needsChoice ? "Choosing whom to follow" : "Follow choice submitted"}</span>
+                  <span className="roster-main"><strong>{name}</strong> · {needsChoice ? "Choosing a group" : prompt.rotation?.groups ? "Group chosen" : "No action needed"}</span>
                   {needsChoice && (
                     <button className="ghost-button" type="button" disabled={busy || waiting} onClick={() => onPass(prompt.id, id)}>
                       Stay put for {name}

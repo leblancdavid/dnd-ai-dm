@@ -46,6 +46,12 @@ export type AdventureStory = {
   places:[opening:string,investigation:string,finale:string];
   witness:Speaker;
   keeper:Speaker;
+  introduction:[world:string, community:string, arrival:string];
+  hook:string;
+  gesture:string;
+  curiosity:[subject:string,finding:string];
+  evidence:[subject:string,appearance:string];
+  note:string;
   scene:string;
   trail:string;
   patrol:string;
@@ -67,7 +73,7 @@ export type AdventureStory = {
   threat:string;
   finale:"crossing"|"echoes"|"keys"|"sockets";
   stage:string;
-  rescue:[items:string,hazard:string,saved:string,lost:string];
+  lead:[object:string,finding:string,detail:string,success:string,failure:string];
   loss:string;
   choices:[Choice,Choice];
 };
@@ -125,10 +131,10 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
   const [guide,role,account]=s.witness;
   const [keeper,job]=s.keeper;
   const cast=[speaker(s.witness,"start",s.quest,s.voices[0]),speaker(s.keeper,"final",s.keeper[2],s.voices[1])];
-  const choices=s.choices.map(([lever,price,result,aftermath],i)=>{
+  const choices=s.choices.map(([lever,price,result,aftermath])=>{
     const command=`Pull the ${lever} lever`;
     return {approach:command,consequence:price,objective:{condition:`lever-${lever}`,commands:[command],result,aftermath,
-      explanation:`${i===0 ? `The note says: ${s.truth} ` : ""}${command}. ${price}`}};
+      explanation:`${command}. ${price}`}};
   });
   const decision=choices.map(c=>c.objective.explanation).join(" ");
   const finalDevice=devices.findIndex(d=>d.device===s.finale);
@@ -139,18 +145,25 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
     return index===last ? {id:"final",name:end} : {id:`station-${index}`,name:index===0 ? middle : deviceAt(index).room};
   }).filter(a=>a!==undefined);
   const first=stations[0].name;
-  const [items,hazard,success,failure]=s.rescue;
-  const trigger=`A gust sends the ${items} tumbling toward ${hazard}.`;
-  const travel=`Travel to ${first}`,ask=`Ask ${guide} what happened`,read="Read the notice",catchIt=`Catch the ${items}`;
-  const check={skill:"sleightOfHand" as const,dc:10,reason:`Catch the ${items} before they reach ${hazard}.`};
-  const startArea=location("start",start,s.scene,`${guide}, notice, ${items}, ${hazard}`,s.quest,
-    trigger,`${account} The notice points to ${first}.`,`${first} is accessible without a roll.`);
+  const [object,finding,detail,success,failure]=s.lead;
+  const trigger=`${finding} The ${detail} may reveal more to a sharp eye.`;
+  const travel=`Travel to ${first}`,ask=`Ask ${guide} what happened`,read="Read the notice",inspect=`Inspect the ${object}`;
+  const [curiosity,extra]=s.curiosity;
+  const explore=`Inspect the ${curiosity}`;
+  const study=`Study the ${detail}`;
+  const check={skill:"perception" as const,dc:10,reason:`Pick out the fine details in the ${detail}.`};
+  const startArea=location("start",start,s.scene,`${guide}, notice, ${object}, ${curiosity}`,s.quest,
+    trigger,`${account} ${s.trace}`,`${first} is accessible without a roll.`);
   startArea.observations=[
-    {kind:"ask",publicIntroduction:true,readableAfter:[items],subjects:[guide,role],commands:[ask,`Ask ${guide} what needs attention`],
-      finding:`${guide} says, “${account} Try ${first}.”`,question:"Where will you look next?",suggestions:[read,travel]},
-    {kind:"read",subjects:["notice",`notice pointing to ${first}`,`notice that points to ${first}`],readableAfter:[items],
-      commands:[read,"Inspect the notice"],finding:`The notice reads, “${s.trace}” A fresh arrow points to ${first}.`,
-      question:"What do you make of the trail?",suggestions:[ask,travel]}];
+    {kind:"ask",publicIntroduction:true,readableAfter:[detail],subjects:[guide,role],commands:[ask,`Ask ${guide} what needs attention`],
+      finding:`${guide} ${s.gesture} “${account}”`,question:"What catches your attention?",suggestions:[read,explore]},
+    {kind:"read",subjects:["notice",`notice pointing to ${first}`,`notice that points to ${first}`],readableAfter:[detail],
+      commands:[read,"Inspect the notice"],finding:s.trace,
+      question:"What stands out to you?",suggestions:[ask,travel]},
+    {kind:"inspect",subjects:[object],commands:[inspect],finding,
+      question:`What do you make of the ${detail}?`,suggestions:[explore,travel]},
+    {kind:"inspect",subjects:[curiosity],commands:[explore],finding:extra,
+      question:"What do you think happened here?",suggestions:[inspect,travel]}];
   const areas:Area[]=[startArea];
   const puzzles:Blueprint["preparation"]["puzzles"]=[];
   const fights:Encounter[]=[];
@@ -158,12 +171,15 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
   const prep={act:1,partyVariants:[]};
   for(const [i,{id,name}] of stations.entries()) {
     const next=stations[i+1];
-    const back=`Travel to ${areas.at(-1)!.name}`;
     if(id==="trail"){
-      const area=location(id,name,`${s.trail} ${s.discovery} A framed record hangs beside a clear path to ${end}.`,"framed record, path",
+      const [subject,appearance]=s.evidence;
+      const examine=`Inspect the ${subject}`;
+      const area=location(id,name,`${s.trail}\n\n${appearance} A framed record hangs beside the path to ${end}.`,`framed record, path, ${subject}`,
         "Check the record or follow the trail.","The writing is faded but legible.",s.record,`The path leads to ${end}.`);
-      area.observations=[{kind:"read",commands:["Read the record","Inspect the record"],subjects:["record","framed record","framed record beside the path"],
-        finding:s.record,question:`Do you follow the path to ${end} or turn back?`,suggestions:[`Travel to ${end}`,back]}];
+      area.observations=[{kind:"read",onArrival:true,commands:["Read the record","Inspect the record"],subjects:["record","framed record","framed record beside the path"],
+        finding:s.record,question:"What stands out to you?",suggestions:[examine,`Travel to ${end}`]},
+        {kind:"inspect",onArrival:true,commands:[examine],subjects:[subject],finding:s.discovery,
+          question:"What might explain that?",suggestions:["Read the record",`Travel to ${end}`]}];
       areas.push(area);
       continue;
     }
@@ -194,17 +210,27 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
     if(!final && d.device==="crossing") puzzle.mechanics!.crossingExit=next.id;
     puzzles.push(puzzle);
     const sources=puzzle.writtenSources!;
-    const record=(i===0 ? ` A framed record reads: ${s.record}` : "")+
-      (i===stations.length-2 ? ` ${s.discovery}` : "");
+    const record=i===0 ? " A framed record hangs on the wall." : "";
+    const evidence=i===stations.length-2 ? ` ${s.evidence[1]}` : "";
     const tune=d.device==="echoes" ? ` ${s.tune}` : "";
-    const feature=final ? `${s.stage} ${keeper}, the ${job}, stands beside a closed screen. “${s.keeper[2]}” A note hangs above the screen.` :
+    const feature=final ? `${s.stage}\n\n${keeper}, the ${job}, looks up at the sound of your footsteps. A folded note is tucked into the frame of a closed screen.` :
       `${i===0 ? s.trail : stationDetail[d.device]} A closed gate bars the way to ${next.name}.`;
-    const area=location(id,name,`${feature}${tune} A spare ${d.spare} sits within reach.${record}`,
+    const area=location(id,name,`${feature}${tune}${record}${evidence} A spare ${d.spare} sits within reach.`,
       `${puzzle.setup} ${final ? `note, snow sack, screen, ${s.choices.map(c=>c[0]+" lever").join(" and ")} behind the screen` : "gate"}`,`Use the clues or pay the price to ${purpose}.`,
-      puzzle.mechanics!.rule,`Both the ${sources[0]} and the ${sources[1]} can be read freely. ${final ? `The note says: ${s.truth}` : record}`,
+      puzzle.mechanics!.rule,`Both the ${sources[0]} and the ${sources[1]} can be read freely. ${final ? s.note : record}`,
       final ? "Defeat the opposition before choosing a lever." : `The opened gate leads to ${next.name}.`);
-    if(final) area.observations=[{kind:"read",commands:["Read the note","Inspect the note"],subjects:["note"],
-      finding:`The note reads: ${s.truth}`,question:"What will you try?",suggestions:[`Read the ${sources[0]}`,`Read the ${sources[1]}`]}];
+    const options=[`Read the ${sources[0]}`,`Read the ${sources[1]}`];
+    area.observations=[];
+    if(final) area.observations.push(
+      {kind:"read",onArrival:true,commands:["Read the note","Inspect the note"],subjects:["note"],
+        finding:s.note,question:"What do you make of that?",suggestions:options},
+      {kind:"ask",onArrival:true,publicReply:true,commands:[`Ask ${keeper} what happened`],subjects:[keeper,job],
+        finding:`${keeper} says, “${s.keeper[2]}”`,question:"What do you want to know?",suggestions:["Read the note",options[0]]});
+    if(record) area.observations.push({kind:"read",onArrival:true,commands:["Read the record"],subjects:["record","framed record"],
+      finding:s.record,question:"What stands out to you?",suggestions:options});
+    if(evidence) area.observations.push({kind:"inspect",onArrival:true,commands:[`Inspect the ${s.evidence[0]}`],subjects:[s.evidence[0]],
+      finding:s.discovery,question:"What might explain that?",suggestions:options});
+    if(!area.observations.length) delete area.observations;
     areas.push(area);
   }
   const exploration=areas[hours===1 ? 1 : 0];
@@ -217,19 +243,19 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
       aftermath:`Both levers are accessible. ${decision}`,challenge:{...protect,teamBonus:{minPlayers:6,byRound:4,
         reward:"a victory peal rings out!",missed:"The victory bells stay quiet.",publicCoda:"A victory peal echoes down the path."}}}};
   const scenario:Scenario={
-    title,setting,tone,premise:s.quest,quest:s.quest,worldIntroduction:`${setting}. Tonight your journey begins at ${start}. ${guide}, the ${role}, is on duty.`,
-    openingScene:s.scene,openingHook:`${guide} waves you over. “${s.quest}” A notice points to ${first}.`,
-    openingDecision:{question:`${trigger} What do you do?`,suggestions:[ask,catchIt,read,travel],suggestionChecks:[null,check,null,null]},
+    title,setting,tone,premise:s.quest,quest:s.quest,worldIntroduction:s.introduction.join("\n\n"),
+    openingScene:s.scene,openingHook:s.hook,
+    openingDecision:{question:`Where do you start looking for answers?`,suggestions:[ask,inspect,read],suggestionChecks:[null,null,null]},
     npcs:cast.map(({name,role})=>({name,role,description:`The ${role} on duty at ${name===guide ? start : end}.`})),
-    hooks:[s.quest,s.scene,`A notice points to ${first}.`],
+    hooks:[s.quest,s.scene,s.hook],
     blueprint:{environment:setting,openingAreaId:"start",areas,npcs:cast,oneOffRoute:route,
       routes:stations.map(({id},i)=>({from:areas[i].id,to:id,partyTravelMinutes:1,publicArrival:true,
         description:id==="final" ? s.journey[2] : id==="patrol" ? "Metal heels click in time." :
           i===0 ? s.journey[0] : i===stations.length-2 ? s.journey[1] : "The passage smells of pine."})),
       encounters:hours===1 ? [investigate,finale] : hours===2 ? [finale,investigate] : [...fights,finale],
       mainStory:{conflict:s.truth,stakes:s.loss,milestones:[{areaId:stations[0].id,objective:s.quest,
-        clue:{revelation:s.truth,discovery:"Read the record and the note.",fallback:"The note above the final screen is freely visible."},
-        skillChallenges:[{areaId:"start",commands:[catchIt],check,parallelObservations:[ask,read],sharedMiss:`The ${items} slip away.`,
+        clue:{revelation:s.truth,discovery:s.discovery,fallback:"The keeper can describe what happened if asked."},
+        skillChallenges:[{areaId:"start",commands:[study],check,parallelObservations:[ask,read],sharedMiss:`The finer details escape notice.`,
           trigger,success,setback:failure},
           {areaId:"final",commands:["Secure the snow sack"],trigger:"A snow sack sways beside the screen.",
             check:{skill:"athletics",dc:10,reason:"Secure the heavy snow sack."},success:"The sack swings safely against the wall.",setback:"Snow dusts the floor, leaving the way clear."}]}],
@@ -240,16 +266,16 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
               question:"Stand and fight, read the note or retreat?",confront:`Face the ${s.foes}`,inspect:"Read the note"}}},
         endings:[...choices.map(c=>c.objective.aftermath),`Defeat: ${s.loss}`,`Retreat before victory: ${s.loss}`,
           "After victory without a choice the controls remain free but unused. Preserve every cost already paid."]},
-      sideStories:[{title:`Runaway ${items}`,areaId:"start",hook:trigger,outcome:`On a catch: ${success} On a miss: ${failure}`}],
-      detourGuidance:"Respect creative solutions. Never require the catch, a specific witness or a roll for a clue.",
+      sideStories:[{title:`A closer look at the ${detail}`,areaId:"start",hook:trigger,outcome:`On success: ${success} On a miss: ${failure}`}],
+      detourGuidance:"Only check for extra detail after the first inspection. Never require a roll for a public clue.",
       preparation:{puzzles,partyGuidance:"Rotate readers, testers and speakers. Invite quieter voices before a costly choice.",
-        invitations:[{areaId:"start",aptitudes:["sleightOfHand"],opportunity:catchIt,dilemma:"Help or follow the trail.",payoff:success}],
-        branches:[{areaId:"start",affects:"start",npc:0,subject:items,commands:[catchIt,`Ask ${guide} to catch the ${items}`],minutes:5,immediateHelp:true,
-          success,failure,delay:failure,detour:`${guide} stays behind.`,negotiation:`${guide} catches the ${items} in a hat.`,
-           publicCoda:{success:`${guide} adds a drawing of the rescued ${items} to the notice.`,credited:`${guide} ${s.thanks}`,
-            failure:`${guide} hangs a little windbreak beside the notice to stop more ${items} blowing away.`}}],
+        invitations:[{areaId:"start",aptitudes:["perception"],opportunity:study,dilemma:"Look closer or follow the trail.",payoff:success}],
+        branches:[{areaId:"start",affects:"start",npc:0,subject:detail,commands:[study],minutes:5,
+          success,failure,delay:`${guide} waits by the notice.`,detour:`${guide} stays behind.`,negotiation:`${guide} offers a closer look.`,
+           publicCoda:{success:`${guide} adds a sketch of the ${detail} to the notice.`,credited:`${guide} ${s.thanks}`,
+            failure:`${guide} still puzzles over the ${detail}.`}}],
         mysteries:[{truth:s.truth,timeline:`${s.truth} ${s.scene}`,motive:s.keeper[2],contradiction:s.trace,
-          leads:[{areaId:"start",source:"notice",clue:s.trace},{areaId:stations[0].id,source:"record",clue:s.record},{areaId:"final",source:"note",clue:s.truth}]}],
+          leads:[{areaId:"start",source:"notice",clue:s.trace},{areaId:stations[0].id,source:"record",clue:s.record},{areaId:"final",source:"note",clue:s.note}]}],
         history:[{event:s.truth,presentDayImpact:s.scene}],
         developments:[{areaId:"start",trigger:"departure",npc:0,subject:"notice",change:`${guide} pins down the corners of the notice.`}],
         traps:[{areaId:"final",title:"Snow Shower",warning:"A sack of snow sways beside the screen.",trigger:"Bump the sack.",bypass:"Step around it or secure it.",consequence:"Snow spills over the nearest hat."}],

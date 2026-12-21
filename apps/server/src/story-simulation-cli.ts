@@ -1063,7 +1063,7 @@ for await (const beat of playtest()) {
     const expected=action && authoredCheck(plan,view.areaId,action.text);
     // Independently verify that a partner really earned the shared result.
     const shared=expected?.sharedMiss && action && actions.length>1 && round.results.length===actions.length &&
-      expected.commands?.includes(action.text) && /^catch the [\p{L} -]+$/iu.test(action.text) &&
+      expected.commands?.includes(action.text) && /^(catch|study) the [\p{L} -]+$/iu.test(action.text) &&
       actions.every(a=>!a.operation && a.text===action.text) &&
       actions.every(a=>round.results.some(r=>r.playerId===a.playerId && r.success!==undefined &&
         r.challengeId===roll.challengeId && r.skill===expected.check.skill)) &&

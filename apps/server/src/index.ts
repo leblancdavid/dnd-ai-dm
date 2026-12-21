@@ -349,7 +349,7 @@ import {
   exportCampaign,
   importCampaign,
 } from "./campaign-archive";
-import { decisionAnswerText, explorationRollOptions, playView, rosterIds } from "./campaign-play-view";
+import { decisionAnswerText, decisionGroups, explorationRollOptions, playView, rosterIds } from "./campaign-play-view";
 import { addQuestUpdate, applyProgressCommand } from "./campaign-progress";
 import { combatEvents, combatFallback, combatFalls, combatScene, consistentCombatProse, narrateCombat } from "./combat-narration";
 import { playerCombat, playerMessage } from "./combat-view";
@@ -1060,6 +1060,15 @@ function updateAutomaticDecision(campaignId: string, play: CampaignPlay): boolea
 function syncAutomaticDecision(campaignId: string): void {
   if (resolving.has(campaignId)) return;
   const play = getCampaignPlay(campaignId);
+  // A pre-upgrade save can have all leaders in and still be waiting for
+  // redundant follow choices. Resume that round with its original answers.
+  const decision=play.session.decision;
+  if (play.session.status==="active" && decision?.rotation &&
+      decision.answers.length===decision.partyPlayerIds.length && decisionGroups(decision).length<2 &&
+      !getCombat(campaignId)?.active && !campaignConclusion(play) && !pendingStoryTurn(campaignId)) {
+    finishDecision(campaignId,play,decision);
+    return;
+  }
   if (updateAutomaticDecision(campaignId, play)) commitPlayUpdate(campaignId, play, []);
 }
 
@@ -3802,7 +3811,7 @@ function submitDecisionAnswer(request: FastifyRequest, reply: FastifyReply, host
 function saveDecisionResponse(auth: Auth, reply: FastifyReply, play: CampaignPlay, decision: PlayerDecision) {
   const campaignId = auth.campaign.id;
   if (decision.answers.length < decisionPlayerIds(decision).length ||
-    (decision.rotation && decision.rotation.choices.length < decision.rotation.followerIds.length)) {
+    (decision.rotation && decisionGroups(decision).length>1 && decision.rotation.choices.length < decision.rotation.followerIds.length)) {
     commitPlayUpdate(campaignId, play, []);
   } else {
     finishDecision(campaignId, play, decision);
@@ -3818,6 +3827,9 @@ function collectDecisionFollow(auth: Auth, reply: FastifyReply, play: CampaignPl
   }
   if (leaderId !== null && !decision.partyPlayerIds.includes(leaderId)) {
     return reply.code(400).send({ error: "Choose a player leading this prompt." });
+  }
+  if (decisionGroups(decision).length<2) {
+    return reply.code(409).send({error:"Choose a group only when the party splits."});
   }
   if (play.session.status !== "active" || resolving.has(auth.campaign.id) || getCombat(auth.campaign.id)?.active) {
     return reply.code(409).send({ error: "Choose whom to follow during active free play." });
@@ -3942,6 +3954,9 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
   }
 
   decision.answers.push({ playerId, input, ...(hostPass ? { passedByHost: true } : {}) });
+  // The final leader may use the entire clock. Give the group choice its own time.
+  if (decision.timer && "endsAt" in decision.timer && decisionGroups(decision).length>1)
+    decision.timer.endsAt=Date.now()+(play.session.decisionTimeSeconds ?? DEFAULT_DECISION_SECONDS)*1000;
   return saveDecisionResponse(auth, reply, play, decision);
 }
 
@@ -3969,10 +3984,15 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
     }];
   });
   const rotation = decision.rotation;
-  const followers = rotation?.followerIds.map((playerId) => {
+  const groups=decisionGroups(decision);
+  const together=groups.length===1 && groups[0].destination ? groups[0].leaderIds[0] : undefined;
+  const followers = rotation?.followerIds.flatMap((playerId) => {
     const choice = rotation.choices.find((entry) => entry.playerId === playerId);
-    if (!choice) timedOutPlayerIds.push(playerId);
-    return choice ?? { playerId, leaderId: null };
+    if (choice) return [choice];
+    if (together) return [{playerId,leaderId:together}];
+    if (groups.length<2) return [];
+    timedOutPlayerIds.push(playerId);
+    return [{ playerId, leaderId: null }];
   });
   if (decision.playerId === null && !decision.targeted) {
     const { session } = play;
@@ -4027,7 +4047,7 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
   const publicResponses = responses.filter(({ secret }) => !secret);
   const secretActions = responses.flatMap(({ secret, plannedCheck }, index) =>
     secret ? [{ message: messages[index], plannedCheck }] : []);
-  if (followers?.length) {
+  if (followers?.length && !together) {
     const heroName = (id: string) => {
       const player = players.get(id)!;
       const hero = player.characterId && getCharacterById(player.characterId);

@@ -158,7 +158,11 @@ const scenario={
   title,premise:"On Christmas Eve the town star sneezes and swallows every lamp light. The last sleigh circles in the dark.",
   setting:"Sugarpine, a snowy village where toys wake up on Christmas Eve.",
   tone:"Warm, funny and brave. Tin toys come apart into springs and buttons. Avoid frightening injury descriptions. Respect losses and real costs.",
-  worldIntroduction:"Every Christmas Eve the people of Sugarpine set a lamp in each window. Up on Star Tower, a little star gathers a spark from every lamp. It shines a path through the snow for the last sleigh of the night.",
+  worldIntroduction:[
+    "Beyond the northern hills lies a forest so thick that even in winter you can walk for miles under green branches. From high above, the only signs of people are little puffs of chimney smoke that rise through the snow.",
+    "Deep in that forest is Sugarpine, a village where toys wake up on Christmas Eve. As soon as it gets dark, wooden soldiers climb onto windowsills and dolls in their nightclothes press their noses to the glass.",
+    "Tonight you’ve come to see what they’re waiting for. The people of Sugarpine set a lamp in each window. Up on Star Tower, a little star gathers a spark from every lamp. It shines a path through the snow for the last sleigh of the night.",
+  ].join("\n\n"),
   openingScene:"You stand in Cookie Square. The whole village counts down. Three. Two. One.\n\n“Aaah… CHOO!”\n\nThe star sneezes so hard that every light in town flies up its nose. In the dark, a small voice says, “Oh, crumbs.”",
   openingHook:"A match flares. Pip Snow, the postmaster, has a cake on his head. “The sleigh can’t land in the dark! Will you help us get our light back?”",
   openingDecision,quest:"Find out why the star sneezed and free the Christmas light.",

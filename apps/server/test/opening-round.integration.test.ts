@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { CHRISTMAS_ADVENTURES, type SessionResponse, type TableState } from "@dnd/shared";
+
+// Exercise the live resolver. Mock narration skips localProposal entirely.
+Object.assign(process.env,{
+  DM_MODE:"openai",OPENAI_API_KEY:"offline-test",LOREKEEPER_NO_LISTEN:"1",LOG_LEVEL:"silent",
+  SCENE_IMAGE_AUTO_GENERATE:"false",DB_PATH:path.join(tmpdir(),`opening-${randomUUID()}.sqlite`),
+});
+
+test("four seats can investigate and leave each prepared opening without a provider or a follow prompt",async t=>{
+  const network=t.mock.method(globalThis,"fetch",async()=>{throw Error("Unexpected provider call");});
+  const {app}=await import("../src/index");
+  t.after(()=>app.close());
+  async function api<T>(method:"GET"|"POST"|"PATCH",url:string,token?:string,payload?:object):Promise<T> {
+    const r=await app.inject({method,url,headers:token ? {authorization:`Bearer ${token}`} : {},payload});
+    assert.ok(r.statusCode<400,r.body);
+    return r.json();
+  }
+  for (const entry of CHRISTMAS_ADVENTURES) {
+    const host=await api<SessionResponse>("POST","/api/campaigns",undefined,{
+      preparedAdventure:entry.id,levelRange:{min:3,max:3},oneOffHours:1,storyLanguage:"children",
+    });
+    const tokens=new Map<string,string>();
+    for(const name of ["Ada","Ben","Cal","Dee"]) {
+      const player=await api<SessionResponse>("POST","/api/join",undefined,{code:host.state.campaign.joinCode,name});
+      await api("POST","/api/table/characters",player.token,{name,ancestry:"Human",className:"fighter"});
+      tokens.set(player.state.me.id,player.token);
+    }
+    await api("PATCH","/api/table/session",host.token,{status:"active"});
+    const read=()=>api<TableState>("GET","/api/table",host.token);
+    for (const phase of ["opening","travel","investigate"]) {
+      const travel=phase==="travel";
+      const decision=(await read()).play.session.decision!;
+      assert.deepEqual(decision.rotation?.waitingFollowerIds,[]);
+      const destination=decision.suggestions.findIndex(s=>s.startsWith("Travel to "));
+      if(travel) assert.ok(destination>=0,entry.title);
+      for(const [index,id] of decision.playerIds.entries())
+        await api("POST",`/api/table/decisions/${decision.id}/answer`,tokens.get(id),{kind:"suggestion",index:travel?destination:index%decision.suggestions.length});
+      await new Promise(resolve=>setImmediate(resolve));
+      const state=await read();
+      assert.equal(network.mock.callCount(),0,entry.title);
+      assert.notEqual(state.turn.mode,"resolving",entry.title);
+      assert.ok(state.play.session.decision?.suggestions.length,entry.title);
+      assert.equal(state.play.progress.currentAreaId==="start",phase==="opening");
+      if(travel) assert.equal(state.play.session.decision?.suggestions.length,2,entry.title);
+      if(phase==="investigate") assert.ok(state.play.session.decision?.suggestions.some(s=>s.startsWith("Travel to ")),entry.title);
+    }
+  }
+});

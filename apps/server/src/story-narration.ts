@@ -2,12 +2,17 @@ import { EXPLORATION_LABELS, isNarrationStatusHeading, storyNamePattern, storyNa
 
 export const openingHookSeparator = "\n\n**The story begins**\n\n";
 const openingPartySeparator = "\n\n**The party**\n\n";
+const openingSceneSeparator = "\n\n**Opening scene**\n\n";
 
 export function openingBackdrop(opening: string): string {
   const hook = opening.indexOf(openingHookSeparator);
   const backdrop = hook < 0 ? opening : opening.slice(0, hook);
   const party = backdrop.lastIndexOf(openingPartySeparator);
-  return party < 0 ? backdrop : backdrop.slice(0, party);
+  if (party < 0) return backdrop;
+  // Older transcripts placed the party after the scene. A restart must
+  // remove just the old cast, whichever order was saved.
+  const scene = backdrop.indexOf(openingSceneSeparator, party);
+  return backdrop.slice(0, party) + (scene < 0 ? "" : backdrop.slice(scene));
 }
 
 export function openingWithParty(opening: string, party: Character[]): string {
@@ -19,18 +24,13 @@ export function openingWithParty(opening: string, party: Character[]): string {
   const introductions = party.map(({ name, ancestry, className, profile }) => {
     const identity = `${ancestry} ${className}`.replace(/\s+/g, " ");
     const article = /^[aeiou]/i.test(identity) ? "an" : "a";
-    const details = [profile?.appearance, profile?.background]
-      .filter((detail): detail is string => Boolean(detail))
-      .map((detail) => {
-        const line = detail.replace(/\s+/g, " ").trim();
-        return /[.!?…]["'”’)]*$/.test(line) ? line : `${line}.`;
-      });
-    return [`Here with you is ${name.replace(/\s+/g, " ")}, ${article} ${identity}.`, ...details].join(" ");
+    const detail=(profile?.appearance || profile?.background || "").replace(/\s+/g," ").trim().split(/(?<=[.!?])\s+/)[0];
+    const hero=`${name.replace(/\s+/g," ")}, ${article} ${identity}`;
+    return detail ? `${hero}. ${detail}${/[.!?…]["'”’)]*$/.test(detail) ? "" : "."}` : hero+".";
   });
-  return backdrop + openingPartySeparator + [
-    ...introductions,
-    "As you get your bearings, picture what the others can see your character doing.",
-  ].join("\n\n") + opening.slice(hook);
+  const scene=backdrop.indexOf(openingSceneSeparator);
+  const at=scene<0 ? backdrop.length : scene;
+  return backdrop.slice(0,at) + openingPartySeparator + introductions.join("\n\n") + backdrop.slice(at) + opening.slice(hook);
 }
 
 export function characterNarrationName(character: Character, party: Character[]): string {

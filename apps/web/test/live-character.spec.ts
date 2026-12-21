@@ -570,6 +570,46 @@ test("story timing from submitting an answer through the next playable decision"
   }
 });
 
+test("DM and stream show outstanding heroes; group choices appear only for a split",async({page,request,browser})=>{
+  await page.addInitScript(()=>localStorage.setItem("lorekeeper.readAloud","off"));
+  const host=await json<SessionResponse>(await request.post("/api/campaigns",{data:{setting:"A riverside town",tone:"heroic"}}));
+  const players:SessionResponse[]=[];
+  for(const name of ["Ada","Ben","Cal","Dee"]) {
+    const player=await json<SessionResponse>(await request.post("/api/join",{data:{code:host.state.campaign.joinCode,name}}));
+    players.push(player);
+    await json(await request.post("/api/table/characters",{headers:{authorization:`Bearer ${player.token}`},
+      data:{name:`${name} Reed`,className:"fighter",ancestry:"Human"}}));
+  }
+  const headers={authorization:`Bearer ${host.token}`};
+  await json(await request.patch("/api/table/session",{headers,data:{status:"active"}}));
+  await openTable(page,host);
+  const banner=page.locator(".turn-banner .turn-text");
+  await expect(banner).toContainText("Waiting for: Ada Reed, Ben Reed, and Cal Reed");
+  const state=await json<TableState>(await request.get("/api/table",{headers}));
+  const id=state.play.session.decision!.id;
+  await page.getByRole("button",{name:"Stream mode",exact:true}).click();
+  const viewer=await browser.newPage({baseURL:new URL(page.url()).origin});
+  await viewer.addInitScript(()=>localStorage.setItem("lorekeeper.readAloud","off"));
+  await openTable(viewer,players[3]);
+  const groups=viewer.getByRole("heading",{name:"Choose your group"});
+  await expect(groups).toHaveCount(0);
+  for(const [i,content] of ["Travel to Harbor","I go to the harbor.","Read the sign"].entries()){
+    await json(await request.post(`/api/table/decisions/${id}/answer`,{
+      headers:{authorization:`Bearer ${players[i].token}`},data:{kind:"custom",content}}));
+    if(i===1) {
+      await expect(banner).toHaveText("Waiting for: Cal Reed");
+      await expect(groups).toHaveCount(0);
+    }
+  }
+  await expect(banner).toHaveText("Choosing a group: Dee Reed");
+  await expect(page.locator(".decision-groups")).toContainText("Ada Reed and Ben Reed");
+  await expect(groups).toBeVisible();
+  await expect(viewer.getByRole("button",{name:"Go to Harbor"})).toHaveCount(1);
+  await viewer.getByRole("button",{name:"Stay here",exact:true}).click();
+  await expect(groups).toHaveCount(0);
+  await viewer.close();
+});
+
 test("player-name labels persist across DM controls, story, initiative, and stream mode", async ({ page, request }) => {
   await page.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
@@ -3023,10 +3063,11 @@ test("a local table reveals prose with DM audio and waits for it before showing 
   await expect(follower).toHaveAttribute("data-speed", "1.25");
   await Promise.all(players.map(async ({ viewer }) => {
     await expect(viewer.getByText(/^(?:Scout|Lookout)’s plan:(?: \S+){0,6}$/)).toBeVisible();
-    const letters = viewer.locator(".narration-letter");
-    await expect(letters.first()).toHaveText(/^[SL]$/);
-    await expect(letters.nth(1)).toHaveCSS("animation-name", "narration-letter-in");
-    await expect(letters.nth(1)).toHaveCSS("animation-delay", "0s");
+    const words = viewer.locator(".narration-word");
+    await expect(words.first()).toHaveText(/^(Scout|Lookout)/);
+    await expect(words.nth(1)).toHaveCSS("animation-name", "narration-word-in");
+    await viewer.emulateMedia({reducedMotion:"reduce"});
+    await expect(words.nth(1)).toHaveCSS("animation-name", "none");
     await expect(viewer.getByText(/You hear a bell ring under the marsh/)).toHaveCount(0);
     await expect(viewer.getByText("Waiting for the next passage…")).toBeVisible();
     await expect(viewer.getByRole("region", { name: "What do you do next?" })).toBeHidden();

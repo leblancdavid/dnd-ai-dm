@@ -53,9 +53,6 @@ function StoryWaiting({ label }: { label: string }) {
   </div>;
 }
 
-const narrationLetters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-const sentences = new Intl.Segmenter(undefined, { granularity: "sentence" });
-
 function NarratedPassage({ parts, clip, onReveal, highlight, previewFirst }: {
   previewFirst?: boolean;
   parts: string[];
@@ -73,33 +70,30 @@ function NarratedPassage({ parts, clip, onReveal, highlight, previewFirst }: {
       setSample({ clip, elapsed });
       if (elapsed >= clip.durationMs) window.clearInterval(timer);
     };
-    const timer = window.setInterval(samplePlayback, 25);
+    const timer = window.setInterval(samplePlayback, 50);
     samplePlayback();
     return () => window.clearInterval(timer);
   }, [clip, preview]);
 
   const elapsed = clip ? (sample?.clip === clip ? sample.elapsed : clip.elapsedMs()) : 0;
   const activeText = clip ? parts[clip.part] : undefined;
-  const { groups, letterCount, starts } = useMemo(() => {
+  const { groups, words } = useMemo(() => {
     const text = activeText ?? "";
-    let letterCount = 0;
+    const words = Array.from(text.matchAll(/\S+/gu), match=>match.index);
     const groups = (highlight?.(text) ?? [{ text, index: 0 }]).map(({ text, index, kind }) => {
-      const letters = Array.from(narrationLetters.segment(text), ({ segment }) => segment);
-      const start = letterCount;
-      letterCount += letters.length;
-      return { index, kind, letters, start };
+      const tokens=Array.from(text.matchAll(/\s+|\S+/gu),match=>({value:match[0],offset:index+match.index}));
+      return { index, kind, tokens };
     });
-    const starts = Array.from(sentences.segment(text), ({ index }) => index);
-    return { groups, letterCount, starts };
+    return { groups, words };
   }, [activeText, highlight]);
-  // Spread letters across the clip so the reveal keeps moving between words.
-  // Finish a little early so the last letters have time to fade in.
-  const typingMs = clip ? Math.max(1, clip.durationMs - Math.min(240, clip.durationMs * 0.1)) : Infinity;
-  const revealed = preview ? letterCount : Math.min(letterCount, 1 + Math.floor(elapsed * letterCount / typingMs));
-  // The narrator supplies clip durations, not word timestamps.
-  const cursor = clip && activeText ? elapsed / clip.durationMs * activeText.length : 0;
-  const sentence = starts.filter(start => start <= cursor).at(-1) ?? 0;
-  const end = starts.find(start => start > cursor) ?? Infinity;
+  // Audio supplies a clip clock, not word timestamps. Reveal complete words,
+  // including punctuation and highlighted name fragments, in a single paint.
+  const duration=clip ? Math.max(1,clip.durationMs-Math.min(200,clip.durationMs*.08)) : Infinity;
+  const cursor=elapsed/duration*(activeText?.length ?? 0);
+  const next=words.findIndex(start=>start>cursor);
+  const current=Math.max(0,(next<0 ? words.length : next)-1);
+  const end=words[current+1] ?? Infinity;
+  const revealed=!activeText ? 0 : preview ? Infinity : end;
   const waiting = !clip || elapsed >= clip.durationMs;
   const completed = clip ? parts.slice(0, clip.part) : preview ? [parts[0]] : [];
   useLayoutEffect(() => {
@@ -112,15 +106,11 @@ function NarratedPassage({ parts, clip, onReveal, highlight, previewFirst }: {
         {completed.map((text, part) => <p className={preview ? "spoken-now" : "spoken-before"} key={part}>{highlightedText(text, highlight)}</p>)}
         {revealed > 0 && (
           <p key={clip?.part} className="spoken-now" data-paused={clip?.rate === 0 || undefined} data-speed={clip?.rate}>
-            {groups.filter(({ start }) => start < revealed).map(({ index, kind, letters, start }) => {
-              let pos = index;
-              const visible = letters.slice(0, revealed - start).map((letter, i) => {
-                const active = pos >= sentence && pos < end;
-                pos += letter.length;
-                return letter.trim() ? <span key={i} data-spoken={active || undefined}
-                  className={preview ? "preview-letter" : "narration-letter"}>{letter}</span> : letter;
-              });
-              return kind && revealed >= start + letters.length
+            {groups.filter(({ index }) => index < revealed).map(({ index, kind, tokens }) => {
+              const visible = tokens.filter(t=>t.offset<revealed).map(({value,offset}) =>
+                value.trim() ? <span key={offset} data-spoken={!waiting && offset>=words[current] && offset<end || undefined}
+                  className={preview ? undefined : "narration-word"}>{value}</span> : value);
+              return kind
                 ? <StoryName key={index} kind={kind}>{visible}</StoryName>
                 : <span key={index} className={kind ? `story-mention-${kind}` : undefined}>{visible}</span>;
             })}

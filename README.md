@@ -24,8 +24,9 @@ invent a roll or quietly heal a character.
   free-play decisions stay pending while paused. The host or AI can ask one
   player or the whole party. Each split-party scene has its own queue. Shared
   prompts take the next three seats by default, starting in join order. The
-  host can set a different limit or let everyone answer. Others in that scene can
-  follow a leader or stay put. Once the prompt resolves, its leaders go to the
+  host can set a different limit or let everyone answer. The DM and stream
+  show who still needs to respond. Other heroes stay with the party unless
+  the leaders split up, when they choose a group. Once the prompt resolves, its leaders go to the
   back of the queue, so a four-player scene goes 1–2–3, then 4–1–2, then 3–4–1.
   Leaders can choose a
   suggestion, type or dictate an action, pass, or do nothing.
@@ -429,7 +430,8 @@ the current party.
 Use **Read** for a distraction-free view. During playback, pause or resume
 with the controls beside the speaker. Change speed in the reading view, or
 choose **Replay** after narration ends to hear the latest public passage.
-Sentence highlighting follows the approximate position in each audio clip.
+Whole words fade in as the narrator speaks. The highlighted word follows
+the approximate position in each audio clip. Reduced motion skips the fade.
 Optional sound effects and ambience automatically get quieter during narration.
 When the DM narrates for the table, players follow the host’s playback on
 their devices. Pausing narration does not pause the game or its timers.
@@ -669,7 +671,7 @@ will play. Mock campaign drafts use their scripted rosters.
   current journal revision.
 - `POST /api/table/decisions` — host requests a directed free-play decision.
 - `POST /api/table/decisions/:id/answer` — the requested player answers or passes.
-- `POST /api/table/decisions/:id/follow` — a waiting player selects a leader or stays put.
+- `POST /api/table/decisions/:id/follow` — after a split, a waiting player selects a group by its leader.
 - `DELETE /api/table/decisions/:id` — host withdraws a pending decision.
 - `GET /api/table/export` — host-only JSON backup of the current campaign,
   without session tokens, join codes or seat recovery codes.

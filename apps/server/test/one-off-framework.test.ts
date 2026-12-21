@@ -17,6 +17,9 @@ import { travelObstacle } from "../src/story-route";
 import { objectivePassage } from "../src/story-intent";
 import { stories } from "../src/adventures/christmas-stories";
 import { routeProblem } from "../src/one-off-framework";
+import { openingBackdrop, openingWithParty, storyNarration } from "../src/story-narration";
+import { recoverOpening } from "../src/opening-recovery";
+import { stationaryOpening } from "../src/story-round";
 
 const family={storyLanguage:"children",partyRange:{min:2,max:8},levelRange:{min:3,max:3}};
 
@@ -25,6 +28,59 @@ test("alternate arrangements only apply to flexible prepared adventures",()=>{
     assert.equal(NewCampaignSchema.safeParse({...family,oneOffHours:1,preparedAdventure,
       scenarioPrompt:preparedAdventure ? undefined : "Find the fox.",alternatePuzzles:true}).success,false);
   assert.equal(CHRISTMAS_ADVENTURES.length,9);
+});
+
+test("three simultaneous opening leads work with a fourth hero staying behind or following",async()=>{
+  const party=benchmarkParty(4,3,BENCHMARK_PARTY);
+  for(const entry of CHRISTMAS_ADVENTURES) {
+    const {scenario,plan}=await generateScenario(NewCampaignSchema.parse({...family,preparedAdventure:entry.id,oneOffHours:1}));
+    const area=plan.areas[0];
+    const actions=scenario.openingDecision!.suggestions.map((text,i)=>({text,playerId:party[i].playerId!,
+      characterId:party[i].id,actionId:`action-${i}`,suggestionIndex:i,plannedCheck:null}));
+    const memory=emptyMemory();
+    const round={party:true,actions,results:[],followers:[{playerId:party[3].playerId!,leaderId:null}]};
+    trackActions(memory,area.name,round,undefined,undefined,false,false,party.map(h=>h.playerId!));
+    assert.ok(stationaryOpening(plan,area.id,round));
+    const next=localProposal({plan,area,memory,party,actions,results:[],settled:new Set(),battleWon:false,puzzleScene:false});
+    assert.ok(next?.kind==="decision",entry.title);
+    assert.equal(next.prompt.story.outcomes?.length,3);
+    assert.deepEqual(next.prompt.suggestions,[`Inspect the ${stories[entry.storyId].curiosity[0]}`,`Travel to ${plan.areas[1].name}`]);
+    actions[1].text=next.prompt.suggestions[1];
+    assert.ok(!stationaryOpening(plan,area.id,round));
+  }
+});
+
+test("interrupted public investigations recover the original failed check only with matching evidence",async()=>{
+  const party=benchmarkParty(4,3,BENCHMARK_PARTY);
+  const ids=party.map(h=>h.playerId!);
+  for(const entry of CHRISTMAS_ADVENTURES.slice(0,2)) {
+    const brief=NewCampaignSchema.parse({...family,preparedAdventure:entry.id,oneOffHours:1});
+    const {scenario,plan}=await generateScenario(brief);
+    const {play}=campaignLobby(brief,{scenario,plan});
+    const area=plan.areas[0],task=plan.mainStory.milestones[0].skillChallenges![0];
+    play.session.status="active";
+    play.session.decision={id:"resume",automatic:true,partyPlayerIds:ids.slice(0,3),playerId:null,
+      question:"What next?",suggestions:[],answers:[]};
+    const actions=[...task.parallelObservations!,task.commands![0]].map((text,i)=>({
+      text,playerId:ids[i],characterId:party[i].id,actionId:`act-${i}`}));
+    const summary="Recorded failed check";
+    const memory=emptyMemory();
+    trackActions(memory,area.name,{party:true,actions,results:[{playerId:ids[2],summary,skill:task.check.skill,success:false}]},
+      undefined,undefined,true,false,ids);
+    play.narrative=memory;
+    const input={characterId:party[2].id,...task.check};
+    const message={id:"roll",campaignId:"test",authorId:null,authorName:"DM",role:"assistant" as const,
+      createdAt:new Date().toISOString(),content:summary,toolEvents:[{name:"ability_check",input,result:{ok:true,summary,check:{success:false}}}]};
+    const recovered=recoverOpening(play,party,[message]);
+    assert.ok(recovered && recovered.text.includes(task.setback),entry.title);
+    for(const o of area.observations!.slice(0,2)) assert.ok(recovered.text.includes(o.finding));
+    assert.ok(recovered.next.suggestions.length);
+    assert.equal(recoverOpening(play,party,[message,message]),undefined);
+    assert.equal(recoverOpening(play,party,[{...message,privateTo:[ids[2]]}]),undefined);
+    input.characterId=party[0].id;
+    assert.equal(recoverOpening(play,party,[message]),undefined);
+    assert.ok(memory.actions!.every(a=>a.status==="interrupted"));
+  }
 });
 
 test("a connected map can still put its opening puzzle behind its own gate",async()=>{
@@ -53,6 +109,19 @@ test(`${entry.title}, ${hours}h: both arrangements survive storage and enforce t
     const plan=play.plan!;
     assert.deepEqual(plan,source);
     const story=stories[entry.storyId];
+    const opening=storyNarration(openingBackdrop(play.pendingOpening!)).join(" ");
+    assert.ok(opening.startsWith(story.introduction.join(" ")),entry.title);
+    assert.ok(opening.includes(story.scene.replace(/\s+/g," ")));
+    const party=benchmarkParty(2,3,BENCHMARK_PARTY);
+    const live=openingWithParty(play.pendingOpening!,party);
+    assert.ok(live.indexOf(party[0].name)>live.indexOf(story.introduction[2]));
+    assert.ok(live.indexOf(party[1].name)<live.indexOf(story.scene));
+    assert.equal(openingWithParty(live,[]),play.pendingOpening);
+    const publicScenes=[play.pendingOpening,...plan.areas.map(a=>a.description)].join("\n");
+    for(const hidden of [story.discovery,story.record,story.trace,story.keeper[2],story.note,story.truth])
+      assert.ok(!publicScenes.includes(hidden),`${entry.title} reveals ${hidden} on arrival`);
+    assert.deepEqual(scenario.openingDecision!.suggestionChecks,[null,null,null]);
+    assert.ok(!scenario.openingDecision!.suggestions.some(s=>/^Catch /.test(s)));
     assert.equal(scenario.title,entry.title);
     assert.ok(!JSON.stringify({...scenario,blueprint:undefined}).includes(story.truth));
     assert.deepEqual(checkProseIssues(plan),[]);
@@ -112,7 +181,8 @@ test(`${entry.title}, ${hours}h: both arrangements survive storage and enforce t
       assert.equal(victoryDecision(plan,memory,["climax"],progress,false),undefined);
       const menu=victoryDecision(plan,memory,["climax"],progress,true);
       assert.deepEqual(menu?.suggestions,routes.map(r=>r.objective!.commands[0]));
-      assert.ok(menu?.question.includes(story.truth));
+      assert.ok(menu && !menu.question.includes(story.truth));
+      for(const route of routes) assert.ok(menu.question.includes(route.consequence));
     }
     for(const [i,r] of routes.entries()){
       const objective=r.objective!;
@@ -148,9 +218,9 @@ test(`${entry.title}, ${hours}h: both arrangements survive storage and enforce t
       }
       const branch=plan.preparation!.branches![0];
       memory.branchResults=[{subject:branch.subject,outcome:"success"}];
-      trackActions(memory,plan.areas[0].name,{party:true,actions:[{text:branch.commands[0],actionId:"catch",playerId:"a"}],
-        results:[{playerId:"a",skill:"sleightOfHand",success:true,summary:"A successful catch."}]},
-        [{action:0,status:"success",quote:`Ada catches the ${branch.subject}. ${branch.success}`}],
+      trackActions(memory,plan.areas[0].name,{party:true,actions:[{text:branch.commands[0],actionId:"study",playerId:"a"}],
+        results:[{playerId:"a",skill:"perception",success:true,summary:"A successful inspection."}]},
+        [{action:0,status:"success",quote:`Ada studies the ${branch.subject}. ${branch.success}`}],
         undefined,false,false,view.witnesses,["Ada"]);
       assert.ok(withParty()?.epilogue.includes(story.thanks.replace("{hero}","Ada")),entry.title);
       memory.mechanisms[0].witnesses=["a"];
@@ -194,7 +264,7 @@ test("revisiting a witnessed crossing leaves unused paths sealed and the exit op
   assert.ok(tested.has("ready-gingerbread-uprising") && tested.size>1);
 });
 
-test("two readers can identify the same local document by its landmark after a rescue",async()=>{
+test("two readers can identify the same local document by its landmark after a closer look",async()=>{
   const party=benchmarkParty(2,3,BENCHMARK_PARTY);
   for(const entry of CHRISTMAS_ADVENTURES){
     const {plan}=await generateScenario(NewCampaignSchema.parse({...family,preparedAdventure:entry.id,oneOffHours:1}));
@@ -202,7 +272,7 @@ test("two readers can identify the same local document by its landmark after a r
     for(const area of plan.areas.slice(0,2)){
       const start=area.id===plan.openingAreaId;
       const memory=emptyMemory();
-      if(start) memory.ledger=[{areaId:area.id,kind:"branch",subject:story.rescue[0],quote:story.rescue[2],witnesses:[]}];
+      if(start) memory.ledger=[{areaId:area.id,kind:"branch",subject:story.lead[2],quote:story.lead[3],witnesses:[]}];
       const requests=start ? ["notice",`notice that points to ${story.places[1]}`] : ["framed record","framed record beside the path"];
       const actions=party.map((h,i)=>({playerId:h.playerId!,characterId:h.id,actionId:`a-${i}`,text:`Examine the ${requests[i]}.`}));
       const read=()=>localProposal({plan,area,memory,party,actions,results:[],settled:new Set(),battleWon:false,puzzleScene:false});
@@ -230,7 +300,7 @@ test("two readers can identify the same local document by its landmark after a r
   }
 });
 
-test("a public rescue leaves both the independent reading and the witness account available",async()=>{
+test("a closer look leaves both the independent reading and the witness account available",async()=>{
   const party=benchmarkParty(2,3,BENCHMARK_PARTY);
   for(const entry of CHRISTMAS_ADVENTURES){
     const {plan}=await generateScenario(NewCampaignSchema.parse({...family,preparedAdventure:entry.id,oneOffHours:1}));
@@ -258,7 +328,7 @@ test("a public rescue leaves both the independent reading and the witness accoun
   }
 });
 
-test("after the opening rescue offer only available public leads, even on a mixed roll",async()=>{
+test("after a closer look offer only available public leads, even on a mixed roll",async()=>{
   const party=benchmarkParty(6,3,BENCHMARK_PARTY);
   for(const entry of CHRISTMAS_ADVENTURES){
     const {plan}=await generateScenario(NewCampaignSchema.parse({...family,preparedAdventure:entry.id,oneOffHours:1}));

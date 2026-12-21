@@ -256,7 +256,7 @@ export function preparedBenefits(plan:CampaignPlan, area:string, actions:SkillCh
       actions.every(a=>!a.operation && a.text===actions[0].text)) {
     const task=authoredCheck(plan,area,actions[0].text);
     const miss=task?.sharedMiss;
-    if(miss && task.commands?.includes(actions[0].text) && /^catch the [\p{L} -]+$/iu.test(actions[0].text)) {
+    if(miss && task.commands?.includes(actions[0].text) && /^(catch|study) the [\p{L} -]+$/iu.test(actions[0].text)) {
       const saved=effects.some(e=>e.success);
       return effects.map(e=>({...e,sharedAttempt:true,consequence:saved && !e.success ? miss : e.consequence}));
     }
@@ -313,6 +313,7 @@ export function recordedOutcomes(plan:CampaignPlan,area:string,round:Pick<SkillC
     const request=round.actions[0].text;
     if (names.length!==effects.length || !names.every(Boolean) || new Set(names).size!==names.length ||
         interpret(request).clarify) return;
+    const study=/^study /i.test(request);
     const target=request.slice(6);
     // Speak one paragraph per result. Keep action indices even when rolls
     // arrive out of order or several heroes share a paragraph.
@@ -322,7 +323,8 @@ export function recordedOutcomes(plan:CampaignPlan,area:string,round:Pick<SkillC
       const indices=round.actions.flatMap((a,i)=>group.some(e=>e.playerId===a.playerId) ? [i] : []);
       const actors=indices.map(i=>names[i]);
       const subject=actors.length===1 ? actors[0] : `${actors.slice(0,-1).join(", ")} and ${actors.at(-1)}`;
-      const verb=success ? actors.length===1 ? "catches" : "catch" : "cannot catch";
+      const verb=study ? (success ? actors.length===1 ? "studies" : "study" : "cannot study")
+        : (success ? actors.length===1 ? "catches" : "catch" : "cannot catch");
       const quote=`${subject} ${verb} ${target}. ${group[0].consequence}`;
       if(quote.length>400) return;
       for(const action of indices) outcomes.push({action,status:success?"success":"failure",quote,

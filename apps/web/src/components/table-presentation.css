@@ -47,9 +47,24 @@
 .story-narration { flex-wrap: wrap; }
 .transport svg { width: 1.15rem; height: 1.15rem; }
 .story-narration .transport { display: inline-flex; gap: .4rem; align-items: center; justify-content: center; min-height: 44px; }
-.spoken-before { color: var(--muted); }
-.spoken-now [data-spoken] { background: var(--gold-dim); }
-.spoken-now[data-paused] { border-left: 3px double var(--gold); padding-left: .5em; }
+.decision-groups { display: flex; flex-wrap: wrap; gap: .4rem 1rem; font-size: .9rem; overflow-wrap: anywhere; }
+.decision-groups strong { color: var(--gold-bright); }
+.table-page-stream .turn-text { font-size: 1rem; overflow-wrap: anywhere; }
+.table-page-stream[data-tv] .turn-text { font-size: clamp(1rem, 1.5vw, 1.5rem); }
+.spoken-before { color: var(--text-soft); }
+.spoken-now [data-spoken] {
+  color: var(--gold-bright);
+  box-shadow: 0 .09em var(--gold-line);
+}
+.spoken-now[data-paused] { outline: 1px dashed var(--gold-line); outline-offset: .25em; }
+@media (prefers-reduced-motion: no-preference) {
+  .spoken-now span { transition: color 200ms ease, box-shadow 220ms ease; }
+  .narration-word { animation: narration-word-in 220ms ease-out backwards; }
+}
+@keyframes narration-word-in {
+  from { opacity: 0; text-shadow: 0 0 .45em var(--gold); }
+  to { opacity: 1; text-shadow: 0 0 0 transparent; }
+}
 .story-quote .story-name:first-of-type { font-weight: 700; font-style: normal; }
 [data-reading] > .decision-dialog:has(> .story-reading),
 [data-reading] > .decision-dialog:has(> .story-feed) {
