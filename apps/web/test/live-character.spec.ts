@@ -235,9 +235,11 @@ test("story emphasis survives a restore and appears in Story, History, and Strea
   }));
   expect(restored.state.combat).toBeNull();
   await openTable(page, restored);
-  const passage = page.locator(".message-dm .rich-text:visible").filter({ hasText: sentence });
+  const labeled=sentence.replace("Ada Vale and Ada","Ada Vale (Player) and Ada (Player)");
+  expect(restored.state.messages.at(-1)?.narration).toEqual([sentence]);
+  const passage = page.locator(".message-dm .rich-text:visible").filter({ hasText: "Adam's gate" });
   async function expectHighlights() {
-    await expect(passage).toHaveText(sentence);
+    await expect(passage).toHaveText(labeled);
     await expect(passage.locator(".story-mention-hero")).toHaveText(["Ada Vale", "Ada"]);
     await expect(passage.locator(".story-mention-npc")).toHaveText(npc.name);
     await expect(passage.locator(".story-mention-object")).toHaveText("Silver Key");
@@ -250,7 +252,7 @@ test("story emphasis survives a restore and appears in Story, History, and Strea
   await expect(profile).toContainText("fighter");
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Read", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "Reading view" })).toContainText(sentence);
+  await expect(page.getByRole("dialog", { name: "Reading view" })).toContainText(labeled);
   await page.keyboard.press("Escape");
   await page.getByRole("tab", { name: "Journal" }).click();
   const chapters = page.getByRole("navigation", { name: "Journal chapters" });
@@ -628,7 +630,7 @@ test("player-name labels persist across DM controls, story, initiative, and stre
   await openTable(page, host);
   const names = page.getByLabel("Show player names beside character names");
   await page.getByRole("tab", { name: "Settings" }).click();
-  await expect(names).toHaveValue("off");
+  await expect(names).toHaveValue("transcript");
   await names.selectOption("on");
   await page.getByRole("tab", { name: "Host" }).click();
   await page.getByText("Ask for a decision", { exact: true }).click();
@@ -3031,7 +3033,7 @@ test("shared split narration announces an inspection before the roll and reads i
   const headers={authorization:`Bearer ${host.token}`};
   const seats=[];
   for(const name of ["Scout","Piper"]) {
-    const seat=await json<SessionResponse>(await request.post("/api/join",{data:{name,code:host.state.campaign.joinCode}}));
+    const seat=await json<SessionResponse>(await request.post("/api/join",{data:{name:name==="Scout"?"Riley":name,code:host.state.campaign.joinCode}}));
     const auth={authorization:`Bearer ${seat.token}`};
     await json(await request.post("/api/table/characters",{headers:auth,data:{name,ancestry:"Human",className:"fighter"}}));
     seats.push({id:seat.state.me.id,headers:auth});
@@ -3062,7 +3064,10 @@ test("shared split narration announces an inspection before the roll and reads i
   };
   await answer("suggestion");
   await expect.poll(()=>clips.size).toBe(1);
-  await expect(page.getByRole("region",{name:"Shared story"})).toContainText("Scout, roll for Perception");
+  await expect(page.getByRole("region",{name:"Shared story"})).toContainText("Scout (Riley), roll for Perception");
+  const spoken=(await state()).messages.find(m=>clips.has(m.id))!.narration!.join(" ");
+  expect(spoken).toContain("Scout, roll for Perception");
+  expect(spoken).not.toContain("Riley");
   await expect.poll(async()=>(await state()).turn.mode).not.toBe("resolving");
   await answer("roll");
   await expect.poll(()=>clips.size).toBeGreaterThan(1);

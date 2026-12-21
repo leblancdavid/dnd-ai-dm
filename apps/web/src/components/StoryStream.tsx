@@ -80,9 +80,9 @@ function NarratedPassage({ parts, clip, onReveal, highlight, previewFirst }: {
   const { groups, words } = useMemo(() => {
     const text = activeText ?? "";
     const words = Array.from(text.matchAll(/\S+/gu), match=>match.index);
-    const groups = (highlight?.(text) ?? [{ text, index: 0 }]).map(({ text, index, kind }) => {
+    const groups = (highlight?.(text) ?? [{ text, index: 0 }]).map(({ text, index, kind, playerName }) => {
       const tokens=Array.from(text.matchAll(/\s+|\S+/gu),match=>({value:match[0],offset:index+match.index}));
-      return { index, kind, tokens };
+      return { index, kind, tokens, playerName, nameEnd:index+text.length };
     });
     return { groups, words };
   }, [activeText, highlight]);
@@ -106,12 +106,12 @@ function NarratedPassage({ parts, clip, onReveal, highlight, previewFirst }: {
         {completed.map((text, part) => <p className={preview ? "spoken-now" : "spoken-before"} key={part}>{highlightedText(text, highlight)}</p>)}
         {revealed > 0 && (
           <p key={clip?.part} className="spoken-now" data-paused={clip?.rate === 0 || undefined} data-speed={clip?.rate}>
-            {groups.filter(({ index }) => index < revealed).map(({ index, kind, tokens }) => {
+            {groups.filter(({ index }) => index < revealed).map(({ index, kind, tokens, playerName, nameEnd }) => {
               const visible = tokens.filter(t=>t.offset<revealed).map(({value,offset}) =>
                 value.trim() ? <span key={offset} data-spoken={!waiting && offset>=words[current] && offset<end || undefined}
                   className={preview ? undefined : "narration-word"}>{value}</span> : value);
               return kind
-                ? <StoryName key={index} kind={kind}>{visible}</StoryName>
+                ? <StoryName key={index} kind={kind} playerName={nameEnd<=revealed ? playerName : undefined}>{visible}</StoryName>
                 : <span key={index} className={kind ? `story-mention-${kind}` : undefined}>{visible}</span>;
             })}
           </p>
@@ -285,7 +285,7 @@ export default function StoryStream({
             <header className="message-meta">
               <Portrait name={message.authorName || "Player"} />
               <span className="message-author">
-                {mine ? "You" : authorLabel?.(message) ?? message.authorName ?? "Player"}
+                {authorLabel?.(message) ?? (mine ? "You" : message.authorName ?? "Player")}
               </span>
                {message.privateTo && <span>{message.toolEvents.some(({ name }) =>
                  name === "message_spell" || name === "message_spell_reply") ? "Message · private" : "Secret"}</span>}

@@ -9,15 +9,16 @@ const labels = { hero: "Adventurer", enemy: "Enemy", npc: "Person", object: "Ite
 type Detail = { kind: keyof typeof labels; name: string; excerpt: string };
 const Inspect = createContext<((detail: Detail) => void) | null>(null);
 
-export function StoryName({ kind, children }: { kind: Detail["kind"]; children: ReactNode }) {
+export function StoryName({ kind, children, playerName }: { kind: Detail["kind"]; children: ReactNode; playerName?:string }) {
   const inspect = useContext(Inspect);
   const className = `story-mention-${kind}`;
-  if (!inspect) return <span className={className}>{children}</span>;
-  return <button type="button" className={`story-name ${className}`} aria-haspopup="dialog"
+  // Keep the owner outside the name button: its text is the character lookup key.
+  const name = !inspect ? <span className={className}>{children}</span> : <button type="button" className={`story-name ${className}`} aria-haspopup="dialog"
     onClick={e => {
       const button = e.currentTarget;
       inspect({ kind, name: button.textContent ?? "", excerpt: button.closest("p")?.textContent ?? "" });
     }}>{children}</button>;
+  return <>{name}{playerName && <span className="story-player-name"> ({playerName})</span>}</>;
 }
 
 export function StoryDetails({ children, table, art }: { children: ReactNode; table?: TableState; art?: HeroArt[] }) {

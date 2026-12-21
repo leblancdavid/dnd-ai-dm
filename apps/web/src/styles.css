@@ -3800,6 +3800,13 @@ button.encounter-token[aria-pressed="true"] {
   -webkit-box-decoration-break: clone;
 }
 
+.story-player-name {
+  color: var(--gold-bright);
+  font-size: .86em;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
 .story-mention-hero {
   color: var(--gold-bright);
   font-weight: 700;

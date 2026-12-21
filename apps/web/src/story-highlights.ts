@@ -1,7 +1,7 @@
 import { storyNamePattern, type TableState } from "@dnd/shared";
 
 type HighlightKind = "hero" | "npc" | "enemy" | "object";
-type StorySpan = { text: string; index: number; kind?: HighlightKind };
+type StorySpan = { text: string; index: number; kind?: HighlightKind; playerName?:string };
 export type StoryHighlighter = (text: string) => StorySpan[];
 export type StoryHighlights = (enemyNames?: string[]) => StoryHighlighter | undefined;
 
@@ -11,13 +11,22 @@ export function createStoryHighlights(
   characters: TableState["characters"],
   combat: TableState["combat"],
   storyNames: TableState["play"]["progress"]["storyNames"],
+  players?: TableState["players"],
 ): StoryHighlights {
   const names = new Map<string, HighlightKind>();
+  const owners = new Map<string,string>();
+  const playerNames = new Map(players?.filter(p=>p.role==="player").map(p=>[p.id,p.name]));
   const firstNames = characters.map(({ name }) => nameKey(name).split(" ", 1)[0]);
-  for (const [index, { name }] of characters.entries()) {
-    names.set(nameKey(name), "hero");
+  for (const [index, { name,playerId }] of characters.entries()) {
+    const full=nameKey(name);
+    names.set(full, "hero");
     const first = firstNames[index];
-    if (firstNames.indexOf(first) === firstNames.lastIndexOf(first)) names.set(first, "hero");
+    const unique=firstNames.indexOf(first) === firstNames.lastIndexOf(first);
+    if (unique) names.set(first, "hero");
+    const owner=playerId && playerNames.get(playerId);
+    if (!owner || characters.some((c,i)=>i!==index && nameKey(c.name)===full)) continue;
+    if (full!==nameKey(owner) && (full!==first || unique)) owners.set(full,owner);
+    if (unique && first!==nameKey(owner)) owners.set(first,owner);
   }
   for (const { name, kind } of storyNames ?? []) {
     const key = nameKey(name);
@@ -35,13 +44,13 @@ export function createStoryHighlights(
       for (const name of enemyNames.map(nameKey)) {
         if (name && encounterNames.get(name) !== "hero") encounterNames.set(name, "enemy");
       }
-      byEncounter.set(key, compileHighlights(encounterNames));
+      byEncounter.set(key, compileHighlights(encounterNames,owners));
     }
     return byEncounter.get(key);
   };
 }
 
-function compileHighlights(names: Map<string, HighlightKind>): StoryHighlighter | undefined {
+function compileHighlights(names: Map<string, HighlightKind>,owners:Map<string,string>): StoryHighlighter | undefined {
   if (!names.size) return undefined;
 
   const pattern = storyNamePattern([...names.keys()]);
@@ -52,7 +61,8 @@ function compileHighlights(names: Map<string, HighlightKind>): StoryHighlighter 
       const kind = names.get(nameKey(name));
       if (!kind) continue;
       if (start < index) spans.push({ text: text.slice(start, index), index: start });
-      spans.push({ text: name, index, kind });
+      const playerName=owners.get(nameKey(name));
+      spans.push({ text: name, index, kind, playerName });
       start = index + name.length;
     }
     if (start < text.length) spans.push({ text: text.slice(start), index: start });

@@ -8,8 +8,8 @@ const INLINE = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g;
 const BOLD_LINE = /^\*\*[^*\n]+\*\*$/;
 
 export function highlightedText(text: string, highlight?: StoryHighlighter): ReactNode {
-  return highlight ? highlight(text).map(({ text, index, kind }) => kind
-    ? <StoryName key={index} kind={kind}>{text}</StoryName>
+  return highlight ? highlight(text).map(({ text, index, kind, playerName }) => kind
+    ? <StoryName key={index} kind={kind} playerName={playerName}>{text}</StoryName>
     : text) : text;
 }
 

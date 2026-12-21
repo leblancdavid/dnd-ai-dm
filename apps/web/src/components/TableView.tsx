@@ -199,13 +199,15 @@ export default function TableView({ session, onLeave }: Props) {
   const [syncReading, setSyncReading] = useState(() => {
     try { return localStorage.getItem("lorekeeper.syncReading") === "on"; } catch { return false; }
   });
-  const [showPlayerNames, setShowPlayerNames] = useState(() => {
+  const [playerNameMode, setPlayerNameMode] = useState(() => {
     try {
-      return localStorage.getItem(showPlayerNamesKey) === "on";
+      const mode=localStorage.getItem(showPlayerNamesKey);
+      return mode==="on" || mode==="off" ? mode : "transcript";
     } catch {
-      return false;
+      return "transcript";
     }
   });
+  const showPlayerNames=playerNameMode==="on";
   const [waitingForAudio, setWaitingForAudio] = useState(false);
   const [narrationError, setNarrationError] = useState<string | null>(null);
   const [preparingNarration, setPreparingNarration] = useState(false);
@@ -687,8 +689,9 @@ export default function TableView({ session, onLeave }: Props) {
   const storyCombat = state?.combat;
   useStreamControls(Boolean(state?.me.role === "dm" && state.play.session.streamMode));
   const storyNames = state?.play.progress.storyNames;
-  const highlights = useMemo(() => createStoryHighlights(characters ?? [], storyCombat ?? null, storyNames),
-    [characters, storyCombat, storyNames]);
+  const transcriptPlayers=playerNameMode==="off" ? undefined : state?.players;
+  const highlights = useMemo(() => createStoryHighlights(characters ?? [], storyCombat ?? null, storyNames,transcriptPlayers),
+    [characters, storyCombat, storyNames,transcriptPlayers]);
 
   if (!state) {
     return (
@@ -823,10 +826,11 @@ export default function TableView({ session, onLeave }: Props) {
     const hero = state.characters.find(({ playerId }) => playerId === id);
     return hero ? characterLabel(hero) : tablePlayers.find((player) => player.id === id)?.name ?? "Player";
   };
-  const storyAuthorLabel = showPlayerNames ? ({ role, authorId }: ChatMessage) => {
+  const storyAuthorLabel = transcriptPlayers ? ({ role, authorId }: ChatMessage) => {
     if (role !== "user" || !authorId) return;
     const hero = state.characters.find(({ playerId }) => playerId === authorId);
-    if (hero) return characterLabel(hero);
+    const player=transcriptPlayers.find(p=>p.id===authorId && p.role==="player");
+    if (hero && player) return hero.name===player.name ? hero.name : `${hero.name} (${player.name})`;
   } : undefined;
   const connectedPlayers = tablePlayers.filter(({ id }) => state.onlinePlayerIds.includes(id)).length;
   const resolving = state.turn.mode === "resolving";
@@ -2241,22 +2245,23 @@ export default function TableView({ session, onLeave }: Props) {
             <header className="panel-head"><h2>Character names</h2></header>
             <label className="field">
               <span>Show player names beside character names</span>
-              <select value={showPlayerNames ? "on" : "off"} aria-describedby="character-names-help"
+              <select value={playerNameMode} aria-describedby="character-names-help"
                 onChange={(event) => {
-                  const enabled = event.target.value === "on";
-                  setShowPlayerNames(enabled);
+                  const mode = event.target.value;
+                  setPlayerNameMode(mode);
                   try {
-                    localStorage.setItem(showPlayerNamesKey, enabled ? "on" : "off");
+                    localStorage.setItem(showPlayerNamesKey, mode);
                   } catch {
                     // The setting still applies for this visit.
                   }
                 }}>
-                <option value="off">Character name</option>
-                <option value="on">Character name (Player name)</option>
+                <option value="off">Off</option>
+                <option value="transcript">Transcript only</option>
+                <option value="on">Transcript, party and encounters</option>
               </select>
             </label>
             <p id="character-names-help" className="muted small">
-              Adds the player’s table name to party, encounter, and story labels in this browser. Narration is unchanged.
+              Shows names like Thorin (Ada) in this browser, including shared story screens. The narrator only reads the original story.
             </p>
           </section>
           {isDm && (

@@ -165,6 +165,15 @@ queue and synthesis time. Clip requests overlap playback; adding their
 durations overstates the wait. A completed split turn with no audio requests
 can indicate that scene sharing is off.
 
+### Transcript labels
+
+Player names beside hero mentions are display-only. `story-highlights.ts`
+matches the current roster by seat and accepts a first name only when unique.
+`StoryStream` reveals the label after the final word of the name. Keep it
+outside the clickable hero name and out of saved text, clip data and speech
+timing. Settings → Character names controls this per browser, including Stream
+mode. Check the Story, History and Stream test in `live-character.spec.ts`.
+
 ### Playthrough diagnostics
 
 `apps/server/src/playthrough-log.ts` appends UTC daily files beside the
