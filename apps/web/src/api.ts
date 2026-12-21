@@ -144,7 +144,7 @@ async function createCampaign(
 
 export const api = {
   health: () =>
-    request<{ ok: boolean; mode: string; model: string | null }>("/api/health"),
+    request<{ ok: boolean; mode: string; model: string | null; supertonic?: boolean }>("/api/health"),
 
   chatGptStatus: () => request<{
     activeClientId?: string;
@@ -205,6 +205,7 @@ export const api = {
     if (around) query.set("around", around);
     return request<StoryPage>(`/api/table/story/history?${query}`, { signal }, token);
   },
+  bestiary: (token: string, signal: AbortSignal) => request<string[]>("/api/table/story/bestiary", { signal }, token),
   partyLoot: (token: string, signal: AbortSignal) => request<PartyLootEntry[]>("/api/table/loot", { signal }, token),
   assignLoot: (token: string, messageId: string, characterId: string | null, revision: number) =>
     request<PartyLootEntry>(`/api/table/loot/${encodeURIComponent(messageId)}`, {

@@ -27,10 +27,10 @@ Allow extra setup time. Check everyone's comfort with possible hero death.
   time is left. At six seats on Standard the deadline is round five, or
   six with the rail. Winning in time saves the mail. If rescue tasks are
   offered, heroes can also finish them at the starting point under
-  **Support & items**. Check the count after reconnecting. Record the
+  **Heal & aid**. Check the count after reconnecting. Record the
   rescue (full, partial, lost), victory, casualties and bells separately.
   Check that the mail's fate makes sense alongside the parcel decision.
-* Before combat, show the group **Support & items → Stabilize**. A hero
+* Before combat, show the group **Heal & aid → Stabilize**. A hero
   within reach can spend an action to try a DC 10 Medicine check. Success
   stops death saves at 0 HP; the ally still needs healing to fight again.
   This is especially important when nobody prepared healing spells.

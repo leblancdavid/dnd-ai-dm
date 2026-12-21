@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CLASS_NAMES, CharacterSuppliesSchema, STARTING_LOADOUTS, gearQuantity, type Character, type Combatant, type CombatState, type SustainedSpellInput } from "@dnd/shared";
 import {
   ABILITY_SCORE_MAX,
+  resolveTeamwork, consumeCheckHelp, rescuePaths,
   abilityCheck,
   abilityModifier,
   advanceTurn, pendingEndSave, resolveEndTurnConditionSaves, resumeEndTurnSave, pendingInitialSave, resumeInitialSave,
@@ -270,6 +271,55 @@ const character: Character = {
   backstory: "",
   createdAt: new Date(0).toISOString(),
 };
+
+describe("combat teamwork", () => {
+  function team() {
+    const hero = { ...character, supplies: { revision: 0, healingPotions: 0, hitDiceSpent: 0,
+      inventory: [{ item: "equipment:healers-kit", quantity: 1, kitUsesSpent: 6 }] } };
+    const ally = { ...character, id: "scout", name: "Scout" };
+    const patient = { ...character, id: "patient", name: "Patient" };
+    const state = startCombat({ characters: [hero, ally, patient], monsters: [{ kind: "ogre", count: 1 }],
+      layout: { partyStart: "bank", enemyStart: "bridge", zones: [{ id: "bank", name: "Bank" }, { id: "bridge", name: "Bridge" }],
+        paths: [{ from: "bank", to: "bridge", feet: 10 }] }, rng: seq(.99, .6, .3, 0) });
+    const fallen = state.combatants.find(c => c.id === patient.id)!;
+    fallen.hp = 0;
+    fallen.life = { status: "dying", successes: 0, failures: 0 };
+    return { state, hero, ally, fallen, turnId: state.turn!.id, targetId: ally.id };
+  }
+
+  it("preserves partially used kits and rejects merging two opened kits", () => {
+    const { state, hero, ally, targetId, turnId } = team();
+    const pass = { kind: "pass-supply" as const, item: "equipment:healers-kit", turnId, targetId, revision: 0 };
+    expect(resolveTeamwork(state, hero, { ...ally, supplies: hero.supplies }, pass).ok).toBe(false);
+    const result = resolveTeamwork(state, hero, ally, pass);
+    if (!result.ok) throw Error(result.error);
+    expect(result.updated?.[0].supplies?.inventory).toEqual([]);
+    expect(result.updated?.[1].supplies?.inventory).toEqual(hero.supplies.inventory);
+  });
+
+  it("limits Medicine Help to the same patient and expires unused Help", () => {
+    const { state, hero, ally, fallen, targetId, turnId } = team();
+    const check = { kind: "medicine" as const, patientId: fallen.id };
+    const helped = resolveTeamwork(state, hero, ally, { kind: "help-check", targetId, turnId, check });
+    if (!helped.ok) throw Error(helped.error);
+    const medic = state.combatants.find(c => c.id === ally.id)!;
+    expect(consumeCheckHelp(helped.state, medic, { kind: "search" })).toBe(helped.state);
+    expect(consumeCheckHelp(helped.state, medic, check).combatants.some(c => c.checkHelp)).toBe(false);
+    const next = advanceTurn({ ...helped.state, turnIndex: state.combatants.length - 1 }).state;
+    expect(next.combatants.some(c => c.checkHelp)).toBe(false);
+  });
+
+  it("requires Disengage before a threatened rescue and blocks stale movement", () => {
+    const { state, hero, fallen, turnId } = team();
+    state.combatants.find(c => c.kind === "monster")!.zoneId = "bank";
+    const actor = state.combatants[state.turnIndex];
+    expect(rescuePaths(state, actor, fallen)[0]?.reason).toBe("Disengage first");
+    state.turn!.disengaged = true;
+    expect(rescuePaths(state, actor, fallen)[0]?.reason).toBeUndefined();
+    const action = { kind: "carry-ally" as const, turnId, targetId: fallen.id, zoneId: "bridge", expectedMovementSpent: 5 };
+    expect(resolveTeamwork(state, hero, { ...character, id: fallen.id }, action).ok).toBe(false);
+  });
+});
 
 describe("sustained combat spells", () => {
   function encounter(className: Character["className"], spell: SustainedSpellInput["spell"], zoneId = "middle") {

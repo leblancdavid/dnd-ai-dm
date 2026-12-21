@@ -27,6 +27,44 @@ Playwright trace when the browser test fails.
 
 Build the web client before running Playwright. Rebuilding while the suite
 is running can remove files the test server is serving and cause a 404.
+Run one Playwright command at a time. Separate commands start competing
+servers on the same `data/playwright.db`, which can cause `database is locked`.
+Workers within one command share one server.
+
+#### Player tutorial
+
+The tutorial is a local static video. `PlayerTutorial` mounts its media
+only after the viewer opens it. The waiting-room player unmounts when the
+host starts play. The `optional player tutorial` test in
+`apps/web/test/character-builder.spec.ts` checks phone playback, captions,
+seeking, the transcript fallback and returning to play. On a physical phone,
+also check fullscreen captions and that the first game narration is audible.
+
+To refresh the tutorial after changing the interface, run these commands
+from the repository root with Chromium installed and FFmpeg with libx264
+and AAC on the path:
+
+```sh
+npm run build -w apps/web
+node scripts/tutorial/capture.mjs
+node scripts/tutorial/narrate.mjs
+node scripts/tutorial/render.mjs
+npm run build -w apps/web
+npx playwright test -g "optional player tutorial"
+```
+
+`capture.mjs` uses the built app with a fresh mock campaign and disposable
+database. Never substitute a real table or account. Review the screenshots
+in `data/tutorial` for clipped controls and changes to the example story.
+`chapters.mjs` holds the script. Each line is a spoken caption. `narrate.mjs`
+uses the local Kokoro worker and George voice; the first run may download
+the model. Delete the cached WAVs in `data/tutorial` if changing the voice.
+`render.mjs` uses the clip lengths for the chapter index, captions and slides,
+and adjusts the tempo without shifting pitch. Keep the generated MP4 and VTT
+in `apps/web/public/tutorial` together with `apps/web/src/components/tutorial.json`.
+
+#### Themes and table controls
+
 `character-builder.spec.ts` checks the beginner defaults and saved theme.
 `appearance.spec.ts` checks the Christmas Tree and Santa choices and the
 picker alignment. Browsers with CSS `base-select` center menus over their
@@ -43,6 +81,94 @@ the engine's `partySide` for labels and automatic enemy selection: friendly
 summons can also be monsters. Show only readiness for monsters on the
 player roster and use `canLocateCombatant` before listing enemies. The
 roster selects a target; only the confirmation button submits the action.
+`EncounterLayoutPanel` uses the same preview, including the visible subset
+of `spellAreaTargets`. Map rings use `combatantReadiness` even on the host.
+Check both the zone list and map after choosing an area spell or moving.
+
+`StoryDetails` on the shared display must have no `table` prop. Stream
+mode runs in the host browser, where the full host state is available.
+The story emphasis test opens the same hero in Story and Stream and verifies
+that class information is absent in Stream. Never use campaign plans or
+future encounters to fill in name cards. Dialogue portraits require an
+explicit highlighted speaker; general narration does not identify speakers.
+The Stream portrait provider receives only the fields needed to render the
+art. Keep the name dialog independent of this provider.
+
+`AdventureBook` combines current visible foes with the public names in the
+campaign's combat logs. `publicEnemyNames` in `db.ts` excludes private
+messages even for the DM. The story emphasis test imports a private fight
+and a public one, then checks the bestiary endpoint and journal together.
+The optional portrait lives in `CharacterProfileSchema`. The quick build
+test checks selection, and the server's Marsh Hero profile test covers
+SQLite, export/import and the text read aloud at session start.
+
+### Local voice comparison
+
+Use **Settings → Narrator** to compare the same public samples at the same
+playback speed. Personalities pair a Kokoro voice with a base pace. The
+server applies `performancePlan` after campaign pronunciation substitutions,
+then `narrator-worker.mjs` assembles phrases into a single WAV. This keeps
+saved clip IDs stable. Check a quoted question, a whispered line, a shouted
+warning and the start of the next clip for clipped consonants and odd gaps.
+Punctuation guides pace; there is no emotion classifier. The preview endpoint
+accepts only named samples, never client-supplied prose.
+
+Optional Supertonic 3 setup (Python 3.12, `uv`, Windows PowerShell, repo root):
+
+```powershell
+uv venv --python 3.12 data/voice-lab
+uv pip install --python data/voice-lab/Scripts/python.exe supertonic==1.3.1
+data/voice-lab/Scripts/python.exe -c "from supertonic import TTS; TTS(auto_download=True)"
+$env:SUPERTONIC_PYTHON = (Resolve-Path data/voice-lab/Scripts/python.exe).Path
+npm run dev
+```
+
+Review the [model license](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE).
+To persist the setting, put `SUPERTONIC_PYTHON` with the absolute interpreter
+path in the host's ignored `.env`. Use the same OS account that downloaded
+the model. The server launches a local Python process on first use; no model
+download occurs in that process. Remove the setting and restart to disable
+the extra voices. A previously selected Supertonic voice falls back to Fable
+when the host has disabled the engine.
+
+Run `node --import tsx scripts/benchmark-voices.mjs` for Kokoro. To compare
+with Piper and Supertonic, also install `piper-tts==1.9.2` in that environment
+and save [Lessac medium](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/lessac/medium)
+and its JSON sidecar as `data/lessac.onnx` and `data/lessac.onnx.json`.
+Run `node --import tsx scripts/benchmark-voices.mjs data/voice-lab/Scripts/python.exe`.
+Compare WAVs in `data/auditions`. Kokoro includes the game's phrasing;
+the two Python engines use their standalone defaults. Compare render time
+with audio duration and separate first use from subsequent clips. These
+measurements exclude browser playback and network latency.
+
+### Shared narrator timing
+
+`voice.ts` measures elapsed audio on the original clip timeline. A rate
+change saves the position before updating the audio source. Rate zero
+pauses the clip. `TableView` sends changes in order; a reconnecting phone
+adds the server's rate-adjusted elapsed time to the last offset. Avoid
+applying the rate twice. `StoryStream` estimates sentence boundaries from
+clip duration and text length; the voice provider supplies no word timings.
+Use native media with `preservesPitch` where available. If the browser
+blocks native playback before it starts, the Web Audio fallback can change
+voice pitch at speeds other than 1×.
+
+The local-table test in `live-character.spec.ts` uses silent WAV clips
+to check that the DM's pause and speed reach a second browser, that player
+devices stay silent and that prompts wait for narration. For a manual
+check, refresh a player during a pause, then resume from the DM browser.
+Use **Pause session** for long breaks. The server's shared narration safety
+timeout still releases the table if playback never finishes.
+
+### Phone and effects checks
+
+The phone test exercises the bottom bar and map at 320 × 568. Keep the
+bar outside scrolling story content and reserve its height in the workspace.
+The text-size test checks that reduced effects persist across a reload.
+For a listening check, enable the sounds separately, change volume, switch
+tabs and leave the table. `TableEffects` suspends background audio when
+hidden and closes its audio context on unmount. A natural die face is a
+visual cue only; the outcome still comes from the rules engine.
 
 ### SQLite startup during story tests
 

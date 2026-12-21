@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useConfirmation } from "./PromptDialog";
 import { characterSupplies, type Character, type UseSuppliesInput } from "@dnd/shared";
 import { hasBookOfAncientSecrets, maxSpellLevelFor, preparableSpellsFor, SPELLS, spellCopyCost, tomeRitualOptions } from "@dnd/rules-engine";
 
@@ -9,6 +10,7 @@ interface Props {
 }
 
 export function GrantWrittenSpell({ character, disabled, onUse }: Props) {
+   const { ask, dialog } = useConfirmation();
    const [selection, setSelection] = useState("");
    const [scroll, setScroll] = useState(false);
    const { revision, spellbook, ancientRituals, foundSpells, pactTome, spellbookLost, shadowsLost } = characterSupplies(character);
@@ -30,10 +32,10 @@ export function GrantWrittenSpell({ character, disabled, onUse }: Props) {
      <label><input type="checkbox" checked={scroll} onChange={event => setScroll(event.target.checked)} /> Spell scroll (Arcana check to copy)</label>
      <button type="button" className="ghost-button" disabled={disabled || !spell || !character.hp}
        onClick={() => spell && onUse({ kind: "found-spell", revision, spell: spell.key, ...(scroll && { scroll: true }) })}>Grant access</button>
+     {dialog}
      {(spellbook || pactTome) && <button type="button" className="ghost-button" disabled={disabled}
-       onClick={() => {
-         if (window.confirm(`Record the loss of ${character.name}’s ${pactTome ? "Book of Shadows" : "spellbook"}?`)) onUse({ kind: "lose-book", revision });
-       }}>Record lost book</button>}
+       onClick={() => ask("Record lost book", `Record the loss of ${character.name}’s ${pactTome ? "Book of Shadows" : "spellbook"}?`,
+         () => onUse({ kind: "lose-book", revision }))}>Record lost book</button>}
   </details>;
 }
 

@@ -2,6 +2,37 @@
 
 Lorekeeper should run a complete D&D campaign for a group playing from separate devices. The AI prepares the adventure, portrays the world, and adjudicates open-ended intent. The server owns the rules, turns, and saved state. A table should be able to stop mid-session, come back on another day, and pick up at the same decision or combat turn.
 
+## Future play experience
+
+These are planning notes. Check existing story, narrator and campaign work
+before starting a new implementation. Use observed playtest problems to
+prioritize changes to the current interface.
+
+- **Adventure Director:** explore optional host presets. Storybook emphasizes
+  conversation, exploration, puzzles and forgiving fights. Balanced mixes
+  those with combat. Adventure increases tactical challenges. Epic connects
+  longer arcs and lasting consequences. Keep pacing distinct from character
+  creation guidance and combat display preferences.
+- **Session length:** try 30, 60, 90 or 120 minute targets. Aim for a natural
+  stopping point and a resumable decision. Never force an ending, skip a
+  player's response or change a roll to meet a time target.
+- **Narration:** compare pronunciation of fantasy names, pauses, dialogue
+  delivery, pitch-preserving speed changes and more precise sentence timing
+  with listeners on phones and a shared television.
+- **Continuity and suggestions:** test whether promises, relationships,
+  equipment and prior choices meaningfully change later scenes. Check
+  suggested actions against current capabilities and the same validation
+  used for a typed answer.
+- **Visual continuity:** reuse portraits and location art across visits.
+  Explore an illustrated travel map that grows with discovered paths.
+- **Campaign memories:** link highlights, close calls and heroic deeds to
+  recorded events. Respect audience boundaries when showing memories,
+  illustrations and map updates, including after restore.
+- **Demo readiness:** run a complete beginner session with a family-sized
+  group, a shared display and real phones. Try reconnecting during a turn,
+  losing narrator audio and resuming from a saved session. Record where
+  someone needs help even after the optional tutorial.
+
 ## Starting point
 
 The app already has multiplayer seats, live character sheets, combat initiative and turn ownership, automatic monster turns, streamed narration, SQLite persistence, and campaign export/import. It supports six classes and a small spell, feat, and monster catalog. Campaign generation currently makes an opening scenario, and campaign memory is largely the transcript plus a text summary. Combat already shows **Your turn** and names the active player on other screens, but actions are mostly free text and a submitted player message generally advances combat. Use these foundations and preserve existing campaigns.

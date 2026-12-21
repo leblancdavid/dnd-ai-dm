@@ -2,6 +2,7 @@ import type { DamageType } from "@dnd/shared";
 import type { Spell, characterWeapon } from "@dnd/rules-engine";
 
 const paths = {
+  leaf: "M4 21Q14 8 20 4M6 18Q0 7 21 3Q21 23 6 18ZM10 14l-1-4m4 1 4 1",
   acid: "M9 3h6m-5 0v6L4 19q-1 2 2 2h12q3 0 2-2L14 9V3M8 13h8m-5 4h.1m3 1h.1",
   bludgeoning: "M5 7l5-5 10 10-5 5zM10 12l-8 8 2 2 8-8M8 4l10 10",
   cold: "M12 2v20M3 7l18 10M3 17L21 7M9 4l3 3 3-3M9 20l3-3 3 3M3 10l4-1-1-4m12 14-1-4 4-1M6 19l1-4-4-1M21 10l-4-1 1-4",
@@ -20,7 +21,7 @@ const paths = {
   heal: "M9 3h6v6h6v6h-6v6H9v-6H3V9h6Z",
   magic: "M10 4l2 7 6 2-6 2-2 7-2-7-6-2 6-2ZM19 2v6m-3-3h6m-3 12v4m-2-2h4",
   target: "M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0ZM12 2v5m0 10v5M2 12h5m10 0h5M12 12h.1",
-} satisfies Record<DamageType | "bow" | "shield" | "heal" | "magic" | "target", string>;
+} satisfies Record<DamageType | "bow" | "shield" | "heal" | "magic" | "target" | "leaf", string>;
 
 export type ActionSymbol = keyof typeof paths;
 

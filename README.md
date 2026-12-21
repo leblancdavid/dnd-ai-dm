@@ -342,22 +342,97 @@ device, `npm start` serves the built app at `http://127.0.0.1:8787`.
    For a single target, select a party member or enemy in the combat panel.
    Check the action and target beside the roll button before confirming.
    The encounter map is optional for selecting individual creatures.
+   Open **Heal & aid** on your turn for potions, first aid, class abilities
+   and shortcuts to prepared support spells. In Full view on a narrow screen,
+   use **Action category**. A **Dying** alert leads to the same options.
+   - **Restore HP:** choose an injured hero. To give a potion, choose the
+     recipient within 5 feet and press the button with their name.
+   - **Stabilize:** within 5 feet, attempt a DC 10 Medicine check or spend a
+     healer’s kit use. A stable hero stops making death saves and stays at 0 HP.
+   - **Help an attack:** choose an enemy within 5 feet to distract. The next
+     ally to attack it before your next turn gets advantage. Look for **Help
+     on next attack** on the enemy roster.
+   - **Help a check:** choose a teammate within 5 feet and a task. Your action
+     gives them advantage on their next matching Search, Medicine or encounter
+     check before your next turn.
+   - **Pass supplies:** choose an item and hand one to a conscious teammate
+     within 5 feet. They keep it for later. The first handoff uses your free
+     object interaction if available; another costs an action.
+   - **Carry to safety:** share a map zone with a dying or stable hero, then
+     choose a clear ground path. Moving together costs twice the usual movement.
+     Disengage first if leaving would trigger an attack. Death saves continue
+     until the hero is stabilized or healed.
+   - **Search** and interactions with nearby objects are also under **Heal & aid**.
+     For Dodge or Disengage, use **Defend** or **Movement**.
 6. If a player changes devices, they join with the table code plus their recovery
    code. The old device is disconnected and a fresh token/code pair is issued.
 7. Sessions are remembered per browser tab, so one device can hold both a host
    and a player session without overwriting either.
 
+### Following the adventure
+
+New to the game? Choose **How to play** on the join screen or in the waiting
+room. The [five-minute video](apps/web/public/tutorial/adventure.mp4) follows
+Ada through character creation, a story choice, a skill check, the journal
+and combat. It has English narration, captions, chapter selection and a
+transcript. The host can play it for everyone in the waiting room in Stream
+mode. Starting the session closes it. Reopen it from **Settings** during play.
+Watching is optional and does not mark anyone ready or pause the game.
+
+On a phone, players can use the bottom bar to switch between Story, History,
+Character, Journal and Settings. Story switches to crossed swords during combat.
+Open **Character → What can I do?** for a quick guide, or pin actions to reach
+them in combat. Select a highlighted name in a passage to inspect it. The
+**Where are we?** card in Journal shows the location, current lead and turn.
+
+During character creation, choose a portrait or leave the default matched
+to your class. Tap the portraits beside the turn banner to see who’s online
+and whose answer is pending. New players can open **Guide me through a turn**
+beside a decision, and **Why am I rolling?** in a skill check.
+
+The **Journal** links to quests, discovered locations, the session chronicle
+and party treasure. **People** collects named encounters from journal notes.
+The **Bestiary** remembers enemies from public combat logs. During combat,
+it also shows active vulnerabilities visible to you. The map marks reachable
+destinations and which visible creatures are inside the selected spell area.
+Health rings represent broad injury categories. Choose **List view** for a
+text description of the same battlefield.
+
+Under **Settings → Appearance → Effects & sound**, choose dice and button
+sounds, background music or wind. All three start off. The browser creates
+these sounds locally after interaction; effects volume is independent of
+the narrator. **Reduce visual effects** skips dice tumbling and decorative
+motion. Preferences are saved in this browser.
+
+For a shared display, turn on **Stream mode** on the host, then select
+**TV mode** for larger text and controls that fade away. Move the pointer
+or press a key to bring controls back. Names on this screen open
+only the displayed passage and its label. Use the individual devices for
+character information and journal entries.
+
 ### Local narrator
 
-Open **Settings → Narrator** at the table to choose and preview a Kokoro voice,
-then select **Read aloud** on the Story tab. Audio is generated on the host
+Open **Settings → Narrator** at the table. Pick a personality or a voice,
+choose Exploration, Dialogue or Combat, and press **Preview voice**. Switching
+voices saves the choice on this browser. Select **Read aloud** on the Story
+tab to hear the adventure. Audio is generated on the host
 computer and played in your browser, including on phones connected to the table.
 Kokoro needs an internet connection on first use to download its model. After
 that, synthesis uses the cached model and has no API key or per-use fees.
+The [optional Supertonic setup and voice benchmark](docs/testing.md#local-voice-comparison)
+adds ten English voices to the selector. Kokoro remains the default.
 Read aloud covers public story prose and dialogue, plus a short recap after
 pauses of 30 minutes or more. Private scenes, announcements and rules logs
 stay in the written feed. The host’s spoken reminder uses facts shared by
 the current party.
+
+Use **Read** for a distraction-free view. During playback, pause or resume
+with the controls beside the speaker. Change speed in the reading view, or
+choose **Replay** after narration ends to hear the latest public passage.
+Sentence highlighting follows the approximate position in each audio clip.
+Optional sound effects and ambience automatically get quieter during narration.
+When the DM narrates for the table, players follow the host’s playback on
+their devices. Pausing narration does not pause the game or its timers.
 
 ## Architecture
 
@@ -664,6 +739,8 @@ Auth is a bearer token (or `?token=` for SSE, which cannot set headers).
 
 - [Gameplay and campaign plan](docs/gameplay-and-campaign-plan.md) — rules
   coverage, campaign lengths and generation, session continuity, and player actions.
+- [Future play experience](docs/gameplay-and-campaign-plan.md#future-play-experience) — pacing,
+  narration, campaign memories, exploration and demo readiness.
 - [Campaign preparation and replay](docs/campaign-generation.md) — puzzle audits,
   story continuity, recovery, and scripted or live narration evaluation.
 - Optional Postgres persistence.

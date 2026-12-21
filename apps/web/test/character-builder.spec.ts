@@ -21,6 +21,46 @@ async function joinBuilder(page: Page, request: APIRequestContext, level = 1) {
   return host;
 }
 
+test("the optional player tutorial supports chapters, captions and returning to the game", async ({ page, request }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  const host = await (await request.post("/api/campaigns", {
+    data: { setting: "A snowy forest", tone: "festive", playerExperience: "beginner" },
+  })).json() as SessionResponse;
+  const media: string[] = [];
+  page.on("request", request => { if (request.url().includes("/tutorial/")) media.push(request.url()); });
+  await page.goto(`/#/play?code=${host.state.campaign.joinCode}`);
+  const launch = page.getByRole("button", { name: /How to play/ });
+  await expect(launch).toBeVisible();
+  expect(media).toHaveLength(0);
+  await launch.click();
+  const dialog = page.getByRole("dialog", { name: "Your first adventure" });
+  const video = dialog.locator("video");
+  await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(0);
+  await expect.poll(() => video.evaluate(v => v.textTracks[0]?.cues?.length ?? 0)).toBeGreaterThan(40);
+  await dialog.getByLabel("Jump to chapter").selectOption("11");
+  await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(210);
+  await dialog.getByText("Read the transcript").click();
+  await expect(dialog.getByRole("heading", { name: "Your first fight" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Close tutorial" })).toBeInViewport();
+  await dialog.getByRole("button", { name: "Close tutorial" }).click();
+  await expect(video).toHaveCount(0);
+  await page.getByLabel("Your name").fill("Robin");
+  await page.getByRole("button", { name: "Join the table" }).click();
+  await page.getByRole("button", { name: "Set up character" }).waitFor();
+  await launch.click();
+  await expect(dialog).toBeVisible();
+  const start = await request.patch("/api/table/session", {
+    headers: { authorization: `Bearer ${host.token}` }, data: { status: "active" },
+  });
+  expect(start.ok()).toBe(true);
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.route("**/tutorial/adventure.mp4", route => route.abort());
+  await launch.click();
+  await expect(dialog.getByText(/video couldn’t play/)).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "Take a seat" })).toBeVisible();
+});
+
 test("new players can join a beginner table and switch build modes on a phone", async ({ page, request }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -159,6 +199,7 @@ test("quick build saves a higher-level caster without manual choices", async ({ 
   await page.getByRole("combobox", { name: "Ancestry", exact: true }).selectOption("half_elf");
   await expect(name).not.toHaveValue(humanName);
   const halfElfName = await name.inputValue();
+  await page.getByRole("button", { name: "Portrait: crown" }).click();
   await page.getByRole("button", { name: /^Cast spells/ }).click();
   await expect(page.getByRole("region", { name: "Starting hero" })).toContainText("Cantrip");
   const level = page.getByLabel("Starting level", { exact: true });
@@ -183,7 +224,7 @@ test("quick build saves a higher-level caster without manual choices", async ({ 
     abilities: { int: 18 },
     supplies: { healingPotions: 1, equipment: { weapon: "quarterstaff", armor: null } },
     backstory: expect.stringMatching(/\S/),
-    profile: { appearance: expect.stringMatching(/\S/), background: expect.stringMatching(/\S/) },
+    profile: { portrait: "crown", appearance: expect.stringMatching(/\S/), background: expect.stringMatching(/\S/) },
   });
   expect(character.hp).toBe(character.maxHp);
   expect(new Set(character.skills).size).toBe(4);

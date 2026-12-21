@@ -2307,6 +2307,16 @@ summary::marker { color: var(--gold); }
   display: none;
 }
 
+.narrator-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.narrator-presets [aria-pressed="true"] {
+  background: var(--gold-dim);
+  border-color: var(--gold);
+  color: var(--gold-bright);
+}
 .narrator-settings {
   align-items: flex-end;
   margin-block: 12px;
@@ -2703,6 +2713,14 @@ button .battle-reach { color: var(--gold-bright); }
     grid-column: 1 / -1;
   }
 }
+
+.combat-aid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: .5rem;
+}
+.combat-aid p { grid-column: 1 / -1; margin: 0; }
+.combat-aid .ghost-button { min-height: 44px; white-space: normal; }
 
 .combat-categories {
   display: grid;

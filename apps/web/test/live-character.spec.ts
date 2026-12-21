@@ -58,6 +58,7 @@ test("campaign experience sets the combat view without restricting a fighter's a
   await expect(more).toBeVisible();
   const foes = actions.getByRole("button", { name: /Target Ogre.*enemy/i });
   await expect(foes).toHaveCount(2);
+  await expect(foes.first().locator(".portrait")).toBeVisible();
   await expect(foes.first()).toHaveAttribute("aria-pressed", "true");
   await foes.last().click();
   await expect(foes.last()).toHaveAttribute("aria-pressed", "true");
@@ -219,6 +220,11 @@ test("story emphasis survives a restore and appears in Story, History, and Strea
   const sentence = `Ada Vale and Ada pass through Adam's gate, where ${npc.name} holds the Silver Key beside a Goblin.`;
   const restored = await json<SessionResponse>(await request.post("/api/campaigns/import", {
     data: { ...backup, messages: [{
+      id: "private-fight", campaignId: host.state.campaign.id, role: "assistant",
+      authorId: null, authorName: "Dungeon Master", content: "A private fight.", privateTo: [player.state.me.id],
+      combatTurn: { id: "private-encounter", actor: "Ada Vale", round: 1, enemyNames: ["Secret foe"] },
+      toolEvents: [], createdAt: new Date().toISOString(),
+    }, {
       id: "highlighted-passage", campaignId: host.state.campaign.id, role: "assistant",
       authorId: null, authorName: "Dungeon Master", content: sentence, narration: [sentence],
       combatTurn: { id: "old-encounter", actor: "Ada Vale", round: 1, enemyNames: ["Goblin"] },
@@ -237,11 +243,33 @@ test("story emphasis survives a restore and appears in Story, History, and Strea
   }
   await expectHighlights();
   const storySize = await passage.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+  await passage.locator(".story-mention-hero").first().click();
+  const profile = page.getByRole("dialog", { name: "Ada Vale" });
+  await expect(profile).toContainText("fighter");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Read", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Reading view" })).toContainText(sentence);
+  await page.keyboard.press("Escape");
+  await page.getByRole("tab", { name: "Journal" }).click();
+  const chapters = page.getByRole("navigation", { name: "Journal chapters" });
+  await chapters.getByText(/^People ·/).click();
+  await expect(chapters).toContainText(`You meet ${npc.name}.`);
+  await chapters.getByText(/^Bestiary ·/).click();
+  await expect(chapters.getByText("Goblin", { exact: true })).toBeVisible();
+  await expect(chapters).not.toContainText("Secret foe");
+  expect(await json(await request.get("/api/table/story/bestiary", {
+    headers: { authorization: `Bearer ${restored.token}` },
+  }))).toEqual(["Goblin"]);
   await page.getByRole("tab", { name: "History" }).click();
   await expectHighlights();
   await page.getByRole("button", { name: "Stream mode", exact: true }).click();
   await expectHighlights();
+  await page.getByRole("button", { name: "TV mode" }).click();
+  await expect(page.locator(".table-page-stream")).toHaveAttribute("data-tv", "true");
   expect(await passage.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThan(storySize);
+  await passage.locator(".story-mention-hero").first().click();
+  await expect(profile).toContainText("Adventurer");
+  await expect(profile).not.toContainText("fighter");
 });
 
 test("story accordions explain saved checks and notes in table language", async ({ page, request }) => {
@@ -395,6 +423,7 @@ test.describe("phone layout", () => {
     }));
     const reviewTurn = page.getByRole("button", { name: "Review your turn" });
     await expect(reviewTurn).toHaveCSS("min-height", "44px");
+    await expect(page.getByRole("tablist")).toHaveCSS("position", "fixed");
     await page.getByRole("heading", { name: "Ability scores" }).scrollIntoViewIfNeeded();
     await expect(reviewTurn).toBeInViewport();
     await fitsPhone();
@@ -868,6 +897,27 @@ test("the host reviews a recap before sharing it and players see it when the ses
 });
 
 // Short silent clips exercise real Web Audio playback without downloading Kokoro.
+test("audition a narrator on a phone and keep the selection across reloads", async ({ page, request }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A seaside keep", tone: "eerie" },
+  }));
+  await page.route("**/api/table/narration", route =>
+    route.fulfill({ contentType: "audio/wav", body: silentClip(5000) }));
+  await openTable(page, host);
+  const settings = page.getByRole("tab", { name: "Settings" });
+  await settings.click();
+  await page.getByRole("button", { name: "The Bard" }).click();
+  await page.getByLabel("Preview scene").selectOption("Combat");
+  const preview = page.waitForRequest(r => r.url().endsWith("/api/table/narration") && r.postDataJSON().source.preview);
+  await page.getByRole("button", { name: "Preview voice" }).click();
+  expect((await preview).postDataJSON()).toMatchObject({ voice: "af_heart", source: { preview: true, scene: "Combat" } });
+  await page.getByRole("button", { name: "Stop preview" }).click();
+  await page.reload();
+  await settings.click();
+  await expect(page.getByLabel("Narrator voice")).toHaveValue("af_heart");
+});
+
 function silentClip(durationMs = 250) {
   const wav = Buffer.alloc(44 + 32 * durationMs);
   wav.write("RIFF", 0);
@@ -895,6 +945,10 @@ test("app and stream text sizes are independent and the selected font applies ac
   await page.getByLabel("App font").selectOption("uncial");
   await page.getByLabel("App text size").selectOption("115");
   await page.getByLabel("Stream text size").selectOption("130");
+  await page.getByLabel("Reduce visual effects").check();
+  await expect(page.locator("html")).toHaveAttribute("data-quiet", "");
+  await expect(page.getByLabel("Ambient music")).not.toBeChecked();
+  await page.getByLabel("Dice and button sounds").check();
   await expect(page.locator("html")).toHaveCSS("font-size", "18.4px");
   await expect(page.getByRole("tab", { name: "Settings" })).toHaveCSS("font-family", /^"Uncial Antiqua"/);
 
@@ -907,6 +961,7 @@ test("app and stream text sizes are independent and the selected font applies ac
 
   await page.reload();
   await expect(page.getByLabel("Stream text size")).toHaveValue("150");
+  await expect(page.locator("html")).toHaveAttribute("data-quiet", "");
   await page.getByRole("button", { name: "Exit stream mode" }).click();
   await expect(page.locator("html")).toHaveCSS("font-size", "18.4px");
 
@@ -954,6 +1009,15 @@ test("follows opening audio and resolves suggested and custom answers together",
   const opening = page.getByRole("region", { name: "What do you do first?" });
   const privacy = opening.getByRole("button", { name: "Send action privately to the DM" });
   await expect(privacy).toHaveCount(0);
+  await opening.getByText("Guide me through a turn").click();
+  await opening.getByRole("button", { name: "Next tip" }).click();
+  await expect(opening.getByText(/Try a trained skill/)).toContainText("Longsword");
+  await opening.getByRole("button", { name: "Next tip" }).click();
+  await opening.getByRole("button", { name: "Got it" }).click();
+  const replay = page.getByRole("button", { name: "Replay", exact: true });
+  await replay.click();
+  await expect(page.locator(".spoken-now [data-spoken]").first()).toBeVisible();
+  await expect(replay).toBeVisible({ timeout: 10000 });
   await opening.getByRole("button", { name: "Choose my own action" }).click();
   await expect(opening.getByRole("button", { name: "Submit answer" })).toBeVisible();
   const suggestion = "Ask Mara about the town";
@@ -969,6 +1033,11 @@ test("follows opening audio and resolves suggested and custom answers together",
   await expect(page.getByRole("button", { name: "Browse transcript history" })).toBeHidden();
   await expect(page.locator(".turn-banner")).toContainText("Answer submitted");
   await expect(page.locator(".turn-banner")).toContainText("Waiting for Lookout to respond. No action needed from you.");
+  await page.getByRole("button", { name: "Who’s at the table?" }).click();
+  const availability = page.getByRole("list", { name: "Player availability" });
+  await expect(availability.getByRole("listitem").filter({ hasText: "Scout" })).toContainText("Answered");
+  await expect(availability.getByRole("listitem").filter({ hasText: "Lookout" })).toContainText("Choosing");
+  await page.keyboard.press("Escape");
   const waiting = await json<TableState>(await request.get("/api/table", { headers: lookoutHeaders }));
   const decision = waiting.play.session.decision!;
   expect(decision.waitingPlayerIds).toEqual([lookout.state.me.id]);
@@ -1695,6 +1764,13 @@ test("a cleric caught in their own Flame Strike can reload before saving without
     for (const actor of combat.combatants) actor.zoneId = actor.id === hero.id ? "near" : "far";
     combat.combatants[combat.turnIndex].inspiration = { sides: 8, expiresRound: combat.round + 90 };
   }, 225000, "ogre", false, "flame_strike");
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  await actions.getByRole("button", { name: "Spells", exact: true }).click();
+  await actions.getByRole("combobox", { name: "Spell", exact: true }).selectOption("flame_strike");
+  const battlefield = page.getByRole("group", { name: "Encounter map" });
+  await battlefield.getByRole("button", { name: /Near.*Aim spell here/ }).click();
+  await expect(battlefield.locator("[data-zone=near]")).toContainText("In spell area");
+  await expect(battlefield.locator("[data-zone=far]")).not.toContainText("In spell area");
   const before = (await state()).combat!;
   const token = await page.evaluate(() => sessionStorage.getItem("lorekeeper.current.v1"));
   await json(await request.post("/api/table/combat/actions", {
@@ -1855,6 +1931,143 @@ test("a grapple escape keeps its Acrobatics roll through reload and costs one ac
   await page.getByRole("button", { name: "Spend inspiration (d6)" }).click();
   await expect.poll(async () => (await state()).combat?.turn?.action).toBe("other");
   expect((await state()).combat!.combatants.find(actor => actor.kind === "pc")!.inspiration).toBeUndefined();
+});
+
+test("teamwork on a phone passes a potion without drinking it and helps a specific task", async ({ page, request }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  const state = await openSavedCombat(page, request, "cleric", (combat, hero) => {
+    hero.supplies!.healingPotions = 1;
+    combat.layout = { partyStart: "near", enemyStart: "far", zones: [{ id: "near", name: "Near", exit: true }, { id: "far", name: "Far" }],
+      paths: [{ from: "near", to: "far", feet: 10 }],
+      tasks: [{ kind: "sleight-of-hand", name: "Lift the key", id: "key", zoneId: "near", dc: 14 }] };
+    for (const c of combat.combatants) c.zoneId = c.kind === "pc" ? "near" : "far";
+  }, 300, "ogre", true);
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  await actions.getByRole("combobox", { name: "Action category" }).selectOption({ label: "Heal & aid" });
+  const rio = (await state()).characters.find(c => c.name === "Rio")!;
+  await actions.getByLabel("Supply to hand over").selectOption("potion-of-healing-common");
+  await actions.getByRole("button", { name: /Pass one to Rio/ }).click();
+  await expect.poll(async () => (await state()).characters.find(c => c.id === rio.id)?.supplies?.healingPotions)
+    .toBe((rio.supplies?.healingPotions ?? 0) + 1);
+  await actions.getByRole("button", { name: "Help Rio: Lift the key" }).click();
+  await expect.poll(async () => (await state()).combat?.combatants.find(c => c.name === "Ada")?.checkHelp)
+    .toEqual({ targetId: rio.id, check: { kind: "task", taskId: "key" } });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("teamwork carries a dying ally along a clear path and preserves death saves", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "cleric", (combat, _hero, [patient]) => {
+    combat.layout = { partyStart: "near", enemyStart: "far",
+      zones: [{ id: "near", name: "Near" }, { id: "far", name: "Far" }, { id: "gate", name: "Gate", exit: true }],
+      paths: [{ from: "near", to: "far", feet: 30 }, { from: "near", to: "gate", feet: 10 }] };
+    for (const c of combat.combatants) c.zoneId = c.kind === "pc" ? "near" : "far";
+    const fallen = combat.combatants.find(c => c.id === patient.id)!;
+    fallen.hp = patient.hp = 0;
+    fallen.life = patient.life = { status: "dying", successes: 1, failures: 2 };
+    fallen.conditions.push("unconscious");
+  }, 300, "ogre", true);
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  await actions.getByRole("button", { name: "Heal & aid", exact: true }).click();
+  await expect(actions.getByRole("button", { name: /Carry to Far/ })).toBeDisabled();
+  await actions.getByRole("button", { name: /Carry to Gate · 20 ft/ }).click();
+  await expect.poll(async () => (await state()).combat?.turn?.movementSpent).toBe(20);
+  const party = (await state()).combat!.combatants.filter(c => c.kind === "pc");
+  expect(party.map(c => c.zoneId)).toEqual(["gate", "gate"]);
+  expect(party.find(c => c.name === "Rio")?.life).toEqual({ status: "dying", successes: 1, failures: 2 });
+});
+
+test("focused aid separates first aid, healing magic and potion recipients on a phone", async ({ page, request }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
+  const state = await openSavedCombat(page, request, "cleric", (combat, hero, [patient]) => {
+    hero.supplies!.healingPotions = 1;
+    const fallen = combat.combatants.find(actor => actor.id === patient.id)!;
+    fallen.hp = patient.hp = 0;
+    fallen.life = patient.life = { status: "dying", successes: 1, failures: 2 };
+    fallen.conditions.push("unconscious");
+  }, 300, "ogre", true, "healing_word");
+  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.getByLabel("My combat view").selectOption("focused");
+  await page.getByRole("tab", { name: "Story", exact: true }).click();
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  const aid = actions.getByRole("button", { name: "Heal & aid", exact: true });
+  await expect(aid).toBeVisible();
+  await actions.getByRole("button", { name: /Dying: Rio/ }).click();
+  await expect(actions.getByRole("button", { name: "Help", exact: true })).toHaveCount(0);
+  await actions.getByRole("button", { name: /Stabilize Rio/ }).click();
+  await expect(actions.getByRole("group", { name: "Turn controls" })).toContainText("Rio");
+  await expect(actions.getByRole("button", { name: "Roll Medicine check" })).toBeEnabled();
+  await actions.getByRole("button", { name: "Back to aid options" }).click();
+  await actions.getByRole("button", { name: /Healing Word.*bonus action/ }).click();
+  await expect(actions.getByRole("combobox", { name: "Spell", exact: true })).toHaveValue("healing_word");
+  await expect(actions.getByRole("button", { name: "Cast spell", exact: true })).toBeDisabled();
+  await aid.click();
+  const before = await state();
+  const rio = before.characters.find(c => c.name === "Rio")!;
+  expect(rio.hp).toBe(0);
+  await actions.getByLabel(/Potion recipient/).selectOption(rio.id);
+  await actions.getByRole("button", { name: /Give potion to Rio/ }).click();
+  await expect.poll(async () => (await state()).characters.find(c => c.id === rio.id)?.hp).toBeGreaterThan(0);
+  expect((await state()).characters.find(c => c.name === "Ada")?.supplies?.healingPotions).toBe(0);
+});
+
+test("ranged aid works when the dying hero is too far for Medicine or a potion", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "cleric", (combat, hero, [patient]) => {
+    combat.layout = { partyStart: "near", enemyStart: "far", zones: [{ id: "near", name: "Near", exit: true }, { id: "far", name: "Far" }],
+      paths: [{ from: "near", to: "far", feet: 40 }] };
+    for (const c of combat.combatants) c.zoneId = c.id === hero.id ? "near" : "far";
+    hero.supplies!.healingPotions = 1;
+    const fallen = combat.combatants.find(c => c.id === patient.id)!;
+    fallen.hp = patient.hp = 0;
+    fallen.life = patient.life = { status: "dying", successes: 0, failures: 1 };
+    fallen.conditions.push("unconscious");
+  }, 300, "ogre", true, "healing_word");
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  await actions.getByRole("button", { name: "Heal & aid", exact: true }).click();
+  await expect(actions.getByRole("button", { name: "Open movement" })).toBeVisible();
+  await expect(actions.getByRole("button", { name: /Stabilize Rio/ })).toHaveCount(0);
+  await expect(actions.getByLabel(/Potion recipient/)).toHaveCount(0);
+  await expect(actions.getByRole("button", { name: /Help an attack/ })).toBeDisabled();
+  await actions.getByRole("button", { name: /Healing Word.*bonus action/ }).click();
+  await actions.getByRole("button", { name: "Target Rio (ally)" }).click();
+  await actions.getByRole("button", { name: "Cast spell", exact: true }).click();
+  await expect.poll(async () => (await state()).characters.find(c => c.name === "Rio")?.hp).toBeGreaterThan(0);
+  expect((await state()).combat?.turn?.bonusSpell).toBe(true);
+});
+
+test("aid lets a paladin heal a wounded ally and keeps Help aimed at enemies", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "paladin", (combat, _, [patient]) => {
+    combat.combatants.find(actor => actor.id === patient.id)!.hp = patient.hp = 1;
+  }, 300, "ogre", true);
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  await actions.getByRole("button", { name: "Heal & aid", exact: true }).click();
+  await expect(actions.getByRole("button", { name: /Stabilize Rio/ })).toHaveCount(0);
+  await actions.getByRole("button", { name: /Help an attack/ }).click();
+  await expect(actions.getByRole("group", { name: "Turn controls" })).toContainText("Ogre");
+  await expect(actions.getByLabel("Target", { exact: true }).locator("option")).not.toContainText(["Rio"]);
+  await actions.getByRole("button", { name: "Back to aid options" }).click();
+  const rio = (await state()).characters.find(c => c.name === "Rio")!;
+  await actions.getByLabel("Wounded hero").selectOption(rio.id);
+  await actions.getByLabel("HP to restore").fill("2");
+  await actions.getByRole("button", { name: "Lay on Hands", exact: true }).click();
+  await expect.poll(async () => (await state()).characters.find(c => c.id === rio.id)?.hp).toBe(3);
+});
+
+test("the roster shows attack Help from a teammate and clears it when used", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "paladin", (combat, _, [ally]) => {
+    combat.combatants.find(actor => actor.kind === "monster")!.helpedBy = [ally.id];
+  }, 300, "bandit", true);
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  const help = actions.getByText("Help on next attack", { exact: true });
+  await expect(help).toBeVisible();
+  const attack = page.waitForResponse(r => r.url().endsWith("/api/table/combat/actions"));
+  await actions.getByRole("button", { name: "Roll attack", exact: true }).click();
+  expect((await attack).ok()).toBe(true);
+  if ((await state()).combat?.turn?.pendingAttack) {
+    await page.getByRole("button", { name: "Roll damage", exact: true }).click();
+  }
+  await expect.poll(async () => (await state()).combat?.combatants.find(c => c.kind === "monster")?.helpedBy).toBeUndefined();
+  await expect(help).toHaveCount(0);
 });
 
 test("a medic can spend inspiration on a saved stabilization check", async ({ page, request }) => {
@@ -2630,6 +2843,8 @@ test("an exploration check opens a roll dialog and uses the character sheet modi
   await page.getByRole("button", { name: "Review skill check" }).click();
   await expect(roll).toBeVisible();
   await expect(roll.getByText(`d20 ${modifier}`)).toBeVisible();
+  await roll.getByText("Why am I rolling?").click();
+  await expect(roll.getByText(/Meeting or beating/)).toBeVisible();
   await page.reload();
   await roll.getByRole("button", { name: "Roll Athletics" }).click();
   await expect(roll).toBeHidden();
@@ -2795,6 +3010,15 @@ test("a local table reveals prose with DM audio and waits for it before showing 
     await answer.click();
   }
   expect(await firstTurnRequest.promise).toBe(true);
+  const pauseSent = dm.waitForResponse(r => r.url().endsWith("/api/table/narration/clip") && r.request().postDataJSON().rate === 0);
+  await dm.getByRole("button", { name: "Pause narration" }).click();
+  expect((await pauseSent).status()).toBe(204);
+  await expect(dm.getByRole("button", { name: "Resume narration" })).toBeVisible();
+  const follower = players[0].viewer.locator(".spoken-now");
+  await expect(follower).toHaveAttribute("data-paused", "true");
+  await dm.getByLabel("Narration speed").selectOption("1.25");
+  await dm.getByRole("button", { name: "Resume narration" }).click();
+  await expect(follower).toHaveAttribute("data-speed", "1.25");
   await Promise.all(players.map(async ({ viewer }) => {
     await expect(viewer.getByText(/^(?:Scout|Lookout)’s plan:(?: \S+){0,6}$/)).toBeVisible();
     const letters = viewer.locator(".narration-letter");
@@ -2936,6 +3160,9 @@ test("only the DM can restart the story and return connected players to the lobb
   const currentTable = await json<TableState>(await request.get("/api/table", { headers: hostHeaders }));
   const scene = page.getByRole("group", { name: "Current scene" });
   await expect(scene).toContainText(currentTable.play.progress.areas.find(({ id }) => id === currentTable.play.progress.currentAreaId)!.name);
+  await scene.getByRole("button", { name: /Location/ }).click();
+  await expect(page.getByRole("dialog", { name: "Where are we?" })).toContainText("Find the ferryman");
+  await page.getByRole("button", { name: "Back to the table" }).click();
   await scene.getByRole("button", { name: /Pinned lead.*Find the ferryman/ }).click();
   await expect(page.getByRole("heading", { name: "Pinned lead" })).toBeFocused();
   await expect(page.locator(".journal-pinned")).toContainText("Find the ferryman");
@@ -2944,11 +3171,12 @@ test("only the DM can restart the story and return connected players to the lobb
   await dm.getByRole("tab", { name: "Host" }).click();
   await page.getByRole("tab", { name: "Story", exact: true }).click();
   const restart = dm.getByRole("button", { name: "Restart story" });
-  dm.once("dialog", (dialog) => dialog.dismiss());
   await restart.click();
+  const confirmRestart = dm.getByRole("dialog", { name: "Restart story" });
+  await confirmRestart.getByRole("button", { name: "Cancel" }).click();
   await expect(restart).toBeVisible();
-  dm.once("dialog", (dialog) => dialog.accept());
   await restart.click();
+  await confirmRestart.getByRole("button", { name: "Restart story" }).click();
   await expect(feed.getByText("Opening scene", { exact: true })).toBeHidden();
   const reset = await json<TableState>(await request.get("/api/table", { headers }));
   expect(reset.play.session.status).toBe("lobby");

@@ -42,6 +42,7 @@ import CharacterAtTable from "./CharacterAtTable";
 import { CharacterProfileDetails } from "./CharacterProfile";
 import RuleHelp, { SpellHelp } from "./RuleHelp";
 import ActionIcon, { spellSymbol, weaponSymbol } from "./ActionIcon";
+import { Portrait } from "./CombatantToken";
 
 interface Props {
   character: Character;
@@ -150,6 +151,11 @@ export default function CharacterSheet({
             </button>
           )}
         </div>
+        <div className="hero-medallion"><Portrait name={character.name} hero={character} />
+          <ActionIcon kind={({ fighter: "slashing", barbarian: "bludgeoning", paladin: "shield", ranger: "bow",
+            bard: "thunder", druid: "leaf", cleric: "heal", wizard: "magic", sorcerer: "lightning", rogue: "piercing",
+            warlock: "psychic", monk: "force" } as const)[character.className]} />
+        </div>
         <h2>{character.name}</h2>
         <p className="sheet-identity">
            Level {character.level} {preset.label}{character.martialTraining?.archetype === "champion" && " (Champion)"}
@@ -204,6 +210,14 @@ export default function CharacterSheet({
         </div>
       )}
 
+      <details className="hero-guide">
+        <summary>What can I do?</summary>
+        <p>In Story, describe what you want to try. The Dungeon Master will ask for a roll if the outcome is uncertain.</p>
+        <p>In combat, choose {weaponName}, select an enemy in reach and roll to hit. Dodge makes you harder to hit. Dash lets you move farther.</p>
+        {spells.length > 0 && <p>Open a spell’s info for its range and effect. Cantrips cost no spell slots.</p>}
+        <p>Strength helps you lift and climb. Dexterity helps you sneak. Constitution helps you endure.
+          Intelligence helps you recall clues, Wisdom helps you notice them, and Charisma helps you persuade people.</p>
+      </details>
       <CharacterAtTable character={character} weaponName={weaponName} spells={spells}
         slots={slots} slotUsage={slotUsage} concentration={concentration} onChoose={onChoosePinnedAction} />
 
@@ -236,11 +250,12 @@ export default function CharacterSheet({
       {spells.length > 0 && (
         <div className="sheet-line">
           <span>Spells</span>
-          <p className="spell-list">
+          <p className="spell-list sheet-spellbook">
             {spells.map((spell) => {
               const arcanum = mysticArcanumStatus(character, spell);
               return (
                 <span key={spell.key} className={`spell-chip spell-level-${spell.level}`}>
+                  <small>{spell.level ? `Level ${spell.level}` : "Cantrip"} · {spell.range}</small>
                   <ActionIcon kind={spellSymbol(spell)} />{spell.name}{arcanum && ` · Mystic Arcanum (${arcanum})`} <SpellHelp spell={spell} />
                   {spell.key === highElfCantrip(character.lineage) && " · High Elf (INT)"}
                 </span>

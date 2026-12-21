@@ -11207,6 +11207,45 @@ describe("structured combat", () => {
     assert.ok(!hurt.reactionSpent);
   });
 
+  it("teamwork passes one supply and restores Help for exactly one teammate's Search", async () => {
+    const { host, join, restore, reclaim } = await reactionTable();
+    const giver = await join("Cora", "fighter", []);
+    const scout = await join("Ash", "fighter", []);
+    const hero = { ...giver.hero, supplies: { ...characterSupplies(giver.hero), healingPotions: 2 } };
+    const rolls = [.99, .5, 0];
+    const combat = startCombat({ characters: [hero, scout.hero], monsters: [{ kind: "ogre", count: 1 }], rng: () => rolls.shift() ?? 0 });
+    const { saveCombat, updateCharacter } = await import("../src/db");
+    updateCharacter(hero);
+    saveCombat(host.state.campaign.id, combat);
+    const act = (token: string, body: object) => api("POST", "/api/table/combat/actions",
+      { token, body: { turnId: combatTurn(combat).id, ...body } });
+    const pass = { kind: "pass-supply", targetId: scout.hero.id, item: "potion-of-healing-common", revision: hero.supplies.revision };
+    assert.equal((await act(scout.token, pass)).status, 403);
+    assert.equal((await act(giver.token, { ...pass, targetId: hero.id })).status, 409);
+    assert.equal((await act(giver.token, pass)).status, 200);
+    assert.equal((await act(giver.token, pass)).status, 409);
+    const help = { kind: "help-check", targetId: scout.hero.id, check: { kind: "search" } };
+    assert.equal((await act(giver.token, help)).status, 200);
+    assert.equal((await act(giver.token, { ...pass, revision: hero.supplies.revision + 1 })).status, 409);
+    const copy = await restore();
+    const next = copy.state.combat!;
+    const target = next.combatants.find(c => c.name === "Ash")!;
+    assert.equal(next.combatants.find(c => c.name === "Cora")?.checkHelp?.targetId, target.id);
+    assert.equal(copy.state.characters.find(c => c.name === "Cora")?.supplies?.healingPotions, 1);
+    assert.equal(copy.state.characters.find(c => c.name === "Ash")?.supplies?.healingPotions, characterSupplies(scout.hero).healingPotions + 1);
+    assert.equal(next.turn?.objectInteractionUsed, true);
+    const helper = await reclaim(copy, "Cora");
+    const recipient = await reclaim(copy, "Ash");
+    assert.equal((await act(helper, { kind: "end-turn", turnId: combatTurn(next).id })).status, 200);
+    const before = (await table(recipient)).combat!;
+    assert.equal(before.combatants[before.turnIndex].id, target.id);
+    assert.equal((await act(recipient, { kind: "search", turnId: combatTurn(before).id })).status, 200);
+    const after = await table(copy.token);
+    assert.equal(after.combat!.combatants.some(c => c.checkHelp), false);
+    const event = after.messages.flatMap(m => m.toolEvents).find(e => e.name === "search");
+    assert.equal((event?.result as { roll: { mode: string } }).roll.mode, "advantage");
+  });
+
   it("charges the giver once when administering a healing potion to a dying ally", async (t) => {
     const { host, join, restore } = await reactionTable();
     const medic = await join("Ada", "wizard", ["shield"]);
@@ -20015,11 +20054,11 @@ it("waits for the host and delivers the opening and resume to connected players"
     assert.equal((await api("POST", "/api/table/characters", {
       token, body: {
         name: `Marsh Hero ${index}`, className: "ranger", ancestry: "Elf", backstory: "A secret past.",
-        ...(index === 0 && { gender: "female", profile: { appearance: "  A green cloak hangs from her shoulders  ", background: "She grew up on a ferry." } }),
+        ...(index === 0 && { gender: "female", profile: { portrait: "hood", appearance: "  A green cloak hangs from her shoulders  ", background: "She grew up on a ferry." } }),
       },
     })).status, 200);
   }
-  const profile = { appearance: "A green cloak hangs from her shoulders", background: "She grew up on a ferry." };
+  const profile = { portrait: "hood", appearance: "A green cloak hangs from her shoulders", background: "She grew up on a ferry." };
   const hero = (await table(playerTokens[1])).characters.find(({ name }) => name === "Marsh Hero 0");
   assert.deepEqual(hero?.profile, profile);
   assert.equal(hero?.gender, "female");
@@ -20065,6 +20104,9 @@ it("waits for the host and delivers the opening and resume to connected players"
   const source = { messageId: messages.at(-1)?.id, part: 0 };
   const request = { body: { voice: "bm_fable", source } };
   assert.equal((await api("POST", "/api/table/narration", request)).status, 401);
+  assert.equal((await api("POST", "/api/table/narration", {
+    token: playerToken, body: { voice: "bm_fable", source: { preview: true, scene: "arbitrary speech" } },
+  })).status, 400);
   assert.equal((await api("POST", "/api/table/narration", { ...request, token: playerToken })).status, 404);
   assert.equal((await api("POST", "/api/table/narration", {
     token: restored.token,

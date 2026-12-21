@@ -3,6 +3,7 @@ export * from "./skills";
 export * from "./character";
 export * from "./bestiary";
 export * from "./combat";
+export * from "./teamwork";
 export * from "./combat-control";
 export * from "./summoning";
 export * from "./defensive-magic";

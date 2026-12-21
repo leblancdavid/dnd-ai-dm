@@ -1,5 +1,5 @@
-import { Fragment, useState } from "react";
 import { missionProgress, taskInTime } from "@dnd/rules-engine";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import type { Combatant, CombatState } from "@dnd/shared";
 import { SPELLS, encounterDestinations, encounterIllumination, gearName, isDifficultArea, zoneDarkness, zoneObscured } from "@dnd/rules-engine";
 import type { CombatTargetPreview } from "./CombatActionsPanel";
@@ -63,7 +63,7 @@ function ZoneNotes({ combat, zone, targets, characterLabel }: {
         <p key={task.id} className="small">{task.name}{task.completed ? " (completed)" : !taskInTime(combat,task.id) ? " (too late)" : ""}</p>)}
       {combat.combatants.map(actor => actor.pactWeaponDrop?.zoneId === zone.id &&
         <p key={actor.id} className="small">{characterLabel(actor)}’s dropped pact weapon: {gearName(actor.pactWeaponDrop.weapon)}</p>)}
-      {targets?.kind === "creature" ? <ZoneTokens occupants={occupants} targets={targets} characterLabel={characterLabel} /> : occupants.length ? (
+      {targets?.kind === "creature" || targets?.kind === "area" ? <ZoneTokens occupants={occupants} targets={targets} characterLabel={characterLabel} /> : occupants.length ? (
         <ul className="zone-occupant-list" role="list">{occupants.map((combatant) => (
           <li key={combatant.id}><CombatantToken combatant={combatant} />{characterLabel(combatant)}{combatant.hp <= 0 && " (down)"}</li>
         ))}</ul>
@@ -82,13 +82,14 @@ function ZoneTokens({ occupants, targets, characterLabel }: {
 }) {
   if (!occupants.length) return <span className="small muted">Empty</span>;
   return <ul className="encounter-tokens" role="list">{occupants.map((occupant) => (
-    <li key={occupant.id}>
+    <li key={occupant.id} data-piece={occupant.id} data-affected={targets?.areaIds?.includes(occupant.id) || undefined}>
       {targets?.targetIds?.includes(occupant.id) ? (
         <button type="button" className="encounter-token" aria-pressed={targets.selectedId === occupant.id}
           aria-label={`Target ${characterLabel(occupant)}`} onClick={() => targets.choose(occupant.id)}>
           <CombatantToken combatant={occupant} />{characterLabel(occupant)}
         </button>
       ) : <span className="encounter-token"><CombatantToken combatant={occupant} />{characterLabel(occupant)}</span>}
+      {targets?.areaIds?.includes(occupant.id) && <small>In spell area</small>}
     </li>
   ))}</ul>;
 }
@@ -105,6 +106,29 @@ export default function EncounterLayoutPanel({
   characterLabel?: CharacterLabel;
 }) {
   const [listView, setListView] = useState(false);
+  const map = useRef<HTMLDivElement>(null);
+  const positions = useRef(new Map<string, { x: number; y: number; zone: string }>());
+  useLayoutEffect(() => {
+    const next = new Map<string, { x: number; y: number; zone: string }>();
+    const root = map.current;
+    if (root && root.offsetWidth) {
+      const bounds = root.getBoundingClientRect();
+      root.querySelectorAll<HTMLElement>("[data-piece]").forEach(piece => {
+        const id = piece.dataset.piece!;
+        const zone = piece.closest<HTMLElement>("[data-zone]")!.dataset.zone!;
+        const rect = piece.getBoundingClientRect();
+        const x = rect.x - bounds.x, y = rect.y - bounds.y;
+        const old = positions.current.get(id);
+        if (old && old.zone !== zone && !document.documentElement.hasAttribute("data-quiet")
+          && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          piece.animate([{ transform: `translate(${old.x - x}px,${old.y - y}px)` }, { transform: "none" }],
+            { duration: 360, easing: "ease-out" });
+        }
+        next.set(id, { x, y, zone });
+      });
+    }
+    positions.current = next;
+  }, [combat, listView]);
   const [selectedZoneId, setSelectedZoneId] = useState<string>();
   const { layout } = combat;
   if (!layout) return null;
@@ -155,7 +179,7 @@ export default function EncounterLayoutPanel({
           !combat.active ? "See the battle outcome in the story." :
           mission.expired ? combat.round===mission.byRound+1 ? "Win this round for a partial rescue." :
             mission.done ? "Time’s up. Your completed tasks saved part." : "Time’s up. You can still win the battle." :
-          `Win by the end of round ${mission.byRound}${mission.total ? ` or finish all tasks by then at ${zones.get(layout.partyStart)} (Support & items, one action each)` : ""}. One round late saves part.`}</p>
+          `Win by the end of round ${mission.byRound}${mission.total ? ` or finish all tasks by then at ${zones.get(layout.partyStart)} (Heal & aid, one action each)` : ""}. One round late saves part.`}</p>
       </div>}
       {setupPreview && <p className="encounter-instruction small">
         The party starts at <strong>{zones.get(layout.partyStart)}</strong>. Initiative hasn’t been rolled.
@@ -168,7 +192,7 @@ export default function EncounterLayoutPanel({
       {showMap ? (
         <>
           <p className="encounter-sketch-key muted small">Zone map · not to scale</p>
-          <div className="encounter-sketch" role="group" aria-label="Encounter map">
+          <div className="encounter-sketch" ref={map} role="group" aria-label="Encounter map">
             {route.map(({ zone, link }, index) => {
               const row = 2 * Math.floor(index / 2) + 1;
               const column = index % 4 === 0 || index % 4 === 3 ? 1 : 3;
@@ -193,7 +217,7 @@ export default function EncounterLayoutPanel({
                       <span>{link.feet} ft</span>
                     </span>
                   )}
-                  <div className="encounter-map-zone" style={{ gridColumn: column, gridRow: row }}
+                  <div className="encounter-map-zone" data-zone={zone.id} style={{ gridColumn: column, gridRow: row }}
                     data-chosen={Boolean(zoneAction && preview?.selectedId === zone.id) || undefined}>
                    <button type="button" className="encounter-zone"
                     aria-pressed={zone.id === selected?.id} aria-controls="encounter-zone-notes"
@@ -201,6 +225,13 @@ export default function EncounterLayoutPanel({
                     data-cover={Boolean(cover) || undefined}
                     data-targetable={targetable.has(zone.id) || undefined}
                      onClick={() => selectZone(zone.id)}>
+                     <svg className="terrain-etching" viewBox="0 0 160 32" aria-hidden="true">
+                       <path fill="currentColor" d={zone.underwater
+                         ? "M0 18q10-10 20 0t20 0t20 0t20 0t20 0t20 0t20 0t20 0v14H0Z"
+                         : zone.rocky || zone.snowy ? "M0 32 30 9l16 13L73 2l28 23 24-17 35 24Z"
+                         : cover ? "M0 32V15h9V9h7v6h6V9h7v16h90V9h8v6h6V9h8v6h19v17Z"
+                         : "M0 32 10 15H6L16 1l10 14h-4l8 13 11-17 10 16 60-1 9-14 9 14 9-13h-5l10-12 11 12h-5l11 19Z"}/>
+                     </svg>
                      <strong><FieldMark kind={zoneMark(combat, zone)} />{zone.name}</strong>
                     {isHere && <span className="encounter-zone-you">You are here</span>}
                     {tags.length > 0 && <span className="encounter-zone-tags">{tags.join(" · ")}</span>}

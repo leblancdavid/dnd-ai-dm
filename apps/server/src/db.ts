@@ -751,6 +751,19 @@ export function getMessages(campaignId: string): ChatMessage[] {
   return rows.map(rowToMessage);
 }
 
+// Combat logs already record which names were public at the time. Don't infer
+// discoveries from encounter plans, current stats, or private messages.
+export function publicEnemyNames(campaignId: string): string[] {
+  const rows = db.prepare(`
+    SELECT DISTINCT enemy.value AS name
+    FROM messages, json_each(messages.combat_turn_json, '$.enemyNames') AS enemy
+    WHERE messages.campaign_id = ? AND messages.private_to_json IS NULL
+      AND messages.role = 'assistant' AND enemy.type = 'text'
+    ORDER BY name COLLATE NOCASE
+  `).all(campaignId);
+  return rows.map(row => String(row.name));
+}
+
 export function getStoryPage(
   campaignId: string, viewer: Pick<Player, "id" | "role"> | null, limit: number,
   before?: string, search?: string, around?: string,

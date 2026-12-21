@@ -1,0 +1,53 @@
+.tutorial-invite {
+  display: flex;
+  align-items: center;
+  gap: .9rem;
+  width: min(100%, 480px);
+  margin: 0 auto;
+  padding: 1.3rem;
+  border: 3px double #bc9558;
+  border-radius: var(--radius);
+  background: linear-gradient(95deg, #17101bf5, #231828c7 48%, #24152225), url("../assets/ui/valley-small.webp") center 45% / cover;
+  color: #ffe1a5;
+  text-align: left;
+  text-shadow: 0 1px 3px #120d16;
+}
+.tutorial-invite.compact { margin-top: 1rem; padding: .8rem 1rem; }
+.tutorial-invite:hover { border-color: #f5cd89; }
+.tutorial-invite svg { flex: none; width: 2.7rem; }
+.tutorial-invite strong { font: 600 1.35rem var(--text-font); }
+.tutorial-invite small { display: block; color: #fff4dc; font: .88rem/1.5 var(--ui-font); }
+.decision-dialog:has(.tutorial-player) {
+  width: min(68rem, calc(100vw - 16px));
+  padding: 0;
+  text-align: left;
+  overscroll-behavior: contain;
+}
+.decision-dialog:has(.tutorial-player) > h2 {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  min-height: 60px;
+  margin: 0;
+  padding: .4rem 9rem .4rem 1rem;
+  font-size: clamp(1.1rem, 3vw, 1.6rem);
+  background: var(--panel);
+}
+.tutorial-player { display: grid; gap: .9rem; padding-bottom: 1rem; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.tutorial-player .tutorial-close {
+  position: sticky;
+  z-index: 2;
+  top: 8px;
+  margin: -52px .5rem -.9rem auto;
+  align-self: start;
+  height: 44px;
+  min-height: 44px;
+  font-size: .88rem;
+}
+.tutorial-player video { width: 100%; max-height: 65dvh; aspect-ratio: 16/9; background: #100e16; }
+.tutorial-player video::cue { font-size: clamp(12px, 2vw, 26px); }
+.tutorial-player :is(.field, details, p) { margin-inline: 1rem; }
+.tutorial-player details p { margin: .4em 0 1em; line-height: 1.6; }
+.tutorial-player summary { cursor: pointer; color: var(--gold-bright); padding: .5rem 0; }

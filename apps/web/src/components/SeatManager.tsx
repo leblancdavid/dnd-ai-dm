@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { SeatInfo } from "@dnd/shared";
 import { api } from "../api";
+import { useConfirmation } from "./PromptDialog";
 
 interface Props {
   token: string;
@@ -24,6 +25,7 @@ export default function SeatManager({
   onError,
 }: Props) {
   const [seats, setSeats] = useState<SeatInfo[]>([]);
+  const { ask, dialog } = useConfirmation();
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -75,25 +77,13 @@ export default function SeatManager({
   };
 
   const rotate = (seat: SeatInfo) => {
-    if (
-      !window.confirm(
-        `Issue a new recovery code for ${seat.name}? Their old code stops working immediately.`,
-      )
-    ) {
-      return;
-    }
-    void run(seat.playerId, () => api.rotateSeatCode(token, seat.playerId));
+    ask("Issue new code", `Issue a new recovery code for ${seat.name}? Their old code stops working immediately.`,
+      () => void run(seat.playerId, () => api.rotateSeatCode(token, seat.playerId)));
   };
 
   const kick = (seat: SeatInfo) => {
-    if (
-      !window.confirm(
-        `Remove ${seat.name} from the table? Their character becomes unclaimed and their device is disconnected.`,
-      )
-    ) {
-      return;
-    }
-    void run(seat.playerId, () => api.kickPlayer(token, seat.playerId));
+    ask("Remove player", `Remove ${seat.name} from the table? Their character becomes unclaimed and their device is disconnected.`,
+      () => void run(seat.playerId, () => api.kickPlayer(token, seat.playerId)));
   };
 
   const copy = async (seat: SeatInfo) => {
@@ -115,7 +105,7 @@ export default function SeatManager({
   }
 
   return (
-    <ul className="seat-list">
+    <>{dialog}<ul className="seat-list">
       {seats.map((seat) => {
         const online = onlinePlayerIds.includes(seat.playerId);
         const isMe = seat.playerId === myPlayerId;
@@ -214,6 +204,6 @@ export default function SeatManager({
           </li>
         );
       })}
-    </ul>
+    </ul></>
   );
 }

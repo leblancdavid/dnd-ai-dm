@@ -81,6 +81,8 @@ import {
   validSuggestionAudiences,
   fixSentenceSpacing,
   isNarratorVoice,
+  narratorSamples,
+  type NarratorSample,
   messageSpellWindow,
   type MessageSpellWindow,
   type Ability,
@@ -254,6 +256,7 @@ import {
   applyHideRoll, hidingObservers, rollHeroStealth,
   savingThrowModifier,
   applySearchRoll, rollSearchCheck,
+  checkHelpers, consumeCheckHelp, resolveTeamwork,
   skillCheckModifier,
   SKILL_ABILITY,
   reliableTalentMinimum,
@@ -313,6 +316,7 @@ import {
   getRecapHistory,
   wonStoryClimax,
   getStoryPage,
+  publicEnemyNames,
   getPlayerById,
   getPlayerBySeatCode,
   getPlayerByToken,
@@ -384,7 +388,7 @@ import { arrivalDescription, combatMission, recoveryReminder } from "./story-ros
 import { objectivePassage } from "./story-intent";
 import { env } from "./env";
 import { httpOrigin, localNetwork } from "./lan";
-import { narratorPreview, prepareNarrator, renderNarration, type NarrationTiming } from "./narrator";
+import { prepareNarrator, renderNarration, type NarrationTiming } from "./narrator";
 import { sceneImagesConfigured } from "./scene-image";
 import { registerSceneImageRoutes } from "./scene-image-routes";
 import { generateScenario } from "./scenario";
@@ -2856,6 +2860,7 @@ async function runTurnChain(
 
 app.get("/api/health", async () => ({
   ok: true,
+  supertonic: Boolean(process.env.SUPERTONIC_PYTHON?.trim()),
   mode: env.mock ? "mock" : env.dmMode === "chatgpt" ? "chatgpt" : "openai",
   model: env.mock ? null : env.dmMode === "chatgpt" ? env.chatGptModel || null : env.model,
 }));
@@ -3007,6 +3012,12 @@ app.get("/api/table", async (request, reply) => {
   return buildState(auth.player);
 });
 
+app.get("/api/table/story/bestiary", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  return publicEnemyNames(auth.campaign.id);
+});
+
 app.get("/api/table/story/history", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
@@ -3084,11 +3095,12 @@ app.patch("/api/table/loot/:messageId", async (request, reply) => {
 const sceneImages = registerSceneImageRoutes(app, { authenticate, unauthorized, canReadMessage, broadcast });
 
 const NarrationRequestSchema = z.object({
-  voice: z.custom<NarratorVoice>(isNarratorVoice, "Choose a Kokoro narrator voice."),
+  voice: z.custom<NarratorVoice>(isNarratorVoice, "Choose a narrator voice."),
   prefetch: z.literal(true).optional(),
   source: z.union([
     z.object({ warm: z.literal(true) }).strict(),
-    z.object({ preview: z.literal(true) }).strict(),
+    z.object({ preview: z.literal(true), scene: z.custom<NarratorSample>(
+      value => typeof value === "string" && Object.hasOwn(narratorSamples, value)).optional() }).strict(),
     z.object({ reminder: z.literal(true), part: z.number().int().nonnegative() }).strict(),
     z.object({ opening: z.literal(true) }).strict(),
     z.object({ messageId: z.string().min(1).max(128), part: z.number().int().nonnegative() }).strict(),
@@ -3170,7 +3182,7 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
   const play = getCampaignPlay(auth.campaign.id);
   let text: string | undefined;
   if ("preview" in source) {
-    text = narratorPreview;
+    text = narratorSamples[source.scene ?? "Dialogue"];
   } else if ("reminder" in source) {
     text = storyReminder(play, auth.player.id, auth.player.role === "dm", rosterIds(getPlayers(auth.campaign.id)))[source.part];
   } else {
@@ -3195,9 +3207,10 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
       .flatMap(([key,value]) => typeof value === "number" ? [`${key};dur=${value.toFixed(1)}`] : [])].join(", "));
     return reply.type("audio/wav").header("Cache-Control", "no-store").send(bytes);
   } catch (error) {
-    request.log.error(error, "Kokoro narration failed");
+    request.log.error(error, "Local narration failed");
     return reply.code(503).send({
-      error: "Kokoro couldn’t generate audio on the host. The first use requires an internet connection to download the model.",
+      error: voice.startsWith("st_") ? "Supertonic couldn’t generate audio. Choose a Kokoro voice or check the host setup."
+        : "Kokoro couldn’t generate audio on the host. The first use requires an internet connection to download the model.",
     });
   }
 });
@@ -3210,7 +3223,9 @@ app.post("/api/table/narration/clip", async (request, reply) => {
     messageId: z.string().min(1).max(128),
     part: z.number().int().nonnegative(),
     durationMs: z.number().positive().max(120_000),
-  }).parse(request.body);
+    offsetMs: z.number().min(0).max(120_000).optional(),
+    rate: z.union([z.literal(0), z.number().min(.75).max(1.5)]).optional(),
+  }).refine(value => (value.offsetMs ?? 0) <= value.durationMs).parse(request.body);
   const { id } = auth.campaign;
   const playback = sharedNarration.get(id);
   const draft = narrationDrafts.get(id);
@@ -4215,7 +4230,8 @@ app.get("/api/table/events", async (request, reply) => {
   }
   const playback = savedPlayback?.clip ?? activeDraft?.clip;
   if (client.role === "player" && playback) {
-    const event: TableEvent = { type: "narration-clip", clip: playback.clip, elapsedMs: Date.now() - playback.startedAt };
+    const event: TableEvent = { type: "narration-clip", clip: playback.clip,
+      elapsedMs: (Date.now() - playback.startedAt) * (playback.clip.rate ?? 1) };
     raw.write(`data: ${JSON.stringify(event)}\n\n`);
   }
   broadcast(campaignId, {
@@ -7298,6 +7314,15 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       outcomeState = outcome === "ongoing" ? maneuver.state : { ...maneuver.state, active: false };
       persistCombat(campaignId, outcomeState);
       message = maneuver.message;
+    } else if (input.kind === "help-check" || input.kind === "carry-ally" || input.kind === "pass-supply") {
+      const recipient = getCharacterById(input.targetId);
+      if (!recipient || recipient.campaignId !== campaignId) return { error: "Choose a teammate in this encounter." };
+      const result = resolveTeamwork(combat, character, recipient, input);
+      if (!result.ok) return { error: result.error };
+      for (const changed of result.updated ?? []) updateCharacter(changed);
+      outcomeState = result.state;
+      persistCombat(campaignId, outcomeState);
+      message = dmMessage(campaignId, result.summary);
     } else if (input.kind === "help") {
       const spent = spendCombatAction(combatTurn(combat));
       if (!spent.ok) return { error: spent.error };
@@ -7347,17 +7372,20 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         spent.turn = { ...spent.turn, supremeSneak: true };
       }
       const guidance = spendRollCantrip(combat, actor.id, "guidance", input.kind !== "haste-action" && input.useGuidance);
-      const state = { ...guidance.state, turn: spent.turn };
+      const assistance = patientId ? { kind: "medicine" as const, patientId }
+        : input.kind === "search" ? { kind: "search" as const } : undefined;
+      const assisted = assistance && checkHelpers(combat, actor, assistance).length > 0;
+      const state = { ...(assistance ? consumeCheckHelp(guidance.state, actor, assistance) : guidance.state), turn: spent.turn };
       const checking = currentCombatant(state)!;
       const skill = input.kind === "stabilize" ? "medicine" : input.kind === "search" ? "perception" : "stealth";
       if (skill === "stealth" && !hidingObservers(state, checking).length) {
         return { error: "You need a place where at least one enemy cannot see you clearly." };
       }
       const roll = skill === "stealth" ? rollHeroStealth(checking, character, undefined, guidance.roll?.total, state)
-        : skill === "medicine" ? rollMedicineCheck(character, combatCheckMode(checking, "wis", false, false, state),
+        : skill === "medicine" ? rollMedicineCheck(character, combatCheckMode(checking, "wis", assisted, false, state),
           undefined, guidance.roll?.total, checking)
         : rollSearchCheck(state, checking, undefined, skillCheckModifier(character, skill, checking) + (guidance.roll?.total ?? 0),
-          reliableTalentMinimum(character, skill));
+          reliableTalentMinimum(character, skill), assisted);
       if (checking.inspiration && checking.inspiration.expiresRound > combat.round) {
         narrateAction = false;
         outcomeState = { ...state, pendingReaction: { kind: "check-inspiration", id: newId(), skill, budget,

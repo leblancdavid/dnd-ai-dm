@@ -1423,7 +1423,7 @@ export function spendRollCantrip(
   };
 }
 
-function hasAttackHelp(state: CombatState, attacker: Combatant, target: Combatant): boolean {
+export function hasAttackHelp(state: CombatState, attacker: Combatant, target: Combatant): boolean {
   return Boolean(target.helpedBy?.some((id) => id !== attacker.id && state.combatants.some((helper) =>
      helper.id === id && partySide(helper) === partySide(attacker) && canTakeTurn(helper))));
 }
@@ -1759,6 +1759,7 @@ function beginTurn(state: CombatState, turnIndex: number, round = state.round, r
     const inspiration = candidate.inspiration && candidate.inspiration.expiresRound > round ? candidate.inspiration : undefined;
     const palmExpired = candidate.quiveringPalm && candidate.quiveringPalm.expiresRound <= round;
     const helpedBy = candidate.helpedBy?.filter((id) => id !== actor?.id);
+    const expiresHelp = candidate.checkHelp && candidate.id === actor?.id;
     const poisonProtectionExpired = candidate.poisonProtectionExpiresRound !== undefined && candidate.poisonProtectionExpiresRound <= round;
     const deathWardExpired = candidate.deathWardExpiresRound !== undefined && candidate.deathWardExpiresRound <= round;
     const lightExpired = candidate.lightSpell && candidate.lightSpell.expiresRound <= round;
@@ -1778,8 +1779,9 @@ function beginTurn(state: CombatState, turnIndex: number, round = state.round, r
     const ailmentsExpired = ailments?.length !== candidate.monsterAilments?.length;
     if (!palmExpired && !poisonProtectionExpired && !deathWardExpired && !lightExpired && !flameExpired && !illusionExpired &&
        !venomExpired && !venomWakes && !poisonEnds && !turningExpired && !ailmentsExpired && inspiration === candidate.inspiration &&
-      helpedBy?.length === candidate.helpedBy?.length) return candidate;
+      !expiresHelp && helpedBy?.length === candidate.helpedBy?.length) return candidate;
     return { ...candidate, inspiration, helpedBy: helpedBy?.length ? helpedBy : undefined,
+      ...(expiresHelp && { checkHelp: undefined }),
       ...(palmExpired && { quiveringPalm: undefined }),
       ...(poisonProtectionExpired && { poisonProtectionExpiresRound: undefined }),
       ...(deathWardExpired && { deathWardExpiresRound: undefined }),
@@ -2295,6 +2297,9 @@ export function removeCombatant(
     const illusion = supported.minorIllusion;
     const revealed = revealCombatant({
       ...supported,
+      ...((supported.checkHelp?.targetId === combatantId ||
+        (supported.checkHelp?.check.kind === "medicine" && supported.checkHelp.check.patientId === combatantId)) &&
+        { checkHelp: undefined }),
        ...(supported.bloodDrain?.targetId === combatantId && { bloodDrain: undefined }),
        ...(supported.turnedUndead?.sourceId === combatantId && { turnedUndead: undefined }),
        ...(supported.possession?.targetId === combatantId && { possession: undefined }),

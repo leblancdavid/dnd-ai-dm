@@ -1,4 +1,18 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+
+export function useConfirmation() {
+  const [pending, set] = useState<{ title: string; detail: string; confirm: () => void }>();
+  const ask = (title: string, detail: string, confirm: () => void) => set({ title, detail, confirm });
+  const close = () => set(undefined);
+  const dialog = pending && <PromptDialog title={pending.title} error={null} onDismiss={close}>
+    <p>{pending.detail}</p>
+    <div className="confirm-actions">
+      <button type="button" className="ghost-button" onClick={close}>Cancel</button>
+      <button type="button" className="primary-button" onClick={() => { close(); pending.confirm(); }}>{pending.title}</button>
+    </div>
+  </PromptDialog>;
+  return { ask, dialog, close };
+}
 
 export default function PromptDialog({ title, error, children, inline = false, onDismiss, dismissLabel }:
   { title: string; error: string | null; children: ReactNode; inline?: boolean; onDismiss?: () => void; dismissLabel?: string }) {

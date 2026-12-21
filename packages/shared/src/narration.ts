@@ -1,4 +1,10 @@
 export const narratorVoiceGroups = {
+  Supertonic: {
+    st_M1: "Supertonic M1", st_M2: "Supertonic M2", st_M3: "Supertonic M3",
+    st_M4: "Supertonic M4", st_M5: "Supertonic M5",
+    st_F1: "Supertonic F1", st_F2: "Supertonic F2", st_F3: "Supertonic F3",
+    st_F4: "Supertonic F4", st_F5: "Supertonic F5",
+  },
   "British English": {
     bf_alice: "Alice",
     bm_daniel: "Daniel",
@@ -44,8 +50,27 @@ export function isNarratorVoice(value: unknown): value is NarratorVoice {
     && Object.values(narratorVoiceGroups).some((group) => Object.hasOwn(group, value));
 }
 
-export type NarrationSource = { messageId: string; part: number } | { preview: true } | { reminder: true; part: number };
-export type NarrationClip = Extract<NarrationSource, { messageId: string }> & { durationMs: number };
+export const narratorSamples = {
+  Exploration: "Beyond the pines, a trail of silver lanterns winds down to the sea.",
+  Dialogue: "The lantern flickers. Someone whispers, “You came back. Did anyone follow you?”",
+  Combat: "The gates burst open! Shields up! The first volley of arrows strikes the wall.",
+};
+export type NarratorSample = keyof typeof narratorSamples;
+export const narratorPresets = [
+  { name: "The Storyteller", voice: "bm_fable", pace: 0.98 },
+  { name: "The Chronicler", voice: "bm_george", pace: 0.95 },
+  { name: "The Bard", voice: "af_heart", pace: 1.04 },
+  { name: "The Enchantress", voice: "bf_emma", pace: 0.96 },
+  { name: "The Dungeon Master", voice: "am_michael", pace: 1 },
+  { name: "Father Christmas", voice: "am_santa", pace: 0.97 },
+] as const satisfies readonly { name: string; voice: NarratorVoice; pace: number }[];
+export type NarrationSource = { messageId: string; part: number } | { preview: true; scene?: NarratorSample } | { reminder: true; part: number };
+export type NarrationClip = Extract<NarrationSource, { messageId: string }> & {
+  durationMs: number;
+  /** Position on the original clip timeline when the DM changed playback. */
+  offsetMs?: number;
+  rate?: number;
+};
 
 const statusHeading = /^(?:session \d+\s+(?:paused|resumed|started|ended)\b|previously\b|last in the story\b)/i;
 const statusLine = /^(?:(?:latest journal outcome|where you left off|open quests|initiative|combat status|dice rolls?|mechanics|out of character|ooc)\s*:|combat is still underway\b|no new story events were recorded\b|the host (?:withdrew|passed)\b|set OPENAI_API_KEY\b)/i;
