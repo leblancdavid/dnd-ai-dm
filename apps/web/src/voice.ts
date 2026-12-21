@@ -104,7 +104,10 @@ export function setNarrationTempo(rate: number, pause: boolean) {
 }
 let activePlayback: { controller: AbortController; reset: () => void; preview: boolean } | undefined;
 const pendingNarration: Array<{ start: () => void; cancel?: () => void }> = [];
-const bufferedClips = 4;
+// The renderer is serial. Leave HTTP/1 connections for clip updates and
+// decisions alongside the live event stream, even with a draft continuation.
+const bufferedClips = 2;
+let lastEnded: {at:number; messageId:string}|undefined;
 
 export async function prepareNarration(): Promise<AudioContext> {
   audioContext ??= new AudioContext();
@@ -205,7 +208,7 @@ export function playNarration(
     onPreparing: (preparing: boolean) => void;
     onWaitingForAudio?: (waiting: boolean) => void;
     onError: (message: string) => void;
-    onPart?: (source: NarrationSource, durationMs: number, elapsedMs: () => number, rate: number, offsetMs: number) => void;
+    onPart?: (source: NarrationSource, durationMs: number, elapsedMs: () => number, rate: number, offsetMs: number, metrics?:import("./api").PlaybackMetrics) => void;
     onSettled?: () => void;
     continuation?: Promise<NarrationSource[]>;
   },
@@ -232,7 +235,7 @@ export function playNarration(
       options.onWaitingForAudio?.(false);
       options.onPreparing(true);
       const bufferSources = (parts: NarrationSource[]) => {
-        const clips: Promise<ArrayBuffer>[] = [];
+        const clips: ReturnType<typeof api.narration>[] = [];
         const bufferClip = (source: NarrationSource) => {
           const clip = api.narration(token, voice, source, signal);
           // Report a failed clip when playback reaches it.
@@ -242,12 +245,23 @@ export function playNarration(
         parts.slice(0, bufferedClips).forEach(bufferClip);
         return async () => {
           for (const [index, source] of parts.entries()) {
-            const clip = await clips.shift()!;
+            const waiting=performance.now();
+            const {audio,headersMs,bufferMs} = await clips.shift()!;
+            const waitMs=performance.now()-waiting;
             signal.throwIfAborted();
             const next = parts[index + bufferedClips];
             if (next) bufferClip(next);
             options.onPreparing(false);
-            await playClip(context, clip, signal, (duration, elapsedMs, rate, offset) => options.onPart?.(source, duration, elapsedMs, rate, offset));
+            let first=true;
+            await playClip(context, audio, signal, (duration, elapsedMs, rate, offset) => {
+              const metrics=first && "messageId" in source ? {
+                headersMs,bufferMs,waitMs,gapMs:lastEnded && performance.now()-lastEnded.at,
+                betweenMessages:!!lastEnded && lastEnded.messageId!==source.messageId,
+              } : undefined;
+              first=false;
+              options.onPart?.(source,duration,elapsedMs,rate,offset,metrics);
+            });
+            if (!signal.aborted && "messageId" in source) lastEnded={at:performance.now(),messageId:source.messageId};
           }
         };
       };
@@ -289,6 +303,7 @@ export function playNarration(
 }
 
 export function stopNarration(): void {
+  lastEnded=undefined;
   paused = false;
   updateRate = undefined;
   const playback = activePlayback;

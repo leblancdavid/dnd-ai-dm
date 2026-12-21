@@ -8,7 +8,7 @@ import {preparationClarification} from "./story-readiness";
 import { blockedStations, missingStationInput } from "./story-route";
 import { locationEvidence, npcNames, npcPresence } from "./story-presence";
 import { actorMention, preparedSequence, subjectMatch, command, thwarted, checkSetback, causalResult, matchesAction, objectiveCommand, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence, introductionQuestion, introExchange, executesUnconfirmed, fasteningPassage, approachedFastening, nonEvent } from "./story-intent";
-import { climaxArea, direct, localContacts, observationSubject, oppositionAt, record, requestedServing } from "./story-director";
+import { climaxArea, direct, localContacts, observationSubject, oppositionAt, record, requestedServing, witnessedRequirement } from "./story-director";
 import { approachedSpeaker, caughtObjectFinding, helpAndAsk, helpExchange } from "./story-intent";
 import { validRescueCall } from "./story-benefits";
 import { pulledClear } from "./moving-items";
@@ -428,7 +428,10 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
         thwarted(evidence) || sentences.some(s => thwarted(s) && subjectMatch(intent, s))))
       return "Use blocked or denied for an ineffective command. For a realized objective include its exact result in the same outcome paragraph.";
     const branch = plan?.preparation?.branches?.find(b => matchesAction(intent,b.commands));
-    if (branch && actor && !/^(ask|persuade|negotiate|bargain|offer)$/.test(interpret(intent).verb) &&
+    // An exact engine-bound check can yield a separate sentence whose
+    // subject differs from the inspected object (e.g. a reflection).
+    const verifiedCheck=entry.status==="success" && proof?.(entry,intent,actorIds[entry.action]);
+    if (branch && actor && !verifiedCheck && !/^(ask|persuade|negotiate|bargain|offer)$/.test(interpret(intent).verb) &&
         !completedIntent(intent,entry.quote,actor)) return "Quote the acting hero completing the branch, or mark the attempt unfinished.";
     if (branch && thwarted(evidence)) return "A refusal or setback is not a completed branch. Use denied, blocked or failure.";
     if (entry.status === "success" && checkSetback(intent,evidence)) return "Success contradicts the stated setback.";
@@ -1292,7 +1295,7 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
       const subject=observationSubject(plan,memory,view,action.text);
       if(!subject) continue;
       const findings=plan.areas.find(a=>a.id===view.areaId)?.observations?.filter(o=>
-        (o.kind==="read" || (o.kind ?? "inspect")==="inspect") && !o.requires && !superseded(memory,o.finding) &&
+        (o.kind==="read" || (o.kind ?? "inspect")==="inspect") && witnessedRequirement(memory,view,o.requires) && !superseded(memory,o.finding) &&
         o.subjects.some(s=>command(s)===subject) && outcome.quote.endsWith(`. ${o.finding}`));
       if (findings?.length!==1) continue;
       const finding=findings[0].finding;

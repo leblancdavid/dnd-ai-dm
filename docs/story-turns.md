@@ -165,6 +165,52 @@ queue and synthesis time. Clip requests overlap playback; adding their
 durations overstates the wait. A completed split turn with no audio requests
 can indicate that scene sharing is off.
 
+### Playthrough diagnostics
+
+`apps/server/src/playthrough-log.ts` appends UTC daily files beside the
+database (`diagnostics/play-YYYY-MM-DD.jsonl`). They survive campaign restarts
+and are separate from campaign exports. Set `PLAYTHROUGH_LOG_DIR` to change
+the directory, or set it to an empty string to disable logging. Hosts can
+delete older daily files; there is no automatic expiry. Writes are best
+effort: disk failure or excessive backlog can drop events without stopping play.
+
+In PowerShell, from the repository root with the default database:
+
+```powershell
+Get-Content (Get-ChildItem data/diagnostics/play-*.jsonl | Sort-Object Name | Select-Object -Last 1).FullName -Tail 100 | ConvertFrom-Json | Format-Table at,event,id,elapsedMs,part,queueMs,synthesisMs,waitMs,gapMs
+```
+
+Group by hashed campaign and message `id`. Decisions have their own IDs.
+Compare `start` to `validated` for story work and `finish` for the full turn
+including shared playback. `generation` includes local processing; `requests`
+counts provider steps. Compare `request`, `first-text`, `usage`, `rejection`
+and `reset` within each phase. Rejection categories are hints, not verbatim
+errors. `audio` captures server queue, model and synthesis times when available;
+shared requests can refer to the same render. On shared DM playback, the
+browser reports `headersMs`, `bufferMs`, time still waiting for audio (`waitMs`)
+and time from the last clip ending to the next starting (`gapMs`). Filter
+`betweenMessages:true` separately: that interval can include player decisions.
+Browser events cannot measure speaker output. Pause and speed updates have no
+new gap. The diagnostic file excludes names, prose, tool arguments and tokens.
+
+### Guided split investigations
+
+For a group inspection plus travel, `inspectionSplit` accepts one authored
+Perception task only when it explicitly permits the companion observation.
+`sceneInvestigation` uses the same validated outcomes for simultaneous guided
+observations in a split scene. An inspection and an NPC reply can both yield
+discoveries. A required fact must already be witnessed by everyone in the
+scene before the turn; the other group's discoveries cannot unlock it.
+
+An all-deferred generated fallback can otherwise trap guided players in a
+loop. For a prepared opening with two groups, `sceneRecovery` can offer the
+original owner an exact retry or withdrawal of an untouched request. On
+startup, `resumeSceneRecovery` replaces only the unstarted generic fallback;
+never replace answered, timed or restricted menus. Withdrawal preserves the
+record and grants no finding. Unprepared requests may still require a model.
+Run `node --import tsx --test test/opening-round.integration.test.ts` from
+`apps/server` for both roll results, scene privacy, withdrawal and reunion.
+
 `POST /api/table/story/restart` always refreshes a prepared adventure before
 clearing progress, including requests from older clients. A missing catalog
 ID for a marked adventure blocks the restart. Custom campaigns keep their

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { CHRISTMAS_ADVENTURES, type SessionResponse, type TableState } from "@dnd/shared";
@@ -12,16 +13,32 @@ Object.assign(process.env,{
 });
 
 test("four seats can investigate and leave each prepared opening without a provider or a follow prompt",async t=>{
+  const logs=mkdtempSync(path.join(tmpdir(),"play-metrics-"));
+  process.env.PLAYTHROUGH_LOG_DIR=logs;
   const network=t.mock.method(globalThis,"fetch",async()=>{throw Error("Unexpected provider call");});
   const {app}=await import("../src/index");
-  const {getCampaignPlay}=await import("../src/db");
-  t.after(()=>app.close());
+  const {getCampaignPlay,saveCampaignPlay,getCharacters}=await import("../src/db");
+  const {trackActions}=await import("../src/story-state");
+  const {resumeSceneRecovery}=await import("../src/story-journey");
+  const {fallbackChoices}=await import("../src/story-round");
+  t.after(async()=>{
+    await app.close();
+    const lines=readdirSync(logs).flatMap(file=>readFileSync(path.join(logs,file),"utf8").trim().split("\n"));
+    rmSync(logs,{recursive:true,force:true});
+    assert.doesNotMatch(lines.join("\n"),/Ada|Clem|boot prints|offline-test|Bearer|Inspect the/);
+    const events=lines.map(line=>JSON.parse(line));
+    const local=events.find(e=>e.event==="validated" && e.localSplit);
+    assert.ok(local && events.some(e=>e.event==="message" && e.id===local.id));
+    assert.ok(events.some(e=>e.event==="recovery" && e.withdrawn));
+    assert.ok(!events.some(e=>e.event==="request"));
+  });
   async function api<T>(method:"GET"|"POST"|"PATCH",url:string,token?:string,payload?:object):Promise<T> {
     const r=await app.inject({method,url,headers:token ? {authorization:`Bearer ${token}`} : {},payload});
     assert.ok(r.statusCode<400,r.body);
     return r.body ? r.json() : undefined as T;
   }
-  for (const [iteration,entry] of [...CHRISTMAS_ADVENTURES,...CHRISTMAS_ADVENTURES.slice(0,2)].entries()) {
+  const pair=CHRISTMAS_ADVENTURES.slice(0,2);
+  for (const [iteration,entry] of [...CHRISTMAS_ADVENTURES,...pair,...pair,...pair].entries()) {
     const host=await api<SessionResponse>("POST","/api/campaigns",undefined,{
       preparedAdventure:entry.id,levelRange:{min:3,max:3},oneOffHours:1,storyLanguage:"children",
     });
@@ -49,12 +66,25 @@ test("four seats can investigate and leave each prepared opening without a provi
       if(travel) assert.ok(destination>=0,entry.title);
       if(travel && iteration>=CHRISTMAS_ADVENTURES.length) {
         const inspect=decision.suggestions.findIndex(s=>s.startsWith("Inspect the "));
+        const study=decision.suggestionSkills!.indexOf("perception");
+        const rolling=iteration>=CHRISTMAS_ADVENTURES.length+pair.length;
         assert.ok(inspect>=0);
         for (const [i,id] of decision.playerIds.entries())
-          await api("POST",`/api/table/decisions/${decision.id}/answer`,tokens.get(id),{kind:"suggestion",index:i===1?destination:inspect});
+          await api("POST",`/api/table/decisions/${decision.id}/answer`,tokens.get(id),{kind:"suggestion",index:i===1?destination:rolling && i===2?study:inspect});
         const follower=(await read()).play.session.decision!.rotation!.waitingFollowerIds[0];
         await api("POST",`/api/table/decisions/${decision.id}/follow`,tokens.get(follower),{leaderId:decision.playerIds[1]});
         await new Promise(resolve=>setImmediate(resolve));
+        if (rolling) {
+          const check=(await read()).play.session.decision!;
+          assert.equal(network.mock.callCount(),0,"request the prepared check locally");
+          assert.equal(check.skillCheck?.skill,"perception");
+          const start=performance.now();
+          const rng=t.mock.method(Math,"random",()=>iteration>=CHRISTMAS_ADVENTURES.length+2*pair.length ? .99 : .01);
+          await api("POST",`/api/table/decisions/${check.id}/answer`,tokens.get(decision.playerIds[2]),{kind:"roll"});
+          rng.mock.restore();
+          await new Promise(resolve=>setImmediate(resolve));
+          t.diagnostic(`${entry.title}: ${(performance.now()-start).toFixed(0)}ms from roll to split`);
+        }
         const split=await read();
         assert.equal(network.mock.callCount(),0,entry.title);
         assert.deepEqual(split.play.session.partyScenes?.map(s=>s.playerIds.length),[2,2]);
@@ -66,20 +96,65 @@ test("four seats can investigate and leave each prepared opening without a provi
         const area=split.plan!.areas[0];
         assert.deepEqual(options,[
           area.observations![4].commands![0],area.observations![5].commands![0],
-          split.plan!.mainStory.milestones[0].skillChallenges![0].commands![0],decision.suggestions[destination],
+          ...rolling?[]:[split.plan!.mainStory.milestones[0].skillChallenges![0].commands![0]],decision.suggestions[destination],
         ]);
         for(const id of split.play.session.decision!.playerIds)
         {
           const menu=(await api<TableState>("GET","/api/table",tokens.get(id))).play.session.decision!;
           assert.deepEqual(menu.suggestions,options);
-          assert.deepEqual(menu.suggestionSkills,[null,null,"perception",null]);
+          assert.deepEqual(menu.suggestionSkills,rolling?undefined:[null,null,"perception",null]);
           assert.ok(!("suggestionChecks" in menu));
         }
         assert.equal((await api<TableState>("GET","/api/table",tokens.get(follower))).play.session.decision?.suggestionSkills,undefined);
         assert.equal((await api<TableState>("GET","/api/table",tokens.get(follower))).play.session.decision?.question,null);
-        const catchUp=split.play.session.decision!;
+        let catchUp=split.play.session.decision!;
+        if (!rolling) {
+          const play=getCampaignPlay(host.state.campaign.id);
+          const party=getCharacters(host.state.campaign.id);
+          const actions=catchUp.playerIds.map((playerId,i)=>({playerId,actionId:randomUUID(),text:`Inspect the window ${i}`}));
+          trackActions(play.narrative!,area.name,{actions,results:[],party:true},
+            actions.map((a,action)=>({action,status:"deferred",quote:a.text})),undefined,false,false,catchUp.playerIds);
+          assert.equal(resumeSceneRecovery(play,party),undefined);
+          const d=play.session.decision!;
+          d.suggestions=fallbackChoices;
+          d.suggestionChecks=[null,null];
+          d.answers.push({playerId:catchUp.playerIds[0],input:{kind:"pass"}});
+          assert.equal(resumeSceneRecovery(play,party),undefined);
+          d.answers=[];
+          const recovery=resumeSceneRecovery(play,party)!;
+          assert.ok(recovery.playerId);
+          play.session.decision={...play.session.decision!,...recovery,partyPlayerIds:[],answers:[]};
+          saveCampaignPlay(host.state.campaign.id,play);
+          for (const count of [1,0]) {
+            const prompt=(await read()).play.session.decision!;
+            assert.match(prompt.suggestions[1],/^Withdraw my action:/);
+            const url=`/api/table/decisions/${prompt.id}/answer`;
+            const other=catchUp.playerIds.find(id=>id!==prompt.playerId)!;
+            const denied=await app.inject({method:"POST",url,headers:{authorization:`Bearer ${tokens.get(other)}`},payload:{kind:"suggestion",index:1}});
+            assert.equal(denied.statusCode,403);
+            await api("POST",url,tokens.get(prompt.playerId!),{kind:"suggestion",index:1});
+            const records=getCampaignPlay(host.state.campaign.id).narrative!.actions!;
+            assert.equal(records.filter(a=>a.status==="deferred").length,count);
+            assert.equal(records.filter(a=>a.status==="abandoned").length,2-count);
+          }
+          catchUp=(await read()).play.session.decision!;
+        }
+        if (rolling) {
+          for(const [index,id] of catchUp.playerIds.entries())
+            await api("POST",`/api/table/decisions/${catchUp.id}/answer`,tokens.get(id),{kind:"suggestion",index});
+          await new Promise(resolve=>setImmediate(resolve));
+          assert.equal(network.mock.callCount(),0,"resolve the witnessed inspection and conversation together");
+          const saved=getCampaignPlay(host.state.campaign.id);
+          assert.ok(saved.narrative!.actions!.slice(0,2).every(a=>a.status==="resolved"));
+          for (const o of area.observations!.slice(4,6)) {
+            const fact=saved.narrative!.ledger!.find(e=>e.quote===o.finding);
+            assert.deepEqual(new Set(fact?.witnesses),new Set(catchUp.playerIds));
+          }
+          catchUp=(await read()).play.session.decision!;
+          assert.equal(catchUp.suggestions.at(-1),options.at(-1));
+        }
         for(const id of catchUp.playerIds)
-          await api("POST",`/api/table/decisions/${catchUp.id}/answer`,tokens.get(id),{kind:"suggestion",index:options.length-1});
+          await api("POST",`/api/table/decisions/${catchUp.id}/answer`,tokens.get(id),{kind:"suggestion",index:catchUp.suggestions.length-1});
         const reunited=await read();
         const destinationArea=split.plan!.areas[1];
         assert.equal(reunited.play.session.partyScenes,undefined);

@@ -1,6 +1,6 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import { accessChallenge, authoredCheck, challengeId, heroStatus, investigationChallenge, recordedOutcomes } from "./story-benefits";
-import { observationSubject, pairedObservations, preparedObservation, publicInspection } from "./story-director";
+import { observationSubject, pairedObservations, preparedObservation, publicInspection, witnessedRequirement } from "./story-director";
 import { actorMention, approachedSpeaker, command, completedIntent, inspectionKey, interpret, matchesAction, nonEvent, objectiveCommand, situatedLook, subjectMatch, surveyRequest, words } from "./story-intent";
 import type { StoryUpdate } from "./story-memory";
 import { checkDisposition, clarificationDecision, controlSnapshot, openAction, superseded, unverifiedEnding } from "./story-state";
@@ -24,6 +24,8 @@ export function stationaryOpening(plan:CampaignPlan|null,areaId:string|null|unde
       (o.kind==="read" || o.kind==="inspect" || o.kind==="ask" && o.publicIntroduction));
   });
 }
+
+export const fallbackChoices=["Inspect the surroundings","Reconsider the plan"];
 
 export function unansweredQuote(actor:string,text:string) {
   return `${actor} pauses. The request “${text.trim().replace(/[.!?]+$/,"")}” is still unresolved.`;
@@ -267,13 +269,14 @@ function jointReading(area:Area,requests:string[]) {
 
 // Keep individual receipts for retry and withdrawal. Only shorten playback of
 // the exact all-deferred fallback, never a narrated obstacle or partial success.
-export function clarificationNarration(text:string,actions:SkillCheckRound["actions"],party:Character[],owner:string) {
-  if (!actions.length || !actions.some(a=>a.playerId===owner)) return;
+export function clarificationNarration(text:string,actions:SkillCheckRound["actions"],party:Character[],owner:string|null) {
+  if (!actions.length || owner!==null && !actions.some(a=>a.playerId===owner)) return;
   const names=actions.map(a=>{
     const hero=party.find(h=>h.playerId===a.playerId);
     return hero && characterNarrationName(hero,party);
   });
   if (names.some(n=>!n) || text!==actions.map((a,i)=>unansweredQuote(names[i]!,a.text)).join("\n\n")) return;
+  if (owner===null) return `${new Intl.ListFormat("en").format(names as string[])}, we’ll come back to your plans when we return here.`;
   const name=names[actions.findIndex(a=>a.playerId===owner)];
   return `Let’s pause here. ${name}, walk me through what you want to try first.`;
 }
@@ -456,7 +459,7 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
   for (const d of leads) {
     if (!d.fact || d===primary) continue;
     const subject=observationSubject(plan,snapshot,{areaId,location:area.name,witnesses:audience},actions[d.outcome.action].text);
-    if (!subject || !area.observations?.some(o=>!o.requires && o.finding===d.fact &&
+    if (!subject || !area.observations?.some(o=>witnessedRequirement(snapshot,{areaId,location:area.name,witnesses:audience},o.requires) && o.finding===d.fact &&
         (o.kind==="read" || (o.kind ?? "inspect")==="inspect") && o.subjects.some(s=>command(s)===subject))) return;
   }
   const outcomes=decisions.map(d=>d.outcome);

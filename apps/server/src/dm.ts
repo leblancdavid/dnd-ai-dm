@@ -56,7 +56,7 @@ import { actorMention, objectivePassage, command, followThrough, introductionQue
 import { bypassConsent, bypassDecision, clueDecision, compareHeardClues, comparisonQuestion, crossingDecision, footingTests, inspectControls, inspectPreview, keyClarification, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, puzzleQuestion, relatedRecollection, selectorTerms, socketClarification, socketDecision, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, sharedServing, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
 import { climaxArea, confrontationMenu, heardPuzzleFacts, localContacts, preparedObservation, puzzleLead, questionLead, requestedServing, witnessedReplies } from "./story-director";
-import { deferredOutcomes, interruptedExchange, sharedRequest, unansweredRound } from "./story-round";
+import { deferredOutcomes, fallbackChoices, interruptedExchange, sharedRequest, unansweredRound } from "./story-round";
 import { challengeAtVictory, rosterView } from "./story-roster";
 import { guardedMenu } from "./story-options";
 import { unavailableStations } from "./story-route";
@@ -1757,7 +1757,7 @@ export async function runDmTurn(args: SkillActions & {
                 inspection ? [`Look for marks on the ${inspection}`,"Inspect the surroundings"] :
                 puzzle ? ["Ask for a hint","Inspect the controls"] :
                 conversation ? ["Look for someone here who can answer","Inspect the surroundings"] :
-                ["Inspect the surroundings","Reconsider the plan"],suggestionChecks:[null,null],story:{outcomes}});
+                fallbackChoices,suggestionChecks:[null,null],story:{outcomes}});
             if (!result.ok) args.onToolRejection?.("ask_player",result.error ?? "Clarification rejected");
             promptRejected = !result.ok;
             return finish();

@@ -357,10 +357,11 @@ import { combatEvents, combatFallback, combatFalls, combatScene, consistentComba
 import { playerCombat, playerMessage } from "./combat-view";
 import { prepareCombatTravel } from "./combat-travel";
 import { earlierBattles, unavailableStations } from "./story-route";
-import { agreedTravel, arrive, explorationMenu, firstArrival, inspectionSplit, reunionTravel } from "./story-journey";
+import { agreedTravel, arrive, explorationMenu, firstArrival, inspectionSplit, reunionTravel, resumeSceneRecovery, sceneInvestigation, sceneRecovery } from "./story-journey";
 import { applyRoundEffects } from "./story-effects";
 import { clarificationNarration, stationaryOpening } from "./story-round";
 import { recoverOpening } from "./opening-recovery";
+import { closePlayLog, logPlay, measureGeneration, rejectionKind } from "./playthrough-log";
 import { syncSummonJournal } from "./summon-journal";
 import { settleStoppedTime } from "@dnd/rules-engine";
 import { advanceCounterspellChain, applyAttackReaction, canReact, canReleaseReadiedSpell, counterspellResponseSlots, finishMonsterCounterspell, monsterStats,
@@ -381,7 +382,7 @@ import { availableCover, heroStatus, stabilizationTarget, recordedStabilization,
 import { actionCheckId, mergeOutcomes, recoverAfterRound, selectedTerms, storyAdjudication, submitStoryRound } from "./story-adjudication";
 import { prepareMenu, currentOption } from "./story-options";
 import { campaignLobby } from "./campaign-lobby";
-import { blockAfterDeath, liveVictory, pendingRelease, releaseDecision, victoryInstruction } from "./story-state";
+import { blockAfterDeath, liveVictory, pendingRelease, releaseDecision, victoryInstruction, withdrawIntent } from "./story-state";
 import { climaxBlock, earlierEncounterHere, storyProgression } from "./story-progression";
 import { bindCustody } from "./story-operations";
 import { consistencyError, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "./story-memory";
@@ -435,6 +436,7 @@ export const app = Fastify({
   },
 });
 
+app.addHook("onClose",async()=>{await closePlayLog();});
 const lan = process.argv.includes("--lan") ? localNetwork() : null;
 
 function listeningPort() {
@@ -584,7 +586,7 @@ function waitForNarration(message: ChatMessage, play: CampaignPlay): Promise<voi
     };
     // Fail open if the browser neither plays nor explicitly skips the passage.
     const words = narration.join(" ").split(/\s+/).length;
-    const timeout = setTimeout(finish, Math.max(120_000, words * 500 + 30_000));
+    const timeout = setTimeout(()=>{logPlay(campaignId,messageId,"timeout");finish();}, Math.max(120_000, words * 500 + 30_000));
     timeout.unref();
     const draft = narrationDrafts.get(campaignId);
     sharedNarration.set(campaignId, { messageId, finish, clip: draft?.messageId === messageId ? draft.clip : undefined });
@@ -598,6 +600,10 @@ function onlinePlayerIds(campaignId: string): string[] {
 }
 
 function broadcast(campaignId: string, event: TableEvent | ((client: ClientConnection) => TableEvent | null)): void {
+  if (typeof event!=="function" && event.type==="message") {
+    const m=event.message;
+    logPlay(campaignId,m.id,"message",{assistant:m.role==="assistant",tools:m.toolEvents.length,clips:m.narration?.length,updated:event.updated});
+  }
   const set = connections.get(campaignId);
   if (!set) return;
   for (const client of set) {
@@ -752,8 +758,8 @@ function canReadMessage(playerId: string, role: Player["role"], privateTo?: stri
 }
 
 function broadcastMessage(message: ChatMessage): void {
-  broadcast(message.campaignId, ({ playerId, role }) =>
-    canReadMessage(playerId, role, message.privateTo) ? { type: "message", message } : null);
+  // broadcast applies canReadMessage to each connection before delivery.
+  broadcast(message.campaignId, {type:"message",message});
 }
 
 function broadcastPlayerRoll(message: ChatMessage): void {
@@ -1255,8 +1261,10 @@ async function drainCombatNarration(campaignId: string, queue: CombatBeat[]): Pr
         const scene = play.narrative?.scenes.find((s) => s.location === location &&
           audience.length && audience.every((id) => s.witnesses.includes(id)));
         try {
+          const started=performance.now();
           prose = await narrateCombat(actions, recentStory, language, scene &&
             { location: scene.location, goal: scene.goal, danger: scene.danger });
+          logPlay(campaignId,batch[0][0].message.id,"combat",{elapsedMs:performance.now()-started,beats:batch.length});
         } catch (error) {
           app.log.warn(error, "Combat narration unavailable");
         }
@@ -1803,7 +1811,7 @@ async function resolveSecretAction(campaign: Campaign, play: CampaignPlay, playe
   try {
     const context = createToolContext(campaign, players, party, actor, actor.characterId, play.session.difficulty);
     const { ability_check, saving_throw, roll_dice } = buildTools(context);
-    ({ text, toolEvents } = await runDmTurn({
+    ({ text, toolEvents } = await measureGeneration(campaign.id,action.id,"private",runDmTurn,{
       history: [
         ...getMessages(campaign.id).filter(({ id, privateTo, toolEvents }) => id !== action.id &&
           (!privateTo || privateTo.includes(actor.id)) &&
@@ -1843,6 +1851,8 @@ function recoverStoryTurn(campaignId: string) {
   if (!turn) return;
   const delivered = getMessage(campaignId, turn.id);
   const play = delivered ? getCampaignPlay(campaignId) : turn.play ?? getCampaignPlay(campaignId);
+  if (!delivered || turn.next && !play.session.decision)
+    logPlay(campaignId,turn.id,"recovery",{delivered:!!delivered,validated:turn.phase==="validated"});
   if (turn.next && play.session.status === "active" && !campaignConclusion(play) && !getCombat(campaignId)?.active &&
       !play.session.decision && openDecision(play, turn.next.input, getPlayers(campaignId), turn.next.automatic)) {
     const { purpose, focus, situation } = turn.next;
@@ -1896,6 +1906,9 @@ async function runTurnChain(
 ): Promise<void> {
   if (resolving.has(campaignId)) return;
   const aftermath = typeof request === "object" ? request?.outcome : undefined;
+  const started=performance.now();
+  const messageId = pendingStoryTurn(campaignId)?.id ?? newId();
+  logPlay(campaignId,messageId,"start",{actions:skillRound?.actions.length,rolls:skillRound?.results.length,split:!!scene,aftermath:!!aftermath});
   const initialInstruction = typeof request === "string" ? request : request ? [
     "Combat just ended. Pick up in the same scene from the recorded outcome and final combat actions.",
     "In a short scene, show what actually stopped the fight and what lingers a moment later. Use a concrete sensory detail from the setting, then show an immediate consequence for the people, place, or objective. If the record doesn't say why fighting stopped, describe the pause without inventing a surrender, escape, or death.",
@@ -1959,7 +1972,6 @@ async function runTurnChain(
     let stagedSkillCheck: PlayerDecision["skillCheck"];
 
     let stagedScenes: PartyScenes | undefined;
-    const messageId = pendingStoryTurn(campaignId)?.id ?? newId();
     const currentScene = play.session.partyScenes?.[0];
     const restricted = currentScene && rosterIds(players).some((id) => !currentScene.playerIds.includes(id)) ? currentScene.playerIds : undefined;
     const shareScene = !!(restricted && play.session.shareSceneNarration && sharesNarration(play.session) && !secretActions.length);
@@ -2029,16 +2041,20 @@ async function runTurnChain(
     const battleWon = requiredBattle && wonStoryClimax(campaignId);
     const storyStages = play.plan ? campaignStoryStages(play.plan, progress) : undefined;
     const localSeats = !followers?.length || stationaryOpening(play.plan,view.areaId,skillRound);
-    const split = !env.mock && !currentScene && !before?.active && !aftermath && !conclusion && !battleWon &&
-      !secretActions.length && answeredDecision && !answeredDecision.targeted && skillRound
+    const splitPlan = !env.mock && !currentScene && !before?.active && !aftermath && !conclusion && !battleWon &&
+      !secretActions.length && skillRound && (answeredDecision ? !answeredDecision.targeted : skillRound.results.length===1)
       ? inspectionSplit(play,party,rosterIds(players),skillRound) : undefined;
+    const split=splitPlan?.scenes ? splitPlan : undefined;
+    const investigation=!env.mock && currentScene && scene===currentScene.location && !before?.active && !aftermath &&
+      !conclusion && !battleWon && !secretActions.length && skillRound && answeredDecision && !answeredDecision.targeted
+      ? sceneInvestigation(play,party,skillRound) : undefined;
     const adjudication = storyAdjudication({
       plan: play.plan, progress, memory: play.narrative, view, party, round: skillRound, stages: storyStages ?? [],
       victory: !restricted && (!requiredBattle || battleWon),
       allowInspection: !currentScene && !restricted && !battleWon && localSeats,
-      preparedInspection: split ? (entry,intent,id,operation)=>!operation && split.together.includes(entry.action) &&
+      preparedInspection: split ? (entry,intent,id,operation)=>!operation && split.inspections.includes(entry.action) &&
         skillRound?.actions[entry.action]?.text===intent && skillRound.actions[entry.action].playerId===id &&
-        entry.status==="resolved" && entry.quote===split.story.outcomes[entry.action].quote : undefined,
+        entry.status===split.story.outcomes[entry.action].status && entry.quote===split.story.outcomes[entry.action].quote : investigation?.proof,
     });
     const {actors: actingNames, resolved: resolvedPuzzles, alreadyDone} = adjudication;
     const progression=play.plan && storyProgression(play.plan,play.narrative,new Set(resolvedPuzzles),view.areaId,battleWon);
@@ -2207,6 +2223,7 @@ async function runTurnChain(
       },
       resetDraft: () => {
         if (!hold || released || storyUpdate || updatedProgress || stagedScenes || stagedSkillCheck || stagedDecision || journal.operations.length) return false;
+        logPlay(campaignId,messageId,"reset");
         draftText = "";
         warmingFirstLine = false;
         warmedLine = undefined;
@@ -2277,20 +2294,30 @@ async function runTurnChain(
     let stagedHandoff: string | undefined;
     let usedCover: string | undefined;
     const localSplit = () => {
-      if (!split || !validSceneRoster(split.scenes,players) || unverifiedEnding(split.text)) return;
-      const proposal=adjudication.decision(split.input,{text:split.text,story:split.story,
+      if (splitPlan?.roll?.plannedCheck) {
+        const hero=party.find(h=>h.playerId===splitPlan.roll.playerId);
+        if (hero && !stageExplorationCheck(hero.id,splitPlan.roll.plannedCheck))
+          return {text:"",toolEvents:[],missingOutcome:false,promptRejected:false};
+      }
+      const local=split ?? investigation;
+      if (!local || split && !validSceneRoster(split.scenes,players) || unverifiedEnding(local.text)) return;
+      const proposal=adjudication.decision(local.input,{text:local.text,story:local.story,
         clarify:false,guide:false,previous:decisionKey(answeredDecision?.question ?? "")});
-      if (!proposal.ok || adjudication.missing(split.text,proposal.story).length) return;
+      if (!proposal.ok || adjudication.missing(local.text,proposal.story).length) {
+        logPlay(campaignId,messageId,"rejection",{local:true,...(proposal.ok?{missing:true}:rejectionKind(proposal.error))});
+        return;
+      }
       const check=structuredClone(play);
-      setPartyScenes(check.session,split.scenes,players);
+      if (split) setPartyScenes(check.session,split.scenes,players);
       if (!openDecision(check,proposal.input,players)) return;
-      stagedScenes=split.scenes;
+      stagedScenes=split?.scenes;
       stagedDecision=proposal.input;
       storyUpdate=proposal.story;
-      onEvent({type:"text",value:split.text});
-      return {text:split.text,toolEvents:[],missingOutcome:false,promptRejected:false};
+      onEvent({type:"text",value:local.text});
+      return {text:local.text,toolEvents:[],missingOutcome:false,promptRejected:false};
     };
-    const result = initialInstruction && (localSplit() ?? await runDmTurn({
+    const localResult=initialInstruction ? localSplit() : undefined;
+    const result = initialInstruction && (localResult ?? await measureGeneration(campaignId,messageId,"main",runDmTurn,{
       recordOutcomes,
       localCheck: !currentScene && !secretActions.length && localSeats,
       previousDecisionKey: decisionKey(answeredDecision?.question ?? ""),
@@ -2360,7 +2387,7 @@ async function runTurnChain(
         storyUpdate = { ...storyUpdate, ...story };
         stagedDecision = input;
         stagedHandoff = handoff;
-        if (story?.outcomes?.length && skillRound && !handoff && !stagedScenes && !move && !rejectedEnding &&
+        if (story?.outcomes?.some(o=>o.status!=="deferred") && skillRound && !handoff && !stagedScenes && !move && !rejectedEnding &&
             !unverifiedEnding(draftText) && !adjudication.missing(draftText, storyUpdate).length)
           releaseThrough(draftText.trimEnd().length);
         return null;
@@ -2540,7 +2567,7 @@ async function runTurnChain(
       try {
         if (leadIn) onEvent({ type: "text", value: "\n\n" });
         else draftText = "";
-        const outcome = await runDmTurn({
+        const outcome = await measureGeneration(campaignId,messageId,"repair",runDmTurn,{
           ...turn,
           recordOutcomes,
           scene: (stagedScenes ?? play.session.partyScenes)?.[0],
@@ -2673,7 +2700,7 @@ async function runTurnChain(
             // operation or commit an ending without its spoken evidence.
             let verified=false;
             try {
-              const coda=await runDmTurn({
+              const coda=await measureGeneration(campaignId,messageId,"ending",runDmTurn,{
                 context,plan:play.plan,memory:nextMemory,battleWon,progress:turn.progress,
                 storyDetail:turn.storyDetail,storyLanguage:turn.storyLanguage,
                 history:[...history.filter(m=>!m.privateTo),dmMessage(campaignId,finalResult.text)],
@@ -2695,6 +2722,23 @@ async function runTurnChain(
             }
           }
         }
+      }
+    }
+    // Keep the individual receipts in narrative memory. Do not publish them
+    // as dialogue, including when the next prompt belongs to another scene.
+    if (skillRound && (scheduledHandoff || stagedDecision) && !stagedSkillCheck &&
+        !finalResult.toolEvents.length && storyUpdate?.outcomes?.length===skillRound.actions.length &&
+        storyUpdate.outcomes.every(o=>o.status==="deferred")) {
+      const clarification=clarificationNarration(finalResult.text,skillRound.actions,party,
+        scheduledHandoff ? null : stagedDecision!.playerId ?? skillRound.actions[0]?.playerId);
+      if (clarification) {
+        if (!scheduledHandoff && currentScene && nextMemory && !secretActions.length) {
+          const recovery=sceneRecovery({...play,narrative:nextMemory},party);
+          if (recovery?.playerId) stagedDecision=recovery;
+        }
+        finalResult.text=clarification;
+        narration=storyNarration(clarification);
+        logPlay(campaignId,messageId,"clarification",{handoff:!!scheduledHandoff});
       }
     }
     if (hold && finalResult.text) {
@@ -2739,7 +2783,7 @@ async function runTurnChain(
             stagedDecision = prompt;
             return null;
           });
-          const handoff = await runDmTurn({
+          const handoff = await measureGeneration(campaignId,messageId,"handoff",runDmTurn,{
             ...turn,
             memory: nextMemory ?? play.narrative,
             scene: incoming,
@@ -2763,6 +2807,9 @@ async function runTurnChain(
         }
       }
       const transition = [bridge, unverifiedEnding(handoffText) ? "" : handoffText].filter(Boolean).join("\n\n");
+      const recovery=sceneRecovery({...play,narrative:nextMemory ?? play.narrative,
+        session:{...play.session,partyScenes:nextScenes}},party);
+      if (recovery?.playerId) stagedDecision=recovery;
       handoffMessage = { ...dmMessage(campaignId, transition, storyNarration(transition)), privateTo: incoming.playerIds };
     }
 
@@ -2792,11 +2839,6 @@ async function runTurnChain(
       }
     }
     if (finalResult.text || finalResult.toolEvents.length > 0 || checkAnnouncement) {
-      if (skillRound && stagedDecision?.playerId && !checkAnnouncement && !finalResult.toolEvents.length &&
-          storyUpdate?.outcomes?.every(o=>o.status==="deferred")) {
-        const clarification=clarificationNarration(finalResult.text,skillRound.actions,party,stagedDecision.playerId);
-        if (clarification) narration=storyNarration(clarification);
-      }
       const text = [finalResult.text, checkAnnouncement].filter(Boolean).join("\n\n");
       if (checkAnnouncement) narration.push(...storyNarration(checkAnnouncement));
       const message: ChatMessage = {
@@ -2811,6 +2853,8 @@ async function runTurnChain(
         message.sharedScene = true;
         if (handoffMessage) handoffMessage.sharedScene = true;
       }
+      logPlay(campaignId,messageId,"validated",{run:play.session.storyRun ?? 1,elapsedMs:performance.now()-started,
+        clips:narration.length,handoff:!!handoffMessage,check:!!checkAnnouncement,localSplit:!!localResult});
       playback = waitForNarration(shareScene && handoffMessage ? handoffMessage : message, getCampaignPlay(campaignId));
       if (playback) broadcastTurn(campaignId);
       const knowledgeChanged = characterKnowledge !== play.characterKnowledge;
@@ -2867,7 +2911,7 @@ async function runTurnChain(
       try {
         if (choice && openDecision(promptPlay,choice,players) && !repeatsAnsweredDecision(answeredDecision,promptPlay.session.decision!))
           stagedDecision = choice;
-        else await runDmTurn({
+        else await measureGeneration(campaignId,messageId,"prompt",runDmTurn,{
           ...turn,
           memory: nextMemory ?? play.narrative,
           scene: nextScene,
@@ -2909,6 +2953,7 @@ async function runTurnChain(
       }
     }
   } catch (error) {
+    logPlay(campaignId,messageId,"error",{elapsedMs:performance.now()-started});
     app.log.error(error);
     if (openingCombat && getCombat(campaignId)?.active) {
       const opening = dmMessage(campaignId, openingCombat, storyNarration(openingCombat));
@@ -2924,6 +2969,7 @@ async function runTurnChain(
     pendingVoiceWarmup.delete(campaignId);
     narrationDrafts.delete(campaignId);
     sharedNarration.get(campaignId)?.finish();
+    logPlay(campaignId,messageId,"finish",{elapsedMs:performance.now()-started});
     releaseTurn(campaignId);
     broadcastState(campaignId);
   }
@@ -3268,7 +3314,17 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
   if (!text) return reply.code(404).send({ error: "There is no story narration for this passage." });
 
   const timing:NarrationTiming = {};
+  const started=performance.now();
+  const report=(ok:boolean)=> {
+    if ("messageId" in source) logPlay(auth.campaign.id,source.messageId,"audio",{
+      part:source.part,prefetch,ok,elapsedMs:performance.now()-started,characters:text.length,
+      cached:timing.source==="cache",shared:timing.source==="shared",queueMs:timing.queueMs,
+      modelMs:timing.modelMs,synthesisMs:timing.synthesisMs,
+    });
+  };
   const audio = renderNarration("preview" in source ? text : spokenNames(text, play.plan, play.narrative?.pronunciations), voice, { prefetch,timing });
+  if (audio) void audio.then(()=>report(true),()=>report(false));
+  else report(false);
   if (!audio) return reply.code(503).send({ error: "The host’s narrator is busy. Try again in a moment." });
   if (prefetch) {
     // The playback request shares the same in-flight render, or gets the
@@ -3295,7 +3351,11 @@ app.post("/api/table/narration/clip", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
   if (auth.player.role !== "dm") return reply.code(403).send({ error: "Only the DM can share playback progress." });
-  const clip = z.object({
+  const {metrics,...clip} = z.object({
+    metrics:z.object({
+      gapMs:z.number().nonnegative().optional(),betweenMessages:z.boolean(),
+      headersMs:z.number().nonnegative(),bufferMs:z.number().nonnegative(),waitMs:z.number().nonnegative(),
+    }).optional(),
     messageId: z.string().min(1).max(128),
     part: z.number().int().nonnegative(),
     durationMs: z.number().positive().max(120_000),
@@ -3303,6 +3363,7 @@ app.post("/api/table/narration/clip", async (request, reply) => {
     rate: z.union([z.literal(0), z.number().min(.75).max(1.5)]).optional(),
   }).refine(value => (value.offsetMs ?? 0) <= value.durationMs).parse(request.body);
   const { id } = auth.campaign;
+  logPlay(id,clip.messageId,"playback",{part:clip.part,durationMs:clip.durationMs,paused:clip.rate===0,...metrics});
   const playback = sharedNarration.get(id);
   const draft = narrationDrafts.get(id);
   const active = playback?.messageId === clip.messageId ? playback
@@ -4043,6 +4104,8 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
 }
 
 function finishDecision(campaignId: string, play: CampaignPlay, decision: PlayerDecision, timeExpired = false): void {
+  const start=performance.now();
+  logPlay(campaignId,decision.id,"decision",{run:play.session.storyRun ?? 1,answers:decision.answers.length,timeExpired,split:!!decision.scene});
   const players = new Map(getPlayers(campaignId).map((player) => [player.id, player]));
   const answers = new Map(decision.answers.map((answer) => [answer.playerId, answer]));
   const timedOutPlayerIds: string[] = [];
@@ -4148,6 +4211,24 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
   if (actions.length) {
     const party = getCharacters(campaignId);
     const roster=[...players.values()],seats=rosterIds(roster);
+    // Compare against a freshly derived owner-only prompt before changing
+    // anything. Keep the original action and its evidence in the ledger.
+    if (decision.scene && decision.playerId && actions.length===1 && actions[0].suggestionIndex===1 &&
+        !timeExpired && !secretActions.length && !getCombat(campaignId)?.active && !pendingStoryTurn(campaignId)) {
+      const recovery=sceneRecovery(play,party);
+      const copy=structuredClone(play);
+      const witnesses=copy.session.partyScenes?.[0].playerIds;
+      if (recovery?.playerId===decision.playerId && recovery.scene===decision.scene &&
+          recovery.question===decision.question && recovery.suggestions[1]===actions[0].text &&
+          witnesses && copy.narrative && withdrawIntent(copy.narrative,decision.playerId,actions[0].text,witnesses)) {
+        const next=sceneRecovery(copy,party);
+        if (next && openDecision(copy,next,roster)) {
+          commitPlayUpdate(campaignId,copy,messages);
+          logPlay(campaignId,decision.id,"recovery",{withdrawn:true});
+          return;
+        }
+      }
+    }
     const travel=group && !timeExpired && !decision.targeted && !secretActions.length &&
       !getCombat(campaignId)?.active && !campaignConclusion(play) && !pendingStoryTurn(campaignId) &&
       (decision.scene ? reunionTravel(play,party,seats,decision.scene,actions,followers) :
@@ -4174,6 +4255,7 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
         recap?.reminder,next?.question ?? recap?.question].filter(Boolean).join("\n\n");
       messages.push(dmMessage(campaignId,content,storyNarration(content)));
       commitPlayUpdate(campaignId,play,messages,travel.character);
+      logPlay(campaignId,messages.at(-1)!.id,"travel",{elapsedMs:performance.now()-start,reunion:!!decision.scene});
       return;
     }
     const view = viewpoint(play.plan, campaignProgress(play).currentAreaId, party, play.session.partyScenes?.[0]);
@@ -7976,6 +8058,13 @@ app.addHook("onReady", async () => {
   for (const { id } of listCampaigns()) {
     recoverStoryTurn(id);
     const play=getCampaignPlay(id);
+    if (play.session.decision?.scene && !pendingStoryTurn(id) && !getCombat(id)?.active && !campaignConclusion(play)) {
+      const recovery=resumeSceneRecovery(play,getCharacters(id));
+      if (recovery && openDecision(play,recovery,getPlayers(id))) {
+        commitPlayUpdate(id,play,[]);
+        logPlay(id,play.session.decision.id,"recovery",{resume:true});
+      }
+    }
     if (emptyAutomaticDecision(play.session.decision) && !play.session.decision?.suggestions.length &&
         play.narrative?.actions?.some(a=>a.status==="interrupted") && !pendingStoryTurn(id) &&
         !getCombat(id)?.active && !campaignConclusion(play)) {

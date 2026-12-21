@@ -1106,6 +1106,18 @@ export function clarificationDecision(memory:NarrativeMemory|undefined,location:
     : `${name}, for “${label}”, what single step should happen first? You can also withdraw the unfinished request.`;
   return {playerId:entry.playerId,question,suggestions:[withdrawal(entry,records)],suggestionChecks:[null]};
 }
+// Guided players cannot type the cancellation printed in the journal.
+// Only offer an exact retry when it reuses this untouched action's identity.
+export function guidedRecovery(memory:NarrativeMemory,location:string,witnesses:string[],eligible:string[]) {
+  const entry=memory.actions?.find(a=>a.location===location && sameAudience(a,witnesses) &&
+    eligible.includes(a.playerId) && untouched(a) && !explicitSetting(a) && a.intent.length<=130 &&
+    deferredRetry(memory,a.playerId,location,witnesses,a.intent)===a.actionId);
+  if (!entry) return;
+  const cancel=withdrawal(entry,memory.actions!);
+  return {playerId:entry.playerId,scene:location,question:`Do you want to try “${entry.intent}” again or leave it for now?`,
+    suggestions:[entry.intent,cancel],suggestionChecks:[null,null]};
+}
+
 export function pendingDecision(memory:NarrativeMemory|undefined,witnesses:string[],eligible:string[]) {
   const entry=memory?.actions?.find(a=>canWithdraw(a) &&
     eligible.includes(a.playerId) && witnesses.includes(a.playerId) &&

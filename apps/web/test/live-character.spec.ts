@@ -3137,7 +3137,12 @@ test("a local table reveals prose with DM audio and waits for it before showing 
     await expect(viewer.getByText(/Estrel is a world with wide seas/)).toHaveCount(0);
     await expect(viewer.getByRole("region", { name: "What do you do first?" })).toBeHidden();
   }
+  const measured=dm.waitForRequest(r=>r.url().endsWith("/api/table/narration/clip") &&
+    r.postDataJSON().part===1 && !!r.postDataJSON().metrics);
   allowOpeningAudio.resolve();
+  const metrics=(await measured).postDataJSON().metrics;
+  expect(metrics.betweenMessages).toBe(false);
+  for (const key of ["gapMs","waitMs","headersMs","bufferMs"]) expect(metrics[key]).toBeGreaterThanOrEqual(0);
   for (const { viewer } of players) {
     const answer = viewer.getByRole("button", { name: "Ask Mara about the town" });
     await expect(answer).toBeVisible();

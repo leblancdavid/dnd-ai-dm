@@ -51,6 +51,14 @@ export function observationSubject(plan:CampaignPlan,memory:NarrativeMemory|unde
   return item;
 }
 
+// A second discovery in one round must be earned before the round began.
+// A simultaneous action or another group's knowledge cannot unlock it.
+export function witnessedRequirement(memory:NarrativeMemory|undefined,view:View,requires?:string) {
+  return !requires || (!!view.witnesses.length && !superseded(memory,requires) &&
+    !!memory?.ledger?.some(e=>e.kind==="discovery" && e.areaId===view.areaId && e.quote===requires &&
+      view.witnesses.every(id=>e.witnesses.includes(id))));
+}
+
 function visibleObservation(area:CampaignPlan["areas"][number],text:string) {
   const request=text.trim().replace(/[.!]$/,"").toLowerCase();
   // A landmark can distinguish two copies of a document. Only collapse
@@ -375,8 +383,8 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
       suggestions:lead ? [lead,"Discuss the next step"] : ["Discuss the next step"],suggestionChecks:lead ? [null,null] : [null],
       story:{outcomes:[{action:0,status:"resolved" as const,quote:text}]}}};
   }
-  const unchanged=(kind==="read" || kind==="ask" && publicIntroduction) &&
-    !requires && !recall && choices[0].readableAfter;
+  const unchanged=!recall && ((!requires && (kind==="read" || kind==="inspect" || kind==="ask" && publicIntroduction)) ||
+    (requires && heard && (kind==="inspect" || kind==="ask"))) && choices[0].readableAfter;
   if (!decisionKey(question) || unverifiedEnding([finding,question,...suggestions].join(" ")) || superseded(memory, finding) ||
       memory?.ledger?.some(e => e.areaId === areaId && ((!recall && e.quote === finding) ||
         e.kind === "branch" && !(unchanged && unchanged.includes(e.subject)) || e.kind === "combat")) ||

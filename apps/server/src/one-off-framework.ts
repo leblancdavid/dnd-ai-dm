@@ -180,11 +180,11 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
       question:"What stands out to you?",suggestions:[ask,travel]},
     {kind:"inspect",reaction:s.reactions[1],subjects:[object],commands:[inspect],finding,
       question:`What do you make of the ${detail}?`,suggestions:[explore,travel]},
-    {kind:"inspect",subjects:[curiosity],commands:[explore],finding:extra,
+    {kind:"inspect",readableAfter:[detail],subjects:[curiosity],commands:[explore],finding:extra,
       question:`What do you make of the ${subject}?`,suggestions:[closer,inquire]},
-    {kind:"inspect",requires:extra,subjects:[subject],commands:[closer],finding:observation,
+    {kind:"inspect",requires:extra,readableAfter:[detail],subjects:[subject],commands:[closer],finding:observation,
       question:`What might explain that?`,suggestions:[inquire,travel]},
-    {kind:"ask",requires:extra,subjects:[guide,subject],commands:[inquire],finding:`${guide} says, “${reply}”`,
+    {kind:"ask",requires:extra,readableAfter:[detail],subjects:[guide,subject],commands:[inquire],finding:`${guide} says, "${reply}"`,
       question:`What do you want to check next?`,suggestions:[closer,travel]}];
   const areas:Area[]=[startArea];
   const puzzles:Blueprint["preparation"]["puzzles"]=[];
@@ -290,7 +290,7 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
       encounters:hours===1 ? [investigate,finale] : hours===2 ? [finale,investigate] : [...fights,finale],
       mainStory:{conflict:s.truth,stakes:s.loss,milestones:[{areaId:stations[0].id,objective:s.quest,
         clue:{revelation:s.truth,discovery:s.discovery,fallback:"The keeper can describe what happened if asked."},
-        skillChallenges:[{areaId:"start",commands:[study],check,parallelObservations:[ask,read],sharedMiss:`The finer details escape notice.`,
+        skillChallenges:[{areaId:"start",commands:[study],check,parallelObservations:[ask,read,explore],sharedMiss:`The finer details escape notice.`,
           trigger,success,setback:failure},
           {areaId:"final",commands:["Secure the snow sack"],trigger:"A snow sack sways beside the screen.",
             check:{skill:"athletics",dc:10,reason:"Secure the heavy snow sack."},success:"The sack swings safely against the wall.",setback:"Snow dusts the floor, leaving the way clear."}]}],

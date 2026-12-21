@@ -30,6 +30,8 @@ test("only a complete clarification fallback gets a single spoken prompt",()=>{
   const actions=party.map((h,i)=>({playerId:h.playerId!,text:i?"Read the log":"Inspect the pier"}));
   const text=deferredOutcomes(actions,["Ada","Ben"]).map(o=>o.quote).join("\n\n");
   assert.match(clarificationNarration(text,actions,party,actions[1].playerId)!,/Ben, walk me through/);
+  assert.match(clarificationNarration(text,actions,party,null)!,/Ada and Ben, we’ll come back/);
+  assert.equal(clarificationNarration(`${text}\n\nThe pier collapses.`,actions,party,null),undefined);
   assert.equal(clarificationNarration(`${text}\n\nThe pier collapses.`,actions,party,actions[1].playerId),undefined);
 });
 
@@ -157,7 +159,8 @@ test("interrupted public investigations recover the original failed check only w
     play.session.status="active";
     play.session.decision={id:"resume",automatic:true,partyPlayerIds:ids.slice(0,3),playerId:null,
       question:"What next?",suggestions:[],answers:[]};
-    const actions=[...task.parallelObservations!,task.commands![0]].map((text,i)=>({
+    const [ask,read]=area.observations!;
+    const actions=[ask.commands![0],read.commands![0],task.commands![0]].map((text,i)=>({
       text,playerId:ids[i],characterId:party[i].id,actionId:`act-${i}`}));
     const summary="Recorded failed check";
     const memory=emptyMemory();
@@ -442,7 +445,7 @@ test("after a closer look offer only available public leads, even on a mixed rol
     area.observations=area.observations!.filter(o=>o.kind!=="ask");
     const withoutGuide=next();
     assert.ok(withoutGuide?.kind==="decision");
-    assert.deepEqual(withoutGuide.prompt.suggestions,["Read the notice"]);
+    assert.deepEqual(withoutGuide.prompt.suggestions,["Read the notice",area.observations.find(o=>o.readableAfter && o.kind==="inspect")!.commands![0]]);
   }
 });
 

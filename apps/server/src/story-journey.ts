@@ -5,8 +5,9 @@ import { pairedObservations, preparedObservation, record } from "./story-directo
 import { arrivalDescription } from "./story-roster";
 import { arrivalForDetail, characterNarrationName } from "./story-narration";
 import { partyTravelCommand } from "./story-player-choice";
+import { fallbackChoices, informationRound, proofFor } from "./story-round";
 import { blockedStations, moveCargo } from "./story-route";
-import { emptyMemory, openAction, settledPuzzles, superseded, witnessTravel } from "./story-state";
+import { emptyMemory, guidedRecovery, openAction, settledPuzzles, superseded, witnessTravel } from "./story-state";
 import { arrivalBrief } from "./turn-brief";
 import { writtenClue } from "./story-puzzles";
 
@@ -18,14 +19,16 @@ type Follow={playerId:string;leaderId:string|null};
 export function inspectionSplit(play:CampaignPlay,party:Character[],seats:string[],round:SkillCheckRound) {
   const {plan,progress,narrative}=play;
   const {actions,followers=[],results}=round;
-  if (!plan || !progress || !narrative || !round.party || results.length || actions.length!==3 ||
+  const checks=actions.filter(a=>a.plannedCheck);
+  if (!plan || !progress || !narrative || !round.party || checks.length>1 || results.length>checks.length || actions.length!==3 ||
       progress.currentAreaId!==plan.openingAreaId || progress.explorationSpells?.length ||
-      actions.some(a=>a.plannedCheck || a.operation || !a.actionId) ||
+      actions.some(a=>a.operation || !a.actionId) ||
       new Set([...actions,...followers].map(a=>a.playerId)).size!==seats.length ||
       seats.length!==actions.length+followers.length ||
       seats.some(id=>![...actions,...followers].some(a=>a.playerId===id)) ||
       followers.some(f=>f.leaderId!==null && !actions.some(a=>a.playerId===f.leaderId)) ||
-      narrative.actions?.some(r=>openAction(r) && (r.status!=="pending" || r.conflict || r.check ||
+      narrative.actions?.some(r=>openAction(r) && (r.status!=="pending" || r.conflict ||
+        r.check && !results.some(result=>result.playerId===r.playerId && r.check===result.summary.slice(0,400)) ||
         !actions.some(a=>a.actionId===r.actionId && a.playerId===r.playerId && a.text===r.intent)))) return;
   const from=plan.areas.find(a=>a.id===progress.currentAreaId);
   const moves=actions.flatMap((a,index)=>plan.areas.filter(area=>partyTravelCommand(a.text,area.name))
@@ -36,18 +39,33 @@ export function inspectionSplit(play:CampaignPlay,party:Character[],seats:string
   if (!edge || progress.visitedAreaIds.includes(to.id) || narrative.scenes.some(s=>s.location===to.name) ||
       !checkedRoute(play,party,seats,[leader])?.ok) return;
   const inspectors=actions.filter(a=>a!==leader);
+  const ordinary=inspectors.filter(a=>!a.plannedCheck);
+  if (leader.plannedCheck) return;
   if (!from.observations?.some(o=>o.kind==="inspect" && !o.requires &&
-      inspectors.every(a=>o.commands?.includes(a.text)))) return;
+      ordinary.every(a=>o.commands?.includes(a.text)))) return;
   const name=(id:string)=>characterNarrationName(party.find(h=>h.playerId===id)!,party);
   const snapshot={...narrative,actions:narrative.actions?.filter(r=>r.actionId!==leader.actionId)};
-  const pair=pairedObservations(plan,from.id,snapshot,inspectors,inspectors.map(a=>name(a.playerId)),seats);
-  if (!pair || !("together" in pair.prompt.story.outcomes[0])) return;
+  const names=inspectors.map(a=>name(a.playerId));
+  const checked=checks.at(0);
+  if (checked) {
+    const task=authoredCheck(plan,from.id,checked.text);
+    if (!task || task.check.skill!=="perception" || task.check.skill!==checked.plannedCheck?.skill ||
+        task.check.dc!==checked.plannedCheck.dc || task.check.reason!==checked.plannedCheck.reason ||
+        !task.commands?.includes(checked.text) || !task.parallelObservations?.includes(ordinary[0].text) ||
+        !investigationLeads({...play,narrative:{...snapshot,actions:snapshot.actions?.filter(r=>r.actionId!==checked.actionId)}},seats)?.get(checked.text)) return;
+    if (!results.length) return {roll:checked};
+    if (results[0].playerId!==checked.playerId || results[0].skill!==task.check.skill) return;
+  }
+  const pair=checked ? informationRound(plan,from.id,snapshot,{actions:inspectors,results,party:true},names,seats)
+    : pairedObservations(plan,from.id,snapshot,inspectors,names,seats);
+  const receipts=pair?.prompt.story.outcomes;
+  if (!pair || receipts?.length!==2 || !checked && !("together" in receipts[0])) return;
   const leaving=[leader.playerId,...followers.filter(f=>f.leaderId===leader.playerId).map(f=>f.playerId)];
   const staying=seats.filter(id=>!leaving.includes(id));
-  const together=inspectors.map(a=>actions.indexOf(a));
+  const together=ordinary.map(a=>actions.indexOf(a));
   const move=`${new Intl.ListFormat("en").format(leaving.map(name))} ${leaving.length===1?"travels":"travel"} to ${to.name}.`;
-  const outcomes=actions.map((_,action)=>({action,status:"resolved" as const,
-    ...(action===index ? {quote:move} : {quote:pair.text,together})}));
+  const outcomes=actions.map((a,action)=>action===index ? {action,status:"resolved" as const,quote:move} :
+    {...receipts.find(r=>r.action===inspectors.indexOf(a))!,action,...(!checked && {together})});
   const text=[pair.text,move,edge.description,arrivalForDetail(arrivalDescription(plan,to),to,play.session.storyDetail)].join("\n\n");
   const scenes=[{location:from.name,playerIds:staying},{location:to.name,playerIds:leaving}];
   // Preview only the finding this round will publish. The real ledger is
@@ -56,10 +74,71 @@ export function inspectionSplit(play:CampaignPlay,party:Character[],seats:string
   if (!fact) return;
   const preview={...snapshot,actions:snapshot.actions?.filter(r=>!inspectors.some(a=>a.actionId===r.actionId))};
   record(preview,{areaId:from.id,location:from.name,witnesses:seats},"discovery",from.name,fact);
-  const options=inspectionChoices({...play,narrative:preview},staying,leader.text);
+  const options=inspectionChoices({...play,narrative:preview},staying,leader.text,checked?.text);
   if (!options) return;
   const input:RequestDecisionInput={playerId:null,scene:from.name,question:`What do you do next at ${from.name}?`,...options};
-  return {text,scenes,input,story:{outcomes,fact:pair.prompt.story.fact},together};
+  return {text,scenes,input,story:{outcomes,fact:pair.prompt.story.fact},inspections:inspectors.map(a=>actions.indexOf(a))};
+}
+
+export function sceneInvestigation(play:CampaignPlay,party:Character[],round:SkillCheckRound) {
+  const {plan,narrative,session,progress}=play;
+  const groups=session.partyScenes;
+  if (!plan?.prepared || !narrative || !progress || groups?.length!==2 || !round.party ||
+      round.results.length || progress.explorationSpells?.length || session.disruptiveActions!=="guided") return;
+  const [here,away]=groups;
+  const area=plan.areas.find(a=>a.name===here.location);
+  if (!area || plan.areas.filter(a=>a.name===here.location).length!==1 ||
+      !round.actions.every(a=>!a.operation && !a.plannedCheck && a.suggestionIndex!==undefined &&
+        area.observations?.some(o=>o.commands?.includes(a.text) && ["inspect","read","ask"].includes(o.kind ?? "inspect")))) return;
+  const names=round.actions.map(a=>{
+    const hero=party.find(h=>h.playerId===a.playerId);
+    return hero && heroStatus(hero)==="standing" ? characterNarrationName(hero,party) : "";
+  });
+  const result=informationRound(plan,area.id,narrative,round,names,here.playerIds);
+  if (!result) return;
+  const {story,...prompt}=result.prompt;
+  const input:RequestDecisionInput={...prompt,playerId:null,scene:here.location};
+  if (area.id===progress.currentAreaId && plan.routes.some(r=>r.from===area.id && r.publicArrival &&
+      r.partyTravelMinutes && plan.areas.some(a=>a.id===r.to && a.name===away.location))) {
+    const travel=`Travel to ${away.location}`;
+    const preview={...narrative,actions:narrative.actions?.filter(r=>!round.actions.some(a=>a.actionId===r.actionId))};
+    const leads=investigationLeads({...play,narrative:preview},here.playerIds);
+    for (const a of round.actions) leads?.delete(a.text);
+    input.suggestions=Array.from(leads?.keys() ?? []).slice(0,3);
+    input.suggestions.push(travel);
+    input.suggestionChecks=input.suggestions.map(s=>leads?.get(s) ?? null);
+    input.question=`Are you ready to join the others at ${away.location}?`;
+  }
+  return {text:result.text,input,story,proof:proofFor(result,round)};
+}
+
+export function resumeSceneRecovery(play:CampaignPlay,party:Character[]) {
+  const d=play.session.decision;
+  if (play.session.status!=="active" || !d?.scene || d.scene!==play.session.partyScenes?.[0]?.location ||
+      d.playerId!==null || d.targeted || d.answers.length || d.rotation?.choices.length || d.timer ||
+      d.skillCheck || d.suggestionAudiences || d.suggestionChecks?.some(Boolean) || d.operations?.some(Boolean) ||
+      d.suggestions.length!==fallbackChoices.length || !d.suggestions.every((s,i)=>s===fallbackChoices[i])) return;
+  const next=sceneRecovery(play,party);
+  return next?.playerId ? next : undefined;
+}
+
+export function sceneRecovery(play:CampaignPlay,party:Character[]):RequestDecisionInput|undefined {
+  const {plan,narrative,progress,session}=play;
+  const groups=session.partyScenes;
+  if (!plan?.prepared || !progress || !narrative || session.disruptiveActions!=="guided" || groups?.length!==2) return;
+  const [here,away]=groups;
+  const area=plan.areas.find(a=>a.name===here.location);
+  if (!area || area.id!==progress.currentAreaId || area.id!==plan.openingAreaId ||
+      plan.preparation?.puzzles.some(p=>p.areaId===area.id) ||
+      narrative.scenes.some(s=>s.location===here.location && s.danger)) return;
+  const eligible=party.flatMap(h=>h.playerId && heroStatus(h)==="standing" ? [h.playerId] : []);
+  const recovery=guidedRecovery(narrative,here.location,here.playerIds,eligible);
+  if (recovery) return recovery;
+  const travel=`Travel to ${away.location}`;
+  if (!reunionTravel(play,party,groups.flatMap(g=>g.playerIds),here.location,
+      here.playerIds.map(playerId=>({playerId,text:travel})))?.ok) return;
+  const options=inspectionChoices(play,here.playerIds,travel) ?? {suggestions:[travel],suggestionChecks:[null]};
+  return {playerId:null,scene:here.location,question:`What do you do next at ${here.location}?`,...options};
 }
 
 function investigationLeads(play:CampaignPlay,seats:string[]) {
@@ -115,8 +194,9 @@ export function explorationMenu(play:CampaignPlay,seats:string[],input:RequestDe
   return {...input,suggestions,suggestionChecks:checks};
 }
 
-export function inspectionChoices(play:CampaignPlay,seats:string[],travel:string) {
+export function inspectionChoices(play:CampaignPlay,seats:string[],travel:string,spent?:string) {
   const options=investigationLeads(play,seats);
+  if (spent) options?.delete(spent);
   if (!options?.size) return;
   const suggestions=[...options.keys()].slice(0,3);
   suggestions.push(travel);

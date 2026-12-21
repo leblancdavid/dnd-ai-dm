@@ -91,6 +91,10 @@ async function checkResponse(response: Response): Promise<void> {
   }
 }
 
+export type PlaybackMetrics = {
+  headersMs:number; bufferMs:number; waitMs:number; gapMs?:number; betweenMessages:boolean;
+};
+
 async function requestNarration(
   token: string,
   voice: NarratorVoice,
@@ -221,6 +225,7 @@ export const api = {
     const response = await requestNarration(token, voice, source, { signal });
     const headersAt = performance.now();
     const audio = await response.arrayBuffer();
+    const bufferMs=performance.now()-headersAt;
     if ("messageId" in source && source.part === 0) {
       performance.measure("story:audio-headers", { start, end: headersAt });
       performance.measure("story:audio-buffer", { start: headersAt });
@@ -230,7 +235,7 @@ export const api = {
       performance.clearMeasures("story:audio-ready");
       performance.measure("story:audio-ready", { start });
     }
-    return audio;
+    return {audio,headersMs:headersAt-start,bufferMs};
   },
 
   finishNarration: async (token: string, messageId: string) => {
@@ -241,7 +246,7 @@ export const api = {
     }));
   },
 
-  shareNarrationClip: async (token: string, clip: NarrationClip) => {
+  shareNarrationClip: async (token: string, clip: NarrationClip & {metrics?:PlaybackMetrics}) => {
     await checkResponse(await fetch("/api/table/narration/clip", {
       method: "POST",
       headers: { ...authHeaders(token), "Content-Type": "application/json" },

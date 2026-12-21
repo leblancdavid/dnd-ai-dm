@@ -401,7 +401,7 @@ export default function TableView({ session, onLeave }: Props) {
     };
     let sharedUpdates = Promise.resolve();
     setNarrationTempo(1, false);
-    const showClip = (source: NarrationSource, durationMs: number, elapsedMs: () => number, rate: number, offsetMs: number) => {
+    const showClip = (source: NarrationSource, durationMs: number, elapsedMs: () => number, rate: number, offsetMs: number, metrics?:import("../api").PlaybackMetrics) => {
       if (!("messageId" in source)) return;
       if (!firstAudio && audioStart !== undefined) {
         performance.clearMeasures("story:first-audio");
@@ -413,7 +413,7 @@ export default function TableView({ session, onLeave }: Props) {
       if (narratesForTable) {
         // A quick pause and resume must reach the server in the order heard.
         sharedUpdates = sharedUpdates.then(() => api.shareNarrationClip(session.token, {
-          ...clip, offsetMs: elapsedMs(),
+          ...clip, offsetMs: elapsedMs(), metrics,
         })).catch(() => {});
       }
     };
