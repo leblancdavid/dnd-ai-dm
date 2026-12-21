@@ -357,6 +357,8 @@ import { prepareCombatTravel } from "./combat-travel";
 import { earlierBattles, unavailableStations } from "./story-route";
 import { agreedTravel, arrive, firstArrival } from "./story-journey";
 import { applyRoundEffects } from "./story-effects";
+import { stationaryOpening } from "./story-round";
+import { recoverOpening } from "./opening-recovery";
 import { syncSummonJournal } from "./summon-journal";
 import { settleStoppedTime } from "@dnd/rules-engine";
 import { advanceCounterspellChain, applyAttackReaction, canReact, canReleaseReadiedSpell, counterspellResponseSlots, finishMonsterCounterspell, monsterStats,
@@ -2008,10 +2010,11 @@ async function runTurnChain(
     const requiredBattle = play.plan?.length === "one-off" && !!play.plan.mainStory.climax?.requiredBattle;
     const battleWon = requiredBattle && wonStoryClimax(campaignId);
     const storyStages = play.plan ? campaignStoryStages(play.plan, progress) : undefined;
+    const localSeats = !followers?.length || stationaryOpening(play.plan,view.areaId,skillRound);
     const adjudication = storyAdjudication({
       plan: play.plan, progress, memory: play.narrative, view, party, round: skillRound, stages: storyStages ?? [],
       victory: !restricted && (!requiredBattle || battleWon),
-      allowInspection: !currentScene && !restricted && !battleWon && !skillRound?.followers?.length,
+      allowInspection: !currentScene && !restricted && !battleWon && localSeats,
     });
     const {actors: actingNames, resolved: resolvedPuzzles, alreadyDone} = adjudication;
     const progression=play.plan && storyProgression(play.plan,play.narrative,new Set(resolvedPuzzles),view.areaId,battleWon);
@@ -2234,7 +2237,7 @@ async function runTurnChain(
     let usedCover: string | undefined;
     const result = initialInstruction && await runDmTurn({
       recordOutcomes,
-      localCheck: !currentScene && !secretActions.length && !followers?.length,
+      localCheck: !currentScene && !secretActions.length && localSeats,
       previousDecisionKey: decisionKey(answeredDecision?.question ?? ""),
       preparedTest: !scheduledHandoff && !followers?.length && !secretActions.length ? move : undefined,
       ...turn,
@@ -7861,7 +7864,18 @@ let sceneImageCleanup: ReturnType<typeof setInterval>;
 app.addHook("onReady", async () => {
   for (const { id } of listCampaigns()) {
     recoverStoryTurn(id);
-    scheduleDecisionTimer(id, getCampaignPlay(id));
+    const play=getCampaignPlay(id);
+    if (emptyAutomaticDecision(play.session.decision) && !play.session.decision?.suggestions.length &&
+        play.narrative?.actions?.some(a=>a.status==="interrupted") && !pendingStoryTurn(id) &&
+        !getCombat(id)?.active && !campaignConclusion(play)) {
+      const page=getStoryPage(id,null,STORY_PAGE_SIZE);
+      const recovered=!page.olderCursor && recoverOpening(play,getCharacters(id),page.messages);
+      if (recovered && openDecision(play,recovered.next,getPlayers(id),true)) {
+        play.narrative=recovered.memory;
+        commitPlayUpdate(id,play,dmMessage(id,recovered.text,storyNarration(recovered.text)));
+      }
+    }
+    scheduleDecisionTimer(id, play);
   }
   sceneImages.cleanUpSceneImages();
   sceneImageCleanup = setInterval(sceneImages.cleanUpSceneImages, 60_000).unref();

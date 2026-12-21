@@ -10,6 +10,21 @@ type Outcome=NonNullable<StoryUpdate["outcomes"]>[number];
 type Prompt={question:string;suggestions:string[]};
 type Decision={outcome:Outcome;fact?:string;callback?:StoryUpdate["callback"];prompt?:Prompt};
 
+// Following a leader only affects movement. These exact public operations
+// all stay in the same room; followers neither act nor supply extra rolls.
+export function stationaryOpening(plan:CampaignPlan|null,areaId:string|null|undefined,round?:SkillCheckRound) {
+  if (!round?.party || !round.actions.length || plan?.length!=="one-off" || areaId!==plan.openingAreaId) return false;
+  const area=plan.areas.find(a=>a.id===areaId);
+  return round.actions.every(a=>{
+    if (a.operation) return false;
+    const task=authoredCheck(plan,areaId,a.text);
+    if (task) return !!task.parallelObservations?.length && task.commands?.includes(a.text) &&
+      /^(catch|secure|steady|brace|hold|trace|study|inspect|examine) the /i.test(a.text);
+    return !a.plannedCheck && area?.observations?.some(o=>!o.requires && o.commands?.includes(a.text) &&
+      (o.kind==="read" || o.kind==="inspect" || o.kind==="ask" && o.publicIntroduction));
+  });
+}
+
 export function unansweredQuote(actor:string,text:string) {
   return `${actor} pauses. The request “${text.trim().replace(/[.!?]+$/,"")}” is still unresolved.`;
 }
