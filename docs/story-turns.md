@@ -240,6 +240,20 @@ observations in a split scene. An inspection and an NPC reply can both yield
 discoveries. A required fact must already be witnessed by everyone in the
 scene before the turn; the other group's discoveries cannot unlock it.
 
+`story-shared-actions.ts` groups identical public observation choices with
+the same planned check. Each waiting seat gets its own modifier and Inspiration
+choice. `collectDecisionAnswer` saves each roll and removes that seat from the
+prompt without changing the decision ID. Only the final roll resumes narration.
+Keep individual outcomes even when a single paragraph cites several actions.
+Revalidate any rewritten paragraph before publication. Verified spoken facts
+and information-bearing results use `recordCharacterKnowledge` to include
+present followers and unsuccessful observers. Shared audio grants no knowledge.
+See `shared-actions.test.ts` and `opening-round.integration.test.ts`.
+
+For a united guided party, `guidedRetryMenu` can add an exact retry beside
+withdrawal when the owner, location, audience and untouched request still
+match. Reusing the action ID prevents duplicate unfinished requests.
+
 An all-deferred generated fallback can otherwise trap guided players in a
 loop. For a prepared opening with two groups, `sceneRecovery` can offer the
 original owner an exact retry or withdrawal of an untouched request. On

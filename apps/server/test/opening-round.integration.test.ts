@@ -19,7 +19,7 @@ test("four seats can investigate and leave each prepared opening without a provi
   const {app}=await import("../src/index");
   const {getCampaignPlay,saveCampaignPlay,getCharacters}=await import("../src/db");
   const {trackActions}=await import("../src/story-state");
-  const {resumeSceneRecovery}=await import("../src/story-journey");
+  const {resumeSceneRecovery,explorationMenu}=await import("../src/story-journey");
   const {fallbackChoices}=await import("../src/story-round");
   t.after(async()=>{
     await app.close();
@@ -38,7 +38,7 @@ test("four seats can investigate and leave each prepared opening without a provi
     return r.body ? r.json() : undefined as T;
   }
   const pair=CHRISTMAS_ADVENTURES.slice(0,2);
-  for (const [iteration,entry] of [...CHRISTMAS_ADVENTURES,...pair,...pair,...pair].entries()) {
+  for (const [iteration,entry] of [...CHRISTMAS_ADVENTURES,...pair,...pair,...pair,...pair].entries()) {
     const host=await api<SessionResponse>("POST","/api/campaigns",undefined,{
       preparedAdventure:entry.id,levelRange:{min:3,max:3},oneOffHours:1,storyLanguage:"children",
     });
@@ -68,6 +68,17 @@ test("four seats can investigate and leave each prepared opening without a provi
       // Exercise the saved option through leader grouping and arrival.
       if (travel && iteration < 2) {
         const saved = getCampaignPlay(host.state.campaign.id);
+        const copy=structuredClone(saved);
+        const seats=[...tokens.keys()];
+        const playerId=seats[0];
+        const text=iteration===0?"Ask Clem about the brass feather":"Inspect the conductor’s ledger";
+        const location=copy.plan!.areas.find(a=>a.id===copy.progress!.currentAreaId)!.name;
+        trackActions(copy.narrative!,location,{party:true,actions:[{playerId,text,actionId:"retry"}],results:[]},
+          [{action:0,status:"deferred",quote:"The question is still open."}],undefined,false,false,seats);
+        const input={playerId,question:"What next?",suggestions:[`Withdraw my action: ${text}`],suggestionChecks:[null]};
+        assert.deepEqual(explorationMenu(copy,seats,input).suggestions,[text,...input.suggestions]);
+        assert.equal(explorationMenu(copy,seats.slice(0,3),input),input);
+        assert.equal(explorationMenu(copy,seats,{...input,playerId:seats[1]}).suggestions.length,1);
         const route = iteration === 0 ? "bakery stairs" : "old stone bridge";
         saved.session.decision!.suggestions[destination] =
           decision.suggestions[destination].replace(/^Travel to /, `Take the ${route} to `);
@@ -76,6 +87,52 @@ test("four seats can investigate and leave each prepared opening without a provi
       if(travel && iteration>=CHRISTMAS_ADVENTURES.length) {
         const inspect=decision.suggestions.findIndex(s=>s.startsWith("Inspect the "));
         const study=decision.suggestionSkills!.indexOf("perception");
+        if (iteration >= CHRISTMAS_ADVENTURES.length + 3*pair.length) {
+          const ids=decision.playerIds;
+          for (const id of ids)
+            await api("POST",`/api/table/decisions/${decision.id}/answer`,tokens.get(id),{kind:"suggestion",index:study});
+          await new Promise(resolve=>setImmediate(resolve));
+          const checkState=await read();
+          const check=checkState.play.session.decision!;
+          assert.deepEqual(check.waitingPlayerIds,ids);
+          assert.equal(checkState.messages.at(-1)?.content.match(/roll for Perception/g)?.length,1);
+          const url=`/api/table/decisions/${check.id}/answer`;
+          const roll=(id:string)=>api("POST",url,tokens.get(id),{kind:"roll"});
+          const follower=[...tokens.keys()].find(id=>!ids.includes(id))!;
+          for(const id of [...ids,follower]) {
+            const view=await api<TableState>("GET","/api/table",tokens.get(id));
+            assert.equal(view.play.session.decision?.skillCheck?.skill,id===follower?undefined:"perception");
+          }
+          const mixed=iteration%2===0;
+          const rng=t.mock.method(Math,"random",()=>mixed?0:.99);
+          const first=ids[iteration%2===0?0:2];
+          await roll(first);
+          rng.mock.mockImplementation(()=>.99);
+          const partial=await read();
+          assert.deepEqual(partial.play.session.decision?.waitingPlayerIds,ids.filter(id=>id!==first));
+          assert.equal(partial.messages.length,checkState.messages.length+1);
+          for(const id of [first,follower]) {
+            const response=await app.inject({method:"POST",url,headers:{authorization:`Bearer ${tokens.get(id)}`},payload:{kind:"roll"}});
+            assert.equal(response.statusCode,403);
+          }
+          const saved=await api<object>("GET","/api/table/export",host.token);
+          const copy=await api<SessionResponse>("POST","/api/campaigns/import",undefined,saved);
+          assert.equal(copy.state.play.session.decision?.waitingPlayerIds.length,2);
+          assert.equal(getCampaignPlay(copy.state.campaign.id).session.decision?.skillCheck?.round.results.length,1);
+          await Promise.all(ids.filter(id=>id!==first).map(roll));
+          rng.mock.restore();
+          await new Promise(resolve=>setImmediate(resolve));
+          const done=await read();
+          const task=done.plan!.mainStory.milestones[0].skillChallenges![0];
+          assert.equal(done.messages.slice(checkState.messages.length).filter(m=>m.playerRollBy).length,3);
+          assert.equal(done.messages.at(-1)?.content.split(task.success).length,2,done.messages.at(-1)?.content);
+          assert.equal(getCampaignPlay(host.state.campaign.id).narrative!.actions!
+            .filter(a=>a.playerId===first && a.status==="failure").length,mixed?1:0);
+          const fact=getCampaignPlay(host.state.campaign.id).characterKnowledge?.find(f=>f.fact.includes(task.success));
+          assert.deepEqual(new Set(fact?.characterIds),new Set(done.characters.map(h=>h.id)));
+          assert.equal(network.mock.callCount(),0);
+          break;
+        }
         const rolling=iteration>=CHRISTMAS_ADVENTURES.length+pair.length;
         assert.ok(inspect>=0);
         for (const [i,id] of decision.playerIds.entries())
@@ -158,6 +215,9 @@ test("four seats can investigate and leave each prepared opening without a provi
           for (const o of area.observations!.slice(4,6)) {
             const fact=saved.narrative!.ledger!.find(e=>e.quote===o.finding);
             assert.deepEqual(new Set(fact?.witnesses),new Set(catchUp.playerIds));
+            const learned=saved.characterKnowledge?.find(k=>k.fact.includes(o.finding));
+            assert.deepEqual(new Set(learned?.characterIds),new Set(split.characters.filter(h=>
+              h.playerId && catchUp.playerIds.includes(h.playerId)).map(h=>h.id)),o.finding);
           }
           catchUp=(await read()).play.session.decision!;
           assert.equal(catchUp.suggestions.at(-1),options.at(-1));

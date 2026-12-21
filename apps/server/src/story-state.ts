@@ -1479,9 +1479,10 @@ export function withdrawCheck(play: CampaignPlay) {
   const check=decision?.skillCheck;
   if (!check || !decision.playerId) return;
   // The round includes other seats and possibly their completed rolls.
-  // Only the player addressed by the open prompt loses this attempt.
+  // Only players still addressed by the open prompt lose this attempt.
+  const waiting = new Set([decision.playerId, ...(check.others ?? []).map(o => o.playerId)]);
   for (const action of play.narrative?.actions ?? []) {
-    if (action.playerId===decision.playerId && openAction(action) && !action.pendingCommand &&
+    if (waiting.has(action.playerId) && openAction(action) && !action.pendingCommand &&
         action.status!=="pending-effect" && !action.check &&
         check.round.actions.some(a=>a.playerId===action.playerId && a.actionId===action.actionId)) {
       action.status = "blocked";

@@ -357,7 +357,7 @@ import { combatEvents, combatFallback, combatFalls, combatScene, consistentComba
 import { playerCombat, playerMessage } from "./combat-view";
 import { prepareCombatTravel } from "./combat-travel";
 import { earlierBattles, unavailableStations } from "./story-route";
-import { agreedTravel, arrive, explorationMenu, firstArrival, inspectionSplit, reunionTravel, resumeSceneRecovery, sceneInvestigation, sceneRecovery } from "./story-journey";
+import { agreedTravel, arrive, explorationMenu, firstArrival, guidedRetryMenu, inspectionSplit, reunionTravel, resumeSceneRecovery, sceneInvestigation, sceneRecovery } from "./story-journey";
 import { applyRoundEffects } from "./story-effects";
 import { clarificationNarration, stationaryOpening } from "./story-round";
 import { recoverOpening } from "./opening-recovery";
@@ -400,6 +400,7 @@ import { generateScenario, prepareAdventure } from "./scenario";
 import { preparedSource, refreshAdventure } from "./prepared-adventure";
 import { describeSessionRecap } from "./session-recap";
 import { announceCheck, arrivalForDetail, characterNarrationName, draftNarration, openingBackdrop, openingForDetail, openingHookSeparator, openingWithParty, spokenNames, storyNarration } from "./story-narration";
+import { combineFindings, sharedCheck, sharedFindings, shareDiscoveries } from "./story-shared-actions";
 import { isLocalHostRequest, registerChatGptRoutes } from "./chatgpt-routes";
 import { createToolContext } from "./tool-context";
 import { empoweredMissileDice, pendingEmpoweredDamage, resolveEmpoweredDamage } from "./empowered-spell";
@@ -2061,6 +2062,8 @@ async function runTurnChain(
     const situation = JSON.stringify([view.location, storyStages, play.narrative?.world?.map(({ version }) => version),
       play.narrative?.mechanisms?.map(({ index, completedSteps, outcome }) => [index, completedSteps, outcome])]).slice(0, 512);
     const hold = !env.mock && !conclusion && (!!skillRound || !!storyStages?.length);
+    const mayCombine = hold && skillRound?.party && !secretActions.length &&
+      sharedFindings(skillRound.actions,skillRound.results).length > 0;
     let released = "";
     let warmingFirstLine = false;
     let warmedLine: string | undefined;
@@ -2088,7 +2091,7 @@ async function runTurnChain(
     let rejectedEnding = false;
     let heldCue: string | undefined;
     const releaseThrough = (end: number) => {
-      if (restricted || !hold || end <= released.length || !draftText.startsWith(released)) return;
+      if (restricted || mayCombine || !hold || end <= released.length || !draftText.startsWith(released)) return;
       const full = draftText;
       const delta = full.slice(released.length, end);
       draftText = released;
@@ -2625,6 +2628,18 @@ async function runTurnChain(
       }
       storyUpdate = recovered;
     }
+    if (mayCombine && skillRound && storyUpdate && !openingCombat && !stagedSkillCheck && !outcomeMissing &&
+        !stagedScenes && !updatedProgress && !released) {
+      const joint = combineFindings(finalResult.text, storyUpdate, skillRound, party);
+      if (joint && !adjudication.assess(joint.text, joint.update).error &&
+          !adjudication.missing(joint.text, joint.update).length &&
+          !consistencyError(joint.update, storyNarration(joint.text).join(" "), play.plan, play.narrative,
+            skillRound.actions.map(a=>a.text), party, skillRound.actions.map(a=>a.playerId), view, adjudication.proof)) {
+        finalResult.text = joint.text;
+        storyUpdate = joint.update;
+        narration = storyNarration(joint.text);
+      }
+    }
     const conflict = hold && !openingCombat && !stagedSkillCheck && consistencyError(storyUpdate ?? {},
       storyNarration(finalResult.text).join(" "), play.plan, play.narrative, skillRound?.actions.map(a => a.text) ?? [], party,
       skillRound?.actions.map(a => a.playerId),view,adjudication.proof);
@@ -2736,10 +2751,15 @@ async function runTurnChain(
           const recovery=sceneRecovery({...play,narrative:nextMemory},party);
           if (recovery?.playerId) stagedDecision=recovery;
         }
-        finalResult.text=clarification;
-        narration=storyNarration(clarification);
+        const retry = !scheduledHandoff && stagedDecision && nextMemory && !secretActions.length &&
+          guidedRetryMenu({...play,narrative:nextMemory},rosterIds(players),stagedDecision);
+        finalResult.text=retry && retry!==stagedDecision ? retry.question : clarification;
+        narration=storyNarration(finalResult.text);
         logPlay(campaignId,messageId,"clarification",{handoff:!!scheduledHandoff});
       }
+    }
+    if (hold && phase === "complete" && skillRound && storyUpdate && !secretActions.length && finalResult.text) {
+      shareDiscoveries(finalResult.text, storyUpdate, skillRound, party, view.witnesses, !!stagedScenes, recordCharacterKnowledge);
     }
     if (hold && finalResult.text) {
       if (heldCue && !unverifiedEnding(heldCue)) illustrateScene(heldCue);
@@ -2835,7 +2855,13 @@ async function runTurnChain(
         const label = "tool" in check ? check.tool : SKILL_LABELS[check.skill];
         const name = characterNarrationName(hero, party);
         const intent = stagedSkillCheck.round.actions.find(a=>a.playerId===hero.playerId)?.text.trim();
-        checkAnnouncement=announceCheck(name,label,check.reason,intent,narration.some(line=>line.includes(name)));
+        const joint = !narration.length && !secretActions.length && !stagedScenes && "skill" in check &&
+          sharedCheck(stagedSkillCheck.round,party,hero.playerId,check,label);
+        if (joint && joint.others.every(o => view.witnesses.includes(o.playerId) &&
+            !stagedSkillCheck!.round.actions.some(a=>a.playerId===o.playerId && alreadyDone(a)))) {
+          stagedSkillCheck.others = joint.others;
+          checkAnnouncement = joint.announcement;
+        } else checkAnnouncement=announceCheck(name,label,check.reason,intent,narration.some(line=>line.includes(name)));
       }
     }
     if (finalResult.text || finalResult.toolEvents.length > 0 || checkAnnouncement) {
@@ -4005,7 +4031,10 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
     return reply.code(409).send({ error: "Time ran out before this answer arrived." });
   }
   if (decision.skillCheck) {
-    const { characterId, check, round, pendingRoll } = decision.skillCheck;
+    const prompt = decision.skillCheck;
+    const roller = prompt.others?.find(o=>o.playerId === playerId) ?? prompt;
+    const { characterId, pendingRoll } = roller;
+    const { check, round } = prompt;
     if (pendingRoll && input.kind !== "finish-skill-roll" && !hostPass) {
       return reply.code(409).send({ error: "Choose whether to use Bardic Inspiration on the saved roll." });
     }
@@ -4041,9 +4070,9 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
         : resolveSkillCheck(hero, check, patient ? undefined : play.session.difficulty, null, rollOptions.foresight,
           check.skill === "stealth" ? passWithoutTraceBonus(play, hero, getCharacters(campaignId)) : 0, rollOptions.glibness, rollOptions.enhanced);
     if (!pendingRoll && die) {
-      decision.skillCheck.pendingRoll = { roll: result.check, dc: result.check.dc, proficient: result.proficient,
+      roller.pendingRoll = { roll: result.check, dc: result.check.dc, proficient: result.proficient,
         glibness: rollOptions.glibness && ability === "cha", sides: die.sides };
-      decision.id = newId();
+      if (!prompt.others) decision.id = newId();
       commitPlayUpdate(campaignId, play, []);
       return reply.code(202).send(playView(play, auth.player.id, auth.player.role));
     }
@@ -4063,10 +4092,25 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
       const location = viewpoint(play.plan, campaignProgress(play).currentAreaId, [], play.session.partyScenes?.[0]).location;
       trackActions(play.narrative ??= emptyMemory(), location, continued, undefined);
     }
-    play.session.decision = null;
     const supplies = inspiration ? characterSupplies(hero) : undefined;
     const spentHero = supplies ? { ...hero, supplies: { ...supplies, revision: supplies.revision + 1, carriedInspiration: undefined } } : undefined;
-    commitPlayUpdate(campaignId, play, message, [...(stabilized ? [stabilized] : []), ...(spentHero ? [spentHero] : [])], continued);
+    const updates = [...(stabilized ? [stabilized] : []), ...(spentHero ? [spentHero] : [])];
+    if (prompt.others?.length) {
+      // Preserve the decision ID for simultaneous submissions. Removing the
+      // finished seat from the prompt also makes a duplicate click ineligible.
+      const remaining = [{playerId:decision.playerId!, characterId:prompt.characterId,
+        pendingRoll:prompt.pendingRoll}, ...prompt.others].filter(o=>o.playerId!==playerId);
+      const [next,...others] = remaining;
+      decision.playerId = next.playerId;
+      decision.skillCheck = {check, round:continued, characterId:next.characterId, pendingRoll:next.pendingRoll,
+        others:others.length ? others : undefined};
+      commitPlayUpdate(campaignId,play,message,updates);
+      broadcastPlayerRoll(message);
+      return reply.code(202).send({...playView(play,auth.player.id,auth.player.role),
+        rollMessage:{id:message.id,toolEvents:message.toolEvents}});
+    }
+    play.session.decision = null;
+    commitPlayUpdate(campaignId, play, message, updates, continued);
     broadcastPlayerRoll(message);
     void runTurnChain(
       campaignId,

@@ -142,6 +142,21 @@ export function inspectionProof(plan:CampaignPlan|null,view:{areaId?:string|null
     const hero=party.find(h=>h.playerId===a.playerId && heroStatus(h)==="standing");
     return hero ? characterNarrationName(hero,party) : "";
   });
+  // An authored observation can state the clue in its own sentence, without
+  // "finds". Bind the full group receipt to every independently earned roll.
+  if (round.party && round.results.length === round.actions.length && names.every(Boolean) &&
+      round.actions.every(a => a.actionId && !a.operation && a.text === round.actions[0].text &&
+        a.plannedCheck?.skill === "perception" && view.witnesses.includes(a.playerId)) &&
+      new Set(round.actions.map(a=>a.playerId)).size === round.actions.length) {
+    const receipts = recordedOutcomes(plan,view.areaId,round,names)?.outcomes;
+    if (receipts?.every(o=>!superseded(memory,o.quote))) return (entry,text,id,operation)=>{
+      const expected = receipts.find(o=>o.action===entry.action);
+      const actor = round.actions[entry.action];
+      return !operation && !!expected && actor.playerId === id && actor.text === text &&
+        expected.quote === entry.quote && expected.status === entry.status &&
+        JSON.stringify(expected.together) === JSON.stringify(entry.together);
+    };
+  }
   return proofFor(informationRound(plan,view.areaId,memory,round,names,view.witnesses),round);
 }
 

@@ -593,6 +593,14 @@ const SkillCheckRoundSchema = z.object({
 });
 export type SkillCheckRound = z.infer<typeof SkillCheckRoundSchema>;
 
+const pendingSkillRoll = z.object({
+  roll: StoredCheckRollSchema,
+  dc: z.number().int().min(1).max(30),
+  proficient: z.boolean(),
+  glibness: z.boolean(),
+  sides: z.union([z.literal(6), z.literal(8), z.literal(10), z.literal(12)]),
+});
+
 const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: true, timeLimitSeconds: true }).extend({
   operations:z.array(storyOperation.nullable()).max(4).optional(),
   purpose: key.optional(),
@@ -606,13 +614,10 @@ const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: tru
      check: ToolCheckSchema.or(SkillCheckSchema),
      characterId: key,
      round: SkillCheckRoundSchema,
-     pendingRoll: z.object({
-       roll: StoredCheckRollSchema,
-       dc: z.number().int().min(1).max(30),
-       proficient: z.boolean(),
-       glibness: z.boolean(),
-       sides: z.union([z.literal(6), z.literal(8), z.literal(10), z.literal(12)]),
-     }).optional(),
+     pendingRoll: pendingSkillRoll.optional(),
+     others: z.array(z.object({
+       playerId: key, characterId: key, pendingRoll: pendingSkillRoll.optional(),
+     })).min(1).max(15).optional(),
   }).optional(),
   partyPlayerIds: z.array(key).default([]),
   rotation: z.object({
@@ -629,6 +634,16 @@ const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: tru
   const eligible = new Set(playerIds);
   const rotation = decision.rotation;
   const followers = new Set(rotation?.followerIds);
+  const check = decision.skillCheck;
+  if (check?.others) {
+    const first = check.round.actions.find(a => a.playerId === decision.playerId);
+    if (!check.round.party || !first?.plannedCheck || !("skill" in check.check) ||
+        JSON.stringify(check.check) !== JSON.stringify(first.plannedCheck) ||
+        decision.answers.length || playerIds.some(id =>
+          check.round.results.some(r => r.playerId === id) ||
+          !check.round.actions.some(a => a.playerId === id && a.suggestionIndex !== undefined && !a.operation && a.text === first.text &&
+            JSON.stringify(a.plannedCheck) === JSON.stringify(first.plannedCheck)))) return false;
+  }
   return (!decision.suggestionChecks?.length || decision.suggestionChecks.length === decision.suggestions.length)
     && (!decision.operations || decision.operations.length===decision.suggestions.length)
     && validSuggestionAudiences(decision, [...playerIds, ...followers])
@@ -673,7 +688,8 @@ export function decisionDestination(action:string, kind:AnswerDecisionInput["kin
 }
 
 export function decisionPlayerIds(decision: PlayerDecision): string[] {
-  return decision.playerId === null ? decision.partyPlayerIds : [decision.playerId];
+  return decision.playerId === null ? decision.partyPlayerIds :
+    [decision.playerId, ...(decision.skillCheck?.others ?? []).map(o => o.playerId)];
 }
 
 export function validSuggestionAudiences(input: RequestDecisionInput, playerIds: string[]): boolean {

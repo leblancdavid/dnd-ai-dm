@@ -172,7 +172,21 @@ function investigationLeads(play:CampaignPlay,seats:string[]) {
   return options;
 }
 
+export function guidedRetryMenu(play:CampaignPlay,seats:string[],input:RequestDecisionInput):RequestDecisionInput {
+  const {plan,progress,narrative,session}=play;
+  if (session.disruptiveActions!=="guided" || session.partyScenes?.length || !narrative ||
+      plan?.length!=="one-off" || !progress || !input.playerId || input.scene || input.timed ||
+      input.timeLimitSeconds || input.suggestions.length!==1 || input.suggestionChecks?.some(Boolean) ||
+      input.suggestionAudiences || !input.suggestions[0].startsWith("Withdraw my action: ")) return input;
+  const area=plan.areas.find(a=>a.id===progress.currentAreaId);
+  if (!area || plan.areas.filter(a=>a.name===area.name).length!==1) return input;
+  const retry=guidedRecovery(narrative,area.name,seats,[input.playerId]);
+  if (!retry || retry.suggestions[1]!==input.suggestions[0]) return input;
+  return {...input,question:retry.question,suggestions:retry.suggestions,suggestionChecks:retry.suggestionChecks};
+}
+
 export function explorationMenu(play:CampaignPlay,seats:string[],input:RequestDecisionInput):RequestDecisionInput {
+  if (input.playerId) return guidedRetryMenu(play,seats,input);
   const {plan,narrative,progress}=play;
   if (!plan?.prepared || !progress || play.session.partyScenes?.length || input.playerId!==null ||
       input.responders || input.suggestionAudiences || input.timed || input.timeLimitSeconds ||

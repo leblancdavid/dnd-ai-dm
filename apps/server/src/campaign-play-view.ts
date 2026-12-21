@@ -112,7 +112,11 @@ export function playView(play: CampaignPlay, viewerId: string, role: Player["rol
   const offered = decision && canSeeQuestion ? decision.suggestions.flatMap((text, index) =>
     role === "dm" || canChooseSuggestion(decision, index, viewerId) ? [{ text, index }] : []) : [];
   const skills=offered.map(({index})=>decision?.suggestionChecks?.[index]?.skill ?? null);
-  const pendingCheck = canSeeQuestion ? decision?.skillCheck : undefined;
+  const sharedCheck = canSeeQuestion ? decision?.skillCheck : undefined;
+  const ownRoll = sharedCheck?.others?.find(o => o.playerId === viewerId);
+  const pendingCheck = ownRoll && sharedCheck
+    ? {check: sharedCheck.check, characterId: ownRoll.characterId, pendingRoll: ownRoll.pendingRoll}
+    : sharedCheck;
   const checkingHero = pendingCheck && getCharacterById(pendingCheck.characterId);
   const checkPreview = checkingHero && pendingCheck ? explorationCheckPreview(play, checkingHero, pendingCheck.check) : undefined;
   const storyNames: NonNullable<CampaignPlayView["progress"]["storyNames"]> = [];

@@ -511,6 +511,10 @@ function hasValidLinks(archive: Archive): boolean {
   })) return false;
   const check = decision?.skillCheck;
   if (check && (charactersById.get(check.characterId)?.playerId !== decision.playerId ||
+    check.others?.some(o => charactersById.get(o.characterId)?.playerId !== o.playerId) ||
+    check.others && archive.play?.session.partyScenes?.length &&
+      !archive.play.session.partyScenes.some(s => s.location === decision.scene &&
+        decisionPlayerIds(decision).every(id=>s.playerIds.includes(id))) ||
     check.round.actions.some(({ playerId }) => playersById.get(playerId)?.role !== "player") ||
     check.round.followers?.some(({ playerId, leaderId }) => !isPlayer(playerId) || (leaderId !== null && !isPlayer(leaderId))) ||
     check.round.results.some(({ playerId }) => !check.round.actions.some((action) => action.playerId === playerId)))) return false;
@@ -2556,6 +2560,9 @@ export function importCampaign(input: unknown) {
                   skillCheck: {
                     ...decision.skillCheck,
                     characterId: characterIds.get(decision.skillCheck.characterId)!,
+                    others: decision.skillCheck.others?.map(o => ({
+                      ...o, playerId: playerIds.get(o.playerId)!, characterId: characterIds.get(o.characterId)!,
+                    })),
                     round: {
                       ...decision.skillCheck.round,
                       actions: decision.skillCheck.round.actions.map((action) => ({ ...action, playerId: playerIds.get(action.playerId)! })),
