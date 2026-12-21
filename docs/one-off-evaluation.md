@@ -105,6 +105,11 @@ Keep the original outcomes; local reconstructions cannot replace reviews.
 
 ### Interrupted Christmas games: targeted retry
 
+Evaluation 19 shortens the simulated travel and combat transcript.
+It omits duplicate warnings and individual standing announcements,
+retains individual statuses in the evidence, and uses the same public
+opponent labels as live initiative. Do not pair against version 18.
+
 Batch 152 (`c7e0078`, evaluation 18) covered the 16 interrupted games
 and one interrupted review from the previous 72-game run. All 17 had
 verified clean endings. All 310 listener trials passed and all 211

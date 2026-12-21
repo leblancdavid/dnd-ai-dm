@@ -1,4 +1,5 @@
 import { tool } from "ai";
+import { storyOpponents } from "./story-roster";
 import { z } from "zod";
 import { decisionStorySchema, expandEvidence, storyUpdateSchema, type StoryUpdate } from "./story-memory";
 import { decisionKey } from "./story-state";
@@ -453,7 +454,7 @@ export function buildTools(
     manualInitiative?: boolean;
     preparedRosters?: readonly (readonly string[])[];
     storyEncounter?: (rosterKey: string) => number | undefined;
-    storyPosition?: (key:string, finale:boolean) => {layout?:z.infer<typeof EncounterPresetSchema>; cover:boolean};
+    storyPosition?: (key:string, finale:boolean) => {layout?:z.infer<typeof EncounterPresetSchema>; cover:boolean; opponentLabel?:string};
     climaxRosters?: readonly (readonly string[])[];
     climaxEncounter?: CampaignPlan["encounters"][number];
     afterBattle?:boolean;
@@ -1124,7 +1125,7 @@ export function buildTools(
           characters: combatParty,
           campaignMinute: ctx.campaignMinute?.(),
           ghostPossessionImmunities: ctx.ghostPossessionImmunities?.(),
-          monsters: encounter.monsters,
+          monsters: storyOpponents(encounter.monsters,checkPrepared ? prepared?.opponentLabel : undefined),
           layout: position,
           surprise,
           manualInitiative: options?.manualInitiative,

@@ -42,7 +42,7 @@ import { followThrough, objectiveCommand, prematureEndingClaim, repeatedState } 
 import { authoredCheck, availableCover, heroStatus, preparedBenefits, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
 import { earlierEncounterHere, finaleHere, progressionQuestion, progressionTrace, settledPuzzles, storyProgression, waitingFor } from "./story-progression";
 import { journalHash, restartStory } from "./story-restart";
-import { arrivalDescription, contradictsRoster, rosterView, unavailableCover } from "./story-roster";
+import { arrivalDescription, contradictsRoster, rosterView, storyOpponents, unavailableCover } from "./story-roster";
 import { storyLanguageGuidance } from "./story-language";
 import { auditInstructions, intentAuditSchema } from "./story-intent-audit";
 
@@ -60,7 +60,7 @@ const inputMode=inputModeSchema.parse(process.env.STORY_INPUT_MODE ?? "mixed");
 const live = !(prepareOnly && preparedAdventure) && (process.argv.includes("--live") || autonomous);
 const grade = process.argv.includes("--grade") || process.argv.includes("--benchmark");
 const intentAudit=process.argv.includes("--intent-audit");
-const evaluationVersion=18;
+const evaluationVersion=19;
 const repeatGrade=process.argv.includes("--repeat-grade");
 if(repeatGrade && (!grade || !autonomous)) throw new Error("--repeat-grade requires an autonomous graded game.");
 if(intentAudit && (!grade || !autonomous)) throw new Error("--intent-audit requires an autonomous graded game.");
@@ -445,7 +445,7 @@ async function* playtest(): AsyncGenerator<Beat> {
       handoff=guard?.question ?? intro.question;
       // The local puzzle handoff may already contain the whole warning.
       // Keep the review transcript aligned with what the table heard.
-      if(!authored || !history.at(-1)?.content.includes(intro.warning)) {
+      if(!history.at(-1)?.content.includes(intro.warning)) {
         append(intro.warning);
         transcript.push({...intro,question:handoff});
       }
@@ -582,7 +582,9 @@ async function* playtest(): AsyncGenerator<Beat> {
       const arrivalStart = history.length;
       const firstVisit = !before.visitedAreaIds.includes(id);
       const description=firstVisit ? arrivalDescription(plan,plan.areas.find(a=>a.id===id)!) : "";
-      append(`${travelers.walkers} ${travelers.verb} from ${area.name} to ${exit.name}${travelers.carrying}. ${crossing.length ? crossing.join(" ") : exit.description}${firstVisit ? ` ${description}` : ""}`);
+      const subject=travelers.carrying ? `${travelers.walkers} ${travelers.verb}` : "The party travels";
+      const journey=crossing.length ? crossing.join(" ") : firstVisit ? exit.description : "";
+      append([`${subject} from ${area.name} to ${exit.name}${travelers.carrying}.`,journey,description].filter(Boolean).join(" "));
       const settled = settledPuzzles(memory, travel.progress);
       const blocked=blockedStations(plan,memory,settled);
       const puzzle = plan.preparation?.puzzles.find((p,index) => p.areaId === id && !settled.has(index) && !blocked.has(index) &&
@@ -649,7 +651,7 @@ async function* playtest(): AsyncGenerator<Beat> {
         emit({encounterIndex,blockedRoster:reviewed.reason ?? "Simulation requires a conscious party."});
         break;
       }
-      const monsters=reviewed.monsters;
+      const monsters=storyOpponents(reviewed.monsters,encounter.prep?.opponentLabel);
       if(cover) cover.spent=true;
       const turns: {hero:string; round:number; changes:string[];canAct:boolean;conditions?:readonly string[]}[] = [];
       const exchanges:string[] = [];
@@ -687,7 +689,7 @@ async function* playtest(): AsyncGenerator<Beat> {
       const challenge = lastState && combatChallenge(plan,play.progress!,{...lastState,storyClimax:early===undefined ? true : undefined,storyEncounter:early},battle.outcome);
       const view = {areaId:area.id,location:area.name,witnesses:players.map(p => p.id)};
       for (const change of exchanges) append(change);
-      if (cover) append(`The party fought under cover. ${cover.consequence}`);
+      if (cover) append("The party fought under cover.");
       if (challenge && battle.outcome !== "timeout") {
         record(memory,view,"combat",challenge.subject,challenge.quote);
         append(challenge.quote);
@@ -696,7 +698,7 @@ async function* playtest(): AsyncGenerator<Beat> {
         secondWindsSpent:battle.secondWindsSpent};
       for (const c of contributions) {
         const passage = `${c.hero} ${c.condition === "standing" ? "is still standing" : `is ${c.condition}`} after the fight.`;
-        append(passage);
+        if(c.condition!=="standing") append(passage);
         record(memory,view,"combat",c.hero,passage);
       }
       transcript.push({ hero:party[seat].name, fight: player.action, area: area.name, encounter: encounterIndex,

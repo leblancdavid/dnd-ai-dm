@@ -324,7 +324,7 @@ it("keeps the announced count after a patrol and never silently replaces a named
     monsters:[{kind:"flying_sword",count:2}],observeEnd(heroes){injured=[...heroes];}},
     "average",(75303+0x9e3779b9)>>>0);
   const table=()=>harness(injured,{difficulty:"standard",afterBattle:true,climaxRosters:[keys],
-    climaxEncounter:finale,storyPosition:()=>({layout:"close-quarters",cover:false})});
+    climaxEncounter:finale,storyPosition:()=>({layout:"close-quarters",cover:false,opponentLabel:finale.prep?.opponentLabel})});
   const fight=async(named:boolean)=>{
     const game=table();
     const result=await run(game.tools,"start_combat",{reason:finale.objective,preparedRoster:true,oneOffClimax:true,
@@ -334,6 +334,8 @@ it("keeps the announced count after a patrol and never silently replaces a named
   const {result,state}=await fight(false);
   assert.ok(result.ok,result.error);
   assert.deepEqual(state!.combatants.flatMap(c=>c.monsterKind?[c.monsterKind]:[]),Array(3).fill("flying_sword"));
+  assert.deepEqual(state!.combatants.filter(c=>c.monsterKind).map(c=>c.name).sort(),
+    ["Wind-up guard 1","Wind-up guard 2","Wind-up guard 3"]);
   assert.equal((await fight(true)).state,null);
   finale.prep!.reserveRosters=[{players:6,monsterKeys:Array(3).fill("flying_sword")},
     {players:7,monsterKeys:["flying_sword"]},{players:7,monsterKeys:Array(3).fill("ogre")}];

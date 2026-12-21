@@ -1,8 +1,20 @@
 import { encounterMonsters, plannedPartySize, type CampaignPlan, type CombatState, type NarrativeMemory } from "@dnd/shared";
-import { combatConditions } from "@dnd/rules-engine";
+import { combatConditions, type MonsterGroup } from "@dnd/rules-engine";
 import { availableCover } from "./story-benefits";
 
 const numbers=["zero","one","two","three","four","five","six","seven","eight"];
+
+// Keep the announced role when the reviewed stat blocks enter initiative.
+// Number across groups so two different profiles remain distinct targets.
+export function storyOpponents(groups:readonly MonsterGroup[],label?:string) {
+  if(!label) return [...groups];
+  const total=groups.reduce((n,g)=>n+g.count,0);
+  let index=0;
+  return groups.flatMap(g=>{
+    if(g.name || g.ghostKey) return [g];
+    return Array.from({length:g.count},()=>({...g,count:1,name:total===1 ? label : `${label} ${++index}`}));
+  });
+}
 
 /** Older plans sometimes put the hidden roster in the public arrival.
  * Keep the barrier visible and leave the reveal to the local mechanism. */

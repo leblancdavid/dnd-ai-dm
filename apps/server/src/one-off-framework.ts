@@ -54,6 +54,8 @@ export type AdventureStory = {
   record:string;
   truth:string;
   foes:string;
+  foe:string;
+  journey:[departure:string,midpoint:string,approach:string];
   threat:string;
   finale:"crossing"|"echoes"|"keys"|"sockets";
   stage:string;
@@ -100,6 +102,12 @@ const stationDetail={
   echoes:"The brass gongs gleam like three small moons.",
   keys:"Three springs quiver under a row of keys.",
   sockets:"A loose peg rolls against the rim of the glass strip.",
+};
+const release={
+  crossing:"Shutters seal the two unused paths.",
+  echoes:"The last note shakes a fringe of snow off the lintel.",
+  keys:"With a clunk, the brass bolt slides back.",
+  sockets:"A thread of light races along the glass and up the frame.",
 };
 
 export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRoster,patrolRoster}:Framework) {
@@ -157,7 +165,7 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
       areas.push(location(id,name,setup,"tin sentries, shields",goal,"The sentries guard the exit.",`Their orders are to stop the ${s.foes}.`,
         `Only passage or victory clears the exit to ${next.name}.`));
       fights.push({kind:"combat",areaId:id,setup,objective:goal,monsterKeys:[],alternatives:"Persuade the sentries to allow passage.",
-        prep:{...prep,layout:"close-quarters",challenge:protect,trigger:"Attack the sentries or force their exit.",
+        prep:{...prep,opponentLabel:"Tin sentry",layout:"close-quarters",challenge:protect,trigger:"Attack the sentries or force their exit.",
           passage:{to:next.id,defenders:"sentries",motive:`They fear the ${s.foes} will slip through.`,boundary:"Passage alone, no escort or supplies.",dc:10},
           aftermath:`The exit to ${next.name} is clear.`}});
       continue;
@@ -166,8 +174,7 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
     const d=deviceAt(index);
     const opening=final ? "The screen opens" : `The gate opens to ${next.name}`;
     const purpose=final ? "open the screen" : `open the gate to ${next.name}`;
-    const result=final ? `${opening} and a guard rail rises for cover.` :
-      (d.device==="crossing" ? "Shutters seal the two unused paths. " : "")+`${opening}.`;
+    const result=final ? `${opening} and a guard rail rises for cover.` : `${release[d.device]} ${opening}.`;
     const cost=final ? `${opening} without cover and the ${d.spare} breaks.` : `The ${d.spare} breaks and the gate opens to ${next.name}.`;
     const puzzle=compileKeyBank(keyBankDraft.parse({...d,areaId:id,title:`${s.places[0]}: ${d.room}`,crossingSurface:"tiles",purpose,result,
       bypass:`Break the ${d.spare}`,cost}));
@@ -192,7 +199,7 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
   const opposition=`The ${s.foes} block both levers. ${s.threat} They cannot be persuaded.`;
   const escalation="Approaching either lever starts combat. Retreat is possible by the return path.";
   const finale:Encounter={kind:"combat",areaId:"final",setup:opposition,objective:`Defeat the ${s.foes} to reach the levers.`,monsterKeys:[],
-    alternatives:"Use any earned cover, focus attacks or fall back.",prep:{...prep,layout:"close-quarters",trigger:`After the screen opens: ${escalation}`,
+    alternatives:"Use any earned cover, focus attacks or fall back.",prep:{...prep,opponentLabel:s.foe,layout:"close-quarters",trigger:`After the screen opens: ${escalation}`,
       aftermath:`Both levers are accessible. ${decision}`,challenge:{...protect,teamBonus:{minPlayers:6,byRound:4,
         reward:"a victory peal rings out!",missed:"The victory bells stay quiet.",publicCoda:"A victory peal echoes down the path."}}}};
   const scenario:Scenario={
@@ -202,9 +209,9 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
     npcs:cast.map(({name,role})=>({name,role,description:`The ${role} on duty at ${name===guide ? start : end}.`})),
     hooks:[s.quest,s.scene,`A notice points to ${first}.`],
     blueprint:{environment:setting,openingAreaId:"start",areas,npcs:cast,oneOffRoute:route,
-      routes:stations.map(({id},i)=>({from:areas[i].id,to:id,partyTravelMinutes:1,
-        description:id==="final" ? "The air hums like a plucked string." : id==="patrol" ? "Metal heels click in time." :
-          i===0 ? "Tiny lanterns light the way." : i===1 ? "The passage smells of pine." : "Frost ferns lace the walls."})),
+      routes:stations.map(({id},i)=>({from:areas[i].id,to:id,partyTravelMinutes:1,publicArrival:true,
+        description:id==="final" ? s.journey[2] : id==="patrol" ? "Metal heels click in time." :
+          i===0 ? s.journey[0] : i===stations.length-2 ? s.journey[1] : "The passage smells of pine."})),
       encounters:hours===1 ? [investigate,finale] : hours===2 ? [finale,investigate] : [...fights,finale],
       mainStory:{conflict:s.truth,stakes:s.loss,milestones:[{areaId:stations[0].id,objective:s.quest,
         clue:{revelation:s.truth,discovery:"Read the record and the note.",fallback:"The note above the final screen is freely visible."},

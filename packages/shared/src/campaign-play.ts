@@ -123,6 +123,7 @@ const encounter = z.object({
   alternatives: detail,
 });
 const encounterPrep = z.object({
+  opponentLabel:z.string().trim().min(2).max(40).optional().describe("Public singular role shared by this encounter's unnamed opponents."),
   passage:z.object({
     to:key.describe("Adjacent area ID guarded on the onward route."),
     defenders:z.string().trim().regex(/^[a-z]{2,30}s$/).describe("One lowercase plural role used in the scene."),
@@ -276,6 +277,7 @@ export const CampaignBlueprintSchema = z.object({
     pronunciation: z.string().trim().min(1).max(80).optional(),
   })).min(1).max(16),
   routes: z.array(z.object({ from: key, to: key, description: detail,
+    publicArrival:z.literal(true).optional().describe("Speak this route description once on first arrival in the forward direction. No hidden clues or conditions."),
     partyTravelMinutes:z.number().int().min(1).max(60).optional()
       .describe("Opt in to unanimous public party movement on this edge. Omit for host-controlled travel."),
   })).max(40),

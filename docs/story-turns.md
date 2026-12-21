@@ -1199,6 +1199,14 @@ Older saves without that rule retain live adjudication. “Return to the
 others at the gate” describes movement; `transfer` requires cargo.
 See the crossing revisit and returning-to-companions tests.
 
+`witnessTravel` speaks a route's `publicArrival` description only on
+the first forward visit with a single matching edge. Keep private route
+conditions out of that text. `storyOpponents` gives unnamed opponents
+their public role and a unique number after roster review. An enemy can
+use different statistics after a patrol without changing its identity
+mid-scene. The announced-count test in `spell-tools.test.ts` checks
+both the actual monster kind and the names entering initiative.
+
 Several heroes may choose the same physical rescue. One miss cannot destroy
 the very object the other just saved. `preparedBenefits` in `story-benefits.ts`
 uses a challenge's optional `sharedMiss` only for distinct heroes with

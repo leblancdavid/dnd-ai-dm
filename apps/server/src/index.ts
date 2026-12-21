@@ -2308,7 +2308,7 @@ async function runTurnChain(
           const encounter = finale ? climax : play.plan?.encounters.find(e => e.areaId === view.areaId &&
             [e.monsterKeys,...e.prep?.partyVariants.map(v => v.monsterKeys) ?? []].some(keys => [...keys].sort().join(",") === key));
           usedCover = availableCover(play.narrative,view.areaId,view.witnesses)?.id;
-          return {layout:encounter?.prep?.layout,cover:!!usedCover};
+          return {layout:encounter?.prep?.layout,cover:!!usedCover,opponentLabel:encounter?.prep?.opponentLabel};
         },
         storyEncounter: (key) => {
           const matches = play.plan?.encounters.flatMap((e, i) => e.kind === "combat" && e.areaId === view.areaId &&

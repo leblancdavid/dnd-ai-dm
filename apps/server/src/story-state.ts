@@ -831,6 +831,8 @@ export function witnessTravel(play:CampaignPlay,before:CampaignProgress,witnesse
   // Record the last observed endpoint of an explicit crossing. This says
   // nothing about ownership, passengers, mooring or a future return trip.
   const edges=plan.routes.filter(r=>r.from===from && r.to===to || r.to===from && r.from===to);
+  if(edges.length===1 && edges[0].publicArrival && edges[0].to===to && !before.visitedAreaIds.includes(to))
+    lines.push(edges[0].description);
   const crossing=edges.length===1 && edges[0].description.match(/^A (?:two-way )?(ferry|boat|raft|barge|canoe|gondola) crossing takes (?:about )?(?:\d+|[\p{L}-]+) minutes?[.!]?$/iu);
   const destination=plan.areas.find(a=>a.id===to);
   if (crossing && destination && !trip) {

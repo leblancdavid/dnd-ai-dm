@@ -6,6 +6,8 @@ import type { AdventureStory } from "../one-off-framework";
 // Each choice supplies the price before commitment and the outcome after it.
 export const stories:Record<ChristmasStoryId,AdventureStory>={
   "missing-christmas-star":{
+    foe:"Soot sprite",
+    journey:["A warm crumb melts a pinhole in the snow.","A trail of sparks curls under the eaves, fighting the wind.","Behind the bricks, a tiny spring ticks twice and stops."],
     places:["Hollybrook Bakery","Chimney Walk","Hearth Workshop"],
     trail:"Up among the chimney pots, the snow smells of burnt sugar. Soot freckles the white roofs.",
     patrol:"Halt! We have enough trouble with sparks that bite. Who sent you?",
@@ -25,6 +27,8 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     ]
   },
   "midnight-sleigh-express":{
+    foe:"Runaway snowplow",
+    journey:["A mitten on a string swings from an empty mail hook.","A parcel rattles past on rollers. Its label says PINE END in a child’s careful letters.","The rails sing under your boots. Far downhill, a single house blinks its porch light."],
     places:["Caboose","Parcel Siding","Summit Points"],
     trail:"Mail sacks sway on their hooks. Somewhere uphill, a runner squeals against a rail.",
     patrol:"Last train’s gone. What business have you up the mountain?",
@@ -44,6 +48,8 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     ]
   },
   "gingerbread-uprising":{
+    foe:"Enchanted cutter",
+    journey:["A warm breath of cinnamon fogs the shop windows.","Behind a crust of icing, a tiny voice counts heads. “Nineteen… twenty… where’s the drummer?”","Heat rolls off the ovens. A tiny drum beats a warning from the battlements."],
     places:["Fair Square","Sugar Arcade","Fair Hall"],
     trail:"A trail of sugar footprints runs up the pastry shop wall and straight across the ceiling.",
     patrol:"Those cutters stamped a star in my shield! How will you keep them away from the little ones?",
@@ -63,6 +69,8 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     ]
   },
   "last-carol-at-frostgate":{
+    foe:"Hungry echo",
+    journey:["Salt spray stings your cheeks.","A ship’s bell sounds offshore. A second bell answers from under the water.","A pale sail takes shape in the mist, thin enough to see the stars through."],
     places:["Choir Loft","Memorial Walk","Horn Tower"],
     trail:"Sea mist beads on the carved names of sailors. From far below comes the soft knock of boats against the pier.",
     patrol:"Speak softly. Even a whisper comes back hungry. Why must you pass?",
@@ -82,6 +90,8 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     ]
   },
   "reindeer-on-strike":{
+    foe:"Clockwork substitute",
+    journey:["A hungry stomach rumbles louder than the wind.","Two harnesses hang from one peg. The leather is still warm.","A gust flips the flight chart over. Hooves stamp in the sudden quiet."],
     places:["Radio Hut","Feed Gallery","Cloud Runway"],
     trail:"Empty oat sacks flutter from the rafters. A reindeer nose leaves a foggy oval on the far window.",
     patrol:"The team won’t budge until somebody listens. What’s your plan?",
@@ -101,6 +111,8 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     ]
   },
   "gift-of-thaw":{
+    foe:"Frost thief",
+    journey:["A single drop of meltwater lands warm on your wrist.","A bee crawls out of a crack in the ice, rubs its eyes and crawls back in.","A child holds out both hands to the roots as if to a fire."],
     places:["Valley Market","Apple Walk","Orchard Hearth"],
     trail:"One side of the path crunches underfoot. On the other, snowdrops nod in the wet grass.",
     patrol:"The frost thieves took the warmth right out of my tea. Why do you need to reach the gift?",
@@ -120,6 +132,8 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     ]
   },
   "snow-globe-heist":{
+    foe:"Wind-up guard",
+    journey:["A teacup lands somewhere outside with a thunderous clink.","The whole street tips. Apples roll uphill into a startled grocer’s apron.","An enormous ear presses against the glass. Even the loudest stallholder falls quiet."],
     places:["Market Square","Glass Arcade","Seal Room"],
     trail:"A giant thumbprint arches over the rooftops. Snow drifts sideways through the arcade.",
     patrol:"We’ve been shaken enough for one night. Why should we let you through?",
@@ -139,6 +153,8 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     ]
   },
   "twelve-nights-of-christmas":{
+    foe:"Wax double",
+    journey:["Someone starts a toast you know by heart.","A splash, a yelp, a wet hat bobbing downstream. Then the very same hat sails past again.","A handkerchief flutters at the rail, caught halfway through a goodbye."],
     places:["River Inn","Candle Walk","Ferry Pier"],
     trail:"The river glitters with floating candles. Behind you, the same laugh rings out twice, hiccup and all.",
     patrol:"Haven’t we met eleven times already? Remind us why you’re here.",
@@ -158,6 +174,8 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     ]
   },
   "nutcracker-night-watch":{
+    foe:"Rogue sweeper",
+    journey:["A loose button spins like a coin on the boards.","A train of tiny sleds sits empty beneath the packing bench.","A scrap of wrapping paper flaps against the chute. It has a mouse-sized bow."],
     places:["Toy Workshop","Ribbon Walk","Packing Room"],
     trail:"Red ribbon unwinds from a spool overhead. Tiny black paw prints run along it in pairs.",
     patrol:"Those sweepers nearly brushed me down the chute! Why do you need to get past them?",
