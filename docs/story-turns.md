@@ -1189,6 +1189,16 @@ finding once and credits both readers. Splitting the sentences across
 separate readings can leave each hero with only half the clue. See the
 two-reader regression in `one-off-framework.test.ts`.
 
+After a crossing is solved, following an unused path must never replay
+the penalty for a wrong first attempt. `one-off-framework.ts` records
+`crossingExit` for gates where success seals those paths. Keep the
+destination in the last sentence of the success text: `openedDestination`
+uses it to identify the gated route. `localProposal` requires a witnessed
+solution and a reachable exit before pointing the group through it.
+Older saves without that rule retain live adjudication. “Return to the
+others at the gate” describes movement; `transfer` requires cargo.
+See the crossing revisit and returning-to-companions tests.
+
 Several heroes may choose the same physical rescue. One miss cannot destroy
 the very object the other just saved. `preparedBenefits` in `story-benefits.ts`
 uses a challenge's optional `sharedMiss` only for distinct heroes with

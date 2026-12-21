@@ -408,6 +408,8 @@ export function followThrough(text: string) {
     return "The acting hero is the recipient. For a reachable unattended item, show the hero collecting it now. Name the exact item and source as submitted in one complete sentence. A surface is not a giver. Respect existing custody, permission and danger; if blocked, state the concrete obstacle.";
   if (action.verb === "carry" && action.destination)
     return "Show the hero carrying the exact requested item to the named destination if reachable. Use one sentence starting with the hero's name and 'carries'. Carrying is not a gift. If travel or permission is needed, explain the obstacle and ask how to proceed.";
+  if (/^(?:I )?return to\b/i.test(request.trim()))
+    return "Resolve movement toward the named destination or companions. If reachable here, show the hero rejoining them or arriving. Respect travel boundaries and explain any obstruction.";
   if (/^(return|deliver|bring|hand|give|pass|lend)$/.test(action.verb))
     return "Complete an authorized handoff now. Honor the recipient's witnessed answer. Name the acting hero, exact transfer verb, item and recipient. Do not substitute another offer. Otherwise explain the obstacle.";
   if (/^(force|pry|open)$/.test(action.verb))

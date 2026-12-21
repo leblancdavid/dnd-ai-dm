@@ -166,11 +166,13 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
     const d=deviceAt(index);
     const opening=final ? "The screen opens" : `The gate opens to ${next.name}`;
     const purpose=final ? "open the screen" : `open the gate to ${next.name}`;
-    const result=final ? `${opening} and a guard rail rises for cover.` : `${opening}.`;
+    const result=final ? `${opening} and a guard rail rises for cover.` :
+      (d.device==="crossing" ? "Shutters seal the two unused paths. " : "")+`${opening}.`;
     const cost=final ? `${opening} without cover and the ${d.spare} breaks.` : `The ${d.spare} breaks and the gate opens to ${next.name}.`;
     const puzzle=compileKeyBank(keyBankDraft.parse({...d,areaId:id,title:`${s.places[0]}: ${d.room}`,crossingSurface:"tiles",purpose,result,
       bypass:`Break the ${d.spare}`,cost}));
     puzzle.mechanics!.brokenSpare=d.spare;
+    if(!final && d.device==="crossing") puzzle.mechanics!.crossingExit=next.id;
     puzzles.push(puzzle);
     const sources=puzzle.writtenSources!;
     const record=i===0 ? ` A framed record reads: ${s.record}` : "";

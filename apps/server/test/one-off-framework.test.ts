@@ -141,6 +141,37 @@ test(`${entry.title}, ${hours}h: both arrangements survive storage and enforce t
   assert.notDeepEqual(arrangements[0],arrangements[1]);
 });
 
+test("revisiting a witnessed crossing leaves unused paths sealed and the exit open",async()=>{
+  const party=benchmarkParty(2,3,BENCHMARK_PARTY);
+  const tested=new Set<string>();
+  for(const entry of CHRISTMAS_ADVENTURES) {
+    const {plan}=await generateScenario(NewCampaignSchema.parse({...family,preparedAdventure:entry.id,oneOffHours:3,alternatePuzzles:true}));
+    const index=plan.preparation!.puzzles.findIndex(p=>p.mechanics?.crossingExit);
+    if(index<0) continue;
+    tested.add(entry.id);
+    const puzzle=plan.preparation!.puzzles[index],device=puzzle.mechanics!;
+    const area=plan.areas.find(a=>a.id===puzzle.areaId)!;
+    const destination=plan.areas.find(a=>a.id===device.crossingExit)!;
+    const memory=emptyMemory();
+    const witnesses=party.map(h=>h.playerId!);
+    memory.mechanisms=[{index,outcome:"solved",setting:device.steps![0],progress:device.proof!.result,witnesses,completedSteps:1}];
+    const act=(text:string)=>localProposal({plan,area,memory,party,actions:[{playerId:witnesses[0],characterId:party[0].id,
+      actionId:"next",text}],results:[],settled:new Set(Array.from({length:index+1},(_,i)=>i)),battleWon:false,puzzleScene:false});
+    const wrong=device.moves!.find(m=>m.locksUntilBypass)!.action;
+    for(const text of [`${wrong} toward the mill`,`I ${wrong} without knowing where it leads.`]){
+      const result=act(text);
+      assert.ok(result?.kind==="decision",entry.title);
+      assert.equal(result.prompt.story.outcomes?.[0].status,"blocked");
+      assert.equal(result.prompt.suggestions[0],`Travel to ${destination.name}`);
+    }
+    assert.equal(act(`${wrong} and open the shutter`),undefined);
+    assert.equal(act(device.steps![0]),undefined);
+    memory.mechanisms[0].witnesses=witnesses.slice(1);
+    assert.equal(act(wrong),undefined);
+  }
+  assert.ok(tested.has("ready-gingerbread-uprising") && tested.size>1);
+});
+
 test("two readers can identify the same local document by its landmark after a rescue",async()=>{
   const party=benchmarkParty(2,3,BENCHMARK_PARTY);
   for(const entry of CHRISTMAS_ADVENTURES){

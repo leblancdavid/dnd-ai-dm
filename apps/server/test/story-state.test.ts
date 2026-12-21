@@ -368,6 +368,15 @@ test("rehearsal groups and quoted area IDs select only existing prose",()=>{
     assert.equal(dependencyPassages(draft,[path]),undefined);
 });
 
+test("returning to companions or a location has no cargo",()=>{
+  for(const request of ["Return to the others at the open gate.","I return to the crew at the docks."]) {
+    assert.equal(transfer(request),undefined);
+    assert.match(followThrough(request)!,/movement/);
+  }
+  assert.equal(transfer("Return the map to Mara.")?.item,"map");
+  assert.match(followThrough("Return the map to Mara.")!,/handoff/);
+});
+
 test("showing a chart then asking about it needs the whole exchange",()=>{
   const guide=followThrough("Show Mara the chart and ask what it means.");
   assert.match(guide!,/HERO shows Mara the chart and asks what it means/);

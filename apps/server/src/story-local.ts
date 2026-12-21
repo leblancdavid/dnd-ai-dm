@@ -464,6 +464,29 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
   const shared=(text:string,question:string,suggestions:string[],outcomes:StoryUpdate["outcomes"]):Proposal=>
     ({kind:"decision",text,prompt:{playerId:null,question,suggestions,suggestionChecks:suggestions.map(()=>null),story:{outcomes}}});
 
+  // A solved fork is no longer an active puzzle. Only describe closed
+  // branches when the group actually witnessed that physical change.
+  const path=solo?.text.trim().match(/^(?:I )?(?:follow|take) the (left|middle|right) path(?: towards? the ([\p{L}-]+)| without knowing where it leads)?[.!]?$/iu);
+  if(memory && path && solo?.actionId && !solo.operation && !solo.plannedCheck && !danger && !conflict &&
+      !battleWon && !results.length && !authoredCheck(plan,area.id,solo.text) &&
+      !memory.actions?.some(a=>a.actionId===solo.actionId && (a.check || a.evidence || !openAction(a)))) {
+    const side=path[1].toLowerCase();
+    for(const m of memory.mechanisms ?? []) {
+      const puzzle=plan.preparation?.puzzles[m.index],device=puzzle?.mechanics;
+      if(!settled.has(m.index) || m.outcome!=="solved" || puzzle?.areaId!==area.id ||
+          !witnesses.every(id=>m.witnesses?.includes(id)) || !device?.crossingExit ||
+          !device?.moves?.some(move=>move.effect==="advance" && move.action===m.setting && move.response===m.progress) ||
+          !device.moves.some(move=>move.locksUntilBypass && move.action===`Follow the ${side} path`)) continue;
+      const exit=plan.areas.find(a=>a.id===device.crossingExit &&
+        plan.routes.some(r=>r.from===area.id && r.to===a.id));
+      if(!exit || travelObstacle(plan,area.id,exit.id,memory,settled) || travelParty(party).error) continue;
+      const text=`${names[0]} tries to follow the ${side} path, but its shutter is still down. The gate to ${exit.name} stands open.`;
+      const outcomes=[{action:0,status:"blocked" as const,quote:text}];
+      if(valid(text,{outcomes})) return shared(text,`Go through the gate to ${exit.name} or stay here?`,
+        [`Travel to ${exit.name}`,"Stay here"],outcomes);
+    }
+  }
+
   const greeting=!danger && !conflict && !battleWon && openingGreeting(turn,names,witnesses);
   if(greeting && valid(greeting.quote,{outcomes:greeting.outcomes})) {
     const {question,suggestions}=greeting.entry;

@@ -303,6 +303,7 @@ export function transfer(text:string) {
   if (interception(text) || /^give /i.test(text) && aidRequest(text)) return;
   const handoff=openingHandoff(text);
   const first = handoff?.action ?? directRequest(promisedCollection(text)?.collection ?? clauses(text)[0]);
+  if (/^(?:I )?return to\b/i.test(first.trim())) return;
   if (interpret(first).clarify || /[.!]\s*\S/.test(first)) return;
   const recipientFirst = first.match(/^(?:I )?(?:hand|give|pass|lend|return|sell) ([\p{Lu}][\p{L}'’-]+(?: [\p{L}'’-]+)?) ((?:the|a|an|one of the|my) .+)$/iu);
   const direct = recipientFirst && !/^(?:the|a|an|my|over|one)$/i.test(recipientFirst[1]) &&

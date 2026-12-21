@@ -178,6 +178,7 @@ const puzzle = z.object({
     steps: z.array(z.string().trim().min(1).max(140)).min(1).max(4).optional(),
     rule: detail, misconception: detail, distinguishingTest: detail, partialFeedback: detail,
     alternative: detail, bypassCost: detail,
+    crossingExit:key.optional().describe("Area reached through the open gate when solving a crossing seals both unused paths."),
     brokenSpare:z.string().regex(/^[a-z]+(?: [a-z]+){0,3}$/).max(60).optional()
       .describe("Public spare broken by an immediate bypass. Only when all route aftermaths remain valid without it."),
   }),

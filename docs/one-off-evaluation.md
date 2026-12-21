@@ -103,6 +103,24 @@ also flagged an unearned confession. A separate one-hour Frostgate attempt
 at `993fe5e` failed on the provider request before live validation.
 Keep the original outcomes; local reconstructions cannot replace reviews.
 
+### Interrupted Christmas games: targeted retry
+
+Batch 152 (`c7e0078`, evaluation 18) covered the 16 interrupted games
+and one interrupted review from the previous 72-game run. All 17 had
+verified clean endings. All 310 listener trials passed and all 211
+suggestions were executable. Correct valid intentions were 231/236
+(97.88%, below 98%). Narration averaged 4.12, coherence 4.88, pacing
+4.65 and payoff 4.88. Standard won 17/17 with three close fights in 23.
+These selected retries cannot replace the original attempts or establish
+full catalog reliability.
+
+Two errors split a written finding between two readers. Three came from
+the alternate three-hour Gingerbread game, which scored 2/5 for pacing
+and intent. The reviewer expected a wrong turn to lock the crossing,
+but the saved mechanism was already solved. New earlier crossings
+explicitly seal unused branches on success. The fixes were checked
+offline; the scores above remain those of the frozen revision.
+
 ### Patrol and finale together
 
 From `apps/server`, run the offline benchmark with trials per branch,
