@@ -4,6 +4,9 @@
 
 ## Ready to play
 
+For the authoring contract, runtime behavior, compatibility and release
+checks, see [Authoring a prepared adventure](scenario-framework.md).
+
 **New campaign** opens on **Ready to play**. Under **Christmas adventures**,
 choose one of the nine titles, select **1–4 hours** and click **Load adventure**.
 Select one level from 2–5 for 2–8 players. Level 3 is the default. For a
