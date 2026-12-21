@@ -831,6 +831,23 @@ function withStarterSpells(draft: CharacterDraft): CharacterDraft {
   return { ...draft, preparedSpells: [...ranked].slice(0, prepareCapFor(draft)) };
 }
 
+/** Replay keeps the sheet but removes effects tied to the previous adventure. */
+export function restartCampaignCharacter(hero: Character): Character {
+  const supplies = characterSupplies(hero);
+  const maxHp = Math.max(1, hero.maxHp + (supplies.exhaustionHpLoss ?? 0) - (supplies.heroesFeast?.extraHp ?? 0));
+  const resetEffects = supplies.lastLongRestMinute !== undefined || supplies.tranquility || supplies.heroesFeast ||
+    supplies.preparation || supplies.carriedInspiration || supplies.carriedWildShape || supplies.exhaustion || supplies.exhaustionHpLoss;
+  if (!resetEffects && hero.hp === maxHp && !hero.life) return hero;
+  return {
+    ...hero, hp: maxHp, maxHp, life: undefined,
+    supplies: {
+      ...supplies, revision: supplies.revision + 1, lastLongRestMinute: undefined,
+      exhaustion: undefined, exhaustionHpLoss: undefined, tranquility: undefined, heroesFeast: undefined,
+      preparation: undefined, carriedInspiration: undefined, carriedWildShape: undefined,
+    },
+  };
+}
+
 export function chooseDraconicBloodline<T extends CharacterDraft>(character: T, dragon: DragonAncestry) {
   const supplies = characterSupplies(character);
   if (character.className !== "sorcerer" || supplies.draconicBloodline) {

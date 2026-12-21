@@ -1035,8 +1035,8 @@ export default function TableView({ session, onLeave }: Props) {
     presentRoll(rollMessage);
   });
 
-  const restartStory = () => confirmation.ask("Restart story",
-    "This clears the story log, journal progress, and current encounter for everyone. Player seats and character sheets stay as they are. This cannot be undone without a backup.",
+  const restartStory = () => confirmation.ask("Restart campaign",
+    "Everyone returns to the lobby with the same characters at full health, including fallen heroes. Starting the session replays the original opening. This clears the story log, journal progress, and current encounter for everyone. You’ll need a backup to undo this.",
     async () => { if (await runControl(() => api.restartStory(session.token))) setTab("Story"); });
 
   const combatInputDisabled = paused || resolving || busy || connection !== "live";
@@ -2523,8 +2523,16 @@ export default function TableView({ session, onLeave }: Props) {
               onPass={(id, playerId) => void runControl(() => api.passDecision(session.token, id, playerId))}
               onSetScenes={(scenes) => runControl(() => api.setPartyScenes(session.token, scenes))}
                onSetDecisionTime={(seconds) => runControl(() => api.setDecisionTime(session.token, seconds))}
-               onSetDecisionLeaderLimit={(limit) => runControl(() => api.setDecisionLeaderLimit(session.token, limit))}
+                onSetDecisionLeaderLimit={(limit) => runControl(() => api.setDecisionLeaderLimit(session.token, limit))}
             />
+            {state.plan && !inLobby && (
+              <section className="panel">
+                <header className="panel-head"><h2>Replay from the beginning</h2></header>
+                <p className="muted small">Return to the lobby and restore everyone to full health. Players keep their seats, levels, and equipment.</p>
+                <button type="button" className="ghost-button danger" disabled={busy || sending || resolving || connection !== "live"}
+                  onClick={() => void restartStory()}>Restart campaign</button>
+              </section>
+            )}
             {!combat && (
               <section className="panel">
                 <header className="panel-head"><h2>Start combat</h2></header>
@@ -2550,14 +2558,6 @@ export default function TableView({ session, onLeave }: Props) {
                 visitedAreas={state.play.progress.areas.length}
                 totalAreas={state.plan.areas.length}
               />
-            )}
-            {state.plan && !inLobby && (
-              <section className="panel">
-                <header className="panel-head"><h2>Restart story</h2></header>
-                <p className="muted small">Return everyone to the lobby to replay the opening. Player seats and character sheets are kept.</p>
-                <button type="button" className="ghost-button danger" disabled={busy || sending || resolving || connection !== "live"}
-                  onClick={() => void restartStory()}>Restart story</button>
-              </section>
             )}
             {state.plan && (
               <CampaignPlanPanel plan={state.plan} partySize={state.characters.length} entryLevel={state.play.entryLevel} />

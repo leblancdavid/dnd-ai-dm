@@ -151,9 +151,10 @@ invent a roll or quietly heal a character.
   Images are shared for 24 hours and omitted from new campaign backups.
 - **Story history** — the live table keeps the latest 80 entries. The **History**
   tab loads older entries on demand, and campaign backups include the full log.
-- **Restart story** — from the Host tab, the DM can clear the story log, journal
-  progress, and encounters and return the table to the lobby. Player seats and
-  character sheets stay in place.
+- **Host → Restart campaign** — confirm to clear the story log, journal progress,
+  and encounters. Everyone returns to the lobby with the same seats, levels, and
+  gear. All heroes revive at full HP with exhaustion cleared. Choose **Start
+  session** to replay the original opening. Export a backup first to keep the old run.
 - **Combat** — server-rolled initiative, rounds, damage/heal, conditions, downed
   characters, victory/defeat and manual end-combat. **The rules engine runs enemy
   turns** for creatures and named NPCs using their stat blocks. It weighs attacks
