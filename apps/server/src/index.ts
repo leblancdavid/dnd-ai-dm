@@ -342,6 +342,7 @@ import {
   uniqueJoinCode,
   uniqueSeatCode,
   updateCampaignSummary,
+  updateCampaignPremise,
   updateCharacter,
 } from "./db";
 import {
@@ -393,9 +394,10 @@ import { httpOrigin, localNetwork } from "./lan";
 import { prepareNarrator, renderNarration, type NarrationTiming } from "./narrator";
 import { sceneImagesConfigured } from "./scene-image";
 import { registerSceneImageRoutes } from "./scene-image-routes";
-import { generateScenario } from "./scenario";
+import { generateScenario, prepareAdventure } from "./scenario";
+import { refreshAdventure } from "./prepared-adventure";
 import { describeSessionRecap } from "./session-recap";
-import { characterNarrationName, draftNarration, openingBackdrop, openingHookSeparator, openingWithParty, spokenNames, storyNarration } from "./story-narration";
+import { arrivalForDetail, characterNarrationName, draftNarration, openingBackdrop, openingForDetail, openingHookSeparator, openingWithParty, spokenNames, storyNarration } from "./story-narration";
 import { isLocalHostRequest, registerChatGptRoutes } from "./chatgpt-routes";
 import { createToolContext } from "./tool-context";
 import { empoweredMissileDice, pendingEmpoweredDamage, resolveEmpoweredDamage } from "./empowered-spell";
@@ -3138,7 +3140,7 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
     const play = getCampaignPlay(auth.campaign.id);
     const { pendingOpening, plan, session, narrative } = play;
     if (!prefetch) return reply.code(404).send({ error: "There is no story narration for this passage." });
-    const parts = pendingOpening ? storyNarration(openingBackdrop(pendingOpening)).slice(0, narrationPrefetchParts) : [];
+    const parts = pendingOpening ? storyNarration(openingBackdrop(openingForDetail(pendingOpening,plan,session.storyDetail))).slice(0, narrationPrefetchParts) : [];
     // Warm only deterministic, public first clips. Playback still requires
     // a delivered message; a suggestion is never evidence for an action.
     const decision = session.decision;
@@ -3338,7 +3340,7 @@ app.patch("/api/table/progress", async (request, reply) => {
     const menu=firstArrival(play,rosterIds(players),recap || undefined);
     if (menu && openDecision(play,menu,players,true)) {
       const area=play.plan?.areas.find(a=>a.id===command.areaId);
-      if (area && play.plan) cue.unshift(arrivalDescription(play.plan,area));
+      if (area && play.plan) cue.unshift(arrivalForDetail(arrivalDescription(play.plan,area),area,play.session.storyDetail));
       if (!cue.includes(menu.question)) cue.push(menu.question);
     }
   }
@@ -3355,6 +3357,8 @@ app.patch("/api/table/progress", async (request, reply) => {
 });
 
 function openSession(campaignId: string, play: CampaignPlay, pendingOpening: string): void {
+  play.originalOpening=pendingOpening;
+  pendingOpening=openingForDetail(pendingOpening,play.plan,play.session.storyDetail);
   setPlayClock(play,true);
   play.session.status = "active";
   delete play.pendingOpening;
@@ -3365,7 +3369,7 @@ function openSession(campaignId: string, play: CampaignPlay, pendingOpening: str
     const character = role === "player" && characterId ? characters.get(characterId) : undefined;
     return character ? [character] : [];
   });
-  const content = openingWithParty(pendingOpening, party);
+  const content = openingWithParty(pendingOpening, party,play.session.storyDetail);
   const scene=pendingOpening.split("**Opening scene**")[1]?.trim();
   if (play.plan && scene && play.session.number===1)
     rememberOpening(play.plan,play.narrative ??= emptyMemory(),scene,viewpoint(play.plan,play.plan.openingAreaId,party).witnesses,
@@ -3552,26 +3556,35 @@ app.post("/api/table/story/restart", async (request, reply) => {
   if (auth.player.role !== "dm") {
     return reply.code(403).send({ error: "Only the host can restart the story." });
   }
+  const {latest}=z.object({latest:z.boolean().optional()}).strict().parse(request.body ?? {});
   const { id: campaignId } = auth.campaign;
   if (resolving.has(campaignId)) {
     return reply.code(409).send({ error: "Wait for the current action to resolve." });
   }
   const play = getCampaignPlay(campaignId);
-  if (play.session.status === "lobby") return reply.code(204).send();
+  if (play.session.status === "lobby" && !latest) return reply.code(204).send();
   const opening = getMessages(campaignId).find(({ role, privateTo, content }) =>
     role === "assistant" && !privateTo && /^\*\*(?:The world|Opening scene)\*\*\r?\n/i.test(content));
-  if (!play.plan || !opening) {
+  if (!play.plan || (!opening && !play.originalOpening && !play.pendingOpening)) {
     return reply.code(409).send({ error: "This campaign has no saved opening scene to restart from." });
   }
 
   const { streamMode, dmOnlyNarration, difficulty, decisionTimeSeconds, decisionLeaderLimit, splitSceneTurns, storyDetail, storyLanguage, disruptiveActions, manualInitiative, playerExperience, storyRun = 1 } = play.session;
   const progress = campaignProgress(play);
-  const startingQuest = progress.quests[0];
+  const savedOpening=play.originalOpening ?? play.pendingOpening ?? openingWithParty(opening!.content, []);
+  let fresh:CampaignPlay|undefined;
+  if(latest) {
+    const source=refreshAdventure(play.plan,auth.campaign);
+    if(!source) return reply.code(409).send({error:"No compatible library edition was found. Your story is unchanged."});
+    const prepared=prepareAdventure(source.input,source.scenario);
+    fresh=campaignLobby(source.input,prepared).play;
+  }
+  const startingQuest = fresh?.progress?.quests[0] ?? progress.quests[0];
   const restarted: CampaignPlay = {
-    plan: play.plan,
+    plan: fresh?.plan ?? play.plan,
     session: { number: 1, storyRun: storyRun + 1, status: "lobby", decision: null, streamMode, dmOnlyNarration, difficulty, decisionTimeSeconds, decisionLeaderLimit, splitSceneTurns, storyDetail, storyLanguage, disruptiveActions, manualInitiative, playerExperience },
-    pendingOpening: openingWithParty(opening.content, []),
-    openingDecision: play.openingDecision ?? legacyOpeningDecision(opening.content),
+    pendingOpening: fresh?.pendingOpening ?? savedOpening,
+    openingDecision: fresh ? fresh.openingDecision : play.openingDecision ?? legacyOpeningDecision(savedOpening),
   };
   restarted.progress = {
     ...campaignProgress(restarted),
@@ -3593,9 +3606,11 @@ app.post("/api/table/story/restart", async (request, reply) => {
       } });
     }
     saveCampaignPlay(campaignId, restarted);
+    if(fresh && startingQuest) updateCampaignPremise(campaignId,startingQuest.title);
     updateCampaignSummary(campaignId, startingQuest ? `Quest: ${startingQuest.title}` : "");
   });
   clearDecisionTimer(campaignId);
+  clearLobbyReadiness(campaignId);
   broadcast(campaignId, ({ playerId }) => {
     const player = getPlayerById(playerId);
     return player ? { type: "snapshot", state: buildState(player) } : null;
@@ -4079,7 +4094,8 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
       const next=first ? firstArrival(play,seats,recap) :
         victoryDecision(play.plan,memory,campaignStoryStages(play.plan,travel.progress),travel.progress,wonStoryClimax(campaignId),seats);
       if (!next || !openDecision(play,next,roster,true)) updateAutomaticDecision(campaignId,play);
-      const content=[travel.log,...crossing,first && play.plan.areas.find(a=>a.id===areaId)?.description,
+      const area=play.plan.areas.find(a=>a.id===areaId);
+      const content=[travel.log,...crossing,first && area && arrivalForDetail(arrivalDescription(play.plan,area),area,play.session.storyDetail),
         recap?.reminder,next?.question ?? recap?.question].filter(Boolean).join("\n\n");
       messages.push(dmMessage(campaignId,content,storyNarration(content)));
       commitPlayUpdate(campaignId,play,messages,travel.character);

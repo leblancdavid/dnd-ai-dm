@@ -1191,6 +1191,56 @@ describe("multiplayer turn loop", () => {
 });
 
 describe("campaign plans and session decisions", () => {
+  it("distinguishes replaying a saved opening from refreshing a legacy adventure, including after import",async()=>{
+    const {getCampaignPlay,saveCampaignPlay}=await import("../src/db");
+    const host=(await api("POST","/api/campaigns",{body:{preparedAdventure:"ready-midnight-sleigh-express",
+      oneOffHours:2,alternatePuzzles:true,levelRange:{min:3,max:3},partyRange:{min:2,max:4},storyLanguage:"children"}})).body as SessionResponse;
+    const {token}=host;
+    for(const name of ["Pine","Holly"]) {
+      const joined=(await api("POST","/api/join",{body:{name,code:host.state.campaign.joinCode}})).body as SessionResponse;
+      assert.equal((await api("POST","/api/table/characters",{token:joined.token,body:{name,ancestry:"Human",className:"fighter"}})).status,200);
+      assert.equal((await api("POST","/api/table/story/restart",{token:joined.token,body:{latest:true}})).status,403);
+      assert.equal((await table(joined.token)).play.canRestartLatest,undefined);
+    }
+    const id=host.state.campaign.id;
+    const old=getCampaignPlay(id);
+    const plan=old.plan!;
+    delete plan.prepared;
+    const original=old.pendingOpening!;
+    old.pendingOpening=original.replace(/The world\*\*[\s\S]+?\*\*Opening scene/,"The world**\n\nOld platform.\n\n**Opening scene");
+    old.openingDecision={question:"Where do you look?",suggestions:["Old instruction"],suggestionChecks:[null]};
+    saveCampaignPlay(id,old);
+    await startSession(token);
+    const before=await table(token);
+    assert.ok(before.play.canRestartLatest);
+    assert.equal((await api("POST","/api/table/story/restart",{token})).status,204);
+    assert.equal(getCampaignPlay(id).pendingOpening,old.pendingOpening);
+    assert.deepEqual(getCampaignPlay(id).openingDecision,old.openingDecision);
+    assert.equal((await api("PATCH","/api/table/story-detail",{token,body:{storyDetail:"concise"}})).status,200);
+    assert.equal((await api("POST","/api/table/story/restart",{token,body:{latest:true}})).status,204);
+    const fresh=getCampaignPlay(id);
+    assert.equal(fresh.pendingOpening,original);
+    assert.deepEqual(fresh.plan?.preparation?.puzzles,plan.preparation?.puzzles);
+    assert.equal(fresh.plan?.prepared?.alternatePuzzles,true);
+    assert.equal(fresh.session.storyDetail,"concise");
+    assert.deepEqual((await table(token)).characters,before.characters);
+    await startSession(token);
+    const concise=await table(token);
+    assert.ok(concise.messages[0].content.includes(fresh.plan!.prepared!.shortWorld!));
+    assert.ok(!concise.play.session.decision?.suggestions.includes("Old instruction"));
+    const archive=await api("GET","/api/table/export",{token});
+    const imported=await api("POST","/api/campaigns/import",{body:archive.body});
+    assert.equal(imported.status,201);
+    const copy=(imported.body as SessionResponse).token;
+    assert.equal((await api("POST","/api/table/story/restart",{token:copy})).status,204);
+    assert.equal((await api("PATCH","/api/table/story-detail",{token:copy,body:{storyDetail:"rich"}})).status,200);
+    await startSession(copy);
+    const rich=await table(copy);
+    assert.ok(rich.messages[0].content.includes("In the high mountains"));
+    assert.ok(rich.messages[0].content.length>concise.messages[0].content.length);
+    assert.deepEqual(rich.play.session.decision?.suggestions,concise.play.session.decision?.suggestions);
+  });
+
   it("moves a Christmas party only after both seats agree, with fresh choices and no answer leak",async()=>{
     const created=await api("POST","/api/campaigns",{body:{preparedAdventure:"christmas-star",oneOffHours:1,
       levelRange:{min:3,max:3},partyRange:{min:2,max:2},storyLanguage:"children",decisionLeaderLimit:"all"}});

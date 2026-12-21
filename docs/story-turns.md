@@ -90,6 +90,22 @@ State the cost of each choice even if the party skipped the investigation.
 and concurrent leads. `opening-round.integration.test.ts` blocks network
 requests and plays through the first two locations with four heroes.
 
+`story-narration.ts` varies the public introduction, atmosphere and reactions
+without changing an action receipt. Only a resolved observation can add its
+reaction. Keep clues out of optional text. The server saves the unabridged
+opening in `originalOpening` before rendering it; otherwise replaying after
+a Concise run permanently loses the longer opening. Older saves fall back to
+the published opening with the previous party removed.
+
+`POST /api/table/story/restart` replays the saved plan by default. A host
+can send `{"latest":true}` to replace it with a freshly validated library
+plan. `prepared-adventure.ts` uses the stored catalog ID or recognizes legacy
+plans from the authored setting, cast and route. A title alone is insufficient.
+The refresh uses local content, retains the arrangement and compatible flavor,
+and replaces the opening, menu, quest and plan together. Check the legacy
+replay/import test in `table.integration.test.ts` and the latest-edition
+browser test in `live-character.spec.ts`.
+
 An older save may have three interrupted actions after a recorded check
 while a fourth seat stayed put. `opening-recovery.ts` can reassemble an
 untouched public opening at startup only if the saved roll, hero, check terms,

@@ -6,6 +6,18 @@ import type { AdventureStory } from "../one-off-framework";
 // Each choice supplies the price before commitment and the outcome after it.
 export const stories:Record<ChristmasStoryId,AdventureStory>={
   "missing-christmas-star":{
+    reactions:[
+      "For a moment Clem waits, lips still pursed, as though the little song might come back.",
+      "A gust shakes the window in its frame. The soot dances in the gap like pepper on a drum.",
+      "The feather is smaller than a thumbnail. Each fine brass strand has been cut by hand.",
+      "Dotti cups both hands around Pip without quite touching him. “Go on, then,” she whispers. “Just one note.”",
+    ],
+    shortWorld:"It’s Christmas Eve in Hollybrook. The village star guides the sleigh through the snow. You’re in Clem’s bakery to help carry a giant biscuit out to the driver.",
+    atmosphere:[
+      "The bakery smells of hot butter and orange peel. A dusting of flour softens every footstep. Under the low beams the copper pans hold the last of the oven light.",
+      "Wind whistles through the chimney pots in half a dozen different keys. Snow crunches on the roof tiles. Far below, the children’s voices rise and fall together.",
+      "The air smells of pine shavings and machine oil. A wooden horse rocks gently on its runners. Its shadow nods across the wall.",
+    ],
     curiosity:["iron hook","Through the clearing in the frosted glass you can make out a tuft of red wool on the hook. A drop of water swells on the tip of the iron. By the time it falls, it’s a bead of ice."],
     evidence:["soot","A furrow cuts through the soot at the foot of the cold chimney. Something in it catches the moonlight."],
     note:"The paper is creased from being folded and unfolded. In a shaky hand someone has written, “Dear Hollybrook, I only need to borrow it for one heartbeat.” Three different endings have been crossed out.",
@@ -46,6 +58,18 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     ]
   },
   "midnight-sleigh-express":{
+    reactions:[
+      "Nico’s fingers close around the cord. “In twenty winters I’ve never heard it ring from back here.”",
+      "The little station in the brass bends and stretches with every swing of the bell.",
+      "The platform light shines through the gap in the paper, making a bright little house on the boards.",
+      "Orla brushes a fleck of snow off the switch. “I used to know every child on this line by name.”",
+    ],
+    shortWorld:"The Midnight Sleigh Express carries Christmas parcels over the mountains. You’re riding in the last car with Nico, the conductor. Up ahead, the driver’s seat is empty.",
+    atmosphere:[
+      "A little iron stove warms your knees. The windows are frosted white around the edges. The air tastes of cinnamon and cocoa.",
+      "The platform boards are silver with frost. Loose strings on the mail sacks flutter in the wind. A flurry of snow rattles against the tin roof.",
+      "The mountain air catches in your throat. Far below, the lights of the valley swim in and out of sight. The wind tugs at every loose ribbon.",
+    ],
     curiosity:["broken coupling","The iron is smooth and shiny where it came apart. A little brass pin still hangs from its chain. It would fit neatly through both halves."],
     evidence:["waste bin","A gust rattles the lids of the mail bins. A scrap of green paper flutters against the rim of the waste bin."],
     note:"The handwriting is round and careful. “Dear driver, we’ve swept the platform every night since the first snow. Are we standing on the wrong side?”",
@@ -86,6 +110,18 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     ]
   },
   "gingerbread-uprising":{
+    reactions:[
+      "Posy looks down at the crumbs on her apron. Very carefully, she brushes them into her palm.",
+      "The soldier is standing so straight that the tip of his icing hat trembles.",
+      "The last letter trails off in a long pink curl. The icing is still soft.",
+      "Basil lowers his voice. “Imagine seeing your own street on a dinner plate.”",
+    ],
+    shortWorld:"At the Christmas fair, the whole city has been baked in gingerbread. You’re beside Posy in Fair Square as she raises the cake knife for the first slice.",
+    atmosphere:[
+      "Warm spice hangs in the air over the square. The snow on the cobbles is pink with crushed peppermint. Somewhere in the crowd a child sneezes.",
+      "Sticky grains of sugar crunch underfoot. The shop windows glow like boiled sweets. A warm cinnamon breeze curls down the arcade.",
+      "Heat from the ovens presses against your cheeks. Icing drips slowly from the high windows. The flagstones are dusted with fine white sugar.",
+    ],
     curiosity:["cake knife","A row of little handprints runs along the flat of the blade. They face the handle, as if a dozen tiny hands had been trying to push it away."],
     evidence:["menu","A judge’s menu lies face down under the edge of the stall. One corner twitches."],
     note:"A list of names fills the page. Beside each one there’s a little drawing of a house. Someone has circled all the houses inside the ovens.",
@@ -127,6 +163,18 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     ]
   },
   "last-carol-at-frostgate":{
+    reactions:[
+      "Iona holds her breath for a moment. The surf fills the silence between the choir stalls.",
+      "A bead of water slips along the carved hull and drops from the bow.",
+      "The paper has gone soft at the edges. Even the smallest loops of the old handwriting are clear.",
+      "Silas draws a breath, and for an instant both horns hum in sympathy.",
+    ],
+    shortWorld:"On Christmas Eve the people of Frostgate sing the ships home through the fog. You’re beside Iona in the abbey choir loft, sharing a song sheet.",
+    atmosphere:[
+      "The choir benches smell of beeswax. A cold draft slides under your collar. The sea keeps a slow beat against the cliffs below.",
+      "Sea spray glitters on the stone. The ropes along the walk are stiff with salt. Mist wraps itself around your ankles.",
+      "The wind makes a low note in the stonework. Salt stings your eyes. The tower floor trembles with the weight of the waves below.",
+    ],
     curiosity:["song sheet","There’s a wide gap in the notes. When you hold the sheet against the light, you can see where someone scraped the ink away, stroke by stroke."],
     evidence:["crew list","A crew list is pinned to a post. Below it, a pool of salt water spreads across the dry boards."],
     note:"Two lines in a sailor’s hand: “If you hear us through the fog, please sing the last line. We’ve been sailing past these rocks for such a long time.”",
@@ -168,6 +216,18 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     ]
   },
   "reindeer-on-strike":{
+    reactions:[
+      "Kit shakes the headset beside one ear. “That last bit came through loud and clear.”",
+      "The paper tries to curl back into a little parachute at every corner.",
+      "The edges of the hole curl up around the print. It must have been quite a stamp.",
+      "Vera glances along the line of antlers. “I wouldn’t fly on an empty stomach either.”",
+    ],
+    shortWorld:"You’re working the Christmas Eve shift with Kit in the radio hut at a flying reindeer airport. A snowstorm is closing in. Kit counts down to takeoff.",
+    atmosphere:[
+      "The hut smells of wet wool and hot dust. The headset cushions are still warm. Green lights glow on the radio dial.",
+      "Sweet hay tickles your nose. Fine oat dust hangs in the light. A leather strap taps against the wall in the draft.",
+      "The wind flattens the fur along each reindeer’s back. Harness bells chatter against one another. The sleigh runners creak under their load.",
+    ],
     curiosity:["radio","Between bursts of static you hear a deep rumble. Kit turns the volume all the way down. The rumble comes again, from the reindeer just outside."],
     evidence:["flight chart","The flight chart is pinned upside down, its corners chewed into wet tassels."],
     note:"A red pencil has drawn a line through the words “Five minutes saved.” Underneath, in very large hoof-shaped letters: “Five minutes EACH WAY.”",
@@ -209,6 +269,18 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     ]
   },
   "gift-of-thaw":{
+    reactions:[
+      "Fern cups her hands around the twig as gently as if it were a sleeping mouse.",
+      "Light shines through the wet ice. For an instant the little shoot looks bright as stained glass.",
+      "The blanket is much too big for the little tree. Its corners lie in the snow.",
+      "Rowan looks from the faces around the hearth to the bare branches overhead. “I wish I’d saved two.”",
+    ],
+    shortWorld:"A hard frost has frozen the valley’s apple crop. At the Christmas market you’re helping Fern wrap the last apples in wool when a sound comes from the orchard.",
+    atmosphere:[
+      "The market smells of woodsmoke and apples. Your breath clouds the air. The wool around the fruit is rough against your fingertips.",
+      "The trees make a long arch over the path. A drop of water slips down a twig. Wet bark gives off a sweet, dark smell.",
+      "The stones of the hearth are smooth from years of use. Wool blankets rustle in the wind. The air smells faintly of apple blossom.",
+    ],
     curiosity:["glass ornaments","The snow inside each glass apple has melted. In the one nearest the gift, a tiny white flower is beginning to open."],
     evidence:["sapling","A row of footprints stops beside a sapling. A small shape kneels in the snow."],
     note:"Someone has pressed an apple blossom between the folds. It smells of May. The date underneath is the day the frost came.",
@@ -250,6 +322,18 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     ]
   },
   "snow-globe-heist":{
+    reactions:[
+      "For once Tess has no more to say. She just stands there with her ladle hanging from one hand.",
+      "The smear catches the shop lights and breaks them into little rainbows.",
+      "The lips move slowly, stretching each word out. All you hear is the whisper of snow against the glass.",
+      "Mira touches the brass mouthpiece. “I always wondered what our voices sounded like out there.”",
+    ],
+    shortWorld:"You live in a snow globe in a shop window. Tess is showing you how to fold paper stars in Market Square when a shadow covers the stalls.",
+    atmosphere:[
+      "Chestnut smoke curls over the square. The little shops have paper stars in every window. Snow squeaks under your boots.",
+      "The curved glass stretches every reflection. Frost flowers grow along the edges of the arcade. Your footsteps sound strangely close.",
+      "The air down here tastes of brass. The walls return the softest whisper. Market lights ripple across the ceiling.",
+    ],
     curiosity:["fountain","The snow on the fountain falls away in chunks. The little stone fish is still spitting water, but the stream bends sharply to the left."],
     evidence:["glass ceiling","A patch of mist blooms on the other side of the glass ceiling. It fades, then blooms again."],
     note:"A yellow tag has been tied to the paper. In fancy gold writing it says, “For my collection. A whole choir in the palm of my hand.”",
@@ -291,6 +375,18 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     ]
   },
   "twelve-nights-of-christmas":{
+    reactions:[
+      "Lark tries a smile. “The first few times I thought it was a very good party.”",
+      "The little flame bows almost flat in the wind, then stands up straight again.",
+      "On every page the ink pools in the same spot, right where the pen stopped.",
+      "Wren’s voice catches. “There’s always one more thing I meant to say.”",
+    ],
+    shortWorld:"It’s nearly midnight at the River Inn. Outside, candle boats drift past the waiting ferry. A dog sneezes twice as Lark lifts a cup for the Christmas toast.",
+    atmosphere:[
+      "Orange slices float in the cider. The inn is warm enough to fog the windows. Damp coats steam on pegs beside the fire.",
+      "Candlelight spills across the wet boards. The river smells of reeds and cold mud. Little waves slap against the bank.",
+      "The pier shifts under your weight. The smell of tar rises from the ropes. A line of gold trembles on the dark water.",
+    ],
     curiosity:["clock","The long hand is moving backward. In the mirror behind the bar its reflection is still moving forward."],
     evidence:["envelopes","A row of pale envelopes has been laid out to dry along the rail."],
     note:"“I had a whole speech ready when you came down to the pier. Then you smiled and I forgot every word.” A wet thumb has smudged the signature.",
@@ -332,6 +428,18 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     ]
   },
   "nutcracker-night-watch":{
+    reactions:[
+      "Otto tries to keep a stern face. His painted eyebrows are nearly touching his hat.",
+      "The torn ribbon quivers in the draft. A single red strand brushes the hook.",
+      "The letters are so small that a speck of dust could cover a whole word.",
+      "Hazel rubs a thumb across a palm already pink from pulling string. “It’s going to be quite a night.”",
+    ],
+    shortWorld:"On Christmas Eve the toys take over the workshop. You’re on night watch with Captain Otto as the clock creeps toward twelve.",
+    atmosphere:[
+      "The workshop smells of fresh pine and varnish. Wood curls lie in heaps under the benches. Painted faces shine in the lamplight.",
+      "Silk brushes your ears as you pass. The air smells of glue and wrapping paper. Each footstep stirs a dozen colored ribbons.",
+      "The packing room hums like a beehive. A warm draft lifts the corners of the wrapping paper. The floor vibrates under your boots.",
+    ],
     curiosity:["soot","The marks come in pairs. Between each pair runs a thin, wavy line, just as if somebody had dragged a piece of string through the soot."],
     evidence:["scrap of paper","A scrap of paper pokes out from under the door. It’s folded four times and tied with a single hair."],
     note:"The paper is covered with tiny measurements. At the bottom someone has added up the weight of a hundred little presents and drawn a question mark beside a picture of a sack.",

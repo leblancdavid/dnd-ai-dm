@@ -17,7 +17,7 @@ import { travelObstacle } from "../src/story-route";
 import { objectivePassage } from "../src/story-intent";
 import { stories } from "../src/adventures/christmas-stories";
 import { routeProblem } from "../src/one-off-framework";
-import { openingBackdrop, openingWithParty, storyNarration } from "../src/story-narration";
+import { arrivalForDetail, investigationForDetail, openingBackdrop, openingWithParty, storyNarration } from "../src/story-narration";
 import { recoverOpening } from "../src/opening-recovery";
 import { stationaryOpening } from "../src/story-round";
 
@@ -44,6 +44,18 @@ test("three simultaneous opening leads work with a fourth hero staying behind or
     const next=localProposal({plan,area,memory,party,actions,results:[],settled:new Set(),battleWon:false,puzzleScene:false});
     assert.ok(next?.kind==="decision",entry.title);
     assert.equal(next.prompt.story.outcomes?.length,3);
+    const passages=(["concise","balanced","rich"] as const).map(style=>
+      investigationForDetail(next.text,area,style,[],next.prompt.story.outcomes));
+    assert.equal(passages[0],next.text);
+    assert.ok(passages[0].length<passages[1].length && passages[1].length<passages[2].length);
+    for(const passage of passages) {
+      for(const {quote} of next.prompt.story.outcomes!) assert.ok(passage.includes(quote));
+      assert.ok(!passage.includes(stories[entry.storyId].reactions[2]));
+    }
+    const destination=plan.areas[1];
+    const arrivals=(["concise","balanced","rich"] as const).map(style=>arrivalForDetail(destination.description,destination,style));
+    assert.ok(arrivals[0].length<arrivals[1].length && arrivals[1].length<arrivals[2].length);
+    assert.ok(arrivals.every(s=>s.includes(destination.description) && !s.includes(stories[entry.storyId].discovery)));
     assert.deepEqual(next.prompt.suggestions,[`Inspect the ${stories[entry.storyId].curiosity[0]}`,`Travel to ${plan.areas[1].name}`]);
     actions[1].text=next.prompt.suggestions[1];
     assert.ok(!stationaryOpening(plan,area.id,round));

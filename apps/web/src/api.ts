@@ -320,9 +320,9 @@ export const api = {
     }));
   },
 
-  restartStory: async (token: string) => {
+  restartStory: async (token: string, latest=false) => {
     await checkResponse(await fetch("/api/table/story/restart", {
-      method: "POST", headers: authHeaders(token),
+      method: "POST", headers: {...authHeaders(token),"Content-Type":"application/json"},body:JSON.stringify({latest}),
     }));
   },
 

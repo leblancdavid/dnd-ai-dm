@@ -3127,6 +3127,33 @@ test("a local table reveals prose with DM audio and waits for it before showing 
   for (const { viewer } of players) await viewer.close();
 });
 
+test("the host can restart a library adventure with its latest edition and keep the party",async({page,request})=>{
+  await page.addInitScript(()=>localStorage.setItem("lorekeeper.readAloud","off"));
+  const host=await json<SessionResponse>(await request.post("/api/campaigns",{data:{
+    preparedAdventure:"ready-missing-christmas-star",oneOffHours:1,levelRange:{min:3,max:3},storyLanguage:"children"}}));
+  const headers={authorization:`Bearer ${host.token}`};
+  for(const name of ["Moss","Leaf"]) {
+    const player=await json<SessionResponse>(await request.post("/api/join",{data:{name,code:host.state.campaign.joinCode}}));
+    await json(await request.post("/api/table/characters",{headers:{authorization:`Bearer ${player.token}`},
+      data:{name,className:"fighter",ancestry:"Human"}}));
+  }
+  await json(await request.patch("/api/table/session",{headers,data:{status:"active"}}));
+  await openTable(page,host);
+  await page.getByRole("tab",{name:"Host"}).click();
+  await page.getByText("Campaign setup and bookkeeping",{exact:true}).click();
+  const name="Restart with latest edition";
+  await expect(page.getByRole("button",{name:"Restart story",exact:true})).toBeVisible();
+  await page.getByRole("button",{name}).click();
+  const dialog=page.getByRole("dialog",{name});
+  await expect(dialog).toContainText("Replace the saved adventure");
+  const response=page.waitForResponse(res=>res.url().endsWith("/api/table/story/restart"));
+  await dialog.getByRole("button",{name}).click();
+  expect((await response).status()).toBe(204);
+  const state=await json<TableState>(await request.get("/api/table",{headers}));
+  expect(state.play.session.status).toBe("lobby");
+  expect(state.characters.map(c=>c.name).sort()).toEqual(["Leaf","Moss"]);
+});
+
 test("only the DM can restart the story and return connected players to the lobby", async ({ page, browser, baseURL, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A marsh inn", tone: "eerie" },
@@ -3160,6 +3187,7 @@ test("only the DM can restart the story and return connected players to the lobb
   await expect(page.getByRole("button", { name: "Restart story" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Campaign progress" })).toHaveCount(0);
   expect((await request.post("/api/table/story/restart", { headers })).status()).toBe(403);
+  expect((await request.post("/api/table/story/restart", { headers:hostHeaders,data:{latest:true} })).status()).toBe(409);
   await dm.getByRole("tab", { name: "Host" }).click();
   await dm.getByText("Campaign setup and bookkeeping", { exact: true }).click();
   const storyProgress = dm.getByRole("progressbar", { name: "Main story estimate" });

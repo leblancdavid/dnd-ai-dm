@@ -267,6 +267,7 @@ export const CampaignBlueprintSchema = z.object({
       requires: z.string().max(300).optional(),
       subjects: z.array(key).min(1).max(4),
       finding: z.string().trim().min(10).max(300),
+      reaction: z.string().trim().min(1).max(240).optional().describe("Optional public sensory detail or reaction after this finding. No new evidence, actions, instructions or state changes."),
       question: z.string().trim().min(8).max(160),
       suggestions: z.array(z.string().trim().min(3).max(120)).length(2),
     })).max(6).optional(),
@@ -340,6 +341,11 @@ export const GeneratedBlueprintSchema = CampaignBlueprintSchema.extend({
 });
 
 export const CampaignPlanSchema = CampaignBlueprintSchema.extend({
+  prepared: z.object({
+    id: key,
+    alternatePuzzles: z.literal(true).optional(),
+    shortWorld: detail.optional(),
+  }).optional(),
   ruleset: z.literal(RULESET),
   length: CampaignLengthSchema,
   partyRange: PartyRangeSchema.optional(),
@@ -1652,6 +1658,7 @@ export const CampaignPlaySchema = z.object({
   session: CampaignSessionSchema,
   progress: CampaignProgressSchema.optional(),
   pendingOpening: z.string().trim().min(1).optional(),
+  originalOpening: z.string().trim().min(1).optional(),
   pendingOpeningDecision: OpeningDecisionSchema.optional(),
   openingDecision: OpeningDecisionSchema.optional(),
   characterKnowledge: z.array(z.object({
@@ -1763,6 +1770,7 @@ export function campaignEntryLevel(play: CampaignPlay, progress = campaignProgre
 }
 
 export type CampaignPlayView = {
+  canRestartLatest?: boolean;
   reminder?: string[];
   ruleset: typeof RULESET;
   length: CampaignPlan["length"] | null;

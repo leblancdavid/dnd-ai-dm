@@ -41,7 +41,7 @@ import type { ToolContext } from "./tools";
 import { correctionInstructions, streamWithChatGpt } from "./chatgpt-responses";
 import { dmGuide } from "./dm-guide";
 import { npcNameCandidates } from "./npc-names";
-import { characterNarrationName, checkpointExcerpt, storyNarration } from "./story-narration";
+import { characterNarrationName, checkpointExcerpt, investigationForDetail, storyNarration } from "./story-narration";
 import { sceneCuePrefix, sceneCueStream } from "./scene-cue";
 import { adjacentExits, confrontationGuidance, publicPayoff, revealedExit, revisitedChecks, sceneBlueprint, scenePacket, turnBrief, turnTools, witnessedCast } from "./turn-brief";
 import { authoredCheck, preparedBenefits, heroStatus, inspectionMethod, inspectionSubject, investigationChallenge, accessChallenge, stabilizationTarget, validRescueCall } from "./story-benefits";
@@ -249,9 +249,11 @@ export async function runDmTurn(args: SkillActions & {
       if (check && (await check.execute(proposal.check)).ok) return {text:"",toolEvents:[]};
     } else if (proposal) {
       const ask=offeredTools.ask_player as {execute(input:unknown):Promise<{ok:boolean}>};
-      onEvent({type:"text",value:proposal.text});
+      const text=proposal.prompt.story.fact || proposal.prompt.story.callback || proposal.prompt.story.puzzle?.kind==="clue"
+        ? investigationForDetail(proposal.text,local,args.storyDetail,history,proposal.prompt.story.outcomes) : proposal.text;
+      onEvent({type:"text",value:text});
       const answer=await ask.execute(proposal.prompt);
-      if (answer.ok || !args.resetDraft?.()) return {text:proposal.text,toolEvents:[],promptRejected:!answer.ok};
+      if (answer.ok || !args.resetDraft?.()) return {text,toolEvents:[],promptRejected:!answer.ok};
     }
   }
   if (solo && local && args.plan && args.localCheck && !access && !args.scene && !args.aftermath &&
@@ -649,8 +651,9 @@ export async function runDmTurn(args: SkillActions & {
         const inspect=footingTests(p) ? "Test the footing safely from here" : "Examine the controls";
         const suggestions=choice?.suggestions ?? [next?.suggestion ?? "Compare the clues",inspect];
         const orientation = p.mechanics?.orientation;
-        const passage = orientation && !history.some(m=>m.role==="assistant" && !m.privateTo && m.content.includes(orientation))
+        const readingText = orientation && !history.some(m=>m.role==="assistant" && !m.privateTo && m.content.includes(orientation))
           && !device?.locked && !lockedKeys(p,device?.setting) && !superseded(args.memory,orientation) ? `${orientation}\n\n${clue.quote}` : clue.quote;
+        const passage=investigationForDetail(readingText,local,args.storyDetail,history);
         onEvent({type:"text",value:passage});
         const answer = await ask.execute({playerId:null,
           question:next ? `${next.lead} Do you follow that lead or ${inspect.toLowerCase()}?` :
@@ -768,9 +771,10 @@ export async function runDmTurn(args: SkillActions & {
           observation.prompt.suggestions=[battle.warning.confront,"Step back to prepare"];
           observation.prompt.suggestionChecks=[null,null];
         }
-        onEvent({ type: "text", value: observation.text });
+        const text=investigationForDetail(observation.text,local,args.storyDetail,history,observation.prompt.story.outcomes);
+        onEvent({ type: "text", value: text });
         const result = await ask.execute(observation.prompt);
-        if (result.ok || !args.resetDraft?.()) return { text: observation.text, toolEvents: [], promptRejected: !result.ok };
+        if (result.ok || !args.resetDraft?.()) return { text, toolEvents: [], promptRejected: !result.ok };
       }
     }
     const finalMove=mechanic?.moves?.[test?.moves?.at(-1) ?? -1];

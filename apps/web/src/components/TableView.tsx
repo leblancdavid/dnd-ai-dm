@@ -1035,9 +1035,10 @@ export default function TableView({ session, onLeave }: Props) {
     presentRoll(rollMessage);
   });
 
-  const restartStory = () => confirmation.ask("Restart story",
+  const restartStory = (latest=false) => confirmation.ask(latest ? "Restart with latest edition" : "Restart story",
+    (latest ? "Replace the saved adventure with the latest library edition, including its opening, clues and encounters. " : "") +
     "This clears the story log, journal progress, and current encounter for everyone. Player seats and character sheets stay as they are. This cannot be undone without a backup.",
-    async () => { if (await runControl(() => api.restartStory(session.token))) setTab("Story"); });
+    async () => { if (await runControl(() => api.restartStory(session.token,latest))) setTab("Story"); });
 
   const combatInputDisabled = paused || resolving || busy || connection !== "live";
   const travelPanel = combat && !paused && !resolving && !initiativePending && (isDm ? Boolean(combat.travel?.length) : myTravel) && (
@@ -2355,7 +2356,7 @@ export default function TableView({ session, onLeave }: Props) {
                     <option value="rich">Rich</option>
                   </select>
                 </label>
-                <p id="story-detail-help" className="muted">Controls how much description and NPC dialogue the DM adds to upcoming story turns.</p>
+                <p id="story-detail-help" className="muted">Changes upcoming narration, including prepared openings, travel and discoveries. Clues stay the same. Earlier passages stay as written.</p>
                 <label className="field">
                   <span>Story language</span>
                   <select
@@ -2551,12 +2552,17 @@ export default function TableView({ session, onLeave }: Props) {
                 totalAreas={state.plan.areas.length}
               />
             )}
-            {state.plan && !inLobby && (
+            {state.plan && (!inLobby || state.play.canRestartLatest) && (
               <section className="panel">
                 <header className="panel-head"><h2>Restart story</h2></header>
-                <p className="muted small">Return everyone to the lobby to replay the opening. Player seats and character sheets are kept.</p>
-                <button type="button" className="ghost-button danger" disabled={busy || sending || resolving || connection !== "live"}
-                  onClick={() => void restartStory()}>Restart story</button>
+                <p className="muted small">Keep player seats and character sheets. {inLobby ? "Updating clears ready checks." : "Restart story replays your saved edition from the lobby."}</p>
+                {!inLobby && <button type="button" className="ghost-button danger" disabled={busy || sending || resolving || connection !== "live"}
+                  onClick={() => void restartStory()}>Restart story</button>}
+                {state.play.canRestartLatest && <>
+                  <p className="muted small">Use the current library opening, clues and encounters with your existing level, duration and table settings.</p>
+                  <button type="button" className="ghost-button danger" disabled={busy || sending || resolving || connection !== "live"}
+                    onClick={() => void restartStory(true)}>Restart with latest edition</button>
+                </>}
               </section>
             )}
             {state.plan && (

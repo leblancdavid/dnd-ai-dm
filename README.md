@@ -153,7 +153,13 @@ invent a roll or quietly heal a character.
   tab loads older entries on demand, and campaign backups include the full log.
 - **Restart story** — from the Host tab, the DM can clear the story log, journal
   progress, and encounters and return the table to the lobby. Player seats and
-  character sheets stay in place.
+  character sheets stay in place. **Restart story** replays the saved edition.
+  **Restart with latest edition** replaces a recognized prepared adventure
+  with the current library version. Export a backup first to keep the old run.
+- **Story detail** — choose Concise, Balanced or Rich in Settings. Balanced
+  tells the full opening and adds sensory details and reactions to discoveries.
+  Rich gives those moments more room; Concise keeps the clues and trims the
+  description. Changing the setting affects upcoming passages.
 - **Combat** — server-rolled initiative, rounds, damage/heal, conditions, downed
   characters, victory/defeat and manual end-combat. **The rules engine runs enemy
   turns** for creatures and named NPCs using their stat blocks. It weighs attacks

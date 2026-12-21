@@ -76,7 +76,7 @@ const square={
   geography:{entry:"Enter from the snowy lane.",distances:"The stall is ten feet from the shop.",elevation:"A slight slope rises to the shop.",
     sight:"The dark tower rises above the roofs.",concealed:"No hidden exits.",objects:"Cake stall, delivery list, parcels, tree and candles.",hazards:"Soft icing can spoil the wrapping."},
   discovery:"Pip saw lights fly up the blue tube. The list records the feather delivery. Either lead points to the Toy Shop.",
-  atmosphere:"Warm ginger and the squeak of boots in snow.",
+  atmosphere:"The air smells of warm ginger. Boots squeak in the packed snow. A row of painted faces presses close to a frosted window.",
   scene:{goal:"Find out why the Christmas lights went out.",obstacle:"The parcels are sliding uphill.",pressure:"The sleigh needs a light to land.",
     evidence:"Pip saw light enter the blue tube. The list names Nell.",choice:"Read, help, ask or go straight to Nell.",departure:"The shop door stands open.",
     complete:"The party sets out for the shop.",consequence:"Pip lights candles while the party is away."},

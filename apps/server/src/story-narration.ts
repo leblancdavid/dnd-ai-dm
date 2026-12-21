@@ -1,4 +1,4 @@
-import { EXPLORATION_LABELS, isNarrationStatusHeading, storyNamePattern, storyNarrationParts, type CampaignPlan, type Character, type ToolEvent } from "@dnd/shared";
+import { EXPLORATION_LABELS, isNarrationStatusHeading, storyNamePattern, storyNarrationParts, type CampaignPlan, type Character, type ChatMessage, type StoryDetail, type ToolEvent } from "@dnd/shared";
 
 export const openingHookSeparator = "\n\n**The story begins**\n\n";
 const openingPartySeparator = "\n\n**The party**\n\n";
@@ -15,7 +15,51 @@ export function openingBackdrop(opening: string): string {
   return backdrop.slice(0, party) + (scene < 0 ? "" : backdrop.slice(scene));
 }
 
-export function openingWithParty(opening: string, party: Character[]): string {
+type Area=CampaignPlan["areas"][number];
+
+// Atmosphere is public, optional color. Never shorten a clue or rewrite an
+// outcome: its exact text is also a receipt for the action that earned it.
+function atmosphere(area?:Area) {
+  return area?.atmosphere?.trim().split(/(?<=[.!?])\s+/) ?? [];
+}
+
+export function openingForDetail(opening:string,plan:CampaignPlan|null,detail:StoryDetail="balanced") {
+  const at=opening.indexOf(openingSceneSeparator);
+  if(at<0 || !plan) return opening;
+  if(detail==="concise" && plan.prepared?.shortWorld)
+    return `**The world**\n\n${plan.prepared.shortWorld}${opening.slice(at)}`;
+  const line=atmosphere(plan.areas.find(a=>a.id===plan.openingAreaId))[0];
+  return detail==="rich" && line && !opening.includes(line) ?
+    `${opening.slice(0,at)}\n\n${line}${opening.slice(at)}` : opening;
+}
+
+export function arrivalForDetail(description:string,area:Area,detail:StoryDetail="balanced") {
+  const lead=atmosphere(area).filter(line=>!description.includes(line))
+    .slice(0,detail==="concise" ? 0 : detail==="rich" ? 2 : 1).join(" ");
+  return lead ? `${lead}\n\n${description}` : description;
+}
+
+export function investigationForDetail(text:string,area:Area|undefined,detail:StoryDetail="balanced",
+  history:readonly ChatMessage[],outcomes:readonly {status:string;quote:string}[]=[]) {
+  if(detail==="concise") return text;
+  const fresh=(line:string)=>!text.includes(line) &&
+    !history.some(m=>m.role==="assistant" && !m.privateTo && m.content.includes(line));
+  // Insert color only after an exact, resolved observation. Keep each quote
+  // contiguous so the same evidence can be validated and replayed.
+  const additions=new Map<string,string>();
+  for(const {status,quote} of outcomes) {
+    if(status!=="resolved" || !text.includes(quote)) continue;
+    const matches=area?.observations?.filter(o=>o.reaction && quote.endsWith(o.finding));
+    const reaction=matches?.length===1 && matches[0].reaction;
+    if(reaction && fresh(reaction)) additions.set(quote,reaction);
+    if(additions.size && detail==="balanced") break;
+  }
+  const lead=atmosphere(area).filter(fresh).slice(0,detail==="rich" ? 2 : 1).join(" ");
+  for(const [quote,reaction] of additions) text=text.replace(quote,()=>`${quote} ${reaction}`);
+  return lead ? `${lead}\n\n${text}` : text;
+}
+
+export function openingWithParty(opening: string, party: Character[], style:StoryDetail="balanced"): string {
   const hook = opening.indexOf(openingHookSeparator);
   if (hook < 0) return opening;
   const backdrop = openingBackdrop(opening);
@@ -24,7 +68,8 @@ export function openingWithParty(opening: string, party: Character[]): string {
   const introductions = party.map(({ name, ancestry, className, profile }) => {
     const identity = `${ancestry} ${className}`.replace(/\s+/g, " ");
     const article = /^[aeiou]/i.test(identity) ? "an" : "a";
-    const detail=(profile?.appearance || profile?.background || "").replace(/\s+/g," ").trim().split(/(?<=[.!?])\s+/)[0];
+    const appearance=(profile?.appearance || profile?.background || "").replace(/\s+/g," ").trim();
+    const detail=style==="concise" ? "" : style==="rich" ? appearance : appearance.split(/(?<=[.!?])\s+/)[0];
     const hero=`${name.replace(/\s+/g," ")}, ${article} ${identity}`;
     return detail ? `${hero}. ${detail}${/[.!?…]["'”’)]*$/.test(detail) ? "" : "."}` : hero+".";
   });

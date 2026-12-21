@@ -25,6 +25,7 @@ import { encounterHeroWards } from "./exploration-spells";
 import { hasGlibness } from "./influence-spells";
 import { activeEnhancement } from "./recovery-spells";
 import { storyReminder } from "./story-state";
+import { preparedSource } from "./prepared-adventure";
 import { passWithoutTraceBonus } from "./travel-spells";
 
 export function rosterIds(players: Player[]) {
@@ -133,6 +134,7 @@ export function playView(play: CampaignPlay, viewerId: string, role: Player["rol
   }
   return {
     ruleset: RULESET,
+    ...(role==="dm" && play.plan && preparedSource(play.plan) && {canRestartLatest:true}),
     reminder: storyReminder(play, viewerId, role === "dm", rosterIds(roster ?? [])),
     length: play.plan?.length ?? null,
     conclusion: hideOpening ? undefined : campaignConclusion(play, progress),

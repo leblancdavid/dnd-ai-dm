@@ -393,6 +393,10 @@ export function touchCampaign(id: string): void {
   );
 }
 
+export function updateCampaignPremise(id:string,premise:string):void {
+  db.prepare("UPDATE campaigns SET premise = ? WHERE id = ?").run(premise,id);
+}
+
 export function updateCampaignSummary(id: string, summary: string): void {
   db.prepare("UPDATE campaigns SET summary = ?, updated_at = ? WHERE id = ?").run(
     summary,

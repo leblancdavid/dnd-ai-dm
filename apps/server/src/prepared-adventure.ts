@@ -1,10 +1,10 @@
-import { PREPARED_ADVENTURES, ScenarioSchema, type NewCampaignSchema } from "@dnd/shared";
+import { PREPARED_ADVENTURES, ScenarioSchema, NewCampaignSchema, type Campaign, type CampaignPlan, type Scenario } from "@dnd/shared";
 import { z } from "zod";
 import glass from "./adventures/remembered-glass";
 import star, { closeQuartersRosters } from "./adventures/christmas-star";
 import { CHRISTMAS_STORIES } from "@dnd/shared/campaign-templates";
 import { stories } from "./adventures/christmas-stories";
-import { buildOneOff } from "./one-off-framework";
+import { buildOneOff, savedArrangement } from "./one-off-framework";
 
 type Brief=z.output<typeof NewCampaignSchema>;
 type Definition={
@@ -54,7 +54,43 @@ export const flavorSchema=z.object({
 }).strict();
 type ChooseFlavor=(prompt:string)=>Promise<z.infer<typeof flavorSchema>>;
 
-export async function loadAdventure(input:Brief,choose?:ChooseFlavor) {
+export function preparedSource(plan:CampaignPlan) {
+  if(plan.length!=="one-off" || !plan.partyRange || !plan.levelRange || !plan.oneOffHours) return;
+  if(plan.prepared) {
+    const entry=PREPARED_ADVENTURES.find(e=>e.id===plan.prepared!.id);
+    return entry && {entry,alternate:plan.prepared.alternatePuzzles};
+  }
+  // Before IDs were stored, titles alone couldn't distinguish a generated
+  // campaign from the library. Require the authored route, cast and conflict.
+  for(const entry of PREPARED_ADVENTURES) {
+    if("storyId" in entry) {
+      const story=stories[entry.storyId];
+      if(plan.openingAreaId!=="start" || plan.areas[0]?.name!==story.places[0] ||
+        plan.areas.at(-1)?.name!==story.places[2] || plan.npcs[0]?.name!==story.witness[0] ||
+        plan.npcs[1]?.name!==story.keeper[0]) continue;
+      const alternate=savedArrangement(plan,story);
+      if(alternate!==undefined && plan.mainStory.conflict===story.truth) return {entry,alternate};
+    } else {
+      const source=library[entry.id].scenario.blueprint;
+      if(plan.environment===source.environment && plan.openingAreaId===source.openingAreaId &&
+        plan.npcs[0]?.name===source.npcs[0]?.name) return {entry,alternate:false};
+    }
+  }
+}
+
+export function edition(input:Brief,scenario:Scenario) {
+  const entry=PREPARED_ADVENTURES.find(e=>e.id===input.preparedAdventure);
+  if(!entry) return;
+  const short="storyId" in entry ? stories[entry.storyId].shortWorld :
+    entry.id==="christmas-star" ? "In Sugarpine, toys wake on Christmas Eve. A star on the tower gathers a spark from every lamp to guide the last sleigh through the snow." :
+      "On market morning in Reedcross, barges bring sand to the glassmakers and take finished glass downriver. The guild courtyard overlooks the quay.";
+  const settings="storyId" in entry ? star.settings : library[entry.id].settings;
+  const setting=settings.find(s=>scenario.worldIntroduction.endsWith(s.detail));
+  return {id:entry.id,...(input.alternatePuzzles && {alternatePuzzles:input.alternatePuzzles}),
+    shortWorld:setting ? `${short} ${setting.detail}` : short};
+}
+
+function baseAdventure(input:Brief) {
   const id=input.preparedAdventure!;
   const entry=PREPARED_ADVENTURES.find(a=>a.id===id)!;
   const {scenario:source,rosters,settings,moods}=definition(entry,input);
@@ -78,6 +114,28 @@ export async function loadAdventure(input:Brief,choose?:ChooseFlavor) {
       if(options.length) e.prep.reserveRosters=options;
     }
   }
+  return {scenario,settings,moods};
+}
+
+// Reuse the selected flavor, never the original free-form prompt or a new
+// provider call. Validation runs again before the saved story is cleared.
+export function refreshAdventure(plan:CampaignPlan,campaign:Campaign) {
+  const source=preparedSource(plan);
+  if(!source) return;
+  const {entry,alternate}=source;
+  const brief=NewCampaignSchema.safeParse({preparedAdventure:entry.id,alternatePuzzles:alternate || undefined,
+    partyRange:plan.partyRange,levelRange:plan.levelRange,oneOffHours:plan.oneOffHours,storyLanguage:entry.language});
+  if(!brief.success) return;
+  const {scenario,settings,moods}=baseAdventure(brief.data);
+  const setting=settings.find(s=>campaign.setting.endsWith(` ${s.label}.`));
+  const mood=moods.find(m=>campaign.tone.startsWith(`${m.label}. `));
+  if(setting) scenario.worldIntroduction+=`\n\n${setting.detail}`;
+  if(mood) scenario.openingScene=`${mood.line}\n\n${scenario.openingScene}`;
+  return {input:brief.data,scenario:ScenarioSchema.parse(scenario)};
+}
+
+export async function loadAdventure(input:Brief,choose?:ChooseFlavor) {
+  const {scenario,settings,moods}=baseAdventure(input);
   if (input.flavor && choose) {
     // The model sees only public labels. No returned prose enters a save.
     const prompt=JSON.stringify({preference:input.flavor,settings:settings.map(s=>s.label),moods:moods.map(m=>m.label)});

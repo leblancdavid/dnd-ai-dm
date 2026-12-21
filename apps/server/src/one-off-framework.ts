@@ -47,6 +47,9 @@ export type AdventureStory = {
   witness:Speaker;
   keeper:Speaker;
   introduction:[world:string, community:string, arrival:string];
+  shortWorld:string;
+  atmosphere:[opening:string,trail:string,final:string];
+  reactions:[witness:string,object:string,evidence:string,keeper:string];
   hook:string;
   gesture:string;
   curiosity:[subject:string,finding:string];
@@ -111,6 +114,17 @@ const devices=[
   {device:"sockets",room:"Switch Hall",target:"screen",other:"clock",third:"bell",sources:"correspondence",reasoning:"adjacency",spare:"singing clock"},
 ] as const;
 
+// Older saved plans predate catalog IDs. The final device distinguishes
+// their two arrangements, even on routes with several earlier puzzles.
+export function savedArrangement(plan:CampaignPlan,story:AdventureStory) {
+  const last=plan.preparation?.puzzles.at(-1);
+  if(last?.areaId!=="final") return;
+  const index=devices.findIndex(d=>d.device===story.finale);
+  const title=(offset:number)=>`${story.places[0]}: ${devices[(index+offset)%devices.length].room}`;
+  if(last.title===title(0)) return false;
+  if(last.title===title(2)) return true;
+}
+
 const stationDetail={
   crossing:"Three ribbons of tile curl away behind painted screens.",
   echoes:"The brass gongs gleam like three small moons.",
@@ -155,12 +169,12 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
   const startArea=location("start",start,s.scene,`${guide}, notice, ${object}, ${curiosity}`,s.quest,
     trigger,`${account} ${s.trace}`,`${first} is accessible without a roll.`);
   startArea.observations=[
-    {kind:"ask",publicIntroduction:true,readableAfter:[detail],subjects:[guide,role],commands:[ask,`Ask ${guide} what needs attention`],
+    {kind:"ask",reaction:s.reactions[0],publicIntroduction:true,readableAfter:[detail],subjects:[guide,role],commands:[ask,`Ask ${guide} what needs attention`],
       finding:`${guide} ${s.gesture} “${account}”`,question:"What catches your attention?",suggestions:[read,explore]},
     {kind:"read",subjects:["notice",`notice pointing to ${first}`,`notice that points to ${first}`],readableAfter:[detail],
       commands:[read,"Inspect the notice"],finding:s.trace,
       question:"What stands out to you?",suggestions:[ask,travel]},
-    {kind:"inspect",subjects:[object],commands:[inspect],finding,
+    {kind:"inspect",reaction:s.reactions[1],subjects:[object],commands:[inspect],finding,
       question:`What do you make of the ${detail}?`,suggestions:[explore,travel]},
     {kind:"inspect",subjects:[curiosity],commands:[explore],finding:extra,
       question:"What do you think happened here?",suggestions:[inspect,travel]}];
@@ -178,7 +192,7 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
         "Check the record or follow the trail.","The writing is faded but legible.",s.record,`The path leads to ${end}.`);
       area.observations=[{kind:"read",onArrival:true,commands:["Read the record","Inspect the record"],subjects:["record","framed record","framed record beside the path"],
         finding:s.record,question:"What stands out to you?",suggestions:[examine,`Travel to ${end}`]},
-        {kind:"inspect",onArrival:true,commands:[examine],subjects:[subject],finding:s.discovery,
+        {kind:"inspect",onArrival:true,commands:[examine],subjects:[subject],finding:s.discovery,reaction:s.reactions[2],
           question:"What might explain that?",suggestions:["Read the record",`Travel to ${end}`]}];
       areas.push(area);
       continue;
@@ -224,15 +238,24 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
     if(final) area.observations.push(
       {kind:"read",onArrival:true,commands:["Read the note","Inspect the note"],subjects:["note"],
         finding:s.note,question:"What do you make of that?",suggestions:options},
-      {kind:"ask",onArrival:true,publicReply:true,commands:[`Ask ${keeper} what happened`],subjects:[keeper,job],
+      {kind:"ask",reaction:s.reactions[3],onArrival:true,publicReply:true,commands:[`Ask ${keeper} what happened`],subjects:[keeper,job],
         finding:`${keeper} says, “${s.keeper[2]}”`,question:"What do you want to know?",suggestions:["Read the note",options[0]]});
     if(record) area.observations.push({kind:"read",onArrival:true,commands:["Read the record"],subjects:["record","framed record"],
       finding:s.record,question:"What stands out to you?",suggestions:options});
     if(evidence) area.observations.push({kind:"inspect",onArrival:true,commands:[`Inspect the ${s.evidence[0]}`],subjects:[s.evidence[0]],
-      finding:s.discovery,question:"What might explain that?",suggestions:options});
+      finding:s.discovery,reaction:s.reactions[2],question:"What might explain that?",suggestions:options});
     if(!area.observations.length) delete area.observations;
     areas.push(area);
   }
+  const ambient:Record<string,string>={
+    "Watch Post":"Tin heels strike the floor in perfect time. Each step sets the buckles on the sentries’ belts jingling.",
+    "Tile Walk":"The soles of your boots squeak on the polished tiles. Your voices sound small beneath the high roof.",
+    "Echo Gallery":"Every footstep comes back a little softer. The brass hums against the soles of your boots.",
+    "Clock Room":"The smell of clock oil hangs in the air. Even the smallest tick carries from one side of the room to the other.",
+    "Switch Hall":"The glass catches your reflections at odd angles. A breath leaves a little cloud on its surface.",
+  };
+  for(const area of areas) area.atmosphere=area.id==="start" ? s.atmosphere[0] : area.id==="final" ? s.atmosphere[2]
+    : area.name===middle ? s.atmosphere[1] : ambient[area.name] ?? area.atmosphere;
   const exploration=areas[hours===1 ? 1 : 0];
   const investigate:Encounter={kind:"exploration",areaId:exploration.id,setup:exploration.description,objective:"Follow the trail.",
     alternatives:"Inspect the evidence or continue without a roll.",monsterKeys:[],prep:{...prep,trigger:`Enter ${exploration.name}.`,aftermath:exploration.scene!.departure}};

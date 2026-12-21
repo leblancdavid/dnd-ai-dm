@@ -18,7 +18,7 @@ test("four seats can investigate and leave each prepared opening without a provi
   async function api<T>(method:"GET"|"POST"|"PATCH",url:string,token?:string,payload?:object):Promise<T> {
     const r=await app.inject({method,url,headers:token ? {authorization:`Bearer ${token}`} : {},payload});
     assert.ok(r.statusCode<400,r.body);
-    return r.json();
+    return r.body ? r.json() : undefined as T;
   }
   for (const entry of CHRISTMAS_ADVENTURES) {
     const host=await api<SessionResponse>("POST","/api/campaigns",undefined,{
@@ -30,6 +30,8 @@ test("four seats can investigate and leave each prepared opening without a provi
       await api("POST","/api/table/characters",player.token,{name,ancestry:"Human",className:"fighter"});
       tokens.set(player.state.me.id,player.token);
     }
+    const style=entry===CHRISTMAS_ADVENTURES[0] ? "rich" : entry===CHRISTMAS_ADVENTURES[1] ? "concise" : "balanced";
+    await api("PATCH","/api/table/story-detail",host.token,{storyDetail:style});
     await api("PATCH","/api/table/session",host.token,{status:"active"});
     const read=()=>api<TableState>("GET","/api/table",host.token);
     for (const phase of ["opening","travel","investigate"]) {
@@ -45,6 +47,13 @@ test("four seats can investigate and leave each prepared opening without a provi
       assert.equal(network.mock.callCount(),0,entry.title);
       assert.notEqual(state.turn.mode,"resolving",entry.title);
       assert.ok(state.play.session.decision?.suggestions.length,entry.title);
+      const spoken=state.messages.filter(m=>m.role==="assistant").at(-1)!.narration!.join(" ");
+      if(phase==="opening"){
+        const [witness,,object]=state.plan!.areas[0].observations!;
+        assert.ok(spoken.includes(witness.finding),entry.title);
+        assert.equal(spoken.includes(witness.reaction!),style!=="concise",entry.title);
+        assert.equal(spoken.includes(object.reaction!),style==="rich",entry.title);
+      }
       assert.equal(state.play.progress.currentAreaId==="start",phase==="opening");
       if(travel) assert.equal(state.play.session.decision?.suggestions.length,2,entry.title);
       if(phase==="investigate") assert.ok(state.play.session.decision?.suggestions.some(s=>s.startsWith("Travel to ")),entry.title);
