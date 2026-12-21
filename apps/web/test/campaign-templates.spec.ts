@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CHRISTMAS_ADVENTURES, NewCampaignSchema } from "@dnd/shared";
+import { CHRISTMAS_ADVENTURES, NewCampaignSchema, PREPARED_ADVENTURES } from "@dnd/shared";
 import { CAMPAIGN_TEMPLATES } from "../src/components/campaign-templates";
 
 test("every built-in story brief fits the campaign creation API", () => {
@@ -9,21 +9,23 @@ test("every built-in story brief fits the campaign creation API", () => {
   }
 });
 
-test("the nine Christmas adventures are visible by default and separate from editable briefs",async({page})=>{
+test("prepared templates share one list and keep their settings separate from editable briefs",async({page})=>{
   await page.setViewportSize({width:360,height:740});
   await page.goto(`http://127.0.0.1:${process.env.LOREKEEPER_TEST_PORT}/#/dm/new`);
   const ready=page.getByRole("button",{name:/Ready to play/});
   await expect(ready).toHaveAttribute("aria-pressed","true");
-  const group=page.getByRole("region",{name:"Christmas adventures"});
-  await expect(group.getByRole("radio")).toHaveCount(9);
-  for(const {title} of CHRISTMAS_ADVENTURES) await expect(group.getByRole("radio",{name:title})).toBeVisible();
+  const prepared=page.getByLabel("Campaign template");
+  await expect(prepared.locator(":scope > option")).toHaveText(PREPARED_ADVENTURES.map(item=>item.title));
   await expect(page.getByLabel("Scenario template")).toHaveCount(0);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360);
-  await group.getByRole("radio",{name:"The Midnight Sleigh Express"}).check();
+  await prepared.selectOption("ready-midnight-sleigh-express");
+  await expect(page.getByLabel("Campaign length")).toHaveValue("one-off");
+  await expect(page.getByLabel("Campaign length").locator("option:disabled")).toHaveCount(3);
+  await expect(page.getByLabel("Target session duration").locator("option:disabled")).toHaveCount(0);
   await page.getByLabel("Target session duration").selectOption("4");
   const generate=page.getByRole("button",{name:/Generate a campaign/});
   await generate.click();
-  await expect(group).toHaveCount(0);
+  await expect(prepared).toHaveCount(0);
   const templates=page.getByLabel("Scenario template");
   await expect(templates.locator('option[value^="ready-"]')).toHaveCount(0);
   for(const {storyId} of CHRISTMAS_ADVENTURES) await expect(templates.locator(`option[value="${storyId}"]`)).toHaveCount(1);
@@ -31,7 +33,7 @@ test("the nine Christmas adventures are visible by default and separate from edi
   await page.getByLabel("Custom scenario prompt").fill("Find the lost bell.");
   await page.getByLabel("Campaign length").selectOption("short");
   await ready.click();
-  await expect(group.getByRole("radio",{name:"The Midnight Sleigh Express"})).toBeChecked();
+  await expect(prepared).toHaveValue("ready-midnight-sleigh-express");
   await expect(page.getByLabel("Target session duration")).toHaveValue("4");
   await generate.click();
   await expect(page.getByLabel("Custom scenario prompt")).toHaveValue("Find the lost bell.");
@@ -41,16 +43,19 @@ test("the nine Christmas adventures are visible by default and separate from edi
 for(const [id,language,level,max] of [["remembered-glass","adult",4,4],["christmas-star","children",5,8]] as const)
 test(`${id} opens a fresh table at the selected level without sending the private plan`,async({page})=>{
   await page.goto(`http://127.0.0.1:${process.env.LOREKEEPER_TEST_PORT}/#/dm/new`);
-  await page.locator(`input[name="adventure"][value="${id}"]`).check();
+  const duration=page.getByLabel("Target session duration");
+  await duration.selectOption("4");
+  await page.getByLabel("Campaign template").selectOption(id);
+  await expect(duration).toHaveValue("1");
+  await expect(duration.locator("option:disabled")).toHaveText(["2 hours","3 hours","4 hours"]);
   await page.getByText(/^Character levels ·/).click();
-  await expect(page.getByLabel("Target session duration")).toHaveCount(0);
   await page.getByLabel("Character level").selectOption(String(level));
   await page.getByLabel("Minimum players").fill("3");
   await expect(page.getByLabel("Player experience")).toHaveValue("beginner");
   const creating=page.waitForRequest(req=>new URL(req.url()).pathname==="/api/campaigns" && req.method()==="POST");
   await page.getByRole("button",{name:"Load adventure"}).click();
   const payload=(await creating).postDataJSON();
-  expect(payload).toMatchObject({preparedAdventure:id,storyLanguage:language,levelRange:{min:level,max:level},partyRange:{min:3,max},playerExperience:"beginner"});
+  expect(payload).toMatchObject({preparedAdventure:id,length:"one-off",oneOffHours:1,storyLanguage:language,levelRange:{min:level,max:level},partyRange:{min:3,max},playerExperience:"beginner"});
   expect(payload).not.toHaveProperty("premise");
   expect(payload).not.toHaveProperty("blueprint");
   await expect(page.getByRole("heading",{name:"Waiting room"})).toBeVisible();
@@ -60,10 +65,10 @@ test(`${id} opens a fresh table at the selected level without sending the privat
 
 test("a returning family can load a four-hour adventure with alternate puzzles",async({page})=>{
   await page.goto(`http://127.0.0.1:${process.env.LOREKEEPER_TEST_PORT}/#/dm/new`);
-  await page.getByRole("radio",{name:/Snow Globe Heist/}).check();
+  await page.getByLabel("Campaign template").selectOption("ready-snow-globe-heist");
   const alternate=page.getByLabel(/Use alternate puzzles/);
   await alternate.check();
-  await page.getByRole("radio",{name:/Gingerbread Uprising/}).check();
+  await page.getByLabel("Campaign template").selectOption("ready-gingerbread-uprising");
   await expect(alternate).not.toBeChecked();
   await alternate.check();
   await page.getByLabel("Target session duration").selectOption("4");

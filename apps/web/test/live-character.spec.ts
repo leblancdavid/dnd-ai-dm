@@ -590,6 +590,11 @@ test("DM and stream show outstanding heroes; group choices appear only for a spl
   const state=await json<TableState>(await request.get("/api/table",{headers}));
   const id=state.play.session.decision!.id;
   await page.getByRole("button",{name:"Stream mode",exact:true}).click();
+  const remaining=page.locator(".table-page-stream .turn-kicker");
+  await expect(remaining).toHaveText("3 left to decide");
+  await page.getByRole("button",{name:"TV mode"}).click();
+  await expect(remaining).toBeVisible();
+  await expect(banner).toHaveText("Waiting for: Ada Reed, Ben Reed, and Cal Reed");
   const viewer=await browser.newPage({baseURL:new URL(page.url()).origin});
   await viewer.addInitScript(()=>localStorage.setItem("lorekeeper.readAloud","off"));
   await openTable(viewer,players[3]);
@@ -599,6 +604,7 @@ test("DM and stream show outstanding heroes; group choices appear only for a spl
     await json(await request.post(`/api/table/decisions/${id}/answer`,{
       headers:{authorization:`Bearer ${players[i].token}`},data:{kind:"custom",content}}));
     if(i===1) {
+      await expect(remaining).toHaveText("1 left to decide");
       await expect(banner).toHaveText("Waiting for: Cal Reed");
       await expect(groups).toHaveCount(0);
     }
@@ -660,6 +666,7 @@ test("player-name labels persist across DM controls, story, initiative, and stre
   await expect(page.locator(".party-list").getByText("Thorin (Ada)", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Stream mode", exact: true }).click();
   const sharedTurnOrder = page.getByRole("list", { name: "Turn order" });
+  await expect(page.locator(".table-page-stream .turn-text")).toHaveText("Thorin (Ada)’s turn");
   await expect(sharedTurnOrder.getByText("Thorin (Ada)", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Exit stream mode" }).click();
   await page.getByRole("tab", { name: "Settings" }).click();
