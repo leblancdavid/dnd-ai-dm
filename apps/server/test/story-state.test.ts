@@ -2436,6 +2436,7 @@ test("keeping a load level is distinct from keeping the load",()=>{
 test("matching stair descents are movement and cannot open a custody dispute",()=>{
   const {memory}=fixture();
   for(const text of ["Take the near stairs down to look more closely at the benches.",
+      "Take the bakery stairs to Chimney Walk","Take the old stone bridge to Tidewatch",
       "Take the spiral staircase up to the observatory.","Take the left screened path.","Take the road to town."]) {
     const actions=["a","b"].map(playerId=>({playerId,actionId:playerId,text}));
     assert.equal(transfer(text),undefined);

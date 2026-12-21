@@ -651,12 +651,21 @@ const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: tru
 }, "Pending decisions must have distinct eligible responders and valid answers.");
 export type PlayerDecision = z.infer<typeof DecisionSchema>;
 
+// Match a route noun at the end of the subject, never portable items
+// like "the trail map" or an investigation along the way.
+export function routeDestination(action: string) {
+  const text = action.trim().replace(/\s+/g, " ");
+  const match = text.match(/^(?:I )?take (?:the )?((?:[\p{L}’'-]+ ){0,3}(?:stairs|staircase|steps|path|trail|road|route|bridge|passage|track))(?: up| down)? to ([\p{L}\p{N} ’'-]{1,80})[.!]?$/iu);
+  if (!match || /\b(?:if|unless|after|before|then|and|or|when|while|until|without|with|from|to|for|via|inspect|ask|read|check|help|look|see|find|try|search|carry|bring|give|my|our|portable|model|toy)\b/i.test(`${match[1]} ${match[2]}`)) return null;
+  return match[2].trim();
+}
+
 // The pre-selection warning and follower groups must agree. An intention
 // to leave is not permission to travel or evidence that the party split.
 export function decisionDestination(action:string, kind:AnswerDecisionInput["kind"]) {
   const text=action.trim().replace(/\s+/g," ");
   const move=text.match(/^(?:I\s+)?(?:(?:travel|go|head|walk|run|ride|return|move|sail|fly)\s+(?:back\s+)?(?:to|into)|enter|leave for|split off (?:to|toward))\s+(?:the\s+)?([\p{L}\p{N} ’'-]{1,80})[.!]?$/iu);
-  if (!move) return null;
+  if (!move) return routeDestination(text);
   if (kind==="suggestion" && /^travel to /i.test(text)) return move[1].trim();
   if (/\b(if|unless|after|before|then|and|or|when|while|until|without|with|to|for|inspect|ask|read|check|help|look|see|find|try|search)\b/i.test(move[1]) ||
       /\b(window|door|counter|bench|table|shelf|notice|lever|switch|button|keypad|oven|wall|sign|code|password)$/i.test(move[1])) return null;

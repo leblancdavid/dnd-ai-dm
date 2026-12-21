@@ -333,7 +333,7 @@ export default function TableView({ session, onLeave }: Props) {
     window.addEventListener("keydown", unlock, true);
     if (navigator.userActivation?.hasBeenActive) unlock();
     return stopListening;
-  }, [readAloud, sharedAudio]);
+  }, [readAloud, sharedAudio, waitingForAudio]);
 
   useEffect(() => {
     if (!sessionStatus || sessionNumber === undefined) return;
@@ -369,6 +369,7 @@ export default function TableView({ session, onLeave }: Props) {
 
   useEffect(() => {
     let narratesForTable = false;
+    let pendingSharedMessage:string|undefined;
     let draftPlayback: {
       messageId: string;
       supplySavedParts: (parts: NarrationSource[]) => void;
@@ -390,7 +391,17 @@ export default function TableView({ session, onLeave }: Props) {
       draftPlayback = undefined;
     };
     const acknowledgeNarration = (messageId: string) => {
+      if (pendingSharedMessage===messageId) pendingSharedMessage=undefined;
       void api.finishNarration(session.token, messageId).catch(() => {});
+    };
+    // The server may release a turn on timeout or on another host tab's
+    // acknowledgement. Never play that expired queue on a later click.
+    const syncNarrationTurn=(id?:string)=>{
+      if (pendingSharedMessage && pendingSharedMessage!==id) {
+        discardDraft();
+        stopNarration();
+      }
+      pendingSharedMessage=narratesForTable ? id : undefined;
     };
     let resolvingSince: number | undefined;
     let firstText = false;
@@ -457,6 +468,7 @@ export default function TableView({ session, onLeave }: Props) {
       switch (event.type) {
         case "snapshot": {
           syncSharedAudio(event.state.play.session.dmOnlyNarration || event.state.play.session.streamMode, event.state.me.role);
+          syncNarrationTurn(event.state.turn.narrationMessageId);
           const storyRun = event.state.play.session.storyRun ?? 1;
           if (storyRunRef.current !== undefined && storyRun !== storyRunRef.current) {
             discardDraft();
@@ -570,6 +582,7 @@ export default function TableView({ session, onLeave }: Props) {
           break;
         }
         case "turn": {
+          syncNarrationTurn(event.turn.narrationMessageId);
           if (event.turn.mode === "resolving") {
             if (resolvingSince === undefined) {
               resolvingSince = performance.now();
@@ -836,6 +849,9 @@ export default function TableView({ session, onLeave }: Props) {
   const resolving = state.turn.mode === "resolving";
   const narrating = Boolean(state.turn.narrationMessageId);
   const storyPlayback: StoryPlayback = {
+    unlockAudio: waitingForAudio && !sharedAudio ? () => {
+      void prepareNarration().catch(error=>onNarrationError(errorMessage(error)));
+    } : undefined,
     part: speaking,
     queued: queuedNarration,
     sharedMessageId: sharedAudio ? state.turn.narrationMessageId : undefined,
@@ -1289,10 +1305,10 @@ export default function TableView({ session, onLeave }: Props) {
 
   const latestPublic = state.messages.filter(message =>
     message.role === "assistant" && !message.privateTo && message.narration?.length).at(-1);
-  const replay = () => {
-    if (!latestPublic || narrating || resolving || queuedNarration.size) return;
+  const replay = (message=latestPublic) => {
+    if (!message || message.privateTo || narrating || resolving || queuedNarration.size) return;
     setNarrationError(null);
-    playNarration(session.token, narratorVoice, narrationSources(latestPublic), {
+    playNarration(session.token, narratorVoice, narrationSources(message), {
       onPreparing: setPreparingNarration, onWaitingForAudio: setWaitingForAudio, onError: onNarrationError,
       onPart: (source, durationMs, elapsedMs, rate) => {
         if ("messageId" in source) setSpeaking({ ...source, durationMs, elapsedMs, rate });
@@ -1384,7 +1400,7 @@ export default function TableView({ session, onLeave }: Props) {
         </svg><span>{speaking.rate === 0 ? "Resume" : "Pause"}</span>
       </button>}
       {readAloud && latestPublic && !speaking && !narrating && !resolving && !queuedNarration.size &&
-        <button type="button" className="ghost-button small-button transport" aria-label="Replay" disabled={preparingNarration} onClick={replay}>
+        <button type="button" className="ghost-button small-button transport" aria-label="Replay" disabled={preparingNarration} onClick={()=>replay()}>
           <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" fill="none">
             <path d="M3 11a9 9 0 1 1 2 8M3 4v7h7"/>
           </svg><span>Replay</span>
@@ -1580,6 +1596,8 @@ export default function TableView({ session, onLeave }: Props) {
       key={campaignSession.storyRun}
       messages={state.messages}
       authorLabel={storyAuthorLabel}
+      replayPassage={isDm && readAloud && !resolving && !narrating && !speaking && !preparingNarration &&
+        !queuedNarration.size ? replay : undefined}
       draft={draft}
       myPlayerId={state.me.id}
       visible={tab === "Story"}

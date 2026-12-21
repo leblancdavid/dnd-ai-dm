@@ -29,7 +29,11 @@ export default function DecisionPrompt({ decision, character, guided, hidden, se
   const [draft, setDraft] = useState<{ text: string; version: number }>();
   const [error, setError] = useState<string | null>(null);
   const canAnswer = !hidden && secondsLeft !== 0;
-  const shortMenu = decision.playerId === null && decision.suggestions.length > 0 && decision.suggestions.length < 4;
+  // Keep original positions for skill previews and audience-filtered submissions.
+  const choices = decision.suggestions.map((suggestion, index) => ({
+    suggestion, index, skill: decision.suggestionSkills?.[index],
+  })).filter(({ suggestion, skill }) => skill || !/^wait(?:\s+here)?[.!]?$/i.test(suggestion.trim()));
+  const shortMenu = decision.playerId === null && choices.length > 0 && choices.length < 4;
   const startDraft = (text: string) => {
     setDraft((previous) => ({ text, version: (previous?.version ?? 0) + 1 }));
   };
@@ -54,8 +58,8 @@ export default function DecisionPrompt({ decision, character, guided, hidden, se
     onClick={() => void submit({ kind: "pass" })}>Pass</button>;
   const custom = <button type="button" className="ghost-button decision-custom" disabled={sending || !canAnswer}
     onClick={() => startDraft("")}>Choose my own action</button>;
-  const showPass = shortMenu && decision.suggestions.length <= 2;
-  const showCustom = shortMenu && decision.suggestions.length === 1;
+  const showPass = shortMenu && choices.length <= 2;
+  const showCustom = shortMenu && choices.length === 1;
   return (
     <section className="panel decision-card" aria-labelledby="decision-question" hidden={hidden}>
       <div className="decision-question-row">
@@ -78,9 +82,8 @@ export default function DecisionPrompt({ decision, character, guided, hidden, se
           setStep((step + 1) % 3);
         }}>{step === 2 ? "Got it" : "Next tip"}</button>
       </details>}
-      {decision.suggestions.length > 0 && <div className="decision-options">
-        {decision.suggestions.map((suggestion, index) => {
-          const skill=decision.suggestionSkills?.[index];
+      {choices.length > 0 && <div className="decision-options">
+        {choices.map(({ suggestion, index, skill }) => {
           const leaving=decisionDestination(suggestion,"suggestion");
           return (
           <button key={index} type="button" className="ghost-button" disabled={sending || !canAnswer}

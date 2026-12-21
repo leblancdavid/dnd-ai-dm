@@ -65,6 +65,13 @@ test("a public route needs a unique adjacent destination and consent on this leg
   assert.equal(agreedTravel(play,party,seats,solo,[{playerId:seats[1],leaderId:seats[0]}])?.ok,true);
   assert.equal(agreedTravel(play,party,seats,[actions[0],{...actions[1],text:"Wait here"}]),undefined);
   assert.equal(agreedTravel(play,party,seats,actions)?.ok,true);
+  const stairs = `Take the lighthouse stairs to ${site.name}`;
+  const via = (text:string) => agreedTravel(play,party,seats,[{...actions[0],text}],[
+    {playerId:seats[1],leaderId:seats[0]}]);
+  assert.equal(via(stairs)?.ok,true);
+  assert.equal(via(`Take the trail map to ${site.name}`),undefined);
+  assert.equal(via(`${stairs} if the coast is clear`),undefined);
+  assert.equal(via(`Take the stairs to inspect ${site.name}`),undefined);
   plan.areas.push({...site,id:"duplicate"});
   assert.equal(agreedTravel(play,party,seats,actions),undefined);
   assert.equal(play.progress!.currentAreaId,from);

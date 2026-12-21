@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { routeDestination } from "@dnd/shared";
 import { interruptedRequest } from "./provider-interruption";
 
 export const inputModeSchema=z.enum(["mixed","custom","suggestions"]);
@@ -24,7 +25,8 @@ export function playerMenu(mode:z.infer<typeof inputModeSchema>,visible:string[]
 // subjects or conditions that the button cannot adjudicate.
 export function partyTravelCommand(action:string,destination:string,carry?:string) {
   const expected=`${carry ?? "Travel to "}${destination}`;
-  return action.trim().replace(/[.!]$/,"").toLowerCase()===expected.toLowerCase();
+  return action.trim().replace(/[.!]$/,"").toLowerCase()===expected.toLowerCase() ||
+    (carry === undefined && routeDestination(action)?.toLowerCase() === destination.toLowerCase());
 }
 
 // Retry only before a choice is submitted. The caller closes over the same

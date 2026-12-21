@@ -2996,17 +2996,18 @@ test("guided actions block drafts and preview only the offered skill after audie
   const auth={authorization:`Bearer ${players[0].token}`};
   await json(await request.patch("/api/table/session",{headers,data:{status:"active"}}));
   await json(await request.post("/api/table/decisions",{headers,data:{
-    playerId:null,question:"What do you check at the docks?",suggestions:["Enter the tower","Read the sign","Study the pier","Travel to Harbor"],
+    playerId:null,question:"What do you check at the docks?",suggestions:["Enter the tower","Wait","Study the pier","Take the pier stairs to Harbor"],
     suggestionAudiences:[[players[1].state.me.id],null,null,null],
     suggestionChecks:[{skill:"athletics",dc:15,reason:"Raise the gate."},null,{skill:"perception",dc:10,reason:"Private check reason."},null]}}));
   await openTable(page,players[0]);
   const prompt=page.getByRole("region",{name:"What do you check at the docks?"});
   const check=prompt.getByRole("button",{name:/Study the pier/});
-  const travel=prompt.getByRole("button",{name:/Travel to Harbor.*May leave this area/});
+  const travel=prompt.getByRole("button",{name:/Take the pier stairs to Harbor.*May leave this area/});
   await expect(travel.locator(".departure-icon")).toBeVisible();
   await expect(prompt.locator(".departure-icon")).toHaveCount(1);
   await expect(check).toContainText("Perception check required");
-  await expect(prompt.getByRole("button",{name:/Read the sign/})).not.toContainText("check required");
+  await expect(prompt.getByRole("button",{name:/^Wait\b/})).toHaveText(["Wait here"]);
+  await expect(travel).not.toContainText("check required");
   await prompt.getByRole("button",{name:"Choose my own action"}).click();
   await expect(prompt.locator("textarea")).toBeVisible();
   const control=await context.newPage();
@@ -3078,6 +3079,97 @@ test("shared split narration announces an inspection before the roll and reads i
   await expect.poll(()=>clips.size).toBeGreaterThan(1);
   const other=await json<TableState>(await request.get("/api/table",{headers:seats[1].headers}));
   expect(other.messages.some(m=>clips.has(m.id))).toBe(false);
+});
+
+test("shared arrival narration holds the turn after a unanimous stair choice", async ({page, request}) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {data:{
+    preparedAdventure:"ready-missing-christmas-star", oneOffHours:1, storyLanguage:"children", levelRange:{min:3,max:3}}}));
+  const headers = {authorization:`Bearer ${host.token}`};
+  const auth = new Map<string, typeof headers>();
+  for (const name of ["Moss","Leaf","Birch","Pine"]) {
+    const seat = await json<SessionResponse>(await request.post("/api/join",{data:{name,code:host.state.campaign.joinCode}}));
+    const player = {authorization:`Bearer ${seat.token}`};
+    await json(await request.post("/api/table/characters",{headers:player,data:{name,className:"fighter",ancestry:"Human"}}));
+    auth.set(seat.state.me.id, player);
+  }
+  await json(await request.patch("/api/table/narration-settings",{headers,data:{dmOnlyNarration:true}}));
+  await json(await request.patch("/api/table/session",{headers,data:{status:"active"}}));
+  const state = () => request.get("/api/table",{headers}).then(r=>json<TableState>(r));
+  const area = (await state()).plan!.areas[1];
+  await json(await request.post("/api/table/decisions",{headers,data:{playerId:null,question:"Which way?",
+    suggestions:[`Take the bakery stairs to ${area.name}`,"Wait for the guard"]}}));
+  const gate = Promise.withResolvers<void>();
+  await page.route("**/api/table/narration",async route=>{
+    if (route.request().postDataJSON().prefetch) return route.fulfill({status:202});
+    await gate.promise;
+    await route.fulfill({contentType:"audio/wav",body:silentClip(100)});
+  });
+  await openTable(page,host);
+  await expect(page.getByRole("button",{name:"Read aloud",exact:true})).toBeVisible();
+  const menu = (await state()).play.session.decision!;
+  expect(menu.playerIds).toHaveLength(3);
+  for (const id of menu.playerIds)
+    await json(await request.post(`/api/table/decisions/${menu.id}/answer`,{headers:auth.get(id),data:{kind:"suggestion",index:0}}));
+  const arrival = await state();
+  expect(arrival.play.progress.currentAreaId).toBe(area.id);
+  expect(arrival.turn.mode).toBe("resolving");
+  expect(arrival.turn.narrationMessageId).toBe(arrival.messages.at(-1)!.id);
+  gate.resolve();
+  await expect.poll(async ()=>(await state()).turn.mode).toBe("exploration");
+});
+
+test("a suspended host drops expired audio before the next turn and can replay it explicitly",async({page,request})=>{
+  const host=await json<SessionResponse>(await request.post("/api/campaigns",{data:{setting:"An island",tone:"quiet"}}));
+  const headers={authorization:`Bearer ${host.token}`};
+  const player=await json<SessionResponse>(await request.post("/api/join",{data:{code:host.state.campaign.joinCode,name:"Scout"}}));
+  const auth={authorization:`Bearer ${player.token}`};
+  await json(await request.post("/api/table/characters",{headers:auth,data:{name:"Scout",className:"fighter",ancestry:"Human"}}));
+  await json(await request.patch("/api/table/narration-settings",{headers,data:{dmOnlyNarration:true}}));
+  await page.addInitScript(()=>{
+    // Simulate a fresh tab where resume waits for the first interaction.
+    const pending=Promise.withResolvers<void>();
+    let clicked=false;
+    window.addEventListener("click",()=>{clicked=true;},true);
+    window.AudioContext=class {
+      state="suspended";
+      resume(){
+        if (clicked) {this.state="running";pending.resolve();}
+        return pending.promise;
+      }
+    } as unknown as typeof AudioContext;
+  });
+  const requested:string[]=[],played:string[]=[];
+  await page.route("**/api/table/narration",async route=>{
+    const {source,prefetch}=route.request().postDataJSON();
+    if(prefetch) return route.fulfill({status:202});
+    requested.push(source.messageId);
+    await route.fulfill({contentType:"audio/wav",body:silentClip(100)});
+  });
+  page.on("request",r=>{
+    if(r.url().endsWith("/api/table/narration/clip")) played.push(r.postDataJSON().messageId);
+  });
+  await openTable(page,host);
+  await expect(page.getByRole("button",{name:"Start session"})).toBeVisible();
+  await json(await request.patch("/api/table/session",{headers,data:{status:"active"}}));
+  const start=page.getByRole("button",{name:"Start narration",exact:true});
+  await expect(start).toBeVisible();
+  await expect.poll(()=>requested.length).toBeGreaterThan(0);
+  const opening=requested[0];
+  // The same release event is sent after the server's narration timeout.
+  expect((await request.post("/api/table/narration/finished",{headers,data:{messageId:opening}})).status()).toBe(204);
+  await expect(start).toHaveCount(0);
+  const state=()=>request.get("/api/table",{headers}).then(r=>json<TableState>(r));
+  const decision=(await state()).play.session.decision!;
+  expect((await request.post(`/api/table/decisions/${decision.id}/answer`,{headers:auth,data:{kind:"suggestion",index:0}})).status()).toBe(202);
+  await expect(start).toBeVisible();
+  await start.click();
+  await expect.poll(()=>played.length).toBeGreaterThan(0);
+  expect(played).not.toContain(opening);
+  await expect.poll(async()=>(await state()).turn.mode).toBe("exploration");
+  const replay=page.locator(`[data-message-id="${opening}"]`).getByRole("button",{name:"Replay passage"});
+  const before=requested.length;
+  await replay.click();
+  await expect.poll(()=>requested[before]).toBe(opening);
 });
 
 test("a local table reveals prose with DM audio and waits for it before showing prompts", async ({

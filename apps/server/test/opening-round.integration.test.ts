@@ -64,6 +64,15 @@ test("four seats can investigate and leave each prepared opening without a provi
       assert.deepEqual(decision.rotation?.waitingFollowerIds,[]);
       const destination=decision.suggestions.findIndex(s=>s.startsWith("Travel to "));
       if(travel) assert.ok(destination>=0,entry.title);
+      // Generated menus can describe the same exit using a route noun.
+      // Exercise the saved option through leader grouping and arrival.
+      if (travel && iteration < 2) {
+        const saved = getCampaignPlay(host.state.campaign.id);
+        const route = iteration === 0 ? "bakery stairs" : "old stone bridge";
+        saved.session.decision!.suggestions[destination] =
+          decision.suggestions[destination].replace(/^Travel to /, `Take the ${route} to `);
+        saveCampaignPlay(host.state.campaign.id, saved);
+      }
       if(travel && iteration>=CHRISTMAS_ADVENTURES.length) {
         const inspect=decision.suggestions.findIndex(s=>s.startsWith("Inspect the "));
         const study=decision.suggestionSkills!.indexOf("perception");

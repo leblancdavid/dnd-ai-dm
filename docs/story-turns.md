@@ -171,6 +171,20 @@ groups. This is a warning, not a prediction of success. “Go to the wharf”
 can separate heroes; “Go to the window” and “Read the sign” stay local.
 Only classify visible suggestions. Keep the label out of submitted actions.
 
+“Take the lighthouse stairs to the harbor” describes movement. Treating
+the stairs as inventory can create a false dispute between players who
+chose the same route. `routeDestination` is shared by grouping, transfer
+checks and travel. Only a unique matching destination with an available
+edge, travel time and consent can advance the party. “Take the trail map”
+remains an item action. Local arrivals must hold the shared turn until
+speech finishes or expires. Check `opening-round.integration.test.ts` and
+the stair and custody cases in `story-state.test.ts`.
+
+`DecisionPrompt` uses the built-in **Wait here** (`nothing`) for plain
+“Wait” or “Wait here” suggestions without checks. Keep specific actions
+such as “Wait for the guard” and preserve original suggestion indices so
+the next button still submits the correct action and skill.
+
 ### Transcript labels
 
 Player names beside hero mentions are display-only. `story-highlights.ts`
@@ -207,6 +221,15 @@ and time from the last clip ending to the next starting (`gapMs`). Filter
 `betweenMessages:true` separately: that interval can include player decisions.
 Browser events cannot measure speaker output. Pause and speed updates have no
 new gap. The diagnostic file excludes names, prose, tool arguments and tokens.
+
+If only later parts were prefetched and no `playback` arrived before
+`timeout`, check for suspended browser audio after a refresh. `voice.ts`
+buffers the first clip while waiting for a gesture. Select **Start narration**
+on the DM passage. When the server releases a shared message, `TableView`
+must cancel any unacknowledged queue for it, or the next click can start an
+old story over a new roll. **Replay passage** on a public DM story entry
+plays that entry locally without resubmitting a turn. See the suspended host
+test in `live-character.spec.ts`.
 
 ### Guided split investigations
 

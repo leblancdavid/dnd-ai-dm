@@ -102,7 +102,7 @@ export function setNarrationTempo(rate: number, pause: boolean) {
   paused = pause;
   updateRate?.();
 }
-let activePlayback: { controller: AbortController; reset: () => void; preview: boolean } | undefined;
+let activePlayback: { controller: AbortController; reset: () => void; interruptible: boolean } | undefined;
 const pendingNarration: Array<{ start: () => void; cancel?: () => void }> = [];
 // The renderer is serial. Leave HTTP/1 connections for clip updates and
 // decisions alongside the live event stream, even with a draft continuation.
@@ -214,10 +214,11 @@ export function playNarration(
   },
 ): void {
   if (!sources.length) return;
-  if (!options.queue || activePlayback?.preview) stopNarration();
+  if (!options.queue || activePlayback?.interruptible) stopNarration();
   const start = async () => {
     const playback = {
-      preview: "preview" in sources[0],
+      // Live narration takes precedence over a manual replay or sample.
+      interruptible: !options.queue,
       controller: new AbortController(),
       reset: () => {
         options.onPreparing(false);
@@ -230,10 +231,8 @@ export function playNarration(
     try {
       const ready = prepareNarration();
       if (audioContext?.state !== "running") options.onWaitingForAudio?.(true);
-      const context = await ready;
-      signal.throwIfAborted();
-      options.onWaitingForAudio?.(false);
-      options.onPreparing(true);
+      // A browser can leave resume() pending until a user gesture. Request
+      // the first clip now, before later draft prefetches occupy the worker.
       const bufferSources = (parts: NarrationSource[]) => {
         const clips: ReturnType<typeof api.narration>[] = [];
         const bufferClip = (source: NarrationSource) => {
@@ -269,6 +268,10 @@ export function playNarration(
       const remaining = options.continuation?.then((saved) => ({
         saved, play: signal.aborted ? undefined : bufferSources(saved.slice(1)),
       }));
+      const context = await ready;
+      signal.throwIfAborted();
+      options.onWaitingForAudio?.(false);
+      options.onPreparing(true);
       if (remaining) {
         let playedDraft = false;
         try {

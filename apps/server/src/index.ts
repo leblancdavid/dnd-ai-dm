@@ -4253,8 +4253,25 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
       const passage=decision.scene ? crossing.filter(line=>!play.plan!.routes.some(r=>r.to===areaId && r.description===line)) : crossing;
       const content=[travel.log,...passage,first && !decision.scene && area && arrivalForDetail(arrivalDescription(play.plan,area),area,play.session.storyDetail),
         recap?.reminder,next?.question ?? recap?.question].filter(Boolean).join("\n\n");
-      messages.push(dmMessage(campaignId,content,storyNarration(content)));
-      commitPlayUpdate(campaignId,play,messages,travel.character);
+      const arrival = dmMessage(campaignId,content,storyNarration(content));
+      messages.push(arrival);
+      // Local travel bypasses runTurnChain. Hold the next turn until the
+      // shared narrator has finished, just as for the opening passage.
+      const playback = waitForNarration(arrival,play);
+      if (playback) {
+        resolving.add(campaignId);
+        broadcastTurn(campaignId);
+        void playback.then(() => {
+          resolving.delete(campaignId);
+          broadcastTurn(campaignId);
+        }).catch(error => app.log.error(error, "Could not release arrival narration"));
+      }
+      try {
+        commitPlayUpdate(campaignId,play,messages,travel.character);
+      } catch (error) {
+        if (playback) sharedNarration.get(campaignId)?.finish();
+        throw error;
+      }
       logPlay(campaignId,messages.at(-1)!.id,"travel",{elapsedMs:performance.now()-start,reunion:!!decision.scene});
       return;
     }

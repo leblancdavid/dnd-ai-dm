@@ -22,6 +22,7 @@ export interface DraftTurn {
 export type TimedClip = NarrationClip & { elapsedMs: () => number };
 
 export interface StoryPlayback {
+  unlockAudio?: () => void;
   part: TimedClip | null;
   queued: ReadonlySet<string>;
   sharedMessageId?: string;
@@ -31,6 +32,7 @@ export interface StoryPlayback {
 }
 
 interface Props {
+  replayPassage?: (message:ChatMessage)=>void;
   messages: ChatMessage[];
   authorLabel?: (message: ChatMessage) => string | undefined;
   draft: DraftTurn | null;
@@ -53,7 +55,8 @@ function StoryWaiting({ label }: { label: string }) {
   </div>;
 }
 
-function NarratedPassage({ parts, clip, onReveal, highlight, previewFirst }: {
+function NarratedPassage({ parts, clip, onReveal, highlight, previewFirst, unlockAudio }: {
+  unlockAudio?: () => void;
   previewFirst?: boolean;
   parts: string[];
   clip: TimedClip | null;
@@ -117,14 +120,16 @@ function NarratedPassage({ parts, clip, onReveal, highlight, previewFirst }: {
           </p>
         )}
       </div>
-      {waiting && <StoryWaiting label={clip ? "Waiting for the next passage…" : "Waiting for narration…"} />}
+      {waiting && (unlockAudio
+        ? <button type="button" className="primary-button" onClick={unlockAudio}>Start narration</button>
+        : <StoryWaiting label={clip ? "Waiting for the next passage…" : "Waiting for narration…"} />)}
     </div>
   );
 }
 
 export default function StoryStream({
   messages, draft, myPlayerId, visible, token, playback, narrationOnly, canIllustrate, showImages = true, pinSceneImage,
-  latestOnly = false, highlights, authorLabel,
+  latestOnly = false, highlights, authorLabel, replayPassage,
 }: Props) {
   const feed = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -239,6 +244,10 @@ export default function StoryStream({
                   <span className="message-author">Dungeon Master</span>
                   {message.privateTo && <span>Secret</span>}
                   <time>{formatClock(message.createdAt)}</time>
+                  {replayPassage && !message.privateTo && narration.length>0 &&
+                    <button type="button" className="ghost-button small-button" onClick={()=>replayPassage(message)}>
+                      Replay passage
+                    </button>}
                 </header>
               )}
               {playerRoll}
@@ -253,6 +262,7 @@ export default function StoryStream({
                 <div>
                   {!combatTurn?.announcement && (narrating ? (
                     <NarratedPassage
+                      unlockAudio={playback.unlockAudio}
                       previewFirst={playback.previewFirst && (!activeMessageId || activeMessageId === message.id)}
                       parts={narration} clip={part?.messageId === message.id ? part : null}
                       highlight={highlight}
@@ -314,6 +324,7 @@ export default function StoryStream({
             <div>
               {pacedDraft ? (
                 <NarratedPassage
+                  unlockAudio={playback.unlockAudio}
                   previewFirst={playback.previewFirst}
                   parts={draft.narration ?? []}
                   clip={part && part.messageId === draft.messageId ? part : null}

@@ -1,5 +1,5 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
-import { WeaponKeySchema, gearQuantity } from "@dnd/shared";
+import { WeaponKeySchema, gearQuantity, routeDestination } from "@dnd/shared";
 import { characterNarrationName } from "./story-narration";
 import { inspectionAppeal, passageRequest, purposeAppeal } from "./story-passage";
 import { aidRequest, carefulAccess, command, directRequest, interpret, words, thwarted, spokenQuestion } from "./story-intent";
@@ -300,6 +300,7 @@ export function takingRoute({verb,object,from}:ReturnType<typeof interpret>) {
 }
 
 export function transfer(text:string) {
+  if (routeDestination(text)) return;
   if (interception(text) || /^give /i.test(text) && aidRequest(text)) return;
   const handoff=openingHandoff(text);
   const first = handoff?.action ?? directRequest(promisedCollection(text)?.collection ?? clauses(text)[0]);
@@ -583,6 +584,8 @@ export function reciprocal(giver:string,receiver:string,from?:string,to?:string)
 export function conflict(actions:SkillCheckRound["actions"],actors?:string[]): string | undefined {
   if (actions.length !== 2 || actions[0].playerId === actions[1].playerId) return;
   if (sharedServing(actions.map(a=>a.text))) return;
+  const destination = routeDestination(actions[0].text);
+  if (destination && destination === routeDestination(actions[1].text)) return;
   const [leftParts,rightParts] = actions.map(a => clauses(a.text));
   if (leftParts.length > 1 || rightParts.length > 1) {
     for (const text of leftParts) for (const other of rightParts) {
