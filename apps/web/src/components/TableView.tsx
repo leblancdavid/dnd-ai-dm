@@ -1619,6 +1619,23 @@ export default function TableView({ session, onLeave }: Props) {
 
   if (streamMode) {
     const sharedCombat = campaignSession.partyScenes?.length ? null : combat;
+    const actor = activePlayer ? heroLabelForSeat(activePlayer.id)
+      : sharedCombat && current && (current.kind === "pc" || !current.hiding) ? currentLabel : null;
+    const travelers = travelChoices.flatMap(({ characterId }) => {
+      const hero = state.characters.find(({ id }) => id === characterId);
+      return hero ? [characterLabel(hero)] : [];
+    });
+    const remaining = pendingDecisionIds.length;
+    const [heading, status] = paused ? ["Paused", "The session is paused."]
+      : narrating ? ["Narration", "The next prompt will appear after narration."]
+      : resolving ? ["Dungeon Master", "Resolving the scene…"]
+      : initiativePending ? ["Roll initiative", waitingForInitiative.map(characterLabel).join(", ")]
+      : decision ? [remaining ? `${remaining} left to ${decision.skillCheck ? "roll" : "decide"}` : "Decision complete", decisionStatus]
+      : pendingReaction ? ["Reaction", `Waiting for ${reactionTargetLabel ?? "a player"} to respond.`]
+      : pendingAttack ? [pendingAttack.damage ? "Damage roll" : "Bardic Inspiration", `Waiting for ${actor ?? "the attacker"}`]
+      : travelPending ? ["Travel decision", `Waiting for: ${new Intl.ListFormat("en").format(travelers) || "separated heroes"}`]
+      : actor ? [proposal ? "Waiting for host ruling" : `Round ${combat?.round}`, `${actor}’s turn`]
+      : ["Free play", "Follow along here and play on your own device."];
     const ending = !sharedCombat && !campaignSession.partyScenes?.length
       ? latestEncounterAftermath(state.messages.filter(message => !message.privateTo)) : undefined;
     return (
@@ -1627,19 +1644,9 @@ export default function TableView({ session, onLeave }: Props) {
         {header}
         <main className="table-workspace">
           {!inLobby && <div className={`turn-banner ${paused ? "turn-wait" : "turn-free"}`}>
-            <div className="turn-status" role="status">
-              <span className="turn-kicker">Stream mode is on</span>
-              <span className="turn-text">
-                {paused ? "The session is paused."
-                   : narrating ? "The next prompt will appear after narration."
-                    : resolving ? "The Dungeon Master is resolving the scene…"
-                   : initiativePending ? `Waiting for initiative: ${waitingForInitiative.map(characterLabel).join(", ")}`
-                  : decision ? decisionStatus
-                    : pendingReaction ? `Waiting for ${reactionTargetLabel ?? "a player"} to respond.`
-                      : pendingAttack ? `Waiting for ${currentLabel ?? "the attacker"}: ${pendingAttack.damage ? "damage roll" : "Bardic Inspiration"}.`
-                      : sharedCombat && currentLabel ? `${currentLabel}’s turn`
-                  : "Follow along here and play on your own device."}
-              </span>
+            <div className="turn-status" role="status" aria-atomic="true">
+              <span className="turn-kicker">{heading}</span>
+              <span className="turn-text">{status}</span>
               {groupOverview}
             </div>
             {countdown}

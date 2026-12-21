@@ -422,7 +422,9 @@ motion. Preferences are saved in this browser.
 
 For a shared display, turn on **Stream mode** on the host, then select
 **TV mode** for larger text and controls that fade away. Move the pointer
-or press a key to bring controls back. Names on this screen open
+or press a key to bring controls back. The turn banner stays visible in TV
+mode and shows whose turn it is or how many heroes still need to answer,
+with their names updated as decisions come in. Names in the story open
 only the displayed passage and its label. Use the individual devices for
 character information and journal entries.
 
