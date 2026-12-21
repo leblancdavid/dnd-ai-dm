@@ -1,10 +1,10 @@
-.campaign-source, .adventure-choices {
+.campaign-source {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 .campaign-source { margin: 18px 0 24px; }
-.campaign-source button, .adventure-choices label {
+.campaign-source button {
   display: flex;
   gap: 8px;
   min-height: 44px;
@@ -19,25 +19,22 @@
   cursor: pointer;
 }
 .campaign-source button { flex-direction: column; align-items: start; padding: 14px; }
-.campaign-source strong, .adventure-preview strong { font: bold 1.15rem/1.2 var(--serif); }
-.campaign-source span, .adventure-preview small, .adventure-collection small {
+.campaign-source strong { font: bold 1.15rem/1.2 var(--serif); }
+.campaign-source span, .adventure-preview small {
   color: var(--muted);
   font: 400 .85rem/1.4 var(--ui-font);
 }
-.campaign-source button:hover, .adventure-choices label:hover { border-color: var(--line-bright); }
-.campaign-source button[aria-pressed="true"], .adventure-choices label:has(:checked) {
+.campaign-source button:hover { border-color: var(--line-bright); }
+.campaign-source button[aria-pressed="true"] {
   border-color: var(--gold);
   background: var(--gold-dim);
   color: var(--gold-bright);
   box-shadow: inset 3px 0 var(--gold);
 }
-.adventure-choices input { accent-color: var(--gold); flex: none; margin: 0; }
-.adventure-collection { margin-bottom: 18px; }
-.adventure-collection h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
 .adventure-preview { margin: 0 0 18px; padding: 14px; background: var(--panel-2); border-radius: var(--radius-sm); }
-.adventure-preview p { margin: 6px 0; }
+.adventure-preview p { margin: 0 0 6px; }
 @media (max-width: 540px) {
-  .adventure-choices, .campaign-source { grid-template-columns: minmax(0, 1fr); }
+  .campaign-source { grid-template-columns: minmax(0, 1fr); }
   .campaign-source button { gap: 3px; padding: 10px 12px; }
 }
 @media (forced-colors: active) {

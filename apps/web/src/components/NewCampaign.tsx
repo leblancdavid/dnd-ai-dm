@@ -37,10 +37,10 @@ interface Props {
 
 const CUSTOM_SCENARIO = "custom";
 type Adventure = (typeof PREPARED_ADVENTURES)[number];
-const collections = [
-  { title: "Christmas adventures", duration: "1–4 hours", items: CHRISTMAS_ADVENTURES },
-  { title: "One-hour classics", duration: "1 hour", items: PREPARED_ADVENTURES.filter(item => !("storyId" in item)) },
-];
+
+function supportedHours(entry: Adventure): readonly number[] {
+  return "supportedHours" in entry ? entry.supportedHours : [entry.hours];
+}
 
 function useTableSettings(adventure?: Adventure) {
   const [hours, setHours] = useState(adventure?.hours ?? DEFAULT_ONE_OFF_HOURS);
@@ -175,7 +175,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
     setAdventure(entry);
     setAlternatePuzzles(false);
     setError(null);
-    if (!("supportedHours" in entry)) setOneOffHours(entry.hours);
+    if (!supportedHours(entry).includes(oneOffHours)) setOneOffHours(entry.hours);
     if (!entry.levels.some(level => String(level) === startingLevel)) setStartingLevel("3");
     if (entry.maxPlayers !== adventure.maxPlayers || entry.minPlayers !== adventure.minPlayers) {
       setMinPlayers(String(entry.minPlayers));
@@ -286,35 +286,19 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
             </button>
           </div>
           {prepared ? <>
-            {collections.map(({title, duration, items}) => (
-              <section className="adventure-collection" key={title} aria-label={title}>
-                <h2>{title} <small>{duration}</small></h2>
-                <div className="adventure-choices">
-                  {items.map(item => (
-                    <label key={item.id}>
-                      <input type="radio" name="adventure" value={item.id} disabled={creating}
-                        checked={prepared.id === item.id} onChange={() => selectAdventure(item)} />
-                      {item.title}
-                    </label>
-                  ))}
-                </div>
-              </section>
-            ))}
-            <div className="adventure-preview" aria-live="polite">
-              <strong>{prepared.title}</strong>
-              <p>{prepared.description}</p>
-              <small>{flexible ? "1–4 hours" : "1 hour"} · {prepared.minPlayers}–{prepared.maxPlayers} players · Levels {prepared.levels[0]}–{prepared.levels.at(-1)} · {prepared.language==="children" ? "Family-friendly" : "Adult"}</small>
-            </div>
-            {flexible && <label className="campaign-hook-toggle">
-              <input type="checkbox" checked={alternatePuzzles} onChange={event=>setAlternatePuzzles(event.target.checked)} />
-              Use alternate puzzles for a returning group
-            </label>}
             <label className="field">
-              <span>Mood and setting (optional)</span>
-              <input value={flavor} maxLength={240} placeholder="A quiet winter morning with an eerie mood"
-                onChange={event=>setFlavor(event.target.value)} />
-              <small>Leave blank to load immediately. If available, AI picks matching details for the opening. The clues and outcomes stay the same.</small>
+              <span>Campaign template</span>
+              <select value={prepared.id} disabled={creating} onChange={(event) => {
+                const entry = PREPARED_ADVENTURES.find(item => item.id === event.target.value);
+                if (entry) selectAdventure(entry);
+              }}>
+                {PREPARED_ADVENTURES.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}
+              </select>
             </label>
+            <div className="adventure-preview" aria-live="polite">
+              <p>{prepared.description}</p>
+              <small>{prepared.minPlayers}–{prepared.maxPlayers} players · Levels {prepared.levels[0]}–{prepared.levels.at(-1)} · {prepared.language==="children" ? "Family-friendly" : "Adult"}</small>
+            </div>
           </> : <>
           <div className="campaign-template-picker">
             <label className="field">
@@ -379,33 +363,49 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
           )}
 
           </details>
+          </>}
           <label className="field">
             <span>Campaign length</span>
-            <select value={length} onChange={(event) => setLength(CampaignLengthSchema.parse(event.target.value))}>
+            <select value={length} disabled={creating} onChange={(event) => setLength(CampaignLengthSchema.parse(event.target.value))}>
               {CAMPAIGN_LENGTHS.map((option) => (
-                <option key={option} value={option}>{CAMPAIGN_LENGTH_LABELS[option]}</option>
+                <option key={option} value={option} disabled={ready && option !== "one-off"}>{CAMPAIGN_LENGTH_LABELS[option]}</option>
               ))}
             </select>
           </label>
 
-          </>}
-          {length === "one-off" && (!prepared || flexible) && (
+          {length === "one-off" && (
             <>
               <label className="field">
                 <span>Target session duration</span>
                 <select value={oneOffHours} disabled={creating} aria-describedby="one-off-duration-help"
                   onChange={(event) => setOneOffHours(OneOffHoursSchema.parse(Number(event.target.value)))}>
                   {ONE_OFF_HOURS.map((hours) => (
-                    <option key={hours} value={hours}>{hours} {hours === 1 ? "hour" : "hours"}</option>
+                    <option key={hours} value={hours} disabled={prepared && !supportedHours(prepared).includes(hours)}>
+                      {hours} {hours === 1 ? "hour" : "hours"}
+                    </option>
                   ))}
                 </select>
               </label>
               <p id="one-off-duration-help" className="muted small">
-                Longer sessions add puzzles and more involved fights. Actual play time varies by table.
+                {prepared && !flexible
+                  ? "This template supports a one-hour session only."
+                  : "Longer sessions add puzzles and more involved fights. Actual play time varies by table."}
               </p>
             </>
           )}
 
+          {prepared && <>
+            {flexible && <label className="campaign-hook-toggle">
+              <input type="checkbox" checked={alternatePuzzles} onChange={event=>setAlternatePuzzles(event.target.checked)} />
+              Use alternate puzzles for a returning group
+            </label>}
+            <label className="field">
+              <span>Mood and setting (optional)</span>
+              <input value={flavor} maxLength={240} placeholder="A quiet winter morning with an eerie mood"
+                onChange={event=>setFlavor(event.target.value)} />
+              <small>Leave blank to load immediately. If available, AI picks matching details for the opening. The clues and outcomes stay the same.</small>
+            </label>
+          </>}
           <details className="setup-options">
           <summary>Character levels · {startingLevel}{length !== "one-off" && finalLevel && `–${finalLevel}`}</summary>
           <div className="campaign-party-range">
