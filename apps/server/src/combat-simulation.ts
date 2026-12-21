@@ -21,6 +21,8 @@ export interface SimulationScenario {
   spendResourcesEarly?: boolean;
   /** Optional comparison only. Safety reviews must not assume players attempt Medicine. */
   attemptMedicine?: boolean;
+  /** One volunteer per three seats, at most one mission action per hero. */
+  protectMission?: boolean;
   /** Optional story recorder; bulk balance trials do not retain combat logs. */
   observeTurn?: (actor: Combatant, before: CombatState, after: CombatState) => void;
   observeExchange?: (actor: Combatant, before: CombatState, after: CombatState, reaction:boolean) => void;
@@ -99,6 +101,7 @@ export function simulateBattle(scenario: SimulationScenario, policy: PlayerPolic
   let fewestStanding = party.length;
   let damageTaken = 0;
   let knockdowns = 0;
+  const helpers=new Set(scenario.protectMission ? party.filter((_,i)=>i%3===0).map(h=>h.id) : []);
   let rounds = 0;
 
   const context: ToolContext = {
@@ -189,7 +192,9 @@ export function simulateBattle(scenario: SimulationScenario, policy: PlayerPolic
       else {
         const before = combat;
         playHeroTurn(context, tools, policy, heroSave, rng, policy === "smart" && scenario.spendResourcesEarly,
-          scenario.attemptMedicine);
+          scenario.attemptMedicine,helpers.has(active.id));
+        if(combat.layout?.tasks?.some(t=>t.completed && before.layout?.tasks?.some(b=>b.id===t.id && !b.completed)))
+          helpers.delete(active.id);
         scenario.observeTurn?.(active,before,combat);
       }
     }

@@ -278,6 +278,7 @@ import {
   supportsCombatSpell,
   spellUsesZones,
   stabilizationTargets,
+  missionBrief,
   standUp,
   applyMedicineCheck, rollMedicineCheck,
   stabilizeHero,
@@ -379,7 +380,7 @@ import { consistencyError, rememberOpening, rememberScene, viewpoint, type Story
 import { closingTurn, endingError, decisionKey, emptyMemory, openAction, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, victoryDecision, withdrawCheck } from "./story-state";
 import { preparedMove, preparedPassage, writtenClue } from "./story-puzzles";
 import { achieved, combatChallenge, linkEffects, preparedObservation, record, retireOpposition } from "./story-director";
-import { arrivalDescription, recoveryReminder } from "./story-roster";
+import { arrivalDescription, combatMission, recoveryReminder } from "./story-roster";
 import { objectivePassage } from "./story-intent";
 import { env } from "./env";
 import { httpOrigin, localNetwork } from "./lan";
@@ -1122,6 +1123,7 @@ function insertCombatMessage(message: ChatMessage, combat: CombatState, narrate 
   message.combatTurn = combatLogTurn(combat);
   const outcome = message.toolEvents.find(({ name }) => name === "encounter_aftermath");
   const challenge = (outcome?.result as { challenge?: ReturnType<typeof combatChallenge> } | undefined)?.challenge;
+  const mission = (outcome?.result as { mission?: ReturnType<typeof combatMission> } | undefined)?.mission;
   const encounter=combat.storyEncounter;
    const aftermath=outcome?.result as {outcome?:string;storyClimax?:boolean}|undefined;
    const result=aftermath?.outcome;
@@ -1139,7 +1141,10 @@ function insertCombatMessage(message: ChatMessage, combat: CombatState, narrate 
     record(play.narrative ??= emptyMemory(), { areaId: challenge.areaId, location: challenge.areaId, witnesses },
       "combat", challenge.subject, challenge.quote);
   }
-  if (challenge || blocked) saveCampaignPlay(message.campaignId, play);
+  if(mission) for(const entry of [mission,...mission.helpers])
+    record(play.narrative ??= emptyMemory(),{areaId:mission.areaId,location:mission.areaId,
+      witnesses:message.privateTo ?? rosterIds(getPlayers(message.campaignId))},"combat",entry.subject,entry.quote);
+  if (challenge || mission || blocked) saveCampaignPlay(message.campaignId, play);
   message.narration = !narrate || outcome ? [] : env.mock &&
     !hasSharedNarrator(message.campaignId, play)
     ? storyNarration(message.content) : undefined;
@@ -1276,6 +1281,8 @@ function combatOutcomeMessage(campaignId: string, outcome: CombatAftermath, stat
   const play = getCampaignPlay(campaignId);
   message.privateTo = play.session.partyScenes?.[0]?.playerIds;
   const challenge = play.plan && combatChallenge(play.plan, campaignProgress(play), state, outcome);
+  const mission=play.plan && combatMission(play.plan,state,outcome);
+  if(mission) message.content+=` ${mission.quote}`;
   if (challenge) message.content += ` ${challenge.quote}`;
   if(outcome==="victory" && !bystandersOnly && !state.storyClimax && state.storyEncounter!==undefined &&
       play.plan && earlierBattles(play.plan).includes(state.storyEncounter)) {
@@ -1288,6 +1295,7 @@ function combatOutcomeMessage(campaignId: string, outcome: CombatAftermath, stat
     name: "encounter_aftermath", input: {},
     result: { outcome: bystandersOnly ? "ended" : outcome, downedHeroes,
       ...(challenge && { challenge }),
+      ...(mission && { mission }),
       ...(state.storyClimax && !bystandersOnly && outcome === "victory" && { storyClimax: true }) },
   });
   const loot = outcome === "victory" && !bystandersOnly ? rollEncounterLoot(state) : null;
@@ -2432,8 +2440,10 @@ async function runTurnChain(
     if (openingCombat) {
       const opening = narration.length && finalResult.text.includes(openingCombat)
         ? finalResult.text : [openingCombat, finalResult.text].filter(Boolean).join("\n\n");
-      finalResult.text = opening;
-      narration = storyNarration(opening);
+      const started=getCombat(campaignId);
+      const brief=started?.active && missionBrief(started);
+      finalResult.text = brief && !opening.includes(brief) ? `${opening}\n\n${brief}` : opening;
+      narration = storyNarration(finalResult.text);
     }
     // If a model stops before requesting a promised roll, keep the round open.
     if (result && !stagedSkillCheck && !openingCombat && skillRound && !before?.active && !conclusion) {

@@ -409,6 +409,8 @@ function hasValidLinks(archive: Archive): boolean {
 
   if ((archive.version > 1) !== Boolean(archive.play)) return false;
   if (combat?.combatants.some(actor => actor.landOnFeetFromMount && actor.kind !== "pc")) return false;
+  if (combat?.layout?.tasks?.some(t=>t.rescue && (t.rescue.round>combat.round ||
+      !combat.combatants.some(c=>c.kind==="pc" && c.id===t.rescue!.actorId)))) return false;
   if (archive.play?.plan && !usesSupportedMonsters(archive.play.plan)) return false;
   if (archive.play?.session.status === "lobby" && (combat || messages.length > 0)) return false;
   if (combat?.active) {
@@ -2069,6 +2071,9 @@ export function importCampaign(input: unknown) {
     const combat = archive.combat && {
       ...archive.combat,
       travel: archive.combat.travel?.map((entry) => ({ ...entry, characterId: characterIds.get(entry.characterId)! })),
+      ...(archive.combat.layout?.tasks && {layout:{...archive.combat.layout,
+        tasks:archive.combat.layout.tasks.map(t=>t.rescue ? {...t,rescue:{...t.rescue,
+          actorId:combatantIds.get(t.rescue.actorId)!}} : t)}}),
       ...(archive.combat.turn && {
         turn: {
           ...archive.combat.turn,

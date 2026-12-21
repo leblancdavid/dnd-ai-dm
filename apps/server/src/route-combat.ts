@@ -1,13 +1,13 @@
-import { canTakeCombatAction, encounterLayout, isMonsterKey } from "@dnd/rules-engine";
+import { canTakeCombatAction, encounterLayout, isMonsterKey, missionProgress } from "@dnd/rules-engine";
 import { encounterMonsters, type CampaignDifficulty, type CampaignPlan, type Character } from "@dnd/shared";
 import { simulateBattle } from "./combat-simulation";
-import { reviewPreparedRoster } from "./campaign-encounter-review";
+import { missionField, reviewPreparedRoster } from "./campaign-encounter-review";
 import { earnedTeamBonus } from "./story-roster";
 
 // Pair the same finale rolls across routes. Never give a downed hero
 // free healing to satisfy the simulator's conscious-party precondition.
 export function routeCombat(plan:CampaignPlan,heroes:Character[],difficulty:CampaignDifficulty,seed:number,
-    fightPatrol:boolean,cover:boolean,review=false,attemptMedicine=false) {
+    fightPatrol:boolean,cover:boolean,review=false,attemptMedicine=false,protectMission=false) {
   const final=plan.mainStory.climax?.encounterIndex;
   const fights=plan.oneOffRoute?.filter(b=>b.kind==="combat").map(b=>b.index);
   if(final===undefined || fights?.length!==2 || fights[1]!==final || fights[0]===final)
@@ -27,15 +27,20 @@ export function routeCombat(plan:CampaignPlan,heroes:Character[],difficulty:Camp
     const acted=new Set<string>();
     const startingHp=party.map(h=>h.hp);
     const bonus=encounter.prep?.challenge?.teamBonus;
+    const mission=encounter.prep?.mission;
+    let endState:import("@dnd/shared").CombatState|undefined;
     let bonusEarned=false;
-    const result=simulateBattle({party,monsters,layout,difficulty,attemptMedicine,
+    const result=simulateBattle({party,monsters,difficulty,attemptMedicine,protectMission,
+      layout:mission ? missionField({layout,party,difficulty,monsters},mission,review) : layout,
       observeTurn(actor){if(canTakeCombatAction(actor)) acted.add(actor.id);},
       observeEnd(next,state){
         party=next;
+        endState=state;
         if(bonus && party.length>=bonus.minPlayers) bonusEarned=earnedTeamBonus(state,bonus.byRound);
       },
     },"average",battleSeed);
-    return {...result,...(bonus && party.length>=bonus.minPlayers && {bonusEarned:result.outcome==="victory" && bonusEarned}),
+    const objective=endState && result.outcome==="victory" ? missionProgress(endState,true) : undefined;
+    return {...result,objective,...(bonus && party.length>=bonus.minPlayers && {bonusEarned:result.outcome==="victory" && bonusEarned}),
       roster:monsters.flatMap(m=>Array<string>(m.count).fill(m.kind)),
       startingHp,endingHp:party.map(h=>h.hp),allActed:party.every(h=>acted.has(h.id))};
   }

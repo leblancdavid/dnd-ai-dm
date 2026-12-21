@@ -336,6 +336,12 @@ it("keeps the announced count after a patrol and never silently replaces a named
   assert.deepEqual(state!.combatants.flatMap(c=>c.monsterKind?[c.monsterKind]:[]),Array(3).fill("flying_sword"));
   assert.deepEqual(state!.combatants.filter(c=>c.monsterKind).map(c=>c.name).sort(),
     ["Wind-up guard 1","Wind-up guard 2","Wind-up guard 3"]);
+  assert.equal(state!.layout?.mission?.goal,finale.prep?.mission?.goal);
+  assert.equal(state!.layout?.mission?.byRound,4);
+  const prompt=buildSystemPrompt({campaign,players:[],party:injured,combat:state});
+  assert.ok(prompt.includes(`${finale.prep!.mission!.goal}. Win by the end of round 4.`));
+  assert.ok(!prompt.includes(finale.prep!.mission!.lost));
+  assert.ok(!JSON.stringify(state!.layout).includes(finale.prep!.mission!.lost));
   assert.equal((await fight(true)).state,null);
   finale.prep!.reserveRosters=[{players:6,monsterKeys:Array(3).fill("flying_sword")},
     {players:7,monsterKeys:["flying_sword"]},{players:7,monsterKeys:Array(3).fill("ogre")}];

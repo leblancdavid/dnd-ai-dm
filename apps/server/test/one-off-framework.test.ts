@@ -9,7 +9,7 @@ import { achieved, witnessedReplies } from "../src/story-director";
 import { guardedMenu } from "../src/story-options";
 import { reviewCampaignEncounters, type RosterCache } from "../src/campaign-encounter-review";
 import { checkProseIssues, generateScenario } from "../src/scenario";
-import { battleWarning } from "../src/story-roster";
+import { battleWarning, missionReceipt } from "../src/story-roster";
 import { checkStoryUpdate } from "../src/story-memory";
 import { bypassDecision, preparedMove, writtenClue } from "../src/story-puzzles";
 import { passageTerms } from "../src/story-passage";
@@ -95,8 +95,9 @@ test(`${entry.title}, ${hours}h: both arrangements survive storage and enforce t
     const climax=plan.mainStory.climax!;
     const area=plan.encounters[climax.encounterIndex].areaId;
     for(let size=2;size<=8;size++){
-      const menu=battleWarning(plan,area,puzzles.length-1,size);
+      const menu=battleWarning(plan,area,puzzles.length-1,size,undefined,{difficulty:"standard",cover:true});
       assert.ok(menu);
+      assert.ok(menu.warning.includes(`Win by the end of round ${size===2?7:size===6?6:5}`));
       // The warning shares the final move's narration. It must not
       // introduce a second action, such as an unattributed transfer.
       const view={areaId:area,location:plan.areas.find(a=>a.id===area)!.name,witnesses:["a"]};
@@ -131,6 +132,27 @@ test(`${entry.title}, ${hours}h: both arrangements survive storage and enforce t
       const ending=close();
       assert.equal(ending?.evidence,objective.result);
       for(const p of puzzles) assert.ok(ending!.epilogue.includes(p.mechanics!.brokenSpare!));
+      const mission=plan.encounters[climax.encounterIndex].prep!.mission!;
+      const party=benchmarkParty(2,3,BENCHMARK_PARTY).map((h,i)=>({...h,name:i?"Bo":"Ada",playerId:view.witnesses[i]}));
+      const withParty=()=>preparedEnding({...play,narrative:memory},progress,["climax"],true,view.witnesses,party);
+      for(const grade of ["saved","partial","lost"] as const) {
+        const quote=missionReceipt(mission.goal,grade);
+        memory.ledger=[{kind:"combat",areaId:area,subject:mission.goal,quote,witnesses:view.witnesses}];
+        assert.ok(close()?.epilogue.includes(mission[grade]),`${entry.title}: ${grade}`);
+        memory.ledger.push({kind:"combat",areaId:area,subject:mission.actions[0],quote:"Bo helped with the rescue.",witnesses:view.witnesses});
+        assert.equal(withParty()?.epilogue.includes("Three cheers for Bo"),grade!=="lost");
+        memory.ledger[1].witnesses=["b"];
+        assert.equal(withParty()?.epilogue.includes("Three cheers for Bo"),false);
+        memory.ledger[0].witnesses=["a"];
+        assert.ok(!close()?.epilogue.includes(mission[grade]));
+      }
+      const branch=plan.preparation!.branches![0];
+      memory.branchResults=[{subject:branch.subject,outcome:"success"}];
+      trackActions(memory,plan.areas[0].name,{party:true,actions:[{text:branch.commands[0],actionId:"catch",playerId:"a"}],
+        results:[{playerId:"a",skill:"sleightOfHand",success:true,summary:"A successful catch."}]},
+        [{action:0,status:"success",quote:`Ada catches the ${branch.subject}. ${branch.success}`}],
+        undefined,false,false,view.witnesses,["Ada"]);
+      assert.ok(withParty()?.epilogue.includes(story.thanks.replace("{hero}","Ada")),entry.title);
       memory.mechanisms[0].witnesses=["a"];
       assert.equal(close(),undefined);
       memory.mechanisms[0].witnesses=view.witnesses;

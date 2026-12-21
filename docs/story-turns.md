@@ -149,6 +149,39 @@ corrects older claims about standing throughout combat for the narrator
 and the receipt, including the team bonus, without rewriting a saved plan.
 See the secondary combat objective test in `story-state.test.ts`.
 
+### Timed rescues
+
+An optional `prep.mission` on a prepared finale supplies a public goal,
+three possible Use Object actions and three private ending passages.
+Keep the last three out of the encounter layout, tool announcements and
+player state. `battleWarning` uses the same `rescueDeadline` as initiative.
+Only the actual starting position determines the saved clock. The guard
+rail from a solved final puzzle grants half cover and one extra round;
+paying the bypass price forfeits both.
+
+`missionField` checks a second policy against the chosen opponents and
+current heroes after roster review. Offer tasks only at six or more seats,
+all level 3 or higher and conscious, when diverting actions passes the
+win, death, unresolved and severe-fight limits. Smaller or less resilient
+groups can still protect the goal by winning quickly. A two-hero party
+can lose half its round to a single rescue action.
+
+`battle-mission.ts` owns the clock, progress and grade. Victory on time
+or finishing all tasks on time earns a full rescue. Victory one round
+late or any timely task earns a partial rescue if the full rescue was
+missed. A later victory without tasks loses the rescue. Defeat, retreat
+and host termination cannot mint a victory receipt. Neither final choice
+is locked out by a missed rescue. This clock is independent of the
+round-four team bonus and of heroes' health at victory.
+
+`encounterTask` enforces proximity and expiry on the server. Persist the
+task's round and actor and remap that actor on import. `combatMission`
+checks the authored goal and action names. `preparedEnding` requires the
+same area, a unique matching grade and witnesses for the whole audience.
+Only a witnessed task with a matching hero can receive individual credit.
+Keep tests in `battle-mission.test.ts`, `one-off-framework.test.ts`,
+`table.integration.test.ts` and the ferry case in `live-character.spec.ts`.
+
 If the narrator cites just the first sentence of a checked action followed
 by an inspection, `expandEvidence` can recover the unique complete actor
 paragraph. It must pass the usual validation. If the response ends with

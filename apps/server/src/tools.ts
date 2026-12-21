@@ -1,5 +1,6 @@
 import { tool } from "ai";
 import { storyOpponents } from "./story-roster";
+import { DEFAULT_CAMPAIGN_DIFFICULTY } from "@dnd/shared";
 import { z } from "zod";
 import { decisionStorySchema, expandEvidence, storyUpdateSchema, type StoryUpdate } from "./story-memory";
 import { decisionKey } from "./story-state";
@@ -181,6 +182,7 @@ import {
   encounterEffectDistance,
   underwaterDisadvantage, weaponDistanceLimit,
   encounterLayout,
+  missionBrief,
   encounterBudget,
   parseDice,
   pendingCombatReaction,
@@ -1121,12 +1123,16 @@ export function buildTools(
           const error = options?.stagePuzzle?.(puzzle, leadIn ?? "");
           if (error) return fail(error);
         }
+        const mission=oneOffClimax && !bystander && options?.climaxEncounter?.prep?.mission;
+        const battlefield=mission ? (await import("./campaign-encounter-review")).missionField({
+          layout:position ?? encounterLayout("close-quarters"),monsters:encounter.monsters,party:combatParty,
+          difficulty:ctx.difficulty ?? DEFAULT_CAMPAIGN_DIFFICULTY},mission) : position;
         const initiative = startCombat({
           characters: combatParty,
           campaignMinute: ctx.campaignMinute?.(),
           ghostPossessionImmunities: ctx.ghostPossessionImmunities?.(),
           monsters: storyOpponents(encounter.monsters,checkPrepared ? prepared?.opponentLabel : undefined),
-          layout: position,
+          layout: battlefield,
           surprise,
           manualInitiative: options?.manualInitiative,
           heroWards: ctx.heroWards?.(),
@@ -1149,7 +1155,7 @@ export function buildTools(
         return ok(
            [`Combat begins (${reason}). ${ambush ? `${describeAmbush(ambush.checks)} ` : ""}${awaitingInitiative(combat)
              ? "Waiting for players to roll initiative." : `Initiative order: ${order}. First in initiative: ${first?.name}.`}`,
-            ...recovery.map(({ summary }) => summary).filter(Boolean)].join(" "),
+            ...[missionBrief(combat),...recovery.map(({ summary }) => summary)].filter(Boolean)].join(" "),
           { combat, encounter, ...(leadIn && { leadIn }), ...(ambush && { ambush: { checks: ambush.checks, defenders: ambush.defenders } }) },
         );
       },

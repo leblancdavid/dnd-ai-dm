@@ -125,6 +125,7 @@ import {
   spendVolleyShot, spendWhirlwindStrike, hunterMultiattack,
   ammunitionStatus,
   stabilizationTargets,
+  taskInTime,
   potionRecipients,
   standUp,
   standUpCost,
@@ -1100,7 +1101,13 @@ export default function CombatActionsPanel({
              : rageAction
          )}
        </>}
-       {!showAdvanced && !planning && actionAvailable && allies.length > 0 && category !== "Support & items" && (
+        {!planning && actionAvailable && actor && !actor.wildShape && category !== "Support & items" &&
+          combat?.layout?.tasks?.some(t=>combat.layout?.mission?.taskIds.includes(t.id) &&
+            !t.completed && t.zoneId===actor.zoneId && taskInTime(combat,t.id)) &&
+          <button type="button" className="ghost-button" onClick={()=>selectCategory("Support & items")}>
+            {combat.layout.mission?.goal} · Round {combat.round}/{combat.layout.mission?.byRound}
+          </button>}
+        {!showAdvanced && !planning && actionAvailable && allies.length > 0 && category !== "Support & items" && (
          <button type="button" className="ghost-button" onClick={() => selectCategory("Support & items", "stabilize")}>
            Help a dying ally
          </button>
@@ -1367,7 +1374,7 @@ export default function CombatActionsPanel({
         </DescribedAction>
       ))}
        {(category === "Support & items" || (bonusCategory && isThief(character))) && actor && !actor.wildShape &&
-         combat?.layout?.tasks?.filter(task => !task.completed && task.zoneId === actor.zoneId).map(task => {
+          combat?.layout?.tasks?.filter(task => !task.completed && task.zoneId === actor.zoneId && taskInTime(combat,task.id)).map(task => {
            const toolsNeeded = (task.kind === "lock" || task.kind === "trap") &&
              !supplies.inventory?.some(stack => stack.item === THIEVES_TOOLS && stack.quantity > 0);
            return <DescribedAction key={task.id} description={toolsNeeded ? "Requires thieves’ tools." : bonusCategory ? "Fast Hands · bonus action" : "Action"}

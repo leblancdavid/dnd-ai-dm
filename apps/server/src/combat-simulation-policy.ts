@@ -10,6 +10,7 @@ import {
 } from "@dnd/rules-engine";
 import type { PlayerPolicy } from "./combat-simulation";
 import { buildTools, type ToolContext } from "./tools";
+import { encounterTask, finishEncounterTask } from "./encounter-tasks";
 
 const damageCantrips = ["eldritch_blast", "fire_bolt", "sacred_flame", "ray_of_frost", "produce_flame", "vicious_mockery"];
 const damageSpells = ["disintegrate", "blight", "guiding_bolt", "magic_missile"];
@@ -24,6 +25,7 @@ export function playHeroTurn(
   rng: Rng,
   spendResourcesEarly = false,
   attemptMedicine = false,
+  protect = false,
 ) {
   const state = () => context.combat!;
   const hero = context.actingCharacter!;
@@ -128,6 +130,19 @@ export function playHeroTurn(
         const aid=applyMedicineCheck(patient,roll)!;
         context.saveCombat({...state(),turn:spent.turn,combatants:state().combatants.map(c=>
           c.id===patient.id ? withCombatantVitality(c,aid.target) : c)});
+      }
+    }
+
+    // A designated helper takes one real action, after emergency care.
+    // Only tasks in reach can be attempted. No free movement or free rolls.
+    if(protect && sameTurn()) {
+      const task=state().layout?.mission?.taskIds.map(id=>encounterTask(state(),actor(),id)).find(Boolean);
+      const spent=spendCombatAction(turn());
+      if(task && task.kind==="use-object" && spent.ok) {
+        const resolved=finishEncounterTask({...state(),turn:spent.turn},actor(),task,false);
+        context.saveCombat(resolved.state);
+        if(sameTurn()) context.saveCombat(advanceTurn(state(),rng).state);
+        return;
       }
     }
 

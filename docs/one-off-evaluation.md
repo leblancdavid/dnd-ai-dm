@@ -137,6 +137,85 @@ offline; the scores above remain those of the frozen revision.
 
 ### Patrol and finale together
 
+### Evaluation 21: victory and rescue
+
+The nine ready adventures now have timed rescues. Keep version 21
+separate from the earlier plans and evaluations. Live story simulations
+offer `protect` as well as `commit` and `conserve` at a mission. When
+tasks are available, seats 1, 4 and 7 each try at most one successful
+rescue after emergency care. The policy spends a real action, stays
+within reach and respects the deadline. Without tasks, `protect` in
+story trials commits resources early. Offline route comparisons use
+average tactics throughout. The reviewed route checks both the primary
+roster and whether to offer the task option. Raw routes skip those
+safety checks and are for diagnosis only.
+
+From `apps/server`, use fresh output files:
+
+```sh
+node --import tsx src/route-combat-cli.ts 50 93911 3 6,7,8 --profiles > ../../../focus.jsonl
+node --import tsx src/route-combat-cli.ts 50 93911 3 6,7,8 --profiles --protect > ../../../protect.jsonl
+node --import tsx src/route-combat-cli.ts 50 93911 3 6,7,8 --profiles --protect --medicine > ../../../protect-aid.jsonl
+node --import tsx src/route-combat-cli.ts 1 96144 3 6,7,8 ready-midnight-sleigh-express --profiles --protect --review > ../../../express-reviewed.jsonl
+```
+
+On the first command the default three-hour Missing Christmas Star
+provided 1,800 paired routes per difficulty. The same profiles, seeds and
+branches recur across difficulties. These are simulated encounters, not
+independent games. Count all scheduled routes in the denominator.
+
+| Difficulty | Victories | Full | Partial | Lost | Finale with death |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Story | 1,800 | 1,774 | 12 | 14 | 0 |
+| Standard | 1,794 | 1,541 | 130 | 123 | 10 |
+| Challenging | 1,782 | 1,228 | 291 | 263 | 35 |
+
+Full rescues vary by composition. On Challenging, balanced groups saved
+470/600, offense 487/600 and support 271/600 when concentrating on
+opponents. All 45 finales with deaths were offense groups. The reviewed
+Express smoke test won 108/108 with no deaths, offered tasks in 75,
+and fully saved the mail in 36/36, 30/36 and 27/36 respectively. This
+uses only one seed. Check `finale.objective`, `deaths`, `allActed` and
+`bonusEarned` separately. `storyReport` counts recorded mission grades
+only on victories. Never substitute full rescues for adventure wins or
+count an older unmeasured game as a lost rescue.
+
+The raw `--protect` comparison had 5,376 wins, 5,358 full rescues,
+64 finales involving death and 2,917 team bonuses. Focusing on attacks
+had the same win count, 45 finales involving death and 3,505 bonuses.
+Adding `--medicine` to `--protect` reduced finales involving death to
+four but added seven defeats. All three runs had 24 recovery stops.
+When the task option is available, coordination can make full protection
+almost certain at the expense of speed and safety. Check each policy
+separately. In particular these raw runs cannot estimate how often the
+live safety check will offer tasks.
+
+The journal records the initial public layout and the order of rescue
+actions among combat exchanges. `verifiedTrace` reconstructs the spoken
+briefing, task completions, grade and receipt. A missing briefing, private
+exchange, duplicate helper under this policy or late action invalidates
+the trace. See `story-report.test.ts`. Older journals omit the mission
+entirely.
+
+The first design charged small parties a rescue action too. With two
+level-2 heroes this raised Story finales with a death from 2 to 6 in
+180 routes and reduced wins from 176 to 162. Repeating 15 seeds from
+72611, sizes 2–5, level 2, all profiles and branches after removing
+those tasks reproduced the original rounds, wins and death counts on
+all 2,160 routes. Underlying low-level risk remains.
+
+For a separate size and level check, run the raw benchmark with `10
+98421 3 2,3,4,5,6,7,8 ready-gingerbread-uprising`, repeating at levels
+2, 4 and 5. Among 1,120 balanced routes per difficulty, Story, Standard
+and Challenging had 1,114/1,106/1,084 victories, 1,103/909/707 full
+rescues, 6/12/26 recovery stops, 0/2/10 defeats and 0/17/43 finales
+involving deaths. In particular, at level 3 with four seats there were
+five defeats and eight finales involving deaths in 120 paired routes.
+These small raw samples flag cases for reviewed retesting. They cannot
+certify a size or level for family play.
+
+### Earlier roster and recovery comparisons
+
 Evaluation 20 adds a post-patrol recovery reminder and expands the
 six- and eight-seat level-3 reserves. When depleted after a patrol,
 a Challenging encounter can also satisfy the pressure check by meeting

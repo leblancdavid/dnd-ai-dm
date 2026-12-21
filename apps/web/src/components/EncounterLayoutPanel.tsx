@@ -1,4 +1,5 @@
 import { Fragment, useState } from "react";
+import { missionProgress, taskInTime } from "@dnd/rules-engine";
 import type { Combatant, CombatState } from "@dnd/shared";
 import { SPELLS, encounterDestinations, encounterIllumination, gearName, isDifficultArea, zoneDarkness, zoneObscured } from "@dnd/rules-engine";
 import type { CombatTargetPreview } from "./CombatActionsPanel";
@@ -59,7 +60,7 @@ function ZoneNotes({ combat, zone, targets, characterLabel }: {
       <strong><FieldMark kind={zoneMark(combat, zone)} />{zone.name}</strong>
       {terrain.length > 0 && <p className="muted small">{terrain.join(" · ")}</p>}
       {combat.layout?.tasks?.filter(task => task.zoneId === zone.id).map(task =>
-        <p key={task.id} className="small">{task.name}{task.completed ? " (completed)" : ""}</p>)}
+        <p key={task.id} className="small">{task.name}{task.completed ? " (completed)" : !taskInTime(combat,task.id) ? " (too late)" : ""}</p>)}
       {combat.combatants.map(actor => actor.pactWeaponDrop?.zoneId === zone.id &&
         <p key={actor.id} className="small">{characterLabel(actor)}’s dropped pact weapon: {gearName(actor.pactWeaponDrop.weapon)}</p>)}
       {targets?.kind === "creature" ? <ZoneTokens occupants={occupants} targets={targets} characterLabel={characterLabel} /> : occupants.length ? (
@@ -108,6 +109,7 @@ export default function EncounterLayoutPanel({
   const { layout } = combat;
   if (!layout) return null;
   const route = sketchRoute(layout);
+  const mission=missionProgress(combat);
   const showMap = route.length > 0 && !listView;
   const zones = new Map(layout.zones.map(({ id, name }) => [id, name]));
   const illusions = combat.combatants.flatMap(({ minorIllusion }) =>
@@ -147,6 +149,14 @@ export default function EncounterLayoutPanel({
           </button>
         )}
       </header>
+      {mission && <div className="encounter-instruction" role="status">
+        <strong>{mission.goal}{mission.total>0 && ` · ${mission.done}/${mission.total} tasks`}</strong>
+        <p className="small">{mission.result==="saved" ? "All secured. Finish the battle!" :
+          !combat.active ? "See the battle outcome in the story." :
+          mission.expired ? combat.round===mission.byRound+1 ? "Win this round for a partial rescue." :
+            mission.done ? "Time’s up. Your completed tasks saved part." : "Time’s up. You can still win the battle." :
+          `Win by the end of round ${mission.byRound}${mission.total ? ` or finish all tasks by then at ${zones.get(layout.partyStart)} (Support & items, one action each)` : ""}. One round late saves part.`}</p>
+      </div>}
       {setupPreview && <p className="encounter-instruction small">
         The party starts at <strong>{zones.get(layout.partyStart)}</strong>. Initiative hasn’t been rolled.
       </p>}

@@ -9602,6 +9602,12 @@ describe("structured combat", () => {
         combat.combatants.find(actor => actor.id === hero.id)!.inspiration = { sides: 6, expiresRound: 100 };
         saveCombat(host.state.campaign.id, combat);
       }
+      if(kind==="use-object") {
+        const {getCombat,saveCombat}=await import("../src/db");
+        const combat=getCombat(host.state.campaign.id)!;
+        combat.layout!.mission={goal:"Protect the ferry",byRound:1,taskIds:[near.id]};
+        saveCombat(host.state.campaign.id,combat);
+      }
       const attempted = await use(token, view.turn!.id, near.id);
       assert.equal(attempted.status, 200, JSON.stringify(attempted.body));
       assert.equal((await use(token, view.turn!.id, second.id)).status, 409);
@@ -9619,6 +9625,10 @@ describe("structured combat", () => {
         assert.equal((await react(owner, pending.id, { response: "inspire-check" })).status, 409);
       }
       assert.equal((await table(owner)).combat?.layout?.tasks?.[0].completed, true);
+      if(kind==="use-object") {
+        assert.deepEqual(saved.layout?.tasks?.[0].rescue,{actorId:copy.state.characters[0].id,round:1});
+        assert.notEqual(copy.state.characters[0].id,hero.id);
+      }
       assert.equal(saved.turn?.bonusActionUsed, true);
       assert.equal((await use(owner, saved.turn!.id, near.id, false)).status, 409);
       assert.equal((await use(owner, saved.turn!.id, second.id, false)).status, 200);

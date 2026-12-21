@@ -5,7 +5,7 @@ import type { StoryUpdate } from "./story-memory";
 import { npcPresence } from "./story-presence";
 import { readyGroups, groupInvitation } from "./story-transport";
 import { publicAftermath } from "./one-off";
-import { teamBonus } from "./story-roster";
+import { missionReceipt, teamBonus } from "./story-roster";
 import { recordDetour, travelObstacle, travelParty } from "./story-route";
 import { preparations,readyRoute } from "./story-readiness";
 import { preparedSequence, command, completed, completedIntent, directRequest, interpret, matchesAction, objectiveCommand, subjectMatch, checkSetback, witnessedResult, confirmsVerb, causalResult, followThrough, helpAndAsk, nonEvent, thwarted } from "./story-intent";
@@ -385,7 +385,7 @@ export function victoryInstruction(index:number,route:number,evidence:string,pla
 
 // A private branch result alone cannot supply a public callback. Require the
 // actual checked action, its full authored result and the ending audience.
-function branchCoda(plan:CampaignPlan,memory:NarrativeMemory,witnesses:string[]) {
+function branchCoda(plan:CampaignPlan,memory:NarrativeMemory,witnesses:string[],party:Character[]) {
   for(const branch of plan.preparation?.branches ?? []) {
     if(!branch.publicCoda || branch.dispatch) continue;
     const outcome=memory.branchResults?.find(r=>r.subject===branch.subject)?.outcome;
@@ -400,7 +400,11 @@ function branchCoda(plan:CampaignPlan,memory:NarrativeMemory,witnesses:string[])
       (c.areaId ?? m.areaId)===branch.areaId && c.commands?.some(label=>command(label)===command(receipt.intent))) ?? []);
     if(checks.length!==1 || !receipt.evidence!.includes(outcome==="success"?checks[0].success:checks[0].setback) ||
         superseded(memory,receipt.evidence!)) continue;
-    const line=branch.publicCoda[outcome];
+    const hero=party.find(h=>h.playerId===receipt.playerId);
+    const name=hero && characterNarrationName(hero,party);
+    const line=outcome==="success" && name && receipt.evidence!.startsWith(`${name} `) &&
+      /^\p{Lu}[\p{L} ’'-]*$/u.test(name) && branch.publicCoda.credited ?
+      branch.publicCoda.credited.replace("{hero}",name) : branch.publicCoda[outcome];
     const npc=branch.npc!==undefined && plan.npcs[branch.npc];
     if(npc && line.startsWith(npc.name.split(" ")[0]+" ") && /^\p{Lu}[\p{L} ’',;–—-]+[.!]$/u.test(line) &&
         !/\b(?:if|unless|secret|hidden|private|reveal|describe|narrate|players|otherwise)\b/i.test(line)) return line;
@@ -510,7 +514,18 @@ export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, sta
   const celebration=receipt && receipt.quote===bonus?.earnedQuote &&
     witnesses.every(id=>receipt.witnesses.includes(id)) ? bonus.publicCoda : undefined;
   if((help || losses) && !ending?.later) return;
-  const callback=ending?.later && [help,losses,branchCoda(plan,narrative,witnesses),celebration].filter(Boolean).join(" ");
+  const mission=battle?.prep?.mission;
+  const records=mission && narrative.ledger?.filter(e=>e.kind==="combat" && e.areaId===battle.areaId &&
+    e.subject===mission.goal);
+  const grade=mission && records?.length===1 && witnesses.every(id=>records[0].witnesses.includes(id)) ?
+    (["saved","partial","lost"] as const).find(key=>missionReceipt(mission.goal,key)===records[0].quote) : undefined;
+  const outcome=mission && grade && mission[grade];
+  const helpers=mission && grade && grade!=="lost" ? party.filter(h=>h.playerId && witnesses.includes(h.playerId) &&
+    party.filter(other=>other.name===h.name).length===1 && narrative.ledger?.some(e=>e.kind==="combat" &&
+      e.areaId===battle.areaId && mission.actions.includes(e.subject) && e.quote===`${h.name} helped with the rescue.` &&
+      witnesses.every(id=>e.witnesses.includes(id)))).map(h=>characterNarrationName(h,party)) : [];
+  const credit=helpers.length ? `Three cheers for ${new Intl.ListFormat("en").format(helpers)} for helping with the rescue!` : "";
+  const callback=ending?.later && [help,losses,branchCoda(plan,narrative,witnesses,party),outcome,credit,celebration].filter(Boolean).join(" ");
   const epilogue=callback && ending?.later ? ending.text.replace(ending.later,`${callback} ${ending.later}`) : ending?.text;
   if (!objective || !epilogue || !source?.witnesses?.includes(source.playerId) ||
       source.location !== plan.areas.find(a => a.id === progress.currentAreaId)?.name ||

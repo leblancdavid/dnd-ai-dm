@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { AlternateFamiliarShapeSchema, SUMMONING_SPELLS, SummonCastSchema, SummonJournalActionSchema, SummonMemberSchema } from "./summoning";
 import { GearKeySchema } from "./equipment";
-import { EncounterPresetSchema } from "./encounter-layout";
+import { BattleMissionSchema, EncounterPresetSchema } from "./encounter-layout";
 import { TrackedItemStackSchema } from "./item-inventory";
 import { SkillCheckSchema, SkillSchema, StoredCheckRollSchema, ToolCheckSchema, ToolProficiencySchema,
   type Skill, type ToolCheck } from "./skills";
@@ -123,6 +123,7 @@ const encounter = z.object({
   alternatives: detail,
 });
 const encounterPrep = z.object({
+  mission:BattleMissionSchema.optional(),
   opponentLabel:z.string().trim().min(2).max(40).optional().describe("Public singular role shared by this encounter's unnamed opponents."),
   passage:z.object({
     to:key.describe("Adjacent area ID guarded on the onward route."),
@@ -200,7 +201,8 @@ const preparation = z.object({
     requestAreas: z.array(key).max(8).optional(),
     dispatch: z.object({ commands: z.array(key).min(1).max(6), result: detail }).optional(),
     success: detail, failure: detail, delay: detail, negotiation: detail, detour: detail,
-    publicCoda:z.object({success:z.string().trim().min(10).max(160),failure:z.string().trim().min(10).max(160)})
+    publicCoda:z.object({success:z.string().trim().min(10).max(160),failure:z.string().trim().min(10).max(160),
+      credited:z.string().trim().min(10).max(160).optional().describe("Success line with {hero} for one publicly witnessed helper.")})
       .optional().describe("One sentence per outcome, only for a public skill check witnessed by every ending listener."),
     followUps: z.array(z.object({ outcome: z.enum(["success","failure","delay","negotiation","detour"]),
       areaId: key, subject: key, change: z.string().trim().min(4).max(400), condition: key.optional() })).max(10).optional(),

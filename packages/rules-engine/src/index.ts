@@ -28,6 +28,7 @@ export { hasGazeOfTwoMinds } from "./invocations";
 export * from "./market";
 export * from "./load";
 export * from "./encounter-layout";
+export * from "./battle-mission";
 export * from "./encounter-balance";
 export * from "./ambush";
 export * from "./stealth";

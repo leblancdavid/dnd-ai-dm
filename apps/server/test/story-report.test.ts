@@ -5,6 +5,7 @@ import { storyReport } from "../src/story-report";
 import {compareScheduled,scheduledResults} from "../src/story-comparison";
 import {auditCounts} from "../src/story-intent-audit";
 import { journalHash } from "../src/story-restart";
+import { encounterLayout, missionBrief } from "@dnd/rules-engine";
 
 test("a fair failure can be correct; ambiguous and missing independent judgments remain unknown",()=>{
   const expected=[{ref:"0:0",suggestion:true},{ref:"1:0",suggestion:false}];
@@ -101,6 +102,14 @@ test("combat participation distinguishes lost actions from misses and unmeasured
   assert.equal(summary.observedHeroTurns,3);
   assert.equal(summary.unableToAct,1);
   assert.equal(summary.unableToActShare,1/3);
+});
+
+test("only victories with a recorded rescue count toward the three mission grades",()=>{
+  const run=JSON.parse(adventure([100],0).split("\n").at(-1)!);
+  const rows=["saved","partial","lost",undefined,"saved"].map((result,i)=>({
+    difficulty:"standard",battle:i===4?"defeat":"victory",rating:"pressured",rounds:4,objective:{result}}));
+  const report=storyReport([[...rows,{...run,difficulty:"standard"}].map(r=>JSON.stringify(r)).join("\n")]);
+  assert.deepEqual(report.metrics.byDifficulty[0].missionWins,{saved:1,partial:1,lost:1});
 });
 
 test("difficulty targets separate adventure outcomes from close battle wins",()=>{
@@ -303,6 +312,29 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
     return rows.map(row=>JSON.stringify(row)).join("\n");
   });
   assert.equal(storyReport(logs).simulationPassed,true);
+  const rescue=logs[2].split("\n").map(line=>JSON.parse(line));
+  const index=rescue.findIndex(r=>r.battle);
+  const battle=rescue[index];
+  const layout=encounterLayout("close-quarters");
+  rescue[0].start.missionGoal="Save the boat";
+  layout.tasks=[{id:"pump",zoneId:layout.partyStart,kind:"use-object",name:"Work the pump"}];
+  layout.mission={goal:"Save the boat",byRound:1,taskIds:["pump"]};
+  battle.missionStart=layout;
+  battle.rescues=[{actor:"a",round:1,taskId:"pump",at:0}];
+  battle.objective={subject:"Save the boat",quote:"Save the boat: fully protected.",result:"saved",byRound:1,done:1,total:1};
+  for(const turn of battle.turns) turn.canAct=true;
+  for(const hero of battle.contributions) hero.actionOpportunities=1;
+  battle.exchanges.unshift("a completes a task: Work the pump.");
+  rescue.splice(index+1,1,...[missionBrief({layout,round:1}),...battle.exchanges,battle.objective.quote]
+    .map(content=>({speech:{content,addressed:{}},runId:battle.runId,planHash:battle.planHash})));
+  rescue.slice(0,-1).forEach((r,i)=>r.ordinal=i);
+  const rescued=()=>storyReport([rescue.map(r=>JSON.stringify(r)).join("\n")]).metrics.verifiedGameEndings;
+  assert.equal(rescued(),1);
+  battle.rescues[0].round=2;
+  assert.equal(rescued(),0);
+  battle.rescues[0].round=1;
+  rescue[index+1].speech.content="Fight!";
+  assert.equal(rescued(),0);
   // A failed ending has no closing receipt. Keep its independent judgments
   // while refusing to certify it, even if the summary claims completion.
   const rejected=logs[2].split("\n").map(line=>JSON.parse(line));

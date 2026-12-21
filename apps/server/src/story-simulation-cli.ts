@@ -32,17 +32,17 @@ import { advanceDevelopments, blockAfterDeath, currentFact, decisionKey, emptyMe
 import { arrive, firstArrival } from "./story-journey";
 import { applyProgressCommand } from "./campaign-progress";
 import { simulateBattle } from "./combat-simulation";
-import { reviewPreparedRoster } from "./campaign-encounter-review";
+import { missionField, reviewPreparedRoster } from "./campaign-encounter-review";
 import { closingTurn, pendingRelease, releaseDecision, unfinishedReminder } from "./story-state";
 import { blockedStations, earlierVictoryNotice, earlierBattles, localStation, travelObstacle, summonedAfter, travelParty } from "./story-route";
 import { passageTerms } from "./story-passage";
-import { canTakeCombatAction, combatConditions, encounterLayout, isMonsterKey } from "@dnd/rules-engine";
+import { canTakeCombatAction, combatConditions, encounterLayout, isMonsterKey, missionBrief } from "@dnd/rules-engine";
 import { adjacentExits, arrivalBrief, confrontationGuidance, roundBrief, routeFocus } from "./turn-brief";
 import { followThrough, objectiveCommand, prematureEndingClaim, repeatedState } from "./story-intent";
 import { authoredCheck, availableCover, heroStatus, preparedBenefits, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
 import { earlierEncounterHere, finaleHere, progressionQuestion, progressionTrace, settledPuzzles, storyProgression, waitingFor } from "./story-progression";
 import { journalHash, restartStory } from "./story-restart";
-import { arrivalDescription, contradictsRoster, recoveryReminder, rosterView, storyOpponents, unavailableCover } from "./story-roster";
+import { arrivalDescription, combatMission, contradictsRoster, recoveryReminder, rosterView, storyOpponents, unavailableCover } from "./story-roster";
 import { storyLanguageGuidance } from "./story-language";
 import { auditInstructions, intentAuditSchema } from "./story-intent-audit";
 
@@ -60,7 +60,7 @@ const inputMode=inputModeSchema.parse(process.env.STORY_INPUT_MODE ?? "mixed");
 const live = !(prepareOnly && preparedAdventure) && (process.argv.includes("--live") || autonomous);
 const grade = process.argv.includes("--grade") || process.argv.includes("--benchmark");
 const intentAudit=process.argv.includes("--intent-audit");
-const evaluationVersion=20;
+const evaluationVersion=21;
 const repeatGrade=process.argv.includes("--repeat-grade");
 if(repeatGrade && (!grade || !autonomous)) throw new Error("--repeat-grade requires an autonomous graded game.");
 if(intentAudit && (!grade || !autonomous)) throw new Error("--intent-audit requires an autonomous graded game.");
@@ -211,8 +211,9 @@ function emit(event:object) {
 }
 if (autonomous) emit({start:{inputMode,difficulty,goal,scenarioHash:generated ? scenarioDigest(scenario) : undefined,
   scenario:scenario.title,seats:players.map(p=>p.id),heroes:party.map(h=>h.name),hours:plan.oneOffHours,level:playedLevel,
-  evaluation:{version:evaluationVersion,mode:env.dmMode,configuredModel:env.model,storyLanguage:narrationLanguage,decisionLimit,intentAudit,repeatGrade,
-    playerOverride:process.env.STORY_PLAYER_MODEL ?? null,graderOverride:process.env.STORY_GRADER_MODEL ?? null},
+    evaluation:{version:evaluationVersion,mode:env.dmMode,configuredModel:env.model,storyLanguage:narrationLanguage,decisionLimit,intentAudit,repeatGrade,
+      playerOverride:process.env.STORY_PLAYER_MODEL ?? null,graderOverride:process.env.STORY_GRADER_MODEL ?? null},
+    missionGoal:plan.encounters[plan.mainStory.climax!.encounterIndex].prep?.mission?.goal,
   encounters:[...earlierBattles(plan),plan.mainStory.climax!.encounterIndex],
   map:{opening:plan.openingAreaId,areas:plan.areas.map(({id,name})=>({id,name})),routes:plan.routes.map(({from,to})=>({from,to})),
     encounters:plan.encounters.map(e=>e.areaId),passageTerms:earlierBattles(plan).flatMap(i=>{
@@ -356,7 +357,7 @@ let ending: "completed" | "failed" | "partial" | "abandoned" | undefined;
 let host: string | undefined;
 const closingCommands = { abandoned: "Abandon the quest", failed: "End the quest in failure", partial: "End the quest with partial success" };
 const playerSchema = z.object({ objective: z.string(), action: z.string().trim().min(1).max(250),
-  tactic:z.enum(["commit","conserve"]).nullish(),
+  tactic:z.enum(["commit","conserve","protect"]).nullish(),
   evidence: z.string(), kind: z.enum(["act","travel","fight","concede"]), destination: z.string().nullish() });
 async function playerChoice(system:string,prompt:string,menu:ReturnType<typeof playerMenu>) {
   const signal=AbortSignal.timeout(90000);
@@ -435,7 +436,8 @@ async function* playtest(): AsyncGenerator<Beat> {
       const station=plan.mainStory.climax?.requiredBattle?.afterPuzzle;
       const authored=step.phase==="final-battle" && station!==undefined &&
         memory.mechanisms?.some(m=>m.index===station && m.outcome && players.every(p=>m.witnesses?.includes(p.id)))
-        ? confrontationMenu(plan,area.id,station,party.length,memory,players.map(p=>p.id)) : undefined;
+        ? confrontationMenu(plan,area.id,station,party.length,memory,players.map(p=>p.id),undefined,
+            {difficulty,cover:!!availableCover(memory,area.id,players.map(p=>p.id))}) : undefined;
       const intro=authored ?? (finale || plan.encounters[encounterIndex].prep?.partyVariants?.length
         ? await introduceOpposition(encounterIndex)
         : {warning:rosterView(plan,encounterIndex,party.length).setup,
@@ -503,7 +505,9 @@ async function* playtest(): AsyncGenerator<Beat> {
         confrontationChoice:step.phase==="final-battle" && choices.includes(plan.mainStory.climax?.requiredBattle?.warning?.confront ?? "")
           ? `For "${plan.mainStory.climax!.requiredBattle!.warning!.confront}" use kind fight and specify a tactic.` : undefined,
         instruction:"Consider preparation, negotiation and withdrawal. If a warning is ignored and someone contests your passage, choose fight to confront them or step back. For fight choose a tactic and explain it using witnessed evidence.",
-        startingCover:cover ? cover.consequence : undefined, tactics:["commit (spend resources early)","conserve"]} : undefined,
+        startingCover:cover ? cover.consequence : undefined, tactics:["commit (spend resources early)","conserve",
+          ...(finale && plan.encounters[encounterIndex!].prep?.mission ?
+            ["protect (assign helpers to rescue tasks if available, otherwise race to win)"] : [])]} : undefined,
       partyCondition:party.map(h => [h.name,h.className,heroStatus(h)]),
       preference: outstanding ? "Settle your own unfinished action before any other business." :
         goal === "open" ? "Seek success. After following one side lead, prioritize the main quest. Move on when the same question has been answered." : `Explore a ${goal} outcome. When the consequences are clear, choose concede to ask the host for this ending and explain why. First take at least one action.`,
@@ -655,10 +659,22 @@ async function* playtest(): AsyncGenerator<Beat> {
       if(cover) cover.spent=true;
       const turns: {hero:string; round:number; changes:string[];canAct:boolean;conditions?:readonly string[]}[] = [];
       const exchanges:string[] = [];
+      const rescues:{actor:string;round:number;taskId:string;at:number}[]=[];
       const transitions:{actor:string;target:string;before:number;after:number;reaction:boolean}[]=[];
       let lastState:CombatState | undefined;
-      const battle = simulateBattle({ party, monsters, layout, difficulty, spendResourcesEarly:player.tactic === "commit",
+      const mission=early===undefined && encounter.prep?.mission;
+      const field=mission ? missionField({layout,party,difficulty,monsters},mission) : layout;
+      const brief=missionBrief({layout:field,round:1});
+      if(brief) append(brief);
+      const battle = simulateBattle({ party, monsters, layout:field, difficulty,
+        protectMission:player.tactic==="protect", spendResourcesEarly:player.tactic === "commit" ||
+          player.tactic==="protect" && !field.mission?.taskIds.length,
         observeTurn(actor,before,after) {
+          for(const task of after.layout?.tasks ?? []) if(task.completed &&
+              before.layout?.tasks?.some(t=>t.id===task.id && !t.completed)) {
+            rescues.push({actor:actor.name,round:before.round,taskId:task.id,at:exchanges.length});
+            exchanges.push(`${actor.name} completes a task: ${task.name}.`);
+          }
           const changes = after.combatants.flatMap(c => {
             const prior = before.combatants.find(p => p.id === c.id);
             return prior && c.hp !== prior.hp ? [`${c.name}: ${prior.hp} → ${c.hp}`] : [];
@@ -687,14 +703,20 @@ async function* playtest(): AsyncGenerator<Beat> {
           observedChangesDuringTurns:own.filter(t => t.changes.length).slice(-3)};
       });
       const challenge = lastState && combatChallenge(plan,play.progress!,{...lastState,storyClimax:early===undefined ? true : undefined,storyEncounter:early},battle.outcome);
+      const objective=lastState && mission && combatMission(plan,{...lastState,storyClimax:true},battle.outcome);
       const view = {areaId:area.id,location:area.name,witnesses:players.map(p => p.id)};
       for (const change of exchanges) append(change);
+      if(objective) {
+        for(const entry of [objective,...objective.helpers]) record(memory,view,"combat",entry.subject,entry.quote);
+        append(objective.quote);
+      }
       if (cover) append("The party fought under cover.");
       if (challenge && battle.outcome !== "timeout") {
         record(memory,view,"combat",challenge.subject,challenge.quote);
         append(challenge.quote);
       }
-      const evidence = {monsters,contributions,exchanges,transitions,turns,challenge,slotsSpent:battle.slotsSpent,actionSurgesSpent:battle.actionSurgesSpent,
+      const evidence = {monsters,contributions,exchanges,transitions,turns,challenge,...(objective && {objective}),
+        ...(field.mission && {missionStart:field,rescues}),slotsSpent:battle.slotsSpent,actionSurgesSpent:battle.actionSurgesSpent,
         secondWindsSpent:battle.secondWindsSpent};
       for (const c of contributions) {
         const passage = `${c.hero} ${c.condition === "standing" ? "is still standing" : `is ${c.condition}`} after the fight.`;
@@ -702,7 +724,7 @@ async function* playtest(): AsyncGenerator<Beat> {
         record(memory,view,"combat",c.hero,passage);
       }
       transcript.push({ hero:party[seat].name, fight: player.action, area: area.name, encounter: encounterIndex,
-        tactic:player.tactic,reason:player.evidence,cover:cover ? cover.consequence : undefined,combatSeed,...evidence,
+        tactic:player.tactic,reason:player.evidence,spokenMission:brief,cover:cover ? cover.consequence : undefined,combatSeed,...evidence,
         outcome: battle.outcome, rounds: battle.rounds, knockdowns:battle.knockdowns, deaths:battle.deaths,
         combatControl:"Simulated party policy; individual combat choices are not player submissions. Only canAct turns allowed an action. No HP change alone does not mean a turn was wasted." });
       emit({ battle: battle.outcome, difficulty, rating:battle.rating, encounterIndex, rounds: battle.rounds,combatSeed,seatId:players[seat].id,fight:player.action,...evidence });
@@ -1311,6 +1333,7 @@ if (grade) try {
   const prompt = "Also score narration (vivid, economical and clear aloud), coherence (cause and effect), npcConsistency (voice, knowledge, relationships), pacing (loops and detours), intent, participation, agency, uncertainty, payoff and spokenSolvability individually (1–5). Check actual clue delivery, interruptions, repeated clarification, reset behavior and whether choices changed the result. Do not count a deferral as completion.\n" +
     "The route is suggested exploration order. Distinguish leaving an optional station untouched from using its paid bypass. Check every claimed benefit and crossing against the actual physical prerequisites. Flag an unearned effect or passage through a closed barrier even if the adventure ends successfully.\n" +
     "Judge victories and defeats by the same standard. Cite whether the danger was understandable before commitment, what choices mattered, how the result followed and whose life changed afterward. A fair loss can earn full payoff. Penalize forced outcomes, erased gains and invented consolation. Do not infer individual tactics from automated combat.\n" +
+    "When a timed rescue is present, judge whether the players heard the stakes and deadline, whether a meaningful tradeoff existed, and whether the ending honored the recorded rescue separately from victory and the team bonus. Only spokenMission and narrated exchanges count as spoken instructions; missionStart is engine state.\n" +
     JSON.stringify({ plan, difficulty, opening: history.slice(0, 2).map(({ content }) => content), transcript });
   const gradeTranscript=async()=>env.dmMode === "chatgpt"
     ? await auditRequest("story_review",120000,signal=>generateWithChatGpt(system,prompt,schema,{model:process.env.STORY_GRADER_MODEL,schemaName:"story_review",signal}))

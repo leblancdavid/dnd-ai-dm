@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext, type APIResponse, type Page } from "@playwright/test";
 import { STORY_PAGE_SIZE, campaignProgress } from "@dnd/shared";
+import { encounterLayout } from "@dnd/rules-engine";
 import type { CampaignPlay, Character, SessionResponse, TableState } from "@dnd/shared";
 
 test.use({
@@ -2158,6 +2159,24 @@ test(`a Hunter continues ${mode} against a different enemy after reload`, async 
   expect((await state()).characters[0].supplies?.fired?.arrow ?? 0).toBe(melee ? 0 : 2);
 });
 }
+
+test("a rescue action survives import and reload and costs the hero an action", async ({page,request})=>{
+  const state=await openSavedCombat(page,request,"paladin",combat=>{
+    const layout=encounterLayout("close-quarters");
+    for(const actor of combat.combatants) actor.zoneId=layout.partyStart;
+    layout.tasks=[{id:"pump",kind:"use-object",name:"Prime the pump",zoneId:layout.partyStart}];
+    layout.mission={goal:"Save the ferry",byRound:4,taskIds:["pump"]};
+    combat.layout=layout;
+  });
+  await page.getByRole("button",{name:/Save the ferry · Round/}).click();
+  await page.getByRole("button",{name:/Use Object: Prime the pump/}).click();
+  await expect.poll(async()=> (await state()).combat?.layout?.tasks?.[0].completed).toBe(true);
+  await page.reload();
+  await expect(page.getByText("Save the ferry · 1/1 tasks")).toBeVisible();
+  const saved=await state();
+  expect(saved.combat?.turn?.action).toBe("other");
+  expect(saved.combat?.layout?.tasks?.[0].rescue?.actorId).toBe(saved.characters[0].id);
+});
 
 test("a Thief swaps to a bow with Fast Hands and keeps the Attack action after reload", async ({ page, request }) => {
   const state = await openSavedCombat(page, request, "rogue", () => {}, 900);

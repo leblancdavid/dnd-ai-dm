@@ -1,7 +1,7 @@
 import { ENCOUNTER_TASK_LABELS, THIEVES_TOOLS, characterSupplies, type Character, type Combatant, type CombatState,
   type EncounterLayout } from "@dnd/shared";
 import { combatCheckMode, currentCombatant, isThief, reliableTalentMinimum, resolveAbilityCheck, skillCheckModifier,
-  validSaveFace, type D20Result } from "@dnd/rules-engine";
+  validSaveFace, taskInTime, type D20Result } from "@dnd/rules-engine";
 import { toolCheckOptions } from "./exploration-checks";
 
 type EncounterTask = NonNullable<EncounterLayout["tasks"]>[number];
@@ -9,7 +9,7 @@ type TaskPrompt = Extract<NonNullable<CombatState["pendingReaction"]>, { kind: "
 
 export function encounterTask(state: CombatState, actor: Combatant, id?: string) {
   return !actor.wildShape && state.layout?.tasks?.find(task =>
-    task.id === id && !task.completed && task.zoneId === actor.zoneId);
+    task.id === id && !task.completed && task.zoneId === actor.zoneId && taskInTime(state,task.id));
 }
 
 export function encounterTaskCheck(state: CombatState, hero: Character, actor: Combatant, task: EncounterTask) {
@@ -46,7 +46,8 @@ export function finishEncounterTask(state: CombatState, actor: Combatant, task: 
   const tools = task.kind === "lock" || task.kind === "trap";
   return {
     state: { ...state, layout: { ...layout,
-      tasks: layout.tasks?.map(entry => success && entry.id === task.id ? { ...entry, completed: true as const } : entry),
+      tasks: layout.tasks?.map(entry => success && entry.id === task.id ? { ...entry, completed: true as const,
+        ...(layout.mission?.taskIds.includes(entry.id) && {rescue:{actorId:actor.id,round:state.round}}) } : entry),
     } },
     name: tools ? "tool_check" : check ? "ability_check" : "encounter_task",
     input: { taskId: task.id, ...(tools ? { tool: "Thieves’ tools" } : check ? { skill: "sleightOfHand" } : {}) },

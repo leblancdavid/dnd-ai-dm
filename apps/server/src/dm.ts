@@ -807,7 +807,8 @@ export async function runDmTurn(args: SkillActions & {
           step?.phase==="final-puzzle" && step.puzzle===test.index &&
           storyProgression(args.plan,args.memory,new Set([...settled,test.index]),local.id).phase==="final-battle"
           ? confrontationMenu(args.plan,local.id,test.index,context.party.filter(h=>h.playerId).length,
-              args.memory,context.party.flatMap(h=>h.playerId ? [h.playerId] : []),solo.actionId) : undefined;
+              args.memory,context.party.flatMap(h=>h.playerId ? [h.playerId] : []),solo.actionId,
+              {difficulty:context.difficulty ?? "standard",cover:test.kind==="solved" && !!args.plan.mainStory.climax?.requiredBattle?.solveCover}) : undefined;
         const guard=solved && !warning && !args.scene && args.plan && local && args.battleWon===false
           ? guardedMenu({plan:args.plan,here:local.id,memory:args.memory,settled:new Set([...settled,test.index])}) : undefined;
         const narration=orient ? `${mechanic.orientation}\n\n${passage}` : warning ? `${passage}\n\n${warning.warning}` : passage;

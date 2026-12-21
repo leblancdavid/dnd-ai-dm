@@ -1,5 +1,5 @@
-import { encounterMonsters, plannedPartySize, type CampaignPlan, type CombatState, type NarrativeMemory } from "@dnd/shared";
-import { combatConditions, type MonsterGroup } from "@dnd/rules-engine";
+import { encounterMonsters, plannedPartySize, type CampaignDifficulty, type CampaignPlan, type CombatState, type NarrativeMemory } from "@dnd/shared";
+import { combatConditions, missionProgress, rescueDeadline, type MonsterGroup } from "@dnd/rules-engine";
 import { availableCover } from "./story-benefits";
 
 const numbers=["zero","one","two","three","four","five","six","seven","eight"];
@@ -72,10 +72,31 @@ export function earnedTeamBonus(state:CombatState,byRound:number) {
     heroes.every(h=>h.hp>0 && !h.withdrawn && !combatConditions(h,state).includes("unconscious"));
 }
 
+export function combatMission(plan:CampaignPlan,state:CombatState,end:string) {
+  const index=plan.mainStory.climax?.encounterIndex;
+  if(!state.storyClimax || index===undefined || end!=="victory") return;
+  const battle=plan.encounters[index], mission=battle?.prep?.mission;
+  const progress=missionProgress(state,true);
+  if(!mission || !progress || progress.goal!==mission.goal ||
+      progress.taskIds.some((id,i)=>!state.layout?.tasks?.some(t=>t.id===id && t.name===mission.actions[i]))) return;
+  const {result,done,total}=progress;
+  const helpers=progress.taskIds.flatMap(id=>{
+    const task=state.layout?.tasks?.find(t=>t.id===id && t.completed);
+    const hero=state.combatants.find(c=>c.kind==="pc" && c.id===task?.rescue?.actorId);
+    return hero && task ? [{subject:task.name,quote:`${hero.name} helped with the rescue.`}] : [];
+  });
+  return {areaId:battle.areaId,subject:mission.goal,quote:missionReceipt(mission.goal,result),
+    result,done,total,byRound:progress.byRound,helpers};
+}
+
+export function missionReceipt(goal:string,result:"saved"|"partial"|"lost") {
+  return `${goal}: ${{saved:"fully protected",partial:"partly protected",lost:"too late"}[result]}.`;
+}
+
 /** Public handoff for a local, mandatory battle. Caller verifies that the
  * station has just opened and no prior encounter or preparation is pending. */
 export function battleWarning(plan:CampaignPlan,areaId:string,station:number,size:number,
-  canInspect?:(text:string)=>boolean) {
+  canInspect?:(text:string)=>boolean,clock?:{difficulty:CampaignDifficulty;cover:boolean}) {
   const climax=plan.mainStory.climax,battle=climax?.requiredBattle;
   const warning=battle?.warning;
   if (!warning || !climax || battle.afterPuzzle!==station || plan.length!=="one-off" ||
@@ -102,7 +123,11 @@ export function battleWarning(plan:CampaignPlan,areaId:string,station:number,siz
       announcement=announcement.slice(opening[0].length);
   }
   const bonus=teamBonus(plan.encounters[climax.encounterIndex],size);
+  const mission=plan.encounters[climax.encounterIndex].prep?.mission;
+  const race=clock ? `Win by the end of round ${rescueDeadline(size,clock.difficulty,clock.cover)}${clock.cover ? " thanks to the extra round from cover" : ""}.` :
+    "Winning quickly protects it. Cover buys an extra round.";
   const text=announcement.replaceAll("{count}",String(count))+
+    (mission ? ` ${mission.goal}. ${race}` : "")+
     (bonus ? ` ${bonus.goal}, and ${bonus.reward}` : "");
   if (contradictsRoster(text,count)) return;
   return {warning:text,question:inspect===warning.inspect ? warning.question : "How do you respond to the threat?",

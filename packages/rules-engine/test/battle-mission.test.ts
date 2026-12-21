@@ -1,0 +1,40 @@
+import { expect,it } from "vitest";
+import { BattleMissionSchema, EncounterLayoutSchema } from "@dnd/shared";
+import { encounterLayout, missionBrief, missionLayout, missionProgress, taskInTime } from "../src/index";
+
+const mission=BattleMissionSchema.parse({goal:"Keep the ferry afloat",
+  actions:["Plug the leak","Bail the water","Secure the line"],
+  saved:"The ferry reaches port.",partial:"The passengers wade ashore.",lost:"The ferry sinks."});
+
+it("scores timely victories, partial rescues and expired clocks separately",()=>{
+  const base=encounterLayout("close-quarters");
+  for(const [difficulty,round] of [["story",7],["standard",4],["challenging",3]] as const) {
+    const layout=missionLayout(base,mission,4,difficulty,true);
+    expect(layout.tasks).toHaveLength(0);
+    expect(missionProgress({layout,round},true)?.result).toBe("saved");
+    expect(missionProgress({layout,round:round+1},true)?.result).toBe("partial");
+    expect(missionProgress({layout,round:round+2},true)?.result).toBe("lost");
+    expect(missionBrief({layout,round})).not.toContain("tasks");
+  }
+  expect(base.mission).toBeUndefined();
+  expect(missionProgress({layout:base,round:1})).toBeUndefined();
+});
+
+it("keeps the earned cover round and completed rescues across a reload",()=>{
+  const base=encounterLayout("close-quarters");
+  base.zones.find(z=>z.id===base.partyStart)!.halfCover=true;
+  const layout=missionLayout(base,mission,8,"challenging",true);
+  expect(layout.mission?.byRound).toBe(4);
+  expect(layout.tasks).toHaveLength(3);
+  layout.tasks![0].completed=true;
+  const copy=EncounterLayoutSchema.parse(JSON.parse(JSON.stringify(layout)));
+  expect(taskInTime({layout:copy,round:4},"mission-1")).toBe(true);
+  expect(taskInTime({layout:copy,round:5},"mission-1")).toBe(false);
+  expect(taskInTime({layout:copy,round:5},"ordinary")).toBe(true);
+  expect(missionProgress({layout:copy,round:6},true)?.result).toBe("partial");
+  for(const t of copy.tasks!) t.completed=true;
+  expect(missionProgress({layout:copy,round:6},true)?.result).toBe("saved");
+  copy.mission!.taskIds[1]="missing";
+  expect(EncounterLayoutSchema.safeParse(copy).success).toBe(false);
+  expect(missionLayout(base,mission,8,"challenging",false).tasks).toHaveLength(0);
+});

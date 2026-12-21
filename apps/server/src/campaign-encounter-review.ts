@@ -1,8 +1,8 @@
 import { setImmediate } from "node:timers/promises";
 import {
-  DEFAULT_CAMPAIGN_DIFFICULTY, campaignActLevel, encounterMonsters, type CampaignPlan,
+  DEFAULT_CAMPAIGN_DIFFICULTY, campaignActLevel, encounterMonsters, type CampaignPlan, type BattleMission, type EncounterLayout,
 } from "@dnd/shared";
-import { BESTIARY, MAX_ENCOUNTER_GROUPS, MAX_MONSTERS_PER_GROUP, MONSTER_KEYS, encounterLayout, isMonsterKey, type Monster, type MonsterGroup, type MonsterKey } from "@dnd/rules-engine";
+import { BESTIARY, MAX_ENCOUNTER_GROUPS, MAX_MONSTERS_PER_GROUP, MONSTER_KEYS, encounterLayout, isMonsterKey, missionLayout, type Monster, type MonsterGroup, type MonsterKey } from "@dnd/rules-engine";
 import { BENCHMARK_PARTY, benchmarkParty } from "./combat-benchmark-party";
 import { simulateMatchup, type SimulationScenario } from "./combat-simulation";
 import { ENCOUNTER_TARGETS } from "./encounter-selection";
@@ -13,6 +13,20 @@ const preparationLayout = encounterLayout("close-quarters");
 const maximumSevereRate = { story: 0.25, standard: 0.50, challenging: 0.75 };
 // A one-off finale should usually survive the opening burst and demand a meaningful cost.
 const maximumFirstRoundWinRate = 0.30;
+
+/** The normal review protects a party that focuses on the enemies. Only
+ * offer a second way to save the objective if diverting actions is safe. */
+export function missionField(scenario:SimulationScenario & {layout:EncounterLayout},mission:BattleMission,review=true) {
+  const {party,layout,difficulty=DEFAULT_CAMPAIGN_DIFFICULTY}=scenario;
+  const race=()=>missionLayout(layout,mission,party.length,difficulty,false);
+  if(party.length<6 || party.some(h=>h.level<3 || h.hp<=0)) return race();
+  const field=missionLayout(layout,mission,party.length,difficulty,true);
+  if(!review) return field;
+  const target=ENCOUNTER_TARGETS[difficulty];
+  const sample=simulateMatchup({...scenario,layout:field,protectMission:true,attemptMedicine:false},"average",TRIALS,SEED);
+  return sample.winRate>=target.win && sample.deathRate<=target.death && !sample.ratings.unresolved &&
+    sample.ratings.close+sample.ratings.deadly<=maximumSevereRate[difficulty] ? field : race();
+}
 const maximumEasyRate = 0.50;
 const percent = (rate: number) => `${Math.round(rate * 100)}%`;
 

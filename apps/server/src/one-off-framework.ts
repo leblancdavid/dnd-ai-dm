@@ -55,6 +55,14 @@ export type AdventureStory = {
   truth:string;
   foes:string;
   foe:string;
+  mission:import("@dnd/shared").BattleMission;
+  symbols:[key:string,socket:string,decoy:string];
+  landmarks:[destination:string,other:string,third:string];
+  tune:string;
+  discovery:string;
+  voices:[guide:string,keeper:string];
+  alarm:string;
+  thanks:string;
   journey:[departure:string,midpoint:string,approach:string];
   threat:string;
   finale:"crossing"|"echoes"|"keys"|"sockets";
@@ -73,11 +81,11 @@ type Framework={
   story:AdventureStory; finalRoster:Roster; patrolRoster:Roster;
 };
 
-function speaker([name,role,account]:Speaker,areaId:string,motive:string) {
-  return {name,role,areaId,motive,portrayal:`Speak as the ${role}. ${account}`,
+function speaker([name,role,account]:Speaker,areaId:string,motive:string,voice:string) {
+  return {name,role,areaId,motive,portrayal:`Speak as the ${role}. ${voice}`,
     conversation:{knows:account,suspects:"The controls may still work.",mistaken:"Expected an ordinary evening.",
       conceals:"Worries about making things worse.",trade:"Shares the account freely.",initiates:"Asks what the visitors have noticed.",
-      voice:account,reaction:"Stops to listen before answering.",changesMind:"Direct evidence outweighs a guess.",routine:`Works here as ${role}.`},
+      voice,reaction:"Answer a hero’s specific concern before asking a new question.",changesMind:"Direct evidence outweighs a guess.",routine:`Works here as ${role}.`},
     agenda:{fear:"Time running out.",belief:motive,offstage:"Stays at this post.",leverage:"Ask about the work here."}};
 }
 
@@ -116,7 +124,7 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
   const [start,middle,end]=s.places;
   const [guide,role,account]=s.witness;
   const [keeper,job]=s.keeper;
-  const cast=[speaker(s.witness,"start",s.quest),speaker(s.keeper,"final",s.keeper[2])];
+  const cast=[speaker(s.witness,"start",s.quest,s.voices[0]),speaker(s.keeper,"final",s.keeper[2],s.voices[1])];
   const choices=s.choices.map(([lever,price,result,aftermath],i)=>{
     const command=`Pull the ${lever} lever`;
     return {approach:command,consequence:price,objective:{condition:`lever-${lever}`,commands:[command],result,aftermath,
@@ -152,7 +160,7 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
     const next=stations[i+1];
     const back=`Travel to ${areas.at(-1)!.name}`;
     if(id==="trail"){
-      const area=location(id,name,`${s.trail} A framed record hangs beside a clear path to ${end}.`,"framed record, path",
+      const area=location(id,name,`${s.trail} ${s.discovery} A framed record hangs beside a clear path to ${end}.`,"framed record, path",
         "Check the record or follow the trail.","The writing is faded but legible.",s.record,`The path leads to ${end}.`);
       area.observations=[{kind:"read",commands:["Read the record","Inspect the record"],subjects:["record","framed record","framed record beside the path"],
         finding:s.record,question:`Do you follow the path to ${end} or turn back?`,suggestions:[`Travel to ${end}`,back]}];
@@ -175,17 +183,23 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
     const opening=final ? "The screen opens" : `The gate opens to ${next.name}`;
     const purpose=final ? "open the screen" : `open the gate to ${next.name}`;
     const result=final ? `${opening} and a guard rail rises for cover.` : `${release[d.device]} ${opening}.`;
-    const cost=final ? `${opening} without cover and the ${d.spare} breaks.` : `The ${d.spare} breaks and the gate opens to ${next.name}.`;
-    const puzzle=compileKeyBank(keyBankDraft.parse({...d,areaId:id,title:`${s.places[0]}: ${d.room}`,crossingSurface:"tiles",purpose,result,
+    const cost=final ? `${opening} without cover or the extra rescue round and the ${d.spare} breaks.` : `The ${d.spare} breaks and the gate opens to ${next.name}.`;
+    const [key,socket,third]=s.symbols;
+    const labels=d.device==="crossing" ? {target:s.landmarks[0],other:s.landmarks[1],third:s.landmarks[2]} :
+      d.device==="keys" ? {target:key,other:socket,third} :
+      d.device==="sockets" ? {target:socket,other:key,third} : {};
+    const puzzle=compileKeyBank(keyBankDraft.parse({...d,...labels,areaId:id,title:`${s.places[0]}: ${d.room}`,crossingSurface:"tiles",purpose,result,
       bypass:`Break the ${d.spare}`,cost}));
     puzzle.mechanics!.brokenSpare=d.spare;
     if(!final && d.device==="crossing") puzzle.mechanics!.crossingExit=next.id;
     puzzles.push(puzzle);
     const sources=puzzle.writtenSources!;
-    const record=i===0 ? ` A framed record reads: ${s.record}` : "";
+    const record=(i===0 ? ` A framed record reads: ${s.record}` : "")+
+      (i===stations.length-2 ? ` ${s.discovery}` : "");
+    const tune=d.device==="echoes" ? ` ${s.tune}` : "";
     const feature=final ? `${s.stage} ${keeper}, the ${job}, stands beside a closed screen. “${s.keeper[2]}” A note hangs above the screen.` :
       `${i===0 ? s.trail : stationDetail[d.device]} A closed gate bars the way to ${next.name}.`;
-    const area=location(id,name,`${feature} A spare ${d.spare} sits within reach.${record}`,
+    const area=location(id,name,`${feature}${tune} A spare ${d.spare} sits within reach.${record}`,
       `${puzzle.setup} ${final ? `note, snow sack, screen, ${s.choices.map(c=>c[0]+" lever").join(" and ")} behind the screen` : "gate"}`,`Use the clues or pay the price to ${purpose}.`,
       puzzle.mechanics!.rule,`Both the ${sources[0]} and the ${sources[1]} can be read freely. ${final ? `The note says: ${s.truth}` : record}`,
       final ? "Defeat the opposition before choosing a lever." : `The opened gate leads to ${next.name}.`);
@@ -199,7 +213,7 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
   const opposition=`The ${s.foes} block both levers. ${s.threat} They cannot be persuaded.`;
   const escalation="Approaching either lever starts combat. Retreat is possible by the return path.";
   const finale:Encounter={kind:"combat",areaId:"final",setup:opposition,objective:`Defeat the ${s.foes} to reach the levers.`,monsterKeys:[],
-    alternatives:"Use any earned cover, focus attacks or fall back.",prep:{...prep,opponentLabel:s.foe,layout:"close-quarters",trigger:`After the screen opens: ${escalation}`,
+    alternatives:"Use any earned cover, focus attacks or fall back.",prep:{...prep,mission:s.mission,opponentLabel:s.foe,layout:"close-quarters",trigger:`After the screen opens: ${escalation}`,
       aftermath:`Both levers are accessible. ${decision}`,challenge:{...protect,teamBonus:{minPlayers:6,byRound:4,
         reward:"a victory peal rings out!",missed:"The victory bells stay quiet.",publicCoda:"A victory peal echoes down the path."}}}};
   const scenario:Scenario={
@@ -221,8 +235,8 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
             check:{skill:"athletics",dc:10,reason:"Secure the heavy snow sack."},success:"The sack swings safely against the wall.",setback:"Snow dusts the floor, leaving the way clear."}]}],
         climax:{encounterIndex:finalIndex,decision,routes:choices,payoff:"Show the chosen cost, any broken devices and witnessed changes.",
           requiredBattle:{identities:[`the ${s.foes}`],afterPuzzle:last,solveCover:true,opposition,escalation,
-            leverage:"Only solving the last mechanism raises the rail for half cover.",
-            warning:{text:`{count} ${s.foes} guard the levers. ${s.threat} They ignore pleas. You can still turn back.`,
+            leverage:"Only solving the last mechanism raises the rail for half cover and buys one extra round for the rescue.",
+            warning:{text:`{count} ${s.foes} guard the levers. ${s.threat} ${keeper} calls, “${s.alarm}” They ignore pleas. You can still turn back.`,
               question:"Stand and fight, read the note or retreat?",confront:`Face the ${s.foes}`,inspect:"Read the note"}}},
         endings:[...choices.map(c=>c.objective.aftermath),`Defeat: ${s.loss}`,`Retreat before victory: ${s.loss}`,
           "After victory without a choice the controls remain free but unused. Preserve every cost already paid."]},
@@ -232,7 +246,7 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
         invitations:[{areaId:"start",aptitudes:["sleightOfHand"],opportunity:catchIt,dilemma:"Help or follow the trail.",payoff:success}],
         branches:[{areaId:"start",affects:"start",npc:0,subject:items,commands:[catchIt,`Ask ${guide} to catch the ${items}`],minutes:5,immediateHelp:true,
           success,failure,delay:failure,detour:`${guide} stays behind.`,negotiation:`${guide} catches the ${items} in a hat.`,
-          publicCoda:{success:`${guide} adds a drawing of the rescued ${items} to the notice.`,
+           publicCoda:{success:`${guide} adds a drawing of the rescued ${items} to the notice.`,credited:`${guide} ${s.thanks}`,
             failure:`${guide} hangs a little windbreak beside the notice to stop more ${items} blowing away.`}}],
         mysteries:[{truth:s.truth,timeline:`${s.truth} ${s.scene}`,motive:s.keeper[2],contradiction:s.trace,
           leads:[{areaId:"start",source:"notice",clue:s.trace},{areaId:stations[0].id,source:"record",clue:s.record},{areaId:"final",source:"note",clue:s.truth}]}],

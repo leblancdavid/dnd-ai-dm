@@ -1,5 +1,7 @@
 import { z } from "zod";
-import { CampaignDifficultySchema } from "@dnd/shared";
+import { CampaignDifficultySchema, EncounterLayoutSchema } from "@dnd/shared";
+import { missionBrief, missionProgress } from "@dnd/rules-engine";
+import { missionReceipt } from "./story-roster";
 import { followThrough } from "./story-intent";
 import { journalHash } from "./story-restart";
 import { passageGrant } from "./story-route";
@@ -37,7 +39,7 @@ const heard=z.array(line).min(1);
 const edge=z.object({from:line,to:line});
 const trace=z.array(z.object({runId:z.uuid(),planHash:z.string().regex(/^[a-f0-9]{64}$/),ordinal:count,
   start:z.object({difficulty:CampaignDifficultySchema.optional(),scenario:line,seats:heard,heroes:heard,revision:line,combatSeed:count,profile:line,composition:line,
-    evaluation:z.object({version:count.optional()}).optional(),
+    evaluation:z.object({version:count.optional()}).optional(),missionGoal:line.optional(),
     map:z.object({opening:line,areas:z.array(z.object({id:line,name:line})),routes:z.array(edge),encounters:heard,
        passageTerms:z.array(edge.extend({encounter:count,defenders:line,preparedSetup:line.optional(),approach:line.optional()})).optional(),
        localStations:z.array(z.object({encounter:count,station:count,prerequisite:count})).optional(),
@@ -60,6 +62,9 @@ const trace=z.array(z.object({runId:z.uuid(),planHash:z.string().regex(/^[a-f0-9
   outcomes:z.array(z.object({action:count,quote:line,status:line})).optional(),
   battle:line.optional(),difficulty:CampaignDifficultySchema.optional(),encounterIndex:count.optional(),rounds:count.optional(),combatSeed:count.optional(),
   exchanges:heard.optional(),transitions:z.array(z.object({actor:line,target:line,before:count,after:count,reaction:z.boolean()})).optional(),
+  missionStart:EncounterLayoutSchema.optional(),
+  rescues:z.array(z.object({actor:line,round:count.positive(),taskId:line,at:count})).optional(),
+  objective:z.object({subject:line,quote:line,byRound:count,result:z.enum(["saved","partial","lost"]),done:count,total:count}).optional(),
   turns:z.union([count,z.array(z.object({hero:line,round:count,changes:z.array(line),canAct:z.boolean().optional()}))]).optional(),
   contributions:z.array(z.object({hero:line,turns:count,hp:count,actionOpportunities:count.optional()})).optional(),
   ending:line.optional(),reachedEnding:z.boolean().optional(),quest:line.optional(),
@@ -270,7 +275,36 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
             (turns.some(t=>t.canAct===undefined) || c.actionOpportunities!==turns.filter(t=>t.hero===c.hero && t.canAct).length)) ||
           r.transitions.some(t=>(t.before>0)===(t.after>0))) return;
       expectedBattle=r.transitions.map(t=>`${t.reaction ? "As the reaction resolves" : `During ${t.actor}’s turn`}, ${t.target} ${t.after ? "regains consciousness" : "falls"}.`);
-      if (!same(r.exchanges,expectedBattle)) return;
+      // The journal speaks the briefing before any exchanges. Rebuild each
+      // task from the initial layout and a legal hero turn, in spoken order.
+      const layout=r.missionStart;
+      const goal=r.encounterIndex===start.encounters?.at(-1) ? start.missionGoal : undefined;
+      if(goal!==layout?.mission?.goal) return;
+      const brief=missionBrief({layout,round:1});
+      if(layout) {
+        if(!brief || !r.rescues || !r.rounds || layout.tasks?.some(t=>t.completed)) return;
+        let last=-1;
+        const actors=new Set<string>();
+        for(const action of r.rescues) {
+          const task=layout.tasks?.find(t=>t.id===action.taskId);
+          if(!task || task.completed || !layout.mission?.taskIds.includes(task.id) ||
+              action.round>layout.mission.byRound || action.at<=last || action.at>expectedBattle.length ||
+              actors.has(action.actor) || !start.heroes.includes(action.actor) ||
+              !turns.some(t=>t.hero===action.actor && t.canAct && t.round===action.round)) return;
+          task.completed=true;
+          actors.add(action.actor);
+          last=action.at;
+          expectedBattle.splice(last,0,`${action.actor} completes a task: ${task.name}.`);
+        }
+        const m=missionProgress({layout,round:r.rounds},true)!;
+        const o=r.objective;
+        if(r.battle==="victory" ? !o || o.subject!==m.goal || o.result!==m.result ||
+          o.done!==m.done || o.total!==m.total || o.byRound!==m.byRound ||
+          o.quote!==missionReceipt(m.goal,m.result) : !!o) return;
+      } else if(r.objective || r.rescues) return;
+      if(!same(r.exchanges,expectedBattle)) return;
+      if(brief) expectedBattle.unshift(brief);
+      if(r.objective) expectedBattle.push(r.objective.quote);
       if (battle || start.encounters?.[encounter]!==r.encounterIndex ||
           !r.rounds || !r.seatId || !r.fight || data[i-1]?.player?.kind!=="fight" ||
           data[i-1].seatId!==r.seatId || submitted.get(r.seatId)!==r.fight ||
@@ -452,7 +486,8 @@ export function storyReport(logs:string[]) {
   const runs:z.infer<typeof summary>[] = [];
   const reviews:z.infer<typeof review>[] = [];
   const endingReviews=new Map<string,z.infer<typeof review>[]>();
-  const battles:{difficulty:string;rating:string;won:boolean;firstRoundWin:boolean;observed:number;unable:number}[]=[];
+  const battles:{difficulty:string;rating:string;won:boolean;firstRoundWin:boolean;observed:number;unable:number;
+    objective?:string;bonus?:boolean;offeredTasks:boolean;usedTasks:boolean}[]=[];
   const samples:z.infer<typeof beat>[] = [];
   const seats:z.infer<typeof listener>[] = [];
   let incomplete = 0, missingReviews = 0, missingListeners = 0, failedTrials = 0;
@@ -513,6 +548,9 @@ export function storyReport(logs:string[]) {
         const turns:{canAct?:boolean}[]=Array.isArray(row.turns) ? row.turns : [];
         const measured=turns.every(t=>typeof t?.canAct==="boolean");
         battles.push({difficulty:row.difficulty ?? "unrecorded",rating:row.rating,won:row.battle==="victory",
+          objective:row.battle==="victory" ? row.objective?.result : undefined,
+          bonus:typeof row.challenge?.earned==="boolean" ? row.challenge.earned : undefined,
+          offeredTasks:row.objective?.total>0,usedTasks:row.objective?.done>0,
           observed:measured ? turns.length : 0,unable:measured ? turns.filter(t=>!t.canAct).length : 0,
           firstRoundWin:row.battle==="victory" && row.rounds===1});
       }
@@ -811,6 +849,9 @@ export function storyReport(logs:string[]) {
       return group.length ? [{difficulty,summaries:group.length,victories,defeats,
         victoryTarget,victoryShareOfDecided,
         ratedBattleWins:wins.length,closeWins,closeShareOfWins:ratio(closeWins,wins.length),
+        missionWins:Object.fromEntries(["saved","partial","lost"].map(result=>[result,wins.filter(f=>f.objective===result).length])),
+        winsOfferingRescueTasks:wins.filter(f=>f.offeredTasks).length,winsUsingRescueTasks:wins.filter(f=>f.usedTasks).length,
+        teamBonusEligibleWins:wins.filter(f=>f.bonus!==undefined).length,teamBonusEarned:wins.filter(f=>f.bonus).length,
         winsWithDeaths:wins.filter(f=>f.rating==="deadly").length,
         ratedFights:fights.length,firstRoundWins:fights.filter(f=>f.firstRoundWin).length,
         observedHeroTurns,unableToAct,unableToActShare:ratio(unableToAct,observedHeroTurns),

@@ -26,9 +26,18 @@ export const EncounterTaskInputSchema = z.object({
 }).refine(({ kind, dc }) => kind === "use-object" ? dc === undefined : dc !== undefined,
   "Set a DC for checks; Use Object tasks require no roll.");
 export type EncounterTaskInput = z.infer<typeof EncounterTaskInputSchema>;
+const taskText=z.string().trim().min(3).max(80);
+const consequence=z.string().trim().min(5).max(140);
+export const BattleMissionSchema=z.object({
+  goal:taskText,
+  actions:z.tuple([taskText,taskText,taskText]),
+  saved:consequence,partial:consequence,lost:consequence,
+}).refine(m=>new Set(m.actions).size===3,"Choose three distinct rescue actions.");
+export type BattleMission=z.infer<typeof BattleMissionSchema>;
 const EncounterTaskSchema = EncounterTaskInputSchema.safeExtend({
   id: zoneId,
   completed: z.literal(true).optional(),
+  rescue:z.object({actorId:zoneId,round:z.number().int().positive()}).optional(),
 });
 
 export const EncounterLayoutSchema = z.object({
@@ -61,6 +70,8 @@ export const EncounterLayoutSchema = z.object({
   partyStart: zoneId,
   enemyStart: zoneId,
    tasks: z.array(EncounterTaskSchema).max(12).optional(),
+   mission:z.object({goal:taskText,byRound:z.number().int().min(1).max(10),
+     taskIds:z.array(zoneId).max(3)}).optional(),
    divineSenseSites: z.array(DivineSenseSiteSchema).max(12).optional(),
 }).superRefine((layout, ctx) => {
   const ids = new Set(layout.zones.map(({ id }) => id));
@@ -78,6 +89,13 @@ export const EncounterLayoutSchema = z.object({
     ctx.addIssue({ code: "custom", path: ["tasks"], message: "Encounter tasks need unique IDs and defined zones." });
     return;
   }
+  const mission=layout.mission;
+  if(layout.tasks?.some(t=>t.rescue && (!t.completed || !mission?.taskIds.includes(t.id) ||
+      t.rescue.round>mission.byRound)))
+    ctx.addIssue({code:"custom",path:["tasks"],message:"A rescue requires a completed mission task within the deadline."});
+  if(mission && (new Set(mission.taskIds).size!==mission.taskIds.length ||
+      mission.taskIds.some(id=>!layout.tasks?.some(t=>t.id===id && t.zoneId===layout.partyStart && t.kind==="use-object"))))
+    ctx.addIssue({code:"custom",path:["mission"],message:"Mission tasks must be distinct objects at the party start."});
    if (layout.paths.some(({ climb, swim, fly, burrow }) => [climb, swim, fly, burrow].filter(Boolean).length > 1)) {
     ctx.addIssue({ code: "custom", path: ["paths"], message: "A path can require only one of climbing, swimming, flying, or burrowing." });
    }

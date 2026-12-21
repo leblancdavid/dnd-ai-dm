@@ -194,9 +194,9 @@ export function publicAnswers(plan:CampaignPlan,memory:NarrativeMemory|undefined
 // An unmatched inspection label shouldn't discard a roster-correct warning.
 // A replacement must be playable here without a roll or a state change.
 export function confrontationMenu(plan:CampaignPlan,areaId:string,station:number,size:number,
-  memory:NarrativeMemory|undefined,audience:string[],actionId?:string) {
+  memory:NarrativeMemory|undefined,audience:string[],actionId?:string,clock?:Parameters<typeof battleWarning>[5]) {
   return battleWarning(plan,areaId,station,size,text=>!!audience.length &&
-    !!preparedObservation(plan,areaId,memory,text,"Hero",actionId,audience));
+    !!preparedObservation(plan,areaId,memory,text,"Hero",actionId,audience),clock);
 }
 
 /** Prepared first observations and witnessed recalls. Changes and danger need adjudication. */

@@ -19,6 +19,7 @@ import {
 import { characterPronounGuidance, narrationPronouns, sceneClarityGuidance, storyLanguageGuidance } from "./story-language";
 import {
   BESTIARY,
+  missionBrief,
   wildShapeStats,
   CLASS_PRESETS,
   FEATS,
@@ -188,6 +189,7 @@ function partyBlock(party: Character[], players: Player[]): string {
 function combatBlock(combat: CombatState | null, players: Player[]): string {
   if (!combat?.active) return "No active combat.";
   const current = currentCombatant(combat);
+  const mission=missionBrief(combat);
   const lines = combat.combatants.map((combatant) => {
     const conditions = combatant.conditions.length
       ? ` [${combatant.conditions.join(", ")}]`
@@ -218,6 +220,7 @@ function combatBlock(combat: CombatState | null, players: Player[]): string {
     `Round ${combat.round}. Current turn: ${
       current ? `${current.name} (${current.id})` : "unknown"
     }.`,
+    ...(mission ? [`Secondary rescue: ${mission} Only the combat controls can complete a task. Respect the recorded outcome.`] : []),
     ...lines,
     ...(combat.layout
       ? [

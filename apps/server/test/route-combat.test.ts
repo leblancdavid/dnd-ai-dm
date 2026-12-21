@@ -47,6 +47,10 @@ test("reviewed routes preserve enemy counts, cover branches and depleted-party s
   assert.deepEqual(alternate.finale?.roster,Array(3).fill("flying_sword"));
   assert.deepEqual(alternate.patrol?.endingHp,alternate.finale?.startingHp);
   const large=benchmarkParty(8,3,BENCHMARK_PARTY);
+  const rescue=routeCombat(plan,large,"story",211,false,true,true,false,true).finale?.objective;
+  assert.equal(rescue?.result,"saved");
+  assert.equal(rescue?.done,2);
+  assert.equal(rescue?.byRound,8);
   for(const cover of [true,false]) for(const difficulty of ["story","standard","challenging"] as const) {
     const direct=routeCombat(plan,large,difficulty,211,false,cover,true);
     assert.deepEqual(direct.finale?.roster,["animated_armor","animated_armor","flying_sword"]);
