@@ -12,6 +12,13 @@ See the [SRD coverage map](srd-5.1-coverage.md) for which rules the game impleme
 | Live character sheets | A server integration test holds narration open and verifies that damage already reached the player feed. A two-player Chromium test verifies XP and level updates, spell slot spending, temporary armor, and saved state on a fresh connection. It also verifies that a delayed HTTP response cannot overwrite newer live XP. |
 | Provider and narration | ChatGPT authorization, token refresh, model selection, streamed tool calls, and recap generation with a stubbed provider. Tests also cover narration text extraction, access and stream-mode behavior. |
 
+For campaign restarts, `restartCampaignCharacter` restores normal maximum HP
+before healing, reversing exhaustion loss and removing Heroes’ Feast bonuses.
+The campaign entry levels test in `table.integration.test.ts` checks both a
+wounded hero with no temporary effects and a fallen hero with both modifiers.
+The DM restart test in `live-character.spec.ts` checks permissions, cancellation,
+the live return to the lobby, and replaying the opening.
+
 Most gameplay branches are verified in the engine or through server routes.
 Browser coverage currently focuses on live character sheets. Live provider
 behavior, actual audio playback and dictation, and other browsers and mobile

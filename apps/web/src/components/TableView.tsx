@@ -1035,9 +1035,9 @@ export default function TableView({ session, onLeave }: Props) {
     presentRoll(rollMessage);
   });
 
-  const restartStory = (latest=false) => confirmation.ask(latest ? "Restart with latest edition" : "Restart story",
-    (latest ? "Replace the saved adventure with the latest library edition, including its opening, clues and encounters. " : "") +
-    "This clears the story log, journal progress, and current encounter for everyone. Player seats and character sheets stay as they are. This cannot be undone without a backup.",
+  const restartStory = (latest=false) => confirmation.ask(latest ? "Restart with latest edition" : "Restart campaign",
+    (latest ? "Replace the saved adventure with the latest library edition, including its opening, clues and encounters. " : "Starting the session replays the original opening. ") +
+    "Everyone returns to the lobby with the same characters at full health, including fallen heroes. This clears the story log, journal progress, and current encounter for everyone. You’ll need a backup to undo this.",
     async () => { if (await runControl(() => api.restartStory(session.token,latest))) setTab("Story"); });
 
   const combatInputDisabled = paused || resolving || busy || connection !== "live";
@@ -2524,8 +2524,21 @@ export default function TableView({ session, onLeave }: Props) {
               onPass={(id, playerId) => void runControl(() => api.passDecision(session.token, id, playerId))}
               onSetScenes={(scenes) => runControl(() => api.setPartyScenes(session.token, scenes))}
                onSetDecisionTime={(seconds) => runControl(() => api.setDecisionTime(session.token, seconds))}
-               onSetDecisionLeaderLimit={(limit) => runControl(() => api.setDecisionLeaderLimit(session.token, limit))}
+                onSetDecisionLeaderLimit={(limit) => runControl(() => api.setDecisionLeaderLimit(session.token, limit))}
             />
+            {state.plan && (!inLobby || state.play.canRestartLatest) && (
+              <section className="panel">
+                <header className="panel-head"><h2>Replay from the beginning</h2></header>
+                <p className="muted small">{inLobby ? "Updating clears ready checks." : "Restart campaign replays your saved edition from the lobby."} Heroes return to full health and keep their seats, levels and equipment.</p>
+                {!inLobby && <button type="button" className="ghost-button danger" disabled={busy || sending || resolving || connection !== "live"}
+                  onClick={() => void restartStory()}>Restart campaign</button>}
+                {state.play.canRestartLatest && <>
+                  <p className="muted small">Use the current library opening, clues and encounters with your existing level, duration and table settings.</p>
+                  <button type="button" className="ghost-button danger" disabled={busy || sending || resolving || connection !== "live"}
+                    onClick={() => void restartStory(true)}>Restart with latest edition</button>
+                </>}
+              </section>
+            )}
             {!combat && (
               <section className="panel">
                 <header className="panel-head"><h2>Start combat</h2></header>
@@ -2551,19 +2564,6 @@ export default function TableView({ session, onLeave }: Props) {
                 visitedAreas={state.play.progress.areas.length}
                 totalAreas={state.plan.areas.length}
               />
-            )}
-            {state.plan && (!inLobby || state.play.canRestartLatest) && (
-              <section className="panel">
-                <header className="panel-head"><h2>Restart story</h2></header>
-                <p className="muted small">Keep player seats and character sheets. {inLobby ? "Updating clears ready checks." : "Restart story replays your saved edition from the lobby."}</p>
-                {!inLobby && <button type="button" className="ghost-button danger" disabled={busy || sending || resolving || connection !== "live"}
-                  onClick={() => void restartStory()}>Restart story</button>}
-                {state.play.canRestartLatest && <>
-                  <p className="muted small">Use the current library opening, clues and encounters with your existing level, duration and table settings.</p>
-                  <button type="button" className="ghost-button danger" disabled={busy || sending || resolving || connection !== "live"}
-                    onClick={() => void restartStory(true)}>Restart with latest edition</button>
-                </>}
-              </section>
             )}
             {state.plan && (
               <CampaignPlanPanel plan={state.plan} partySize={state.characters.length} entryLevel={state.play.entryLevel} />

@@ -1964,8 +1964,27 @@ describe("campaign plans and session decisions", () => {
     const rest = await buildTools(context).long_rest.execute!({}, {} as never);
     assert.ok("ok" in rest && rest.ok);
     assert.ok(context.party.every(({ supplies }) => supplies?.lastLongRestMinute !== undefined));
+    const { updateCharacter } = await import("../src/db");
+    const wounded = earlyHero.body as Character;
+    updateCharacter({ ...wounded, hp: 1 });
+    const fallen = context.party.find(({ level }) => level === 5)!;
+    updateCharacter({
+      ...fallen, hp: 0, life: { status: "dead" }, maxHp: fallen.maxHp - 10 + 4,
+      supplies: { ...fallen.supplies!, exhaustion: 6, exhaustionHpLoss: 10, heroesFeast: { extraHp: 4, untilMinute: 1440 } },
+    });
     assert.equal((await api("POST", "/api/table/story/restart", { token: host.token })).status, 204);
     const restarted = await table(late);
+    for (const original of [wounded, fallen]) {
+      const restoredHero = restarted.characters.find(({ id }) => id === original.id)!;
+      assert.equal(restoredHero.playerId, original.playerId);
+      assert.equal(restoredHero.hp, original.maxHp);
+      assert.equal(restoredHero.maxHp, original.maxHp);
+      assert.equal(restoredHero.life, undefined);
+      assert.equal(restoredHero.supplies?.exhaustion, undefined);
+      assert.equal(restoredHero.supplies?.exhaustionHpLoss, undefined);
+      assert.equal(restoredHero.supplies?.heroesFeast, undefined);
+      assert.deepEqual(restoredHero.supplies?.equipment, original.supplies?.equipment);
+    }
     assert.ok(restarted.characters.every(({ supplies }) => supplies?.lastLongRestMinute === undefined));
     assert.equal(restarted.play.entryLevel, 3);
     assert.equal(restarted.play.session.playerExperience, "beginner");

@@ -295,6 +295,7 @@ import {
   withCombatantVitality,
   type MonsterKey,
   type MonsterTurnResult,
+  restartCampaignCharacter,
 } from "@dnd/rules-engine";
 import {
   deleteCampaign,
@@ -3596,14 +3597,8 @@ app.post("/api/table/story/restart", async (request, reply) => {
     clearStoryTurn(campaignId);
     saveCombat(campaignId, null);
     for (const hero of getCharacters(campaignId)) {
-      const supplies = characterSupplies(hero);
-       if (supplies.lastLongRestMinute === undefined && !supplies.heroesFeast && !supplies.preparation &&
-         !supplies.carriedInspiration && !supplies.carriedWildShape) continue;
-      const maxHp = Math.max(1, hero.maxHp - (supplies.heroesFeast?.extraHp ?? 0));
-      updateCharacter({ ...hero, hp: Math.min(hero.hp, maxHp), maxHp, supplies: {
-         ...supplies, revision: supplies.revision + 1, lastLongRestMinute: undefined, tranquility: undefined, heroesFeast: undefined,
-         preparation: undefined, carriedInspiration: undefined, carriedWildShape: undefined,
-      } });
+      const restored = restartCampaignCharacter(hero);
+      if (restored !== hero) updateCharacter(restored);
     }
     saveCampaignPlay(campaignId, restarted);
     if(fresh && startingQuest) updateCampaignPremise(campaignId,startingQuest.title);

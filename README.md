@@ -151,9 +151,10 @@ invent a roll or quietly heal a character.
   Images are shared for 24 hours and omitted from new campaign backups.
 - **Story history** — the live table keeps the latest 80 entries. The **History**
   tab loads older entries on demand, and campaign backups include the full log.
-- **Restart story** — from the Host tab, the DM can clear the story log, journal
-  progress, and encounters and return the table to the lobby. Player seats and
-  character sheets stay in place. **Restart story** replays the saved edition.
+- **Host → Restart campaign** — confirm to clear the story log, journal progress,
+  and encounters. Everyone returns to the lobby with the same seats, levels, and
+  gear. All heroes revive at full HP with exhaustion cleared. Choose **Start
+  session** to replay the saved edition.
   **Restart with latest edition** replaces a recognized prepared adventure
   with the current library version. Export a backup first to keep the old run.
 - **Story detail** — choose Concise, Balanced or Rich in Settings. Balanced
