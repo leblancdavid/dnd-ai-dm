@@ -42,7 +42,7 @@ import { followThrough, objectiveCommand, prematureEndingClaim, repeatedState } 
 import { authoredCheck, availableCover, heroStatus, preparedBenefits, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
 import { earlierEncounterHere, finaleHere, progressionQuestion, progressionTrace, settledPuzzles, storyProgression, waitingFor } from "./story-progression";
 import { journalHash, restartStory } from "./story-restart";
-import { arrivalDescription, contradictsRoster, rosterView, storyOpponents, unavailableCover } from "./story-roster";
+import { arrivalDescription, contradictsRoster, recoveryReminder, rosterView, storyOpponents, unavailableCover } from "./story-roster";
 import { storyLanguageGuidance } from "./story-language";
 import { auditInstructions, intentAuditSchema } from "./story-intent-audit";
 
@@ -60,7 +60,7 @@ const inputMode=inputModeSchema.parse(process.env.STORY_INPUT_MODE ?? "mixed");
 const live = !(prepareOnly && preparedAdventure) && (process.argv.includes("--live") || autonomous);
 const grade = process.argv.includes("--grade") || process.argv.includes("--benchmark");
 const intentAudit=process.argv.includes("--intent-audit");
-const evaluationVersion=19;
+const evaluationVersion=20;
 const repeatGrade=process.argv.includes("--repeat-grade");
 if(repeatGrade && (!grade || !autonomous)) throw new Error("--repeat-grade requires an autonomous graded game.");
 if(intentAudit && (!grade || !autonomous)) throw new Error("--intent-audit requires an autonomous graded game.");
@@ -718,6 +718,8 @@ async function* playtest(): AsyncGenerator<Beat> {
         (memory.defeatedEncounters ??= []).push(early);
         const passage=earlierVictoryNotice(plan,early,memory,completed)!;
         append(passage);
+        const reminder=lastState && recoveryReminder(lastState);
+        if(reminder) append(reminder);
         const recap=arrivalBrief(plan,memory,area.id,view.witnesses,true,completed,history);
         if (recap) {
           append(recap.reminder);

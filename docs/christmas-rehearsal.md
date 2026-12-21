@@ -23,6 +23,10 @@ Allow extra setup time. Check everyone's comfort with possible hero death.
 * During battle, note who gets to act and whether the group can explain
   its tactics. At the end ask what changed, what it cost and whether
   anyone felt left out. Record a fair defeat as a valid outcome.
+* Before combat, show the group **Support & items → Stabilize**. A hero
+  within reach can spend an action to try a DC 10 Medicine check. Success
+  stops death saves at 0 HP; the ally still needs healing to fight again.
+  This is especially important when nobody prepared healing spells.
 * Use [Recording results](#recording-results) below. Require two
   independent repair-free adult tables before supervised child testing.
   Keep timing, story, arrangement and provider interruptions in anonymous

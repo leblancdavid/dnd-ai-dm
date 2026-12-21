@@ -4,6 +4,37 @@ import { NewCampaignSchema } from "@dnd/shared";
 import { generateScenario } from "../src/scenario";
 import { benchmarkParty, BENCHMARK_PARTY } from "../src/combat-benchmark-party";
 import { routeCombat } from "../src/route-combat";
+import { combatProfiles } from "../src/representative-combat";
+import { startCombat } from "@dnd/rules-engine";
+import { recoveryReminder } from "../src/story-roster";
+
+test("a patrol recovery reminder neither heals nor treats a downed hero as walking",()=>{
+  const state=startCombat({characters:benchmarkParty(2,3,BENCHMARK_PARTY),monsters:[{kind:"guard",count:1}]});
+  assert.equal(recoveryReminder(state),undefined);
+  const hero=state.combatants.find(c=>c.kind==="pc")!;
+  hero.hp=1;
+  assert.ok(recoveryReminder(state)?.includes(hero.name));
+  assert.equal(hero.hp,1);
+  hero.withdrawn=true;
+  assert.equal(recoveryReminder(state),undefined);
+  hero.withdrawn=false;
+  hero.hp=0;
+  assert.equal(recoveryReminder(state),undefined);
+});
+
+test("depleted parties without healing can face a reviewed reserve without assuming Medicine",async()=>{
+  const {plan}=await generateScenario(NewCampaignSchema.parse({preparedAdventure:"ready-nutcracker-night-watch",
+    oneOffHours:4,storyLanguage:"children",partyRange:{min:6,max:8},levelRange:{min:3,max:3}}));
+  for(const [size,seed] of [[6,41742],[8,41741]] as const){
+    const heroes=benchmarkParty(size,3,combatProfiles.offense);
+    const run=routeCombat(plan,heroes,"challenging",seed,true,false,true);
+    assert.equal(run.outcome,"victory");
+    assert.equal(run.finale?.roster.length,3);
+    assert.ok(run.finale?.roster.includes("homunculus"));
+    assert.equal(run.finale?.deaths,0);
+    assert.equal(typeof run.finale?.bonusEarned,"boolean");
+  }
+});
 
 test("reviewed routes preserve enemy counts, cover branches and depleted-party safety",async()=>{
   const {plan}=await generateScenario(NewCampaignSchema.parse({preparedAdventure:"ready-midnight-sleigh-express",

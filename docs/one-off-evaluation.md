@@ -128,6 +128,35 @@ offline; the scores above remain those of the frozen revision.
 
 ### Patrol and finale together
 
+Evaluation 20 adds a post-patrol recovery reminder and expands the
+six- and eight-seat level-3 reserves. When depleted after a patrol,
+a Challenging encounter can also satisfy the pressure check by meeting
+the existing 35% close-fight target. Deaths do not count toward that
+share. Safety and first-round limits still apply. A badly injured party
+can still fail review; never start an unsafe fight to complete a trace.
+
+Use `--profiles` for balanced, offense and support and `--medicine` to
+compare emergency care against the default policy. The latter spends
+an available action after healing options on a reachable dying ally
+with at least one failed save, using the engine's Medicine check. It
+does not change roster review or automatically heal anyone in live play.
+`bonusEarned` is separate from victory. From `apps/server`:
+
+```sh
+node --import tsx src/route-combat-cli.ts 30 65890 3 6,7,8 --profiles > ../../../control.jsonl
+node --import tsx src/route-combat-cli.ts 30 65890 3 6,7,8 --profiles --medicine > ../../../aid.jsonl
+node --import tsx src/route-combat-cli.ts 2 65890 3 6,7,8 --profiles --review > ../../../reviewed.jsonl
+```
+
+In 3,240 paired raw routes per policy, finales involving a death fell
+from 15 to 1, all in offense groups. Both policies had 3,228 victories,
+10 recovery stops and two defeats (one seed with and without cover).
+The separate reviewed sample had 212 wins, two recovery stops and
+two blocked rosters in 216 routes. Both blocks involved the same
+seven-seat Standard party with one hero at 4 HP. Two eight-seat
+Challenging victories included a death. These small samples share
+rolls across branches and cannot establish a population win rate.
+
 From `apps/server`, run the offline benchmark with trials per branch,
 starting seed, level, party sizes and optionally a flexible adventure ID:
 

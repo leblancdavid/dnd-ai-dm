@@ -2,11 +2,12 @@ import { canTakeCombatAction, encounterLayout, isMonsterKey } from "@dnd/rules-e
 import { encounterMonsters, type CampaignDifficulty, type CampaignPlan, type Character } from "@dnd/shared";
 import { simulateBattle } from "./combat-simulation";
 import { reviewPreparedRoster } from "./campaign-encounter-review";
+import { earnedTeamBonus } from "./story-roster";
 
 // Pair the same finale rolls across routes. Never give a downed hero
 // free healing to satisfy the simulator's conscious-party precondition.
 export function routeCombat(plan:CampaignPlan,heroes:Character[],difficulty:CampaignDifficulty,seed:number,
-    fightPatrol:boolean,cover:boolean,review=false) {
+    fightPatrol:boolean,cover:boolean,review=false,attemptMedicine=false) {
   const final=plan.mainStory.climax?.encounterIndex;
   const fights=plan.oneOffRoute?.filter(b=>b.kind==="combat").map(b=>b.index);
   if(final===undefined || fights?.length!==2 || fights[1]!==final || fights[0]===final)
@@ -25,11 +26,17 @@ export function routeCombat(plan:CampaignPlan,heroes:Character[],difficulty:Camp
     const monsters=checked ? checked.monsters! : proposed;
     const acted=new Set<string>();
     const startingHp=party.map(h=>h.hp);
-    const result=simulateBattle({party,monsters,layout,difficulty,
+    const bonus=encounter.prep?.challenge?.teamBonus;
+    let bonusEarned=false;
+    const result=simulateBattle({party,monsters,layout,difficulty,attemptMedicine,
       observeTurn(actor){if(canTakeCombatAction(actor)) acted.add(actor.id);},
-      observeEnd(next){party=next;},
+      observeEnd(next,state){
+        party=next;
+        if(bonus && party.length>=bonus.minPlayers) bonusEarned=earnedTeamBonus(state,bonus.byRound);
+      },
     },"average",battleSeed);
-    return {...result,roster:monsters.flatMap(m=>Array<string>(m.count).fill(m.kind)),
+    return {...result,...(bonus && party.length>=bonus.minPlayers && {bonusEarned:result.outcome==="victory" && bonusEarned}),
+      roster:monsters.flatMap(m=>Array<string>(m.count).fill(m.kind)),
       startingHp,endingHp:party.map(h=>h.hp),allActed:party.every(h=>acted.has(h.id))};
   }
   const patrol=fightPatrol ? fight(fights[0],false,(seed+0x9e3779b9)>>>0) : undefined;

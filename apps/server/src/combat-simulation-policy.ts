@@ -1,5 +1,6 @@
 import { characterSupplies, type Ability, type Combatant } from "@dnd/shared";
 import {
+  applyMedicineCheck, combatCheckMode, rollMedicineCheck, stabilizationTargets,
   advanceTurn, BESTIARY, canTakeCombatAction, characterSpells, characterWeapon, combatActionTargets, combatArmorClass, combatSpellSlotLevels,
   combatOutcome, combatTurn, currentCombatant, dashTurn, encounterDestinations, encounterEffectDistance,
   encounterMovementDistance, heal, inspirationDie, inspirationTargets, isMonsterKey, layOnHands, layOnHandsRemaining,
@@ -22,6 +23,7 @@ export function playHeroTurn(
   heroSave: (target: Combatant, ability: Ability) => number,
   rng: Rng,
   spendResourcesEarly = false,
+  attemptMedicine = false,
 ) {
   const state = () => context.combat!;
   const hero = context.actingCharacter!;
@@ -113,6 +115,19 @@ export function playHeroTurn(
             (policy === "smart" && key === "healing_word" && target.hp <= target.maxHp / 4)) && canRegainHp(target));
         const target = injured.sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
         if (target && cast(spell, { targetId: target.id }, true)) break;
+      }
+      // After healing options, spend an available action on a nearby ally
+      // at risk of dying on the next save. Stabilization never restores HP.
+      const patient=attemptMedicine && stabilizationTargets(state(),actor()).find(target=>{
+        const life=lifeAtZero(target);
+        return life?.status==="dying" && life.failures>0;
+      });
+      const spent=patient && spendCombatAction(turn());
+      if(patient && spent && spent.ok) {
+        const roll=rollMedicineCheck(hero,combatCheckMode(actor(),"wis",false,false,state()),rng,0,actor());
+        const aid=applyMedicineCheck(patient,roll)!;
+        context.saveCombat({...state(),turn:spent.turn,combatants:state().combatants.map(c=>
+          c.id===patient.id ? withCombatantVitality(c,aid.target) : c)});
       }
     }
 

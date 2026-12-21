@@ -5,7 +5,7 @@ import { simulateMatchup, type SimulationScenario } from "./combat-simulation";
 import { earnedTeamBonus } from "./story-roster";
 
 // Order matters at small tables. Keep the original benchmark as a control.
-const samples = {
+export const combatProfiles = {
   balanced: BENCHMARK_PARTY,
   offense: ["rogue", "wizard", "fighter", "sorcerer"],
   support: ["paladin", "bard", "barbarian", "wizard"],
@@ -15,7 +15,7 @@ export function representativeCombat(
   scenario: Pick<SimulationScenario, "monsters" | "layout" | "difficulty" | "maxRounds">,
   players: number, level: number, trials: number, seed: number, weary = false, bonusRound?:number,
 ) {
-  const parties = Object.entries(samples).map(([name, classes]) => {
+  const parties = Object.entries(combatProfiles).map(([name, classes]) => {
     const party = benchmarkParty(players, level, classes, weary);
     let restored = 0, enemyLoss = 0;
     const acted=new Set<string>();

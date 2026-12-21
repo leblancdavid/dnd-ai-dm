@@ -4,6 +4,31 @@ import type { Character, ClassName } from "@dnd/shared";
 import { createCharacterDraft, encounterLayout, normalizePreparedSpells, type SpellKey } from "@dnd/rules-engine";
 import { PLAYER_POLICIES, simulateBattle, simulateMatchup, type SimulationScenario } from "../src/combat-simulation";
 import { benchmarkParty } from "../src/combat-benchmark-party";
+import { combatProfiles } from "../src/representative-combat";
+
+it("compares legal emergency Medicine against the unchanged no-aid baseline",()=>{
+  const run=(attemptMedicine?:boolean)=>{
+    let stabilized=0;
+    const battle=simulateBattle({party:benchmarkParty(8,3,combatProfiles.offense),difficulty:"standard",
+      monsters:[{kind:"animated_armor",count:2},{kind:"flying_sword",count:1}],
+      layout:encounterLayout("close-quarters"),attemptMedicine,
+      observeTurn(actor,before,after){
+        for(const c of after.combatants){
+          const prior=before.combatants.find(p=>p.id===c.id);
+          if(c.life?.status!=="stable" || prior?.life?.status!=="dying") continue;
+          assert.ok(prior.life.failures>0);
+          assert.notEqual(c.id,actor.id);
+          assert.equal(c.hp,0);
+          stabilized++;
+        }
+      }},"average",41744);
+    return {deaths:battle.deaths,stabilized};
+  };
+  assert.deepEqual(run(),{deaths:1,stabilized:0});
+  const aid=run(true);
+  assert.equal(aid.deaths,0);
+  assert.ok(aid.stabilized>0);
+});
 
 function hero(className: ClassName, level: number, preparedSpells: SpellKey[] = []): Character {
   return normalizePreparedSpells({

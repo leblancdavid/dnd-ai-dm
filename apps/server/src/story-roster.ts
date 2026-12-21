@@ -4,6 +4,16 @@ import { availableCover } from "./story-benefits";
 
 const numbers=["zero","one","two","three","four","five","six","seven","eight"];
 
+/** A warning only. Recovery must still use the table's supplies or spells. */
+export function recoveryReminder(state:Pick<CombatState,"combatants">) {
+  const present=state.combatants.filter(c=>c.kind==="pc" && !c.withdrawn);
+  if(present.some(c=>c.hp<=0)) return;
+  const hurt=present.filter(c=>c.hp*2<=c.maxHp);
+  if(!hurt.length) return;
+  const subject=hurt.length===1 ? `${hurt[0].name} is` : "Several heroes are";
+  return `${subject} badly hurt. Before moving on, check your healing supplies or consider a short rest if you can spare an hour.`;
+}
+
 // Keep the announced role when the reviewed stat blocks enter initiative.
 // Number across groups so two different profiles remain distinct targets.
 export function storyOpponents(groups:readonly MonsterGroup[],label?:string) {

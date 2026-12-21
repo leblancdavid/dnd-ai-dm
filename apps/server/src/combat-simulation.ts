@@ -19,6 +19,8 @@ export interface SimulationScenario {
   maxRounds?: number;
   /** Let the smart policy spend limited offensive resources without saving them for later fights. */
   spendResourcesEarly?: boolean;
+  /** Optional comparison only. Safety reviews must not assume players attempt Medicine. */
+  attemptMedicine?: boolean;
   /** Optional story recorder; bulk balance trials do not retain combat logs. */
   observeTurn?: (actor: Combatant, before: CombatState, after: CombatState) => void;
   observeExchange?: (actor: Combatant, before: CombatState, after: CombatState, reaction:boolean) => void;
@@ -186,7 +188,8 @@ export function simulateBattle(scenario: SimulationScenario, policy: PlayerPolic
       if (skipped) context.saveCombat(skipped.state);
       else {
         const before = combat;
-        playHeroTurn(context, tools, policy, heroSave, rng, policy === "smart" && scenario.spendResourcesEarly);
+        playHeroTurn(context, tools, policy, heroSave, rng, policy === "smart" && scenario.spendResourcesEarly,
+          scenario.attemptMedicine);
         scenario.observeTurn?.(active,before,combat);
       }
     }

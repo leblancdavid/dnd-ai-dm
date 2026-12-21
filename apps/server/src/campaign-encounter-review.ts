@@ -59,9 +59,12 @@ export function reviewEncounterRoster(
         // Spending a surge in the patrol makes it impossible to spend it
         // again. For depleted parties also recognize sustained resistance.
         // Keep all safety checks and both first-round burst limits.
-        const sustained=afterBattle && result.meanRounds>=2.5 && party.some(h=>
+        const depleted=afterBattle && party.some(h=>
           h.hp<h.maxHp || h.supplies?.actionSurgeSpent || h.supplies?.secondWindSpent);
-        const tooEasy=result.ratings.easy>easyLimit && !sustained;
+        // A short Challenging fight can already meet its target share of
+        // close calls. Never count deaths as a reason to accept a roster.
+        const challenging=target.rating==="close" && result.ratings.close>=target.share;
+        const tooEasy=result.ratings.easy>easyLimit && !(depleted && (result.meanRounds>=2.5 || challenging));
         const firstRoundWinRate = result.firstRoundWinRate > maximumFirstRoundWinRate || tooEasy
           ? result.firstRoundWinRate
           : Math.max(result.firstRoundWinRate, simulateMatchup({

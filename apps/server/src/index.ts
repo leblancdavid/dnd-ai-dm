@@ -379,7 +379,7 @@ import { consistencyError, rememberOpening, rememberScene, viewpoint, type Story
 import { closingTurn, endingError, decisionKey, emptyMemory, openAction, preparedEnding, recoveryDecision, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, victoryDecision, withdrawCheck } from "./story-state";
 import { preparedMove, preparedPassage, writtenClue } from "./story-puzzles";
 import { achieved, combatChallenge, linkEffects, preparedObservation, record, retireOpposition } from "./story-director";
-import { arrivalDescription } from "./story-roster";
+import { arrivalDescription, recoveryReminder } from "./story-roster";
 import { objectivePassage } from "./story-intent";
 import { env } from "./env";
 import { httpOrigin, localNetwork } from "./lan";
@@ -1277,6 +1277,11 @@ function combatOutcomeMessage(campaignId: string, outcome: CombatAftermath, stat
   message.privateTo = play.session.partyScenes?.[0]?.playerIds;
   const challenge = play.plan && combatChallenge(play.plan, campaignProgress(play), state, outcome);
   if (challenge) message.content += ` ${challenge.quote}`;
+  if(outcome==="victory" && !bystandersOnly && !state.storyClimax && state.storyEncounter!==undefined &&
+      play.plan && earlierBattles(play.plan).includes(state.storyEncounter)) {
+    const reminder=recoveryReminder(state);
+    if(reminder) message.content+=` ${reminder}`;
+  }
   const downedHeroes = state.combatants.filter(({ kind, hp, withdrawn }) => kind === "pc" && hp <= 0 && !withdrawn)
     .map(({ name }) => name);
   message.toolEvents.push({

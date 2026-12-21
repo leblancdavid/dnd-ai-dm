@@ -28,9 +28,9 @@ const lighter=["animated_armor","flying_sword","homunculus"];
 const blades=["flying_sword","flying_sword","flying_sword"];
 const lightest=["flying_sword","flying_sword","homunculus"];
 const reserves:Record<number,string[][]>={
-  6:[lighter,blades,lightest],
+  6:[lighter,blades,lightest,["animated_armor","homunculus","homunculus"]],
   7:[lighter,blades,lightest],
-  8:[closeQuartersRosters[3][8],lighter,blades],
+  8:[closeQuartersRosters[3][8],lighter,blades,["animated_armor","animated_armor","homunculus"]],
 };
 // Save the largest threat for the finale. A patrol can be passed by
 // persuasion and never receives the finale's reinforcement requirement.
