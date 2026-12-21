@@ -2390,7 +2390,7 @@ export const MAX_SCENARIO_PROMPT_LENGTH = 2_000;
 
 // Only spoiler-free catalog data belongs in the client bundle.
 export const CHRISTMAS_ADVENTURES=CHRISTMAS_STORIES.map(({id,name,opening})=>({
-  id:`ready-${id}` as const,storyId:id,title:name,description:opening,
+  id:`ready-${id}` as const,storyId:id,title:name,description:opening,guided:true,
   hours:1,supportedHours:ONE_OFF_HOURS,levels:[2,3,4,5],minPlayers:2,maxPlayers:8,language:"children",
 } as const));
 export const PREPARED_ADVENTURES = [{
@@ -2398,7 +2398,7 @@ export const PREPARED_ADVENTURES = [{
   levels:[2,3,4],minPlayers:2,maxPlayers:4,language:"adult",
   description:"A market morning in a river town of glassmakers. A mystery, a hands-on puzzle and a fight over the town’s future.",
 },{
-  id:"christmas-star",title:"The Christmas Star That Sneezed",hours:1,
+  id:"christmas-star",title:"The Christmas Star That Sneezed",hours:1,guided:true,
   levels:[2,3,4,5],minPlayers:2,maxPlayers:8,language:"children",
   description:"The lights of Sugarpine have vanished up a star’s nose! Follow a trail of feathers, solve a musical mystery and face the wind-up guards before the last sleigh arrives.",
 },...CHRISTMAS_ADVENTURES] as const;

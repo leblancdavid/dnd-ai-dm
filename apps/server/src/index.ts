@@ -936,6 +936,10 @@ function optionScene(play:CampaignPlay,campaignId:string) {
 }
 
 function openDecision(play: CampaignPlay, input: RequestDecisionInput, players: Player[], automatic = false): boolean {
+  if (automatic && input.playerId===null && !input.suggestions.length && play.session.disruptiveActions==="guided") {
+    input={...input,suggestions:["Look around","Listen carefully","Review our goal","Discuss the next step"],
+      suggestionChecks:[null,null,null,null],suggestionAudiences:undefined};
+  }
   input=explorationMenu(play,rosterIds(players),input);
   const { responders, timed, timeLimitSeconds, suggestionChecks, ...prompt } = input;
   const seconds = timeLimitSeconds ?? (timed ? play.session.decisionTimeSeconds ?? DEFAULT_DECISION_SECONDS : undefined);
@@ -3797,7 +3801,7 @@ app.patch("/api/table/disruptive-actions", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
   if (auth.player.role !== "dm") {
-    return reply.code(403).send({ error: "Only the host can change how disruptive actions are handled." });
+    return reply.code(403).send({ error: "Only the host can change player input settings." });
   }
   if (resolving.has(auth.campaign.id)) {
     return reply.code(409).send({ error: "Wait for the current action to resolve before changing this setting." });
@@ -3824,6 +3828,8 @@ app.post("/api/table/decisions", async (request, reply) => {
     return reply.code(409).send({ error: "A player decision is already pending." });
   }
   const input = RequestDecisionSchema.parse(request.body);
+  if (play.session.disruptiveActions==="guided" && !input.suggestions.length)
+    return reply.code(400).send({error:"Offer at least one choice while custom actions are disabled."});
   if (input.suggestionChecks && input.suggestionChecks.length !== input.suggestions.length) {
     return reply.code(400).send({ error: "Provide one suggestionChecks entry per suggestion." });
   }
@@ -4013,6 +4019,8 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
     });
   }
   if (input.kind === "roll" || input.kind === "finish-skill-roll") return reply.code(400).send({ error: "No skill roll was requested." });
+  if (input.kind==="custom" && play.session.disruptiveActions==="guided")
+    return reply.code(409).send({error:"Custom actions are disabled outside combat. Choose a suggested action, wait or pass."});
   if (decision.answers.some((answer) => answer.playerId === playerId)) {
     return reply.code(409).send({ error: "This player has already answered." });
   }

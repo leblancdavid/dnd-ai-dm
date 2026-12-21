@@ -7,6 +7,7 @@ import { characterWeapon } from "@dnd/rules-engine";
 import { SKILL_LABELS } from "@dnd/shared";
 
 interface Props {
+  guided: boolean;
   decision: PlayerDecisionView;
   character: Character | null;
   hidden: boolean;
@@ -14,7 +15,7 @@ interface Props {
   onAnswer: (input: AnswerDecisionInput) => Promise<unknown>;
 }
 
-export default function DecisionPrompt({ decision, character, hidden, secondsLeft, onAnswer }: Props) {
+export default function DecisionPrompt({ decision, character, guided, hidden, secondsLeft, onAnswer }: Props) {
   const [sending, setSending] = useState(false);
   const [step, setStep] = useState(0);
   const [draft, setDraft] = useState<{ text: string; version: number }>();
@@ -62,6 +63,7 @@ export default function DecisionPrompt({ decision, character, hidden, secondsLef
         <summary>Guide me through a turn</summary>
         <p>{step + 1} of 3 · {step === 0 ? "Read the question. Decide what your hero wants to accomplish."
           : step === 1 ? `Try a trained skill (${character.skills.map(skill => SKILL_LABELS[skill]).join(", ") || "check your sheet"}) or describe how you use your ${characterWeapon(character).name}.`
+          : guided ? "Choose a suggested action, wait or pass. If a check is listed, wait for the narrator to ask for the roll."
           : "A suggested answer sends immediately. For your own idea, write it below and submit. Wait for the narrator to ask for a roll."}</p>
         <button type="button" className="chip" onClick={event => {
           if (step === 2) event.currentTarget.closest("details")!.open = false;
@@ -69,25 +71,28 @@ export default function DecisionPrompt({ decision, character, hidden, secondsLef
         }}>{step === 2 ? "Got it" : "Next tip"}</button>
       </details>}
       {decision.suggestions.length > 0 && <div className="decision-options">
-        {decision.suggestions.map((suggestion, index) => (
+        {decision.suggestions.map((suggestion, index) => {
+          const skill=decision.suggestionSkills?.[index];
+          return (
           <button key={index} type="button" className="ghost-button" disabled={sending || !canAnswer}
             onClick={() => void submit({ kind: "suggestion", index: decision.suggestionIndices?.[index] ?? index })}>
-            <span>{suggestion}</span><span className="decision-option-arrow" aria-hidden="true">→</span>
+            <span>{suggestion}{skill && <small className="decision-check">{SKILL_LABELS[skill]} check required</small>}</span>
+            <span className="decision-option-arrow" aria-hidden="true">→</span>
           </button>
-        ))}
+        );})}
         {shortMenu && wait}
         {showPass && pass}
-        {showCustom && !draft && custom}
+        {!guided && showCustom && !draft && custom}
       </div>}
-      {!draft && !showCustom && (
+      {!guided && !draft && !showCustom && (
         <div className="decision-actions">
           {custom}
         </div>
       )}
-      {character && character.hp > 0 && (
+      {!guided && character && character.hp > 0 && (
         <CharacterActionMenu key={character.id} character={character} disabled={sending || !canAnswer} onChoose={startDraft} />
       )}
-      {draft && (
+      {!guided && draft && (
         <Composer
           key={draft.version}
           autoFocus

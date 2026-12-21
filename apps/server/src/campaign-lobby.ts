@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { PREPARED_ADVENTURES } from "@dnd/shared";
 import type { Campaign, CampaignPlan, CampaignPlay, NewCampaignSchema, Player, Scenario } from "@dnd/shared";
 import type { z } from "zod";
 import { openingHookSeparator } from "./story-narration";
@@ -19,6 +20,8 @@ export function campaignLobby(input:z.output<typeof NewCampaignSchema>, {scenari
   const play:CampaignPlay={
     plan,
     session:{number:1,status:"lobby",decision:null,storyLanguage:input.storyLanguage,decisionLeaderLimit:input.decisionLeaderLimit,
+      ...(PREPARED_ADVENTURES.some(a=>a.id===input.preparedAdventure && "guided" in a && a.guided) &&
+        {disruptiveActions:"guided" as const}),
       playerExperience:input.playerExperience},
     pendingOpening:["**The world**",scenario.worldIntroduction,"**Opening scene**",scenario.openingScene]
       .join("\n\n")+openingHookSeparator+scenario.openingHook,

@@ -117,6 +117,7 @@ export function playView(play: CampaignPlay, viewerId: string, role: Player["rol
   const groups=decision && canSeeQuestion ? decisionGroups(decision) : [];
   const offered = decision && canSeeQuestion ? decision.suggestions.flatMap((text, index) =>
     role === "dm" || canChooseSuggestion(decision, index, viewerId) ? [{ text, index }] : []) : [];
+  const skills=offered.map(({index})=>decision?.suggestionChecks?.[index]?.skill ?? null);
   const pendingCheck = canSeeQuestion ? decision?.skillCheck : undefined;
   const checkingHero = pendingCheck && getCharacterById(pendingCheck.characterId);
   const checkPreview = checkingHero && pendingCheck ? explorationCheckPreview(play, checkingHero, pendingCheck.check) : undefined;
@@ -163,6 +164,7 @@ export function playView(play: CampaignPlay, viewerId: string, role: Player["rol
         },
         question: canSeeQuestion ? decision.question : null,
         suggestions: offered.map(({ text }) => text),
+        ...(skills.some(Boolean) && {suggestionSkills:skills}),
         ...(offered.some(({ index }, position) => index !== position) && {
           suggestionIndices: offered.map(({ index }) => index),
         }),

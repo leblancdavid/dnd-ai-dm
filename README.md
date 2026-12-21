@@ -160,6 +160,12 @@ invent a roll or quietly heal a character.
   tells the full opening and adds sensory details and reactions to discoveries.
   Rich gives those moments more room; Concise keeps the clues and trims the
   description. Changing the setting affects upcoming passages.
+- **Settings → Player actions outside combat** — new ready-to-play Christmas
+  adventures use **Suggested actions only**. Players can choose a suggestion,
+  wait, pass, follow a group or roll when prompted. To allow typed, dictated
+  and character-sheet actions, choose consequences or redirection. You can
+  switch during play. Combat controls stay available in all three modes.
+  A planned skill check appears on the choice before you select it.
 - **Combat** — server-rolled initiative, rounds, damage/heal, conditions, downed
   characters, victory/defeat and manual end-combat. **The rules engine runs enemy
   turns** for creatures and named NPCs using their stat blocks. It weighs attacks

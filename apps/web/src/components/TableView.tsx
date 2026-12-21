@@ -2105,7 +2105,8 @@ export default function TableView({ session, onLeave }: Props) {
 
                 {decision && isMyDecision && (
                   <DecisionPrompt
-                    key={decision.id}
+                    key={`${decision.id}:${campaignSession.disruptiveActions==="guided"}`}
+                    guided={campaignSession.disruptiveActions==="guided"}
                     decision={decision}
                     character={myCharacter}
                     secondsLeft={secondsLeft}
@@ -2309,7 +2310,7 @@ export default function TableView({ session, onLeave }: Props) {
                 During free play, the DM switches to the next group after this many decisions. Follow-ups count, and any required rolls finish before the switch.
               </p>
               <label className="field">
-                <span>Disruptive actions</span>
+                <span>Player actions outside combat</span>
                 <select
                   value={campaignSession.disruptiveActions ?? DEFAULT_DISRUPTIVE_ACTIONS}
                   disabled={busy || resolving || connection !== "live"}
@@ -2319,12 +2320,15 @@ export default function TableView({ session, onLeave }: Props) {
                     void runControl(() => api.setDisruptiveActions(session.token, mode));
                   }}
                 >
-                  <option value="consequences">Allow with consequences</option>
-                  <option value="redirect">Redirect at the table</option>
+                  <option value="guided">Suggested actions only</option>
+                  <option value="consequences">Allow custom actions with consequences</option>
+                  <option value="redirect">Allow custom actions with redirection</option>
                 </select>
               </label>
               <p id="disruptive-actions-help" className="muted">
-                {campaignSession.disruptiveActions === "redirect"
+                {campaignSession.disruptiveActions === "guided"
+                  ? "Players choose from the prompt, wait or pass. Rolls, following a group and combat controls stay available."
+                  : campaignSession.disruptiveActions === "redirect"
                   ? "The DM declines unprovoked attacks on bystanders and attempts to sabotage fellow heroes, then offers alternatives."
                   : "The DM allows unexpected actions and plays out what follows. Attacking another hero requires host approval."}
               </p>

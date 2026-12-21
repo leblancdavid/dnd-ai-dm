@@ -38,7 +38,11 @@ test("four seats can investigate and leave each prepared opening without a provi
     for (const phase of ["opening","travel","investigate"]) {
       const travel=phase==="travel";
       const decision=(await read()).play.session.decision!;
-      if (phase==="opening") assert.equal(new Set(decision.suggestions).size,4,entry.title);
+      if (phase==="opening") {
+        assert.equal(host.state.play.session.disruptiveActions,"guided");
+        assert.equal(new Set(decision.suggestions).size,4,entry.title);
+        assert.equal(decision.suggestionSkills,undefined);
+      }
       if (phase==="travel") assert.ok(decision.suggestions.some(s=>s.startsWith("Study the ")),entry.title);
       assert.deepEqual(decision.rotation?.waitingFollowerIds,[]);
       const destination=decision.suggestions.findIndex(s=>s.startsWith("Travel to "));
@@ -65,7 +69,13 @@ test("four seats can investigate and leave each prepared opening without a provi
           split.plan!.mainStory.milestones[0].skillChallenges![0].commands![0],decision.suggestions[destination],
         ]);
         for(const id of split.play.session.decision!.playerIds)
-          assert.deepEqual((await api<TableState>("GET","/api/table",tokens.get(id))).play.session.decision?.suggestions,options);
+        {
+          const menu=(await api<TableState>("GET","/api/table",tokens.get(id))).play.session.decision!;
+          assert.deepEqual(menu.suggestions,options);
+          assert.deepEqual(menu.suggestionSkills,[null,null,"perception",null]);
+          assert.ok(!("suggestionChecks" in menu));
+        }
+        assert.equal((await api<TableState>("GET","/api/table",tokens.get(follower))).play.session.decision?.suggestionSkills,undefined);
         assert.equal((await api<TableState>("GET","/api/table",tokens.get(follower))).play.session.decision?.question,null);
         const catchUp=split.play.session.decision!;
         for(const id of catchUp.playerIds)

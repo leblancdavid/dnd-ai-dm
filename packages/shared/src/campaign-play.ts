@@ -512,7 +512,7 @@ export const STORY_LANGUAGE_LABELS: Record<StoryLanguage, string> = {
   children: "Children",
 };
 
-export const DisruptiveActionsSchema = z.enum(["consequences", "redirect"]);
+export const DisruptiveActionsSchema = z.enum(["consequences", "redirect", "guided"]);
 export type DisruptiveActions = z.infer<typeof DisruptiveActionsSchema>;
 export const DEFAULT_DISRUPTIVE_ACTIONS: DisruptiveActions = "consequences";
 
@@ -686,6 +686,8 @@ export type PlayerDecisionView = {
   question: string | null;
   suggestions: string[];
   suggestionIndices?: number[];
+  /** Aligned with visible choices only. Keep check DCs and reasons server-side. */
+  suggestionSkills?: (Skill | null)[];
   ownAnswer?: { text: string; private: boolean; passedByHost: boolean };
   automatic?: true;
   scene?: string;

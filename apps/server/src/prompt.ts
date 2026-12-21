@@ -242,6 +242,7 @@ const storyDetailGuidance: Record<StoryDetail, string> = {
 
 
 const disruptiveActionGuidance: Record<DisruptiveActions, string> = {
+  guided: "Outside combat, players can only choose offered actions, wait or pass. Provide concrete selectable next steps, including usable puzzle controls, clarification choices and travel when available. Never require typing or ask players to invent a command. Put planned checks in suggestionChecks; the table displays the skill. Keep combat choices unrestricted.",
   consequences: "Allow unexpected choices, including unprovoked aggression toward NPCs, and resolve them with proportionate consequences in the scene. Give the rest of the party room to respond.",
   redirect: "Decline unprovoked attacks on bystanders and attempts to deliberately sabotage fellow heroes or take away their agency. State the table boundary briefly, leave the blocked action unperformed, and offer nearby alternatives. Do not roll or start combat for the blocked action. Allow unusual plans and legitimate self-defense.",
 };

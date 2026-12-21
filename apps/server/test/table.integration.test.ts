@@ -1239,6 +1239,7 @@ describe("campaign plans and session decisions", () => {
     assert.equal((await api("PATCH","/api/table/story-detail",{token:copy,body:{storyDetail:"rich"}})).status,200);
     await startSession(copy);
     const rich=await table(copy);
+    assert.equal(rich.play.session.disruptiveActions,"guided");
     assert.ok(rich.messages[0].content.includes("In the high mountains"));
     assert.ok(rich.messages[0].content.length>concise.messages[0].content.length);
     assert.deepEqual(rich.play.session.decision?.suggestions,concise.play.session.decision?.suggestions);
@@ -1249,6 +1250,10 @@ describe("campaign plans and session decisions", () => {
       levelRange:{min:3,max:3},partyRange:{min:2,max:2},storyLanguage:"children",decisionLeaderLimit:"all"}});
     assert.equal(created.status,200,JSON.stringify(created.body));
     const host=created.body as SessionResponse;
+    assert.equal(host.state.play.session.disruptiveActions,"guided");
+    // This route exercises a typed destination when the travel option isn't on the menu.
+    assert.equal((await api("PATCH","/api/table/disruptive-actions",{
+      token:host.token,body:{disruptiveActions:"consequences"}})).status,200);
     const tokens:string[]=[];
     for(const name of ["Ada","Ben"]) {
       const joined=await api("POST","/api/join",{body:{name,code:host.state.campaign.joinCode}});

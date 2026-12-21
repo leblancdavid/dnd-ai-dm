@@ -94,8 +94,23 @@ Aim for four distinct actions in open exploration. The investigation can
 include harmless local details with no check or plot reward. `explorationMenu`
 can append unspent prepared leads without changing existing suggestion indices.
 Keep timed, targeted and witness-restricted options intact. `DecisionPrompt`
-uses Wait here, Pass and custom input to fill short group menus after filtering;
+uses Wait here, Pass and, when enabled, custom input to fill short group menus after filtering;
 these remain separate answer types so they cannot grant travel consent.
+
+**Player actions outside combat** uses the saved `disruptiveActions` field.
+`campaign-lobby.ts` applies the catalog's `guided` default at creation only.
+Keep existing settings through restarts and imports. `collectDecisionAnswer`
+checks the current mode even for stale clients; already accepted answers
+stand. Host requests, rolls and combat have separate controls. An empty
+automatic group prompt gets safe observation and discussion options in guided
+mode. Supply concrete suggestions for puzzles and clarifications since players
+cannot type a solution in this mode.
+
+`playView` derives `suggestionSkills` from the same filtered index list as
+the visible options. Only a planned skill is public. Never expose the DC,
+reason, hidden options or future results. Keep the annotation separate from
+the submitted command so prepared actions still match. See the guided actions
+test in `live-character.spec.ts` for a mid-prompt switch and filtered indices.
 
 `story-narration.ts` varies the public introduction, atmosphere and reactions
 without changing an action receipt. Only a resolved observation can add its

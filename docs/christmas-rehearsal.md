@@ -62,8 +62,10 @@ mix of heroes. Use a fresh campaign each time.
    combat, even if the party wins. Check that everyone is comfortable with
    that possibility before starting.
 3. Start the clock with the opening narration. Give each person a chance to
-   describe an idea before the group acts. Suggestions and custom actions
-   are both available. To travel, choose the same destination or follow
+   describe an idea before the group acts. New Christmas tables start with
+   **Suggested actions only**. Check that a planned roll shows its skill on
+   the button. To try a custom action, change **Settings → Player actions
+   outside combat**. To travel, choose the same destination or follow
    someone going there.
 4. Ask different players to repeat what they heard about the puzzle. Let the
    group explain its reasoning before committing. Avoid supplying a solution.

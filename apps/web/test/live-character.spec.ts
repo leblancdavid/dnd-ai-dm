@@ -2978,6 +2978,54 @@ test("public dice survive refresh and rejected private actions stay off the stre
   await expect(overlay).toBeHidden();
 });
 
+test("guided actions block drafts and preview only the offered skill after audience filtering",async({page,request,context})=>{
+  await context.addInitScript(()=>localStorage.setItem("lorekeeper.readAloud","off"));
+  const host=await json<SessionResponse>(await request.post("/api/campaigns",{data:{setting:"A harbor",tone:"quiet"}}));
+  const headers={authorization:`Bearer ${host.token}`};
+  const players:SessionResponse[]=[];
+  for(const name of ["Ada","Ben"]) {
+    const player=await json<SessionResponse>(await request.post("/api/join",{data:{name,code:host.state.campaign.joinCode}}));
+    await json(await request.post("/api/table/characters",{headers:{authorization:`Bearer ${player.token}`},
+      data:{name,className:"fighter",ancestry:"Human"}}));
+    players.push(player);
+  }
+  const auth={authorization:`Bearer ${players[0].token}`};
+  await json(await request.patch("/api/table/session",{headers,data:{status:"active"}}));
+  await json(await request.post("/api/table/decisions",{headers,data:{
+    playerId:null,question:"What do you check at the docks?",suggestions:["Lift the gate","Read the sign","Study the pier"],
+    suggestionAudiences:[[players[1].state.me.id],null,null],
+    suggestionChecks:[{skill:"athletics",dc:15,reason:"Raise the gate."},null,{skill:"perception",dc:10,reason:"Private check reason."}]}}));
+  await openTable(page,players[0]);
+  const prompt=page.getByRole("region",{name:"What do you check at the docks?"});
+  const check=prompt.getByRole("button",{name:/Study the pier/});
+  await expect(check).toContainText("Perception check required");
+  await expect(prompt.getByRole("button",{name:/Read the sign/})).not.toContainText("check required");
+  await prompt.getByRole("button",{name:"Choose my own action"}).click();
+  await expect(prompt.locator("textarea")).toBeVisible();
+  const control=await context.newPage();
+  await control.addInitScript(()=>localStorage.removeItem("lorekeeper.sessions.v1"));
+  await openTable(control,host);
+  await control.getByRole("tab",{name:"Settings"}).click();
+  const mode=control.getByLabel("Player actions outside combat");
+  await mode.selectOption("guided");
+  await expect(prompt.locator("textarea")).toHaveCount(0);
+  await expect(prompt.getByText("Character actions",{exact:true})).toHaveCount(0);
+  await expect(prompt.getByText("Choose my own action")).toHaveCount(0);
+  const menu=(await json<TableState>(await request.get("/api/table",{headers:auth}))).play.session.decision!;
+  expect(menu.suggestionSkills).toEqual([null,"perception"]);
+  expect(menu.suggestionIndices).toEqual([1,2]);
+  expect(JSON.stringify(menu)).not.toMatch(/athletics|Private check reason|"dc"|suggestionChecks/);
+  const url=`/api/table/decisions/${menu.id}/answer`;
+  expect((await request.post(url,{headers:auth,data:{kind:"custom",content:"Inspect the rails"}})).status()).toBe(409);
+  await mode.selectOption("redirect");
+  await expect(prompt.getByText("Choose my own action")).toBeVisible();
+  await mode.selectOption("guided");
+  await expect(prompt.getByText("Choose my own action")).toHaveCount(0);
+  const posted=page.waitForRequest(r=>r.url().endsWith(url));
+  await check.click();
+  expect((await posted).postDataJSON()).toMatchObject({kind:"suggestion",index:2});
+});
+
 test("shared split narration announces an inspection before the roll and reads its result",async({page,request})=>{
   const host=await json<SessionResponse>(await request.post("/api/campaigns",{data:{setting:"A riverside inn",tone:"quiet"}}));
   const headers={authorization:`Bearer ${host.token}`};
