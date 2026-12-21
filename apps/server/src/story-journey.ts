@@ -10,6 +10,7 @@ import { blockedStations, moveCargo } from "./story-route";
 import { emptyMemory, guidedRecovery, openAction, settledPuzzles, superseded, witnessTravel } from "./story-state";
 import { arrivalBrief } from "./turn-brief";
 import { writtenClue } from "./story-puzzles";
+import { guardedMenu } from "./story-options";
 
 type Intent={playerId:string;text:string;plannedCheck?:unknown;operation?:unknown};
 type Follow={playerId:string;leaderId:string|null};
@@ -304,7 +305,7 @@ export function firstArrival(play:CampaignPlay,seats:string[],recap:ReturnType<t
   const together=sources.length===2 && published.length===2 && leads.length<2 &&
     !authoredCheck(plan,area.id,pair) && writtenClue(stations[0],pair,"Reader")?.second;
   const suggestions=[...new Set([...(together ? [pair] : []),...sources,...leads])].slice(0,4);
-  if (!suggestions.length) return;
+  if (!suggestions.length) return guardedMenu({plan,here:area.id,memory,settled});
   return {playerId:null,question:recap?.question ?? `What do you investigate first at ${area.name}?`,
     suggestions,suggestionChecks:suggestions.map(()=>null)};
 }

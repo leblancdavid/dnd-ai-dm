@@ -58,6 +58,9 @@ test("a physical receipt may follow completed speech but cannot be borrowed from
   const result="Ben catches the crate.";
   for(const [left,right] of [["“","”"],['"','"']]) {
     const speech=`The sailor says, ${left}Look out! The tide is rising!${right}`;
+    const reading=`Ada studies the sign. It says, ${left}Keep clear.${right}`;
+    assert.equal(assertedEvidence(`${reading} ${result}`,reading),true);
+    assert.equal(assertedEvidence(`${reading} ${result}`,`Keep clear.${right}`),false);
     assert.equal(assertedEvidence(`${speech}\n\n${result}`,result),true);
     assert.equal(assertedEvidence(`The sailor says, ${left}Look out! ${result} Or so I hope.${right}`,result),false);
     assert.equal(assertedEvidence(`The sailor reads aloud, ${left}Look out!${right} ${result}`,result),false);

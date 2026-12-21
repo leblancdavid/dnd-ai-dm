@@ -274,6 +274,24 @@ export function passageDecision(terms: Terms, round: SkillCheckRound, actors: st
   }
   // Keep action indices stable but narrate the grant last, so an individual's
   // failed attempt cannot revoke permission obtained by a companion.
+  if(bound && actions.length>1 && actions.every(a=>a.text===`Ask the ${terms.defenders} for passage`) &&
+      new Set(actors).size===actions.length && results.length===actions.length) {
+    const paragraphs:string[]=[];
+    for(const status of ["failure","success"] as const) {
+      const group=outcomes.filter(o=>o.status===status);
+      if(!group.length) continue;
+      if(group.length===1) { paragraphs.push(group[0].quote); continue; }
+      const together=group.map(o=>o.action);
+      const speakers=new Intl.ListFormat("en").format(together.map(i=>actors[i]));
+      const reply=status==="success" ? passageConcession(terms.defenders) :
+        `The ${terms.defenders} refuse ${refused?"passage":"their appeal"}.`;
+      const quote=`${speakers} ask the ${terms.defenders} for passage. ${reply}`;
+      if(quote.length>400) return;
+      for(const o of group) Object.assign(o,{quote,together});
+      paragraphs.push(quote);
+    }
+    return {outcomes,refused,text:paragraphs.join("\n\n")};
+  }
   const grant=outcomes[grantingAction];
   const spoken=[...outcomes].sort((a,b)=>Number(a===grant)-Number(b===grant));
   return {outcomes, refused, text:spoken.map(o=>o.quote).join("\n\n")};

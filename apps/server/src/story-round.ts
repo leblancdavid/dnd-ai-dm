@@ -387,13 +387,21 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
   if (snapshot.actions?.some(r=>r.location===area.name && openAction(r))) return;
   const decisions:Decision[]=[];
   let inspection:Decision|undefined;
+  const checked=actions.flatMap((a,i)=>results.some(r=>r.playerId===a.playerId)?[i]:[]);
+  // Compile a shared observation separately from parallel, unrolled leads.
+  // Map the local citations back to the original seats, even for A/B/A.
+  const sharedRolls=checked.length>1 && checked.length<actions.length && results.length===checked.length &&
+    checked.every(i=>actions[i].text===actions[checked[0]].text && actions[i].plannedCheck?.skill==="perception" &&
+      actions[i].suggestionIndex!==undefined && !actions[i].operation) ?
+    recordedOutcomes(plan,areaId,{actions:checked.map(i=>actions[i]),results},checked.map(i=>names[i])) : undefined;
+  if(results.length>1 && !sharedRolls) return;
   for (const [action,a] of actions.entries()) {
     const roll=results.find(r=>r.playerId===a.playerId);
     const task=authoredCheck(plan,areaId,a.text);
     // A physical task can run beside explicitly independent public leads.
     // Never infer independence from a successful roll or a different noun.
     const parallel=roll && task?.commands?.some(c=>normalize(c)===normalize(a.text)) &&
-      actions.every(other=>other===a || task.parallelObservations?.some(c=>normalize(c)===normalize(other.text)) &&
+      actions.every((other,i)=>other===a || sharedRolls && checked.includes(i) || task.parallelObservations?.some(c=>normalize(c)===normalize(other.text)) &&
         area.observations?.some(o=>!o.requires && (o.publicIntroduction || o.publicReply ||
           ["read","inspect"].includes(o.kind ?? "inspect")) && o.commands?.some(c=>normalize(c)===normalize(other.text))));
     if (accessChallenge(plan,areaId,a.text) ||
@@ -403,9 +411,15 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
     if (roll) {
       // Do not split a shared task into independent successes. All-rolled
       // rounds use recordedOutcomes' compatibility and ordering checks.
-      if (results.length!==1 || !task || !parallel && task!==investigationChallenge(plan,areaId,a.text) ||
+      if (!task || (sharedRolls ? !parallel : !parallel && task!==investigationChallenge(plan,areaId,a.text)) ||
           !roll.challengeId || roll.challengeId!==challengeId(plan,areaId,a.text,task.check) ||
           a.plannedCheck && (a.plannedCheck.dc!==task.check.dc || a.plannedCheck.skill!==task.check.skill)) return;
+      if(sharedRolls) {
+        const row=sharedRolls.outcomes.find(o=>o.action===checked.indexOf(action));
+        if(!row || superseded(memory,row.quote)) return;
+        decisions.push({outcome:{...row,action,together:row.together?.map(i=>checked[i])}});
+        continue;
+      }
       const compiled=recordedOutcomes(plan,areaId,{actions:[a],results:[roll]},[names[action]]);
       if (!compiled || superseded(memory,compiled.effects[0].consequence)) return;
       decisions.push({outcome:{...compiled.outcomes[0],action}});
@@ -440,17 +454,18 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
   // public requests after validating every seat; retain one receipt per seat.
   const leads:Decision[]=[];
   for(const d of decisions) {
+    if(d.outcome.together && d.outcome.together[0]!==d.outcome.action) continue;
     const group=d.fact ? decisions.filter(other=>other.fact===d.fact) : [d];
     if(group.length>1 && (actions.length>2 || d.callback)) {
       if(group[0]!==d) continue;
       const together=group.map(g=>g.outcome.action);
       const first=together[0],request=normalize(actions[first].text);
-      const source=area.observations?.filter(o=>!o.requires && o.finding===d.fact &&
+      const source=area.observations?.filter(o=>witnessedRequirement(snapshot,{areaId,location:area.name,witnesses:audience},o.requires) && o.finding===d.fact &&
         o.commands?.some(c=>normalize(c)===request));
       if(source?.length!==1 || !group.every(g=>!actions[g.outcome.action].operation && normalize(actions[g.outcome.action].text)===request &&
           g.callback?.npc===d.callback?.npc && g.outcome.status==="resolved")) return;
       const [o]=source;
-      if(d.callback ? !(o.publicIntroduction || o.publicReply) : !["read","inspect"].includes(o.kind ?? "inspect")) return;
+      if(d.callback ? !(o.publicIntroduction || o.publicReply || o.kind==="ask" && o.requires) : !["read","inspect"].includes(o.kind ?? "inspect")) return;
       const line=d.outcome.quote;
       if(!line.startsWith(`${names[first]} `) || !line.endsWith(o.finding)) return;
       const phrase=line.slice(names[first].length+1);
@@ -490,7 +505,8 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
     suggestions=[...new Set([primary,...decisions].flatMap(d=>d.prompt?.suggestions ?? []))]
       .filter(s=>!spent.has(normalize(s))).slice(0,4);
     if (!suggestions.length) return;
-    question=`What do you do next at ${area.name}?`;
+    const exit=suggestions.find(s=>s.startsWith("Travel to "));
+    question=exit && suggestions.length===1 ? `Are you ready to leave for ${exit.slice(10)}?` : `What do you do next at ${area.name}?`;
   }
   return {text:leads.map(d=>d.outcome.quote).join("\n\n"),
     prompt:{playerId:null,question,suggestions,suggestionChecks:suggestions.map(()=>null),story}};

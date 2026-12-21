@@ -7,6 +7,23 @@ type Actions = SkillCheckRound["actions"];
 type Results = SkillCheckRound["results"];
 const list = new Intl.ListFormat("en");
 
+// Never break a tie by response order. Older saves may lack numeric totals.
+export function firstObservers(indices:number[],actions:Actions,results:Results) {
+  const scores=indices.flatMap(i=>{
+    const roll=results.find(r=>r.playerId===actions[i].playerId && r.success);
+    return roll?.total===undefined ? [] : [{i,total:roll.total}];
+  });
+  if(scores.length!==indices.length) return [];
+  const best=Math.max(...scores.map(r=>r.total));
+  return scores.filter(r=>r.total===best).map(r=>r.i);
+}
+
+export function discoveryCredit(indices:number[],round:Pick<SkillCheckRound,"actions"|"results">,names:string[]) {
+  const leaders=firstObservers(indices,round.actions,round.results).map(i=>names[i]);
+  if(!leaders.length || leaders.length===indices.length) return "";
+  return `${list.format(leaders)} ${leaders.length===1?"spots":"spot"} it first. `;
+}
+
 // Only group the same public observation in one round. A common skill,
 // object, or verb alone says nothing about shared intent or vantage point.
 export function matchingObservations(actions: Actions) {
@@ -29,7 +46,9 @@ export function matchingObservations(actions: Actions) {
 export function sharedCheck(round: SkillCheckRound, party: Character[], playerId: string,
   check: NonNullable<Actions[number]["plannedCheck"]>, label: string) {
   if (!round.party) return;
-  const group = matchingObservations(round.actions).find(indices =>
+  const passage=round.actions.every(a=>a.operation?.kind==="passage" && a.text===round.actions[0].text &&
+    isDeepStrictEqual(a.operation,round.actions[0].operation) && isDeepStrictEqual(a.plannedCheck,check));
+  const group = passage && round.actions.length>1 ? round.actions.map((_,i)=>i) : matchingObservations(round.actions).find(indices =>
     indices.some(i => round.actions[i].playerId === playerId));
   if (!group) return;
   const actions = group.map(i => round.actions[i]);
@@ -46,7 +65,7 @@ export function sharedCheck(round: SkillCheckRound, party: Character[], playerId
   if (new Set(names).size !== names.length) return;
   const target = actions[0].text.replace(/^(?:I )?(?:look (?:closely )?at|\w+) /i, "")
     .replace(/[.!]$/, "").replace(/^the (?:fine )?details of /i, "");
-  const intro = `${list.format(names)} take a closer look at ${target}.`;
+  const intro = passage ? `${list.format(names)} ask ${target}.` : `${list.format(names)} take a closer look at ${target}.`;
   const others = rollers.filter(r=>r.playerId !== playerId).map(({playerId,characterId})=>({playerId,characterId}));
   return {others, announcement:`${intro} ${others.length === 1 ? "Both of you" : "All of you"}, roll for ${label}.`};
 }
@@ -103,7 +122,9 @@ export function combineFindings(text: string, update: StoryUpdate, round: SkillC
     if (!Object.hasOwn(plural,verb)) continue;
     const predicate = (plural[verb] + body.slice(verb.length)).replace(
       / and (finds|notices|sees|spots|discovers|hears|detects|observes)\b/, (_, v:string) => ` and ${plural[v]}`);
-    const quote = `${list.format(members.map(m => m.name))} ${predicate}`;
+    const names=round.actions.map(a=>party.find(h=>h.playerId===a.playerId)).map(h=>h?characterNarrationName(h,party):"");
+    const credit=discoveryCredit(indices,round,names).trimEnd();
+    const quote = `${list.format(members.map(m => m.name))} ${predicate}${credit ? ` ${credit}` : ""}`;
     if (quote.length > 400) continue;
     const first = Math.min(...members.map(m=>m.paragraph));
     for (const member of members) {

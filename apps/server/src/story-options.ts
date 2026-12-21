@@ -1,4 +1,4 @@
-import type { CampaignPlan, Character, NarrativeMemory, RequestDecisionInput, SkillCheckRound, StoryOperation } from "@dnd/shared";
+import type { CampaignPlan, CampaignPlay, Character, NarrativeMemory, PlayerDecision, RequestDecisionInput, SkillCheckRound, StoryOperation } from "@dnd/shared";
 import { canChooseSuggestion } from "@dnd/shared";
 import { authoredCheck } from "./story-benefits";
 import { preparedRequest, passageTarget, passageTerms } from "./story-passage";
@@ -10,6 +10,16 @@ type Menu=Pick<RequestDecisionInput,"suggestions"|"suggestionAudiences"|"suggest
   operations?:(StoryOperation|null)[];
 };
 type Action=SkillCheckRound["actions"][number];
+
+// A device accepts one operation at a time. Keep checks, movement and
+// independent observations out of the first-response rule.
+export function firstDeviceChoice(play:CampaignPlay,d:PlayerDecision) {
+  return !!play.plan?.prepared && play.session.disruptiveActions==="guided" && !d.scene &&
+    d.playerId===null && !d.targeted && !d.suggestionAudiences && !d.suggestionChecks?.some(Boolean) &&
+    !!d.operations?.some(o=>o?.kind==="device") &&
+    d.suggestions.every((s,i)=>d.operations?.[i]?.kind==="device" || s==="Compare the clues" || s==="Ask for a hint") &&
+    !d.answers.some(a=>a.input.kind==="suggestion" || a.input.kind==="custom");
+}
 type Scene={plan:CampaignPlan; here:string; memory?:NarrativeMemory; party:Character[]; settled:Set<number>};
 
 // Build choices against the world after the preceding turn has committed.

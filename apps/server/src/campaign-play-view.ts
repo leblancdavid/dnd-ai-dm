@@ -1,3 +1,4 @@
+import { firstDeviceChoice } from "./story-options";
 import {
   RULESET,
   campaignConclusion,
@@ -150,6 +151,7 @@ export function playView(play: CampaignPlay, viewerId: string, role: Player["rol
         playerId: decision.playerId,
         playerIds,
         waitingPlayerIds: playerIds.filter((id) => !answered.has(id)),
+        ...(canSeeQuestion && playerIds.length>1 && firstDeviceChoice(play,decision) && {firstChoice:true}),
         rotation: rotation && {
           followerIds: rotation.followerIds,
           waitingFollowerIds: groups.length>1 ? rotation.followerIds.filter((id) => !rotation.choices.some(({ playerId }) => playerId === id)) : [],

@@ -66,6 +66,7 @@ export default function DecisionPrompt({ decision, character, guided, hidden, se
         <div>
           <p className="eyebrow">Your decision</p>
           <h2 id="decision-question" className="decision-question" tabIndex={-1}>{decision.question}</h2>
+          {decision.firstChoice && <p className="muted small">One move at a time. The first player to choose a suggestion acts.</p>}
         </div>
       </div>
       {secondsLeft != null && (

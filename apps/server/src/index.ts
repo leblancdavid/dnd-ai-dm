@@ -380,7 +380,7 @@ import { arrivalBrief, roundBrief } from "./turn-brief";
 import { activePlayMs, setPlayClock } from "./one-off";
 import { availableCover, heroStatus, stabilizationTarget, recordedStabilization, rescueDecision } from "./story-benefits";
 import { actionCheckId, mergeOutcomes, recoverAfterRound, selectedTerms, storyAdjudication, submitStoryRound } from "./story-adjudication";
-import { prepareMenu, currentOption } from "./story-options";
+import { prepareMenu, currentOption, firstDeviceChoice } from "./story-options";
 import { campaignLobby } from "./campaign-lobby";
 import { blockAfterDeath, liveVictory, pendingRelease, releaseDecision, victoryInstruction, withdrawIntent } from "./story-state";
 import { climaxBlock, earlierEncounterHere, storyProgression } from "./story-progression";
@@ -979,7 +979,8 @@ function openDecision(play: CampaignPlay, input: RequestDecisionInput, players: 
     if (followerIds.length) rotation = { followerIds, choices: [] };
     partyPlayerIds = leaders;
   }
-  const world=!rotation && input.suggestions.length && players[0] && optionScene(play,players[0].campaignId);
+  const world=(!rotation || play.plan?.prepared && play.session.disruptiveActions==="guided") &&
+    input.suggestions.length && players[0] && optionScene(play,players[0].campaignId);
   const prepared=world ? prepareMenu(world,input) : undefined;
   const checks=prepared?.suggestionChecks ?? suggestionChecks;
   play.session.decision = {
@@ -4086,7 +4087,7 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
     if (audience && play.session.shareSceneNarration && sharesNarration(play.session)) message.sharedScene=true;
     const area = viewpoint(play.plan,campaignProgress(play).currentAreaId,[],play.session.partyScenes?.[0]).areaId;
     const continued = { ...round, results: [...round.results, { playerId,
-      ...("tool" in check ? { tool: check.tool } : { skill: check.skill }), summary, success: result.check.success,
+      ...("tool" in check ? { tool: check.tool } : { skill: check.skill }), summary, total:result.check.total, success: result.check.success,
       challengeId: skillCheck && play.plan && area && submission ? actionCheckId(play.plan,area,submission,skillCheck) : null }] };
     if (round.actions.some(({ actionId }) => actionId)) {
       const location = viewpoint(play.plan, campaignProgress(play).currentAreaId, [], play.session.partyScenes?.[0]).location;
@@ -4140,6 +4141,12 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
       return reply.code(409).send({error:"The scene has changed. Choose another option or describe a fresh attempt."});
   }
 
+  if(input.kind==="suggestion" && firstDeviceChoice(play,decision)) {
+    // This request and finishDecision run synchronously. Later submissions
+    // carry the old decision ID and cannot move the device a second time.
+    decision.partyPlayerIds=[...decision.answers.map(a=>a.playerId),playerId];
+    delete decision.rotation;
+  }
   decision.answers.push({ playerId, input, ...(hostPass ? { passedByHost: true } : {}) });
   // The final leader may use the entire clock. Give the group choice its own time.
   if (decision.timer && "endsAt" in decision.timer && decisionGroups(decision).length>1)

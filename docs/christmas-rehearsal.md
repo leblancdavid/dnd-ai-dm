@@ -1,5 +1,28 @@
 # Christmas host rehearsals
 
+## Offline suggestion routes
+
+From `apps/server` in PowerShell:
+
+```powershell
+$env:GUIDED_MATRIX='all'
+node --import tsx --test test/suggestion-route.integration.test.ts
+Remove-Item Env:GUIDED_MATRIX
+```
+
+The full run covers nine stories, four durations and four patterns of
+choices at level 3. Without the variable it runs the first story. Every
+exploration action is an index from that player's visible menu. The test
+knows the puzzle solutions so it can check they are reachable. It tests
+identical and related choices, separate and shared readings, and higher,
+tied, mixed and failed Perception rolls. Network requests fail the test.
+
+The API portion ends at the final confrontation prompt. The combat simulator
+then exercises the finale with the table's heroes, and after a victory the
+test checks both offered endings on copies of the saved story. These stages
+do not exercise live combat narration, the browser or the combat-to-story
+handoff. Use live rehearsals to assess comprehension and pacing.
+
 ## Nine ready-to-play stories
 
 Confirm live narration works in a disposable campaign before inviting a

@@ -628,7 +628,10 @@ export function assertedEvidence(spoken:string, quote:string) {
   const outside=before.replace(/“[^“”]*”|"[^"]*"/g,"");
   if (/[“”"]/.test(outside) || before && !/[.!?][”"]?$/.test(before)) return false;
   if (after && !/^(?:[.!?](?:\s|$)|\s)/.test(after)) return false;
-  if (after && !/[.!?]$/.test(quote) && !/^[.!?]/.test(after)) return false;
+  // A complete observation can end with a quoted inscription. Require a
+  // balanced quotation entirely inside the receipt, never a fragment.
+  const quotedEnd=/[.!?][”"]$/.test(quote) && !/[“”"]/.test(quote.replace(/“[^“”]*”|"[^"]*"/g,""));
+  if (after && !quotedEnd && !/[.!?]$/.test(quote) && !/^[.!?]/.test(after)) return false;
   const lead = outside.trimEnd().split(/(?<=[.!?])\s+/).at(-1) ?? "";
   return !nonEvent(`${lead} ${quote}`) && !/^\s*(?:but|however|instead)\b/i.test(after) &&
     !/(?:^|[.!?])\s*(?:(?:the )?(?:whole |entire |first )?(?:scene|paragraph|sequence)|both events|all of (?:this|that)|this|that|it) (?:is|was|were|are) (?:only |just |all )?(?:a |an )?(?:fiction\w*|imagined|hypothetical|rehearsal|story|dream|simulation)\b/i.test(`${quote} ${after}`) &&

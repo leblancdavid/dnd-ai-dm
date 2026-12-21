@@ -771,6 +771,14 @@ export function heardPuzzleFacts(plan:CampaignPlan,index:number,memory:Narrative
   const recorded = new Set(local.flatMap(p=>p.clues.flatMap(line=>{
     if (superseded(memory,line)) return [];
     const facts = line.split(/(?<=[.!?][”"]?)\s+/);
+    // Shared readings alternate an attribution and the exact public fact.
+    // Require the complete sequence in a single witnessed message.
+    if (facts.length===4 && [0,2].every(i=>{
+      const source=facts[i+1].match(/^The ([\p{L} -]+) says /u)?.[1];
+      return source && prepared.has(facts[i+1]) && /^[\p{L} ,’'-]+ reads? the /u.test(facts[i]) &&
+        facts[i].endsWith(` the ${source}.`);
+    }) && readings.some(lines=>lines.some((_,i)=>facts.every((f,j)=>lines[i+j]===f))))
+      return [facts[1],facts[3]];
     const survey=inline && facts.length===1 && spoken.has(line) &&
       line.match(/^At the (first|second|third|fourth)(?: station)?, (.+)$/u);
     const sources=survey && survey[2].replace(/(^|, )(?:a|an|the) (?=[\p{L} -]+ says )/gu,"$1");

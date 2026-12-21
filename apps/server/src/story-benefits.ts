@@ -3,6 +3,7 @@ import { lifeAtZero, stabilizeHero } from "@dnd/rules-engine";
 import { aidRequest, carefulAccess, command, directRequest, helpAndAsk, interpret, matchesAction, rescueCall } from "./story-intent";
 import type { StoryUpdate } from "./story-memory";
 import { groupInspection } from "./moving-items";
+import { discoveryCredit } from "./story-shared-actions";
 
 type Challenge = NonNullable<CampaignPlan["mainStory"]["milestones"][number]["skillChallenges"]>[number];
 
@@ -251,12 +252,15 @@ export function preparedBenefits(plan:CampaignPlan, area:string, actions:SkillCh
   });
   // An authored shared attempt has one physical result, even if the
   // individual checks disagree. Bind every check before changing the cost.
-  if(actions.length>1 && rolls.length===actions.length && effects.length===actions.length &&
-      effects.every(e=>e.id===effects[0].id) && new Set(effects.map(e=>e.playerId)).size===actions.length &&
-      actions.every(a=>!a.operation && a.text===actions[0].text)) {
-    const task=authoredCheck(plan,area,actions[0].text);
+  const attempts=actions.filter(a=>rolls.some(r=>r.playerId===a.playerId));
+  if(attempts.length>1 && rolls.length===attempts.length && effects.length===attempts.length &&
+      effects.every(e=>e.id===effects[0].id) && new Set(effects.map(e=>e.playerId)).size===attempts.length &&
+      attempts.every(a=>!a.operation && a.text===attempts[0].text)) {
+    const task=authoredCheck(plan,area,attempts[0].text);
     const miss=task?.sharedMiss;
-    if(miss && task.commands?.includes(actions[0].text) && /^(catch|study) the [\p{L} -]+$/iu.test(actions[0].text)) {
+    if(miss && task.commands?.includes(attempts[0].text) && /^(catch|study) the [\p{L} -]+$/iu.test(attempts[0].text) &&
+        (attempts.length===actions.length || task.check.skill==="perception" &&
+          actions.every(a=>attempts.includes(a)||task.parallelObservations?.includes(a.text)))) {
       const saved=effects.some(e=>e.success);
       return effects.map(e=>({...e,sharedAttempt:true,consequence:saved && !e.success ? miss : e.consequence}));
     }
@@ -325,7 +329,8 @@ export function recordedOutcomes(plan:CampaignPlan,area:string,round:Pick<SkillC
       const subject=actors.length===1 ? actors[0] : `${actors.slice(0,-1).join(", ")} and ${actors.at(-1)}`;
       const verb=study ? (success ? actors.length===1 ? "studies" : "study" : "cannot study")
         : (success ? actors.length===1 ? "catches" : "catch" : "cannot catch");
-      const quote=`${subject} ${verb} ${target}. ${group[0].consequence}`;
+      const credit=study && success ? discoveryCredit(indices,round,names) : "";
+      const quote=`${subject} ${verb} ${target}. ${credit}${group[0].consequence}`;
       if(quote.length>400) return;
       for(const action of indices) outcomes.push({action,status:success?"success":"failure",quote,
         ...(indices.length>1 && {together:indices})});

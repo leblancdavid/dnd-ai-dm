@@ -586,7 +586,7 @@ const SkillCheckRoundSchema = z.object({
     plannedCheck: PlannedSkillCheckSchema.nullable().optional(),
   })).min(1),
   results: z.array(z.object({ playerId: key, skill: SkillSchema.optional(), tool: ToolProficiencySchema.optional(),
-    summary: z.string(), success: z.boolean().optional(), challengeId: key.nullable().optional() })
+    summary: z.string(), total:z.number().int().optional(), success: z.boolean().optional(), challengeId: key.nullable().optional() })
     .refine(result => Boolean(result.skill) !== Boolean(result.tool), "Record either a skill or a tool.")),
   party: z.boolean(),
   followers: z.array(DecisionFollowSchema).optional(),
@@ -641,7 +641,8 @@ const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: tru
         JSON.stringify(check.check) !== JSON.stringify(first.plannedCheck) ||
         decision.answers.length || playerIds.some(id =>
           check.round.results.some(r => r.playerId === id) ||
-          !check.round.actions.some(a => a.playerId === id && a.suggestionIndex !== undefined && !a.operation && a.text === first.text &&
+          !check.round.actions.some(a => a.playerId === id && a.suggestionIndex !== undefined &&
+            (!a.operation || a.operation.kind==="passage") && JSON.stringify(a.operation)===JSON.stringify(first.operation) && a.text === first.text &&
             JSON.stringify(a.plannedCheck) === JSON.stringify(first.plannedCheck)))) return false;
   }
   return (!decision.suggestionChecks?.length || decision.suggestionChecks.length === decision.suggestions.length)
@@ -709,6 +710,7 @@ export function canChooseSuggestion(
 }
 
 export type PlayerDecisionView = {
+  firstChoice?: boolean;
   id: string;
   playerId: string | null;
   playerIds: string[];

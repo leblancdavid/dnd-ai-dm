@@ -33,7 +33,7 @@ import { finishRecoveryClock } from "./recovery-spells";
 import { expireExplorationWildShape } from "@dnd/rules-engine";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const dbFile = env.dbPath
+const dbFile = env.dbPath === ":memory:" ? ":memory:" : env.dbPath
   ? path.resolve(process.cwd(), env.dbPath)
   : path.resolve(here, "../../../data/lorekeeper.db");
 

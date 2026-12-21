@@ -9,7 +9,7 @@ import { clauses, equipmentOffer, namedTool, openingHandoff, permissionFor } fro
 import { clueDecision, puzzleQuestion, socketDecision, writtenClue } from "./story-puzzles";
 import { informationRound, proofFor, type InspectionProof } from "./story-round";
 import { blockedStations, preparedPassageGrant, travelObstacle, travelParty } from "./story-route";
-import { currentOption, preparedAppeal } from "./story-options";
+import { currentOption, passageOption, preparedAppeal } from "./story-options";
 import { checkDisposition, controlSnapshot, copyWithdrawalPattern, decisionKey, deferredRetry, journeyOffer, journeyOptions, openAction, pendingDecision, preparedRelease, proposedTripText, superseded, unverifiedEnding, withdrawIntent } from "./story-state";
 
 type Action=SkillCheckRound["actions"][number] & {characterId:string};
@@ -275,8 +275,15 @@ function sharedReadings({plan,area,actions,memory,settled}:LocalRound,names:stri
         plan.preparation?.branches?.some(b=>matchesAction(a.text,b.commands)))) return;
   const {p,index}=sites[0],sources=p.writtenSources;
   const question=puzzleQuestion(p);
-  if(!question || !sources?.length || settled.has(index) || blockedStations(plan,memory,settled).has(index) ||
-      memory.puzzles.some(m=>m.index===index && m.clues.length)) return;
+  if(!question || !sources?.length || settled.has(index) || blockedStations(plan,memory,settled).has(index)) return;
+  const priorClues=memory.puzzles.filter(m=>m.index===index && m.clues.length);
+  const singleSource=sources.length===2 && actions.every(a=>a.suggestionIndex!==undefined && a.text===actions[0].text) &&
+    sources.find(s=>actions[0].text===`Read the ${s}`);
+  const otherSource=singleSource && sources.find(s=>s!==singleSource);
+  const other=otherSource && writtenClue(p,`Read the ${otherSource}`,"Reader");
+  if(priorClues.length && (!other || priorClues.length!==1 || priorClues[0].outcome ||
+      !witnesses.every(id=>priorClues[0].witnesses.includes(id)) ||
+      priorClues[0].clues.length!==1 || priorClues[0].clues[0]!==other.finding || superseded(memory,other.finding))) return;
   const prior=memory.actions?.filter(r=>!actions.some(a=>a.actionId===r.actionId && a.playerId===r.playerId &&
     a.text===r.intent && r.location===area.name && r.status==="pending" && !r.check && !r.evidence &&
     !r.pendingCommand && !r.steps?.length && r.witnesses?.length===witnesses.length && witnesses.every(id=>r.witnesses!.includes(id))));
@@ -316,9 +323,14 @@ function sharedReadings({plan,area,actions,memory,settled}:LocalRound,names:stri
     (clue ? clues : paragraphs).push(quote);
     for(const action of together) outcomes.push({action,status:"resolved",quote,...(together.length>1 && {together})});
   }
-  const quote=clues.join(" ");
-  if(remaining.size || !quote || quote.length>400) return;
+  // When everyone chose just one document, only record that source. The
+  // second reading must still be selected before offering a deduction.
+  const isolated=other && writtenClue(p,actions[0].text,names[0]);
+  const quote=isolated ? isolated.finding : clues.join(" ");
+  if(remaining.size && !isolated || !quote || quote.length>400) return;
   const story:StoryUpdate={outcomes:outcomes.sort((a,b)=>a.action-b.action),fact,puzzle:{index,kind:"clue",quote}};
+  if(isolated && other && !priorClues.length) return {text:clues.join(" "),prompt:{playerId:null,
+    question:`What does the ${other.target} say?`,suggestions:[`Read the ${other.target}`],suggestionChecks:[null],story}};
   const choice=clueDecision(p);
   const suggestions=choice?.suggestions ?? ["Compare the clues","Examine the controls"];
   return {text:[...paragraphs,...clues].join("\n\n"),prompt:{playerId:null,question:choice?.question ?? question,story,
@@ -695,10 +707,14 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
     }
     if (results.some(r=>r.challengeId?.startsWith("passage:"))) {
       const batch=preparedPassageGrant(plan,area.id,memory,settled,round,names,witnesses);
+      const exit=batch && !batch.refused && passageOption({plan,here:area.id,memory,settled})?.terms.to;
+      const destination=exit && plan.areas.find(a=>a.id===exit && plan.routes.some(r=>
+        r.from===area.id && r.to===exit && r.partyTravelMinutes));
       if (batch && valid(batch.text,{outcomes:batch.outcomes})) return shared(batch.text,
         batch.refused ? "The way is still blocked. Do you confront the defenders or step back?" :
           "Do you take the open route or stay here a little longer?",
-        batch.refused ? ["Confront the opposition","Step back for now"] : ["Check the way ahead","Look around"],batch.outcomes);
+        batch.refused ? ["Confront the opposition","Step back for now"] :
+          [destination ? `Travel to ${destination.name}` : "Check the way ahead","Look around"],batch.outcomes);
     }
     if (memory && results.length<actions.length) {
       const batch=informationRound(plan,area.id,memory,round,names,witnesses);

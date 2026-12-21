@@ -10,8 +10,9 @@ export function routeCombat(plan:CampaignPlan,heroes:Character[],difficulty:Camp
     fightPatrol:boolean,cover:boolean,review=false,attemptMedicine=false,protectMission=false) {
   const final=plan.mainStory.climax?.encounterIndex;
   const fights=plan.oneOffRoute?.filter(b=>b.kind==="combat").map(b=>b.index);
-  if(final===undefined || fights?.length!==2 || fights[1]!==final || fights[0]===final)
-    throw Error("Expected a patrol followed by a finale");
+  if(final===undefined || fights?.at(-1)!==final ||
+      !(fights.length===1 && !fightPatrol || fights.length===2 && fights[0]!==final))
+    throw Error("Expected a finale and, when requested, a preceding patrol");
   let party:readonly Character[]=heroes;
   function fight(index:number,halfCover:boolean,battleSeed:number) {
     const encounter=plan.encounters[index];

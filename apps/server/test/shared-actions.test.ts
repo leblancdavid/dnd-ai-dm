@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { SkillCheckRound } from "@dnd/shared";
 import { BENCHMARK_PARTY, benchmarkParty } from "../src/combat-benchmark-party";
-import { combineFindings, sharedCheck, shareDiscoveries } from "../src/story-shared-actions";
+import { combineFindings, firstObservers, sharedCheck, shareDiscoveries } from "../src/story-shared-actions";
 import { storyAdjudication } from "../src/story-adjudication";
 import { emptyMemory } from "../src/story-state";
 
@@ -40,6 +40,20 @@ test("matching inspectors use one request and one verified finding around anothe
   const facts:string[]=[];
   shareDiscoveries(combined.text,combined.update,round,party,seats,false,f=>facts.push(f));
   assert.deepEqual(facts,[combined.update.outcomes[0].quote]);
+});
+
+test("a higher final total earns discovery credit regardless of submission order",()=>{
+  const scored=structuredClone(round);
+  scored.results[0].total=20;
+  scored.results[1].total=12;
+  for(const results of [scored.results,[...scored.results].reverse()]){
+    assert.deepEqual(firstObservers([0,2],round.actions,results),[2]);
+    const combined=combineFindings(text,update,{...round,results},party);
+    assert.ok(combined?.text.includes("Tobin spots it first."));
+  }
+  scored.results[1].total=20;
+  assert.deepEqual(firstObservers([0,2],round.actions,scored.results),[0,2]);
+  assert.deepEqual(firstObservers([0,2],round.actions,round.results),[]);
 });
 
 test("keep different rolls, clues, and personal choices separate",()=>{

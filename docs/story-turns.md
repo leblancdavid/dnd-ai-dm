@@ -248,7 +248,25 @@ Keep individual outcomes even when a single paragraph cites several actions.
 Revalidate any rewritten paragraph before publication. Verified spoken facts
 and information-bearing results use `recordCharacterKnowledge` to include
 present followers and unsuccessful observers. Shared audio grants no knowledge.
+Keep the final modified total with the roll. Among successful observers
+the highest total earns first credit; ties share it. When an old save lacks
+totals, keep collective credit. Identical prepared appeals for passage can
+also roll together. Only one concession opens the route.
 See `shared-actions.test.ts` and `opening-round.integration.test.ts`.
+
+For guided device menus `firstDeviceChoice` in `story-options.ts` marks
+one shared move. The first eligible player to select a suggestion closes
+that decision immediately. Wait and pass leave the choice to the others.
+Revalidate the saved operation before accepting it. A late click with the
+old decision ID cannot operate the next control. Reading clues, rolling
+checks and choosing travel destinations retain separate responses.
+
+When three investigations leave only an exit, `informationRound` asks
+about that destination. Repeating the previous question verbatim can cause
+`repeatsAnsweredDecision` to reject an otherwise valid round. A duplicate
+follow-up requires the whole audience to have witnessed the prerequisite
+before this round. For a guided route regression, see
+[Christmas rehearsals](christmas-rehearsal.md#offline-suggestion-routes).
 
 For a united guided party, `guidedRetryMenu` can add an exact retry beside
 withdrawal when the owner, location, audience and untouched request still

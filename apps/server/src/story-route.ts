@@ -205,7 +205,17 @@ export function recordPassage(plan:CampaignPlan,memory:NarrativeMemory,area:stri
     // the authorized effect a second time from creative dialogue.
     const terms=passageTerms(plan,index);
     if (operation?.kind==="passage" || terms && preparedRequest(plan,terms,text)) {
-      if (!actors || passageReceipt(plan,area,memory,settled,round,i,actors[i],witnesses)!==action.evidence) continue;
+      if (!actors) continue;
+      if (passageReceipt(plan,area,memory,settled,round,i,actors[i],witnesses)!==action.evidence) {
+        // A joint concession must match every recorded speaker and roll.
+        const batch=preparedPassageGrant(plan,area,memory,settled,round,actors,witnesses);
+        const grant=batch?.outcomes.find(o=>o.status==="success");
+        if(!batch || !grant || grant.action!==i || grant.quote!==action.evidence ||
+            !batch.outcomes.every(o=>memory.actions?.some(r=>r.actionId===round.actions[o.action].actionId &&
+              r.playerId===round.actions[o.action].playerId && r.status===o.status && r.evidence===o.quote &&
+              r.check===round.results.find(d=>d.playerId===r.playerId)?.summary.slice(0,400) &&
+              witnesses.every(id=>r.witnesses?.includes(id))))) continue;
+      }
       (memory.passages??=[]).push({...edge,grant:{actionId,playerId,quote:action.evidence,witnesses:[...witnesses]}});
       return;
     }
