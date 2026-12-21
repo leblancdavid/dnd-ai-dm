@@ -20079,12 +20079,13 @@ it("waits for the host and delivers the opening and resume to connected players"
     assert.equal(play.session.number, 1);
     assert.equal(play.openingArea?.name, "Drowned Lantern");
     const { message } = await nextEvent(reader, "message");
-    assert.match(message.content, /^\*\*The world\*\*[\s\S]*\*\*Opening scene\*\*[\s\S]*Marsh Hero 0, an Elf ranger[\s\S]*Marsh Hero 1, an Elf ranger[\s\S]*There's soup if you'd like it/);
+    assert.match(message.content, /^\*\*The world\*\*[\s\S]*\*\*The party\*\*[\s\S]*Marsh Hero 0, an Elf ranger[\s\S]*Marsh Hero 1, an Elf ranger[\s\S]*\*\*Opening scene\*\*[\s\S]*There's soup if you'd like it/);
     assert.ok(message.narration?.length);
     const spoken = message.narration.join("\n");
-    assert.match(spoken, /Drowned Lantern[\s\S]*Marsh Hero 0[\s\S]*Marsh Hero 1[\s\S]*There's soup if you'd like it/);
+    assert.match(spoken, /Marsh Hero 0[\s\S]*Marsh Hero 1[\s\S]*Drowned Lantern[\s\S]*There's soup if you'd like it/);
     assert.doesNotMatch(spoken, /\bbell\b|runs backward|brother/i);
-    assert.match(spoken, /Marsh Hero 0, an Elf ranger\. A green cloak hangs from her shoulders\. She grew up on a ferry\.[\s\S]*Marsh Hero 1/);
+    assert.match(spoken, /Marsh Hero 0, an Elf ranger\. A green cloak hangs from her shoulders\.[\s\S]*Marsh Hero 1/);
+    assert.doesNotMatch(spoken, /She grew up on a ferry/);
     assert.doesNotMatch(spoken, /(^|\n)(The world|Opening scene|The party|The story begins)(\n|$)|A secret past\./i);
   }));
   assert.equal((await table(playerToken)).messages.length, 1);
