@@ -3,8 +3,8 @@ import { z } from "zod";
 import glass from "./adventures/remembered-glass";
 import star, { closeQuartersRosters } from "./adventures/christmas-star";
 import { CHRISTMAS_STORIES } from "@dnd/shared/campaign-templates";
-import { stories } from "./adventures/christmas-stories";
-import { buildOneOff, savedArrangement } from "./one-off-framework";
+import { christmasTheme, stories } from "./adventures/christmas-stories";
+import { buildOneOff, savedArrangement, type AdventureStory, type AdventureTheme } from "./one-off-framework";
 
 type Brief=z.output<typeof NewCampaignSchema>;
 type Definition={
@@ -12,6 +12,9 @@ type Definition={
   rosters:Record<number,Record<number,Record<number,string[]>>>;
   settings:{label:string;detail:string}[];
   moods:{label:string;line:string}[];
+};
+export type AdventureTemplate={
+  title:string;setting:string;tone:string;story:AdventureStory;theme:AdventureTheme;
 };
 const library={
   "remembered-glass":glass,"christmas-star":star,
@@ -32,6 +35,13 @@ const reserves:Record<number,string[][]>={
   7:[lighter,blades,lightest],
   8:[closeQuartersRosters[3][8],lighter,blades,["animated_armor","animated_armor","homunculus"]],
 };
+// Three visible constructs throughout. A seventh hero otherwise faces the
+// same opposition as six. Eight already use the heavier roster by default.
+const pressure=[
+  {players:6,preferredFor:"challenging",monsterKeys:["animated_armor","animated_armor","homunculus"]},
+  {players:7,preferredFor:"standard",monsterKeys:["animated_armor","animated_armor","homunculus"]},
+  {players:7,preferredFor:"challenging",monsterKeys:heavier},
+] as const;
 // Save the largest threat for the finale. A patrol can be passed by
 // persuasion and never receives the finale's reinforcement requirement.
 const patrolRosters=Object.fromEntries(Object.entries(closeQuartersRosters).map(([level,bySize])=>[
@@ -43,9 +53,24 @@ patrolRosters[2][4]=["homunculus","homunculus","homunculus"];
 function definition(entry:typeof PREPARED_ADVENTURES[number],input:Brief):Definition {
   if(!("storyId" in entry)) return library[entry.id];
   const {setting,tone}=CHRISTMAS_STORIES.find(t=>t.id===entry.storyId)!;
-  return {...buildOneOff({title:entry.title,setting,tone,hours:input.oneOffHours ?? entry.hours,
-    alternate:input.alternatePuzzles,story:stories[entry.storyId],finalRoster:finaleRosters,patrolRoster:patrolRosters}),
+  return {...templateDefinition({title:entry.title,setting,tone,story:stories[entry.storyId],theme:christmasTheme},input),
     settings:star.settings,moods:star.moods};
+}
+
+function templateDefinition(template:AdventureTemplate,input:Brief){
+  if(input.length!=="one-off" || !input.oneOffHours || input.levelRange.min!==input.levelRange.max)
+    throw new Error("Choose a one-off duration and a single party level.");
+  return buildOneOff({...template,hours:input.oneOffHours,alternate:input.alternatePuzzles,
+    finalRoster:finaleRosters,patrolRoster:patrolRosters});
+}
+
+/** Compile an unpublished draft with the same roster and parsing checks as
+ * the library. Call prepareAdventure next for route and interaction checks. */
+export function compileTemplate(template:AdventureTemplate,hours:NonNullable<Brief["oneOffHours"]>,level:number,alternate=false){
+  const brief=NewCampaignSchema.parse({setting:template.setting,tone:template.tone,oneOffHours:hours,
+    levelRange:{min:level,max:level},partyRange:{min:2,max:8},storyLanguage:"children"});
+  const source=templateDefinition(template,alternate?{...brief,alternatePuzzles:true}:brief);
+  return {brief,scenario:instantiate(source,brief,true)};
 }
 
 export const flavorSchema=z.object({
@@ -93,10 +118,15 @@ export function edition(input:Brief,scenario:Scenario) {
 function baseAdventure(input:Brief) {
   const id=input.preparedAdventure!;
   const entry=PREPARED_ADVENTURES.find(a=>a.id===id)!;
-  const {scenario:source,rosters,settings,moods}=definition(entry,input);
+  const source=definition(entry,input);
+  const scenario=instantiate(source,input,"storyId" in entry);
+  if (scenario.title!==entry.title) throw new Error("Prepared adventure title differs from its catalog entry.");
+  return {scenario,settings:source.settings,moods:source.moods};
+}
+
+function instantiate({scenario:source,rosters}:Pick<Definition,"scenario"|"rosters">,input:Brief,flexible:boolean){
   // Parsing produces a fresh tree. A table may never mutate the library.
   const scenario=ScenarioSchema.parse(source);
-  if (scenario.title!==entry.title) throw new Error("Prepared adventure title differs from its catalog entry.");
   const {min,max}=input.partyRange;
   for (const [index,e] of scenario.blueprint.encounters.entries()) {
     if (e.kind!=="combat") continue;
@@ -108,13 +138,14 @@ function baseAdventure(input:Brief) {
     };
     e.monsterKeys=roster(min);
     e.prep.partyVariants=Array.from({length:max-min},(_,i)=>({players:min+i+1,monsterKeys:roster(min+i+1)}));
-    if("storyId" in entry && input.levelRange.min===3 && scenario.blueprint.mainStory.climax?.encounterIndex===index) {
+    if(flexible && input.levelRange.min===3 && scenario.blueprint.mainStory.climax?.encounterIndex===index) {
       const options=Array.from({length:max-min+1},(_,i)=>min+i).flatMap(players=>
-        (reserves[players] ?? []).map(monsterKeys=>({players,monsterKeys})));
-      if(options.length) e.prep.reserveRosters=options;
+        (reserves[players] ?? []).map(monsterKeys=>({players,monsterKeys:[...monsterKeys]})));
+      if(options.length) e.prep.reserveRosters=[...options,...pressure.filter(p=>p.players>=min && p.players<=max)
+        .map(p=>({...p,monsterKeys:[...p.monsterKeys]}))];
     }
   }
-  return {scenario,settings,moods};
+  return scenario;
 }
 
 // Reuse the selected flavor, never the original free-form prompt or a new

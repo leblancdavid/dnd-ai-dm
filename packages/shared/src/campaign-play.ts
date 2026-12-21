@@ -146,7 +146,10 @@ const encounterPrep = z.object({
   trigger: detail,
   aftermath: detail,
   partyVariants: z.array(z.object({ players: partySize, monsterKeys: monsterRoster.min(1) })).max(MAX_CAMPAIGN_PLAYERS - 1),
-  reserveRosters:z.array(z.object({players:partySize,monsterKeys:monsterRoster.min(1)})).max(16).optional()
+  reserveRosters:z.array(z.object({players:partySize,monsterKeys:monsterRoster.min(1),
+    preferredFor:z.enum(["standard","challenging"]).optional()
+      .describe("Optional first candidate for a fresh party on this difficulty only. Requires full encounter review."),
+  })).max(16).optional()
     .describe("Optional same-count statistics for unnamed finale opponents, in review order. Preserve their public identities."),
 });
 const puzzle = z.object({

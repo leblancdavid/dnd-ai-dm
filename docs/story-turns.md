@@ -222,6 +222,25 @@ and time from the last clip ending to the next starting (`gapMs`). Filter
 Browser events cannot measure speaker output. Pause and speed updates have no
 new gap. The diagnostic file excludes names, prose, tool arguments and tokens.
 
+For a read-only comparison, from the repository root:
+
+```powershell
+$files = @(Get-ChildItem data/diagnostics/play-*.jsonl | Sort-Object Name | Select-Object -ExpandProperty FullName)
+node --import tsx apps/server/src/playthrough-metrics-cli.ts @files
+```
+
+Supply each day once, including adjacent days for turns crossing midnight.
+The report joins events by campaign hash and turn ID, requires a `start`,
+and groups by run and reporting version. Version 1 starts with the guided
+backup and comparison changes. Older logs have a null version; unvalidated
+turns may have no run. Count a turn rejected once even after multiple
+failed proposals. Compare median and nearest-rank p95 validation times
+for turns with and without logged requests. A missing finish or validation
+is counted separately and contributes no artificial zero. Timeouts here
+are playback timeouts. A truncated JSON line increments `malformed`.
+Logs are best effort; compare similar samples and keep simulation logs
+outside the live directory. See `playthrough-log.test.ts`.
+
 If only later parts were prefetched and no `playback` arrived before
 `timeout`, check for suspended browser audio after a refresh. `voice.ts`
 buffers the first clip while waiting for a gesture. Select **Start narration**

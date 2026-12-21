@@ -42,7 +42,25 @@ export function routeProblem(plan:CampaignPlan) {
 
 type Choice = [lever:string, price:string, result:string, aftermath:string];
 type Speaker = [name:string, role:string, account:string];
+export type AdventureTheme = {
+  sentry:string;
+  passage:string;
+  echoRelease:string;
+  token:string;
+  hazard:{name:string; title:string; warning:string; trigger:string; success:string; setback:string; consequence:string};
+};
+// Constrain each device to clue styles that make sense when read aloud.
+// The key bank still proves uniqueness and that both readings are needed.
+export type AdventureStyle = {
+  crossing:"elimination"|"sequence"|"traces"|"matching";
+  echoes:"sequence"|"testimony";
+  keys:"matching"|"allocation"|"experiment"|"adjacency"|"sequence";
+  sockets:"adjacency"|"allocation"|"elimination"|"traces"|"experiment";
+  post:[name:string,approach:string,atmosphere:string];
+  celebration:[reward:string,missed:string,coda:string];
+};
 export type AdventureStory = {
+  style:AdventureStyle;
   places:[opening:string,investigation:string,finale:string];
   witness:Speaker;
   keeper:Speaker;
@@ -89,7 +107,7 @@ type Encounter=Blueprint["encounters"][number];
 type Roster=Record<number,Record<number,string[]>>;
 type Framework={
   title:string; setting:string; tone:string; hours:OneOffHours; alternate?:boolean;
-  story:AdventureStory; finalRoster:Roster; patrolRoster:Roster;
+  story:AdventureStory; theme:AdventureTheme; finalRoster:Roster; patrolRoster:Roster;
 };
 
 function speaker([name,role,account]:Speaker,areaId:string,motive:string,voice:string) {
@@ -101,7 +119,7 @@ function speaker([name,role,account]:Speaker,areaId:string,motive:string,voice:s
 }
 
 function location(id:string,name:string,description:string,objects:string,goal:string,obstacle:string,evidence:string,departure:string):Area {
-  return {id,name,description,atmosphere:"Cold air carries the sound of distant bells.",
+  return {id,name,description,atmosphere:"Footsteps echo in the distance.",
     geography:{entry:"A level approach allows a return trip.",distances:"Ten feet to the nearest fittings.",elevation:"Level ground.",
       sight:description,concealed:"Anything beyond a closed barrier is out of sight.",objects,hazards:obstacle},
     discovery:evidence,scene:{goal,obstacle,pressure:"Time is short.",evidence,choice:goal,departure,complete:departure,consequence:"Keep spent supplies and changes on return."}};
@@ -110,10 +128,10 @@ function location(id:string,name:string,description:string,objects:string,goal:s
 // Station order follows the pacing table. Use a separate area for the
 // patrol: a puzzle opens its own exit, persuasion opens only the next one.
 const devices=[
-  {device:"crossing",room:"Tile Walk",target:"arch",other:"well",third:"mill",sources:"survey",reasoning:"elimination",spare:"silk banner"},
-  {device:"echoes",room:"Echo Gallery",target:"chime",other:"drum",third:"pipe",sources:"workshop",reasoning:"sequence",spare:"silver whistle"},
-  {device:"keys",room:"Clock Room",target:"bolt",other:"fan",third:"lamp",sources:"workshop",reasoning:"matching",spare:"brass medal"},
-  {device:"sockets",room:"Switch Hall",target:"screen",other:"clock",third:"bell",sources:"correspondence",reasoning:"adjacency",spare:"singing clock"},
+  {device:"crossing",room:"Tile Walk",target:"arch",other:"well",third:"mill",sources:"survey",spare:"silk banner"},
+  {device:"echoes",room:"Echo Gallery",target:"chime",other:"drum",third:"pipe",sources:"workshop",spare:"silver whistle"},
+  {device:"keys",room:"Clock Room",target:"bolt",other:"fan",third:"lamp",sources:"workshop",spare:"brass medal"},
+  {device:"sockets",room:"Switch Hall",target:"screen",other:"clock",third:"bell",sources:"correspondence",spare:"singing clock"},
 ] as const;
 
 // Older saved plans predate catalog IDs. The final device distinguishes
@@ -135,17 +153,24 @@ const stationDetail={
 };
 const release={
   crossing:"Shutters seal the two unused paths.",
-  echoes:"The last note shakes a fringe of snow off the lintel.",
   keys:"With a clunk, the brass bolt slides back.",
   sockets:"A thread of light races along the glass and up the frame.",
 };
 
-export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRoster,patrolRoster}:Framework) {
+export function buildOneOff({title,setting,tone,hours,alternate,story:s,theme,finalRoster,patrolRoster}:Framework) {
   const {route,puzzles:count,encounters}=draftPacing(hours);
   const last=count-1,finalIndex=encounters-1;
   const [start,middle,end]=s.places;
   const [guide,role,account]=s.witness;
   const [keeper,job]=s.keeper;
+  const [post,approach,watch]=s.style.post;
+  const [reward,missed,publicCoda]=s.style.celebration;
+  const {hazard,sentry}=theme;
+  const unique=(values:string[])=>new Set(values.map(v=>v.trim().toLowerCase())).size===values.length;
+  if(!unique([guide,keeper]) || !unique(s.choices.map(c=>c[0])) || !unique(s.mission.actions))
+    throw new Error(`${title}: give each speaker, lever and mission action a distinct name within its group.`);
+  if(!unique([s.lead[0],s.curiosity[0],s.followUp[0],"notice"]))
+    throw new Error(`${title}: duplicate investigation subject can make an opening or follow-up ambiguous.`);
   const cast=[speaker(s.witness,"start",s.quest,s.voices[0]),speaker(s.keeper,"final",s.keeper[2],s.voices[1])];
   const choices=s.choices.map(([lever,price,result,aftermath])=>{
     const command=`Pull the ${lever} lever`;
@@ -157,9 +182,10 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
   const deviceAt=(index:number)=>devices[(finalDevice+4-last+index+(alternate ? 2 : 0))%devices.length];
   const stations=route.map(({kind,index})=>{
     if(kind==="investigation") return {id:"trail",name:middle};
-    if(kind==="combat") return index===finalIndex ? undefined : {id:"patrol",name:"Watch Post"};
+    if(kind==="combat") return index===finalIndex ? undefined : {id:"patrol",name:post};
     return index===last ? {id:"final",name:end} : {id:`station-${index}`,name:index===0 ? middle : deviceAt(index).room};
   }).filter(a=>a!==undefined);
+  if(!unique([start,...stations.map(a=>a.name)])) throw new Error(`${title}: travel requires distinct room names.`);
   const first=stations[0].name;
   const [object,finding,detail,success,failure]=s.lead;
   const trigger=`${finding} The ${detail} may reveal more to a sharp eye.`;
@@ -210,12 +236,12 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
       continue;
     }
     if(id==="patrol"){
-      const setup=`Tin sentries block the exit to ${next.name}. One raises a hand. “${s.patrol}”`;
+      const setup=`${sentry} sentries block the exit to ${next.name}. One raises a hand. “${s.patrol}”`;
       const goal=`Reach ${next.name} by persuasion or victory.`;
-      areas.push(location(id,name,setup,"tin sentries, shields",goal,"The sentries guard the exit.",`Their orders are to stop the ${s.foes}.`,
+      areas.push(location(id,name,setup,`${sentry.toLowerCase()} sentries, shields`,goal,"The sentries guard the exit.",`Their orders are to stop the ${s.foes}.`,
         `Only passage or victory clears the exit to ${next.name}.`));
       fights.push({kind:"combat",areaId:id,setup,objective:goal,monsterKeys:[],alternatives:"Persuade the sentries to allow passage.",
-        prep:{...prep,opponentLabel:"Tin sentry",layout:"close-quarters",challenge:protect,trigger:"Attack the sentries or force their exit.",
+        prep:{...prep,opponentLabel:`${sentry} sentry`,layout:"close-quarters",challenge:protect,trigger:"Attack the sentries or force their exit.",
           passage:{to:next.id,defenders:"sentries",motive:`They fear the ${s.foes} will slip through.`,boundary:"Passage alone, no escort or supplies.",dc:10},
           aftermath:`The exit to ${next.name} is clear.`}});
       continue;
@@ -224,13 +250,14 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
     const d=deviceAt(index);
     const opening=final ? "The screen opens" : `The gate opens to ${next.name}`;
     const purpose=final ? "open the screen" : `open the gate to ${next.name}`;
-    const result=final ? `${opening} and a guard rail rises for cover.` : `${release[d.device]} ${opening}.`;
+    const result=final ? `${opening} and a guard rail rises for cover.` :
+      `${d.device==="echoes"?theme.echoRelease:release[d.device]} ${opening}.`;
     const cost=final ? `${opening} without cover or the extra rescue round and the ${d.spare} breaks.` : `The ${d.spare} breaks and the gate opens to ${next.name}.`;
     const [key,socket,third]=s.symbols;
     const labels=d.device==="crossing" ? {target:s.landmarks[0],other:s.landmarks[1],third:s.landmarks[2]} :
       d.device==="keys" ? {target:key,other:socket,third} :
       d.device==="sockets" ? {target:socket,other:key,third} : {};
-    const puzzle=compileKeyBank(keyBankDraft.parse({...d,...labels,areaId:id,title:`${s.places[0]}: ${d.room}`,crossingSurface:"tiles",purpose,result,
+    const puzzle=compileKeyBank(keyBankDraft.parse({...d,...labels,reasoning:s.style[d.device],areaId:id,title:`${s.places[0]}: ${d.room}`,crossingSurface:"tiles",purpose,result,
       bypass:`Break the ${d.spare}`,cost}));
     puzzle.mechanics!.brokenSpare=d.spare;
     if(!final && d.device==="crossing") puzzle.mechanics!.crossingExit=next.id;
@@ -242,7 +269,7 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
     const feature=final ? `${s.stage}\n\n${keeper}, the ${job}, looks up at the sound of your footsteps. A folded note is tucked into the frame of a closed screen.` :
       `${i===0 ? s.trail : stationDetail[d.device]} A closed gate bars the way to ${next.name}.`;
     const area=location(id,name,`${feature}${tune}${record}${evidence} A spare ${d.spare} sits within reach.`,
-      `${puzzle.setup} ${final ? `note, snow sack, screen, ${s.choices.map(c=>c[0]+" lever").join(" and ")} behind the screen` : "gate"}`,`Use the clues or pay the price to ${purpose}.`,
+      `${puzzle.setup} ${final ? `note, ${hazard.name}, screen, ${s.choices.map(c=>c[0]+" lever").join(" and ")} behind the screen` : "gate"}`,`Use the clues or pay the price to ${purpose}.`,
       puzzle.mechanics!.rule,`Both the ${sources[0]} and the ${sources[1]} can be read freely. ${final ? s.note : record}`,
       final ? "Defeat the opposition before choosing a lever." : `The opened gate leads to ${next.name}.`);
     const options=[`Read the ${sources[0]}`,`Read the ${sources[1]}`];
@@ -260,14 +287,13 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
     areas.push(area);
   }
   const ambient:Record<string,string>={
-    "Watch Post":"Tin heels strike the floor in perfect time. Each step sets the buckles on the sentries’ belts jingling.",
     "Tile Walk":"The soles of your boots squeak on the polished tiles. Your voices sound small beneath the high roof.",
     "Echo Gallery":"Every footstep comes back a little softer. The brass hums against the soles of your boots.",
     "Clock Room":"The smell of clock oil hangs in the air. Even the smallest tick carries from one side of the room to the other.",
     "Switch Hall":"The glass catches your reflections at odd angles. A breath leaves a little cloud on its surface.",
   };
   for(const area of areas) area.atmosphere=area.id==="start" ? s.atmosphere[0] : area.id==="final" ? s.atmosphere[2]
-    : area.name===middle ? s.atmosphere[1] : ambient[area.name] ?? area.atmosphere;
+    : area.id==="patrol" ? watch : area.name===middle ? s.atmosphere[1] : ambient[area.name] ?? area.atmosphere;
   const exploration=areas[hours===1 ? 1 : 0];
   const investigate:Encounter={kind:"exploration",areaId:exploration.id,setup:exploration.description,objective:"Follow the trail.",
     alternatives:"Inspect the evidence or continue without a roll.",monsterKeys:[],prep:{...prep,trigger:`Enter ${exploration.name}.`,aftermath:exploration.scene!.departure}};
@@ -276,7 +302,7 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
   const finale:Encounter={kind:"combat",areaId:"final",setup:opposition,objective:`Defeat the ${s.foes} to reach the levers.`,monsterKeys:[],
     alternatives:"Use any earned cover, focus attacks or fall back.",prep:{...prep,mission:s.mission,opponentLabel:s.foe,layout:"close-quarters",trigger:`After the screen opens: ${escalation}`,
       aftermath:`Both levers are accessible. ${decision}`,challenge:{...protect,teamBonus:{minPlayers:6,byRound:4,
-        reward:"a victory peal rings out!",missed:"The victory bells stay quiet.",publicCoda:"A victory peal echoes down the path."}}}};
+        reward,missed,publicCoda}}}};
   const scenario:Scenario={
     title,setting,tone,premise:s.quest,quest:s.quest,worldIntroduction:s.introduction.join("\n\n"),
     openingScene:s.scene,openingHook:s.hook,
@@ -285,15 +311,15 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
     hooks:[s.quest,s.scene,s.hook],
     blueprint:{environment:setting,openingAreaId:"start",areas,npcs:cast,oneOffRoute:route,
       routes:stations.map(({id},i)=>({from:areas[i].id,to:id,partyTravelMinutes:1,publicArrival:true,
-        description:id==="final" ? s.journey[2] : id==="patrol" ? "Metal heels click in time." :
-          i===0 ? s.journey[0] : i===stations.length-2 ? s.journey[1] : "The passage smells of pine."})),
+         description:id==="final" ? s.journey[2] : id==="patrol" ? approach :
+          i===0 ? s.journey[0] : i===stations.length-2 ? s.journey[1] : theme.passage})),
       encounters:hours===1 ? [investigate,finale] : hours===2 ? [finale,investigate] : [...fights,finale],
       mainStory:{conflict:s.truth,stakes:s.loss,milestones:[{areaId:stations[0].id,objective:s.quest,
         clue:{revelation:s.truth,discovery:s.discovery,fallback:"The keeper can describe what happened if asked."},
         skillChallenges:[{areaId:"start",commands:[study],check,parallelObservations:[ask,read,explore],sharedMiss:`The finer details escape notice.`,
           trigger,success,setback:failure},
-          {areaId:"final",commands:["Secure the snow sack"],trigger:"A snow sack sways beside the screen.",
-            check:{skill:"athletics",dc:10,reason:"Secure the heavy snow sack."},success:"The sack swings safely against the wall.",setback:"Snow dusts the floor, leaving the way clear."}]}],
+          {areaId:"final",commands:[`Secure the ${hazard.name}`],trigger:hazard.warning,
+            check:{skill:"athletics",dc:10,reason:`Secure the heavy ${hazard.name}.`},success:hazard.success,setback:hazard.setback}]}],
         climax:{encounterIndex:finalIndex,decision,routes:choices,payoff:"Show the chosen cost, any broken devices and witnessed changes.",
           requiredBattle:{identities:[`the ${s.foes}`],afterPuzzle:last,solveCover:true,opposition,escalation,
             leverage:"Only solving the last mechanism raises the rail for half cover and buys one extra round for the rescue.",
@@ -313,8 +339,8 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
           leads:[{areaId:"start",source:"notice",clue:s.trace},{areaId:stations[0].id,source:"record",clue:s.record},{areaId:"final",source:"note",clue:s.note}]}],
         history:[{event:s.truth,presentDayImpact:s.scene}],
         developments:[{areaId:"start",trigger:"departure",npc:0,subject:"notice",change:`${guide} pins down the corners of the notice.`}],
-        traps:[{areaId:"final",title:"Snow Shower",warning:"A sack of snow sways beside the screen.",trigger:"Bump the sack.",bypass:"Step around it or secure it.",consequence:"Snow spills over the nearest hat."}],
-        rewards:[{areaId:"final",title:"A Token of Thanks",condition:"Choose a lever after victory.",loot:`${keeper} offers each hero a silver badge.`}]}}
+        traps:[{areaId:"final",title:hazard.title,warning:hazard.warning,trigger:hazard.trigger,bypass:"Step around it or secure it.",consequence:hazard.consequence}],
+        rewards:[{areaId:"final",title:"A Token of Thanks",condition:"Choose a lever after victory.",loot:`${keeper} offers each hero ${theme.token}.`}]}}
   };
   const rosters:Record<number,Roster>={[finalIndex]:finalRoster};
   if(fights.length) rosters[0]=patrolRoster;

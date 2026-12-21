@@ -57,6 +57,53 @@ the large-party result. Compare participation, casualties and rescue
 outcomes separately. This benchmark omits live roster review and player
 deliberation; it cannot estimate enjoyment or session length.
 
+### Expanded template evaluation
+
+Use the [authoring guide](scenario-framework.md) and the expanded
+[suggestion rehearsal](christmas-rehearsal.md#offline-suggestion-routes)
+for current checks. The baseline above predates these changes:
+
+* The Glass blueprint now declares one-minute public connections,
+  actionable readings, and a guardian warning after the station. Both
+  classics reached their confrontation on all six tested paths each.
+* Comparing clues at keys or bells used to leave a guided player with
+  no buttons to commit an answer. Preserve the step and offer controls.
+  A broken spare named before a gate opening used to hide the onward
+  travel action. Check the price and exit in both orders.
+* All 216 flexible routes reached the confrontation, including 36 that
+  deliberately locked every control and 36 that compared evidence at
+  every station. Another 18 stopped at the intended refusal prompt.
+  The flexible run covered 3,251 decision rounds, including refusals.
+  Defeat is allowed in the subsequent simulator. Check both epilogues
+  for every victory and reject a victory menu after a defeat.
+* These checks are deterministic about which clues and operations to
+  select. They cannot establish fairness, enjoyment, real-time duration
+  or success without access to the solution. Compare live sessions with
+  [the diagnostics report](story-turns.md#playthrough-diagnostics).
+
+#### Comparing the fresh-party variants
+
+For a level-three balanced party with cover, no patrol and no optional
+rescue actions, pair seeds 48191–48390. Compare the authored roster with
+the roster accepted by `reviewPreparedRoster` for the same starting
+party. `routeCombat` with review enabled exposes `finale.roster`. For
+this fixed start, review once per size and difficulty and use the accepted
+roster for all 200 simulations. Never reuse this selection for another
+party or after a patrol. Counts below are before → after, out of 200.
+
+| Table | At least one knockdown | Full rescue | All acted | Hero death |
+| --- | ---: | ---: | ---: | ---: |
+| Six, Challenging | 108 → 118 | 179 → 175 | 200 → 191 | 0 → 1 |
+| Seven, Standard | 64 → 77 | 192 → 196 | 200 → 199 | 0 → 0 |
+| Seven, Challenging | 88 → 135 | 180 → 158 | 200 → 200 | 0 → 0 |
+
+All sampled parties won, including the unchanged six-seat Standard and
+eight-seat groups. More knockdowns do not establish better play. Watch
+for missed turns in six-seat Challenging games. Three suits of armor
+failed the live safety review for eight; retain the existing roster.
+These measurements exclude healing between encounters, live narration
+and host intervention. They do not establish the desired loss rates.
+
 ### Repeatable catalog checks
 
 For human testing see [Christmas host rehearsals](christmas-rehearsal.md#nine-ready-to-play-stories).

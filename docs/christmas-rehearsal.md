@@ -6,18 +6,38 @@ From `apps/server` in PowerShell:
 
 ```powershell
 $env:GUIDED_MATRIX='all'
+$env:GUIDED_REPORT=Join-Path $env:TEMP "routes-$(New-Guid).jsonl"
 node --import tsx --test test/suggestion-route.integration.test.ts
-Remove-Item Env:GUIDED_MATRIX
+Get-Content $env:GUIDED_REPORT | ConvertFrom-Json | Group-Object id,result | Format-Table Count,Name
+Remove-Item Env:GUIDED_MATRIX,Env:GUIDED_REPORT
 ```
 
-The full run covers nine stories, four durations and four patterns of
-choices at level 3. Without the variable it runs the first story. Every
-exploration action is an index from that player's visible menu. The test
+`GUIDED_REPORT` is optional. It appends one JSON line per recorded stop.
+Use a fresh file in an existing directory. Rows identify the plan hash,
+duration, arrangement, seat count, pattern and decision count. Flexible
+finale rows add the combat seed, outcome, rounds, mission grade, knockdowns,
+deaths and participation. These are level-three fighter parties on Standard
+using the base roster. A failed assertion can leave an incomplete report;
+require a passing test and check the counts.
+
+The full run covers nine stories, four durations and six patterns of
+choices at level 3. Without the variable it runs the first flexible story.
+Both modes also run the two classics at their minimum and maximum sizes,
+starting with an NPC, reading or direct travel. Those twelve checks end
+at the confrontation prompt. Every exploration action is an index from
+that player's visible menu. The test
 knows the puzzle solutions so it can check they are reachable. It tests
 identical and related choices, separate and shared readings, and higher,
-tied, mixed and failed Perception rolls. Network requests fail the test.
+tied, mixed and failed Perception rolls. Two routes per duration deliberately
+compare the clues at every station or commit a wrong move, step away with
+one seat, and explicitly accept the backup cost with another. On the two
+longer durations a seventh test stops at the refusal menu after everyone
+fails Persuasion. Check those 18 refusals separately from the 216 routes
+to the confrontation. The `split` pattern divides investigations within
+one location. Separate tests cover group travel, reunion and privacy.
+Network requests fail the test.
 
-The API portion ends at the final confrontation prompt. The combat simulator
+For flexible stories the API portion ends at the final confrontation prompt. The combat simulator
 then exercises the finale with the table's heroes, and after a victory the
 test checks both offered endings on copies of the saved story. These stages
 do not exercise live combat narration, the browser or the combat-to-story
@@ -75,7 +95,7 @@ The one-hour target covers the adventure itself. For the first group, try
 level 3 with six players. For the second, try eight players and a different
 mix of heroes. Use a fresh campaign each time.
 
-1. At `#/dm` choose **Ready to play → The Christmas Star That Sneezed**.
+1. At `#/dm` choose **Ready to play → Campaign template → The Christmas Star That Sneezed**.
    Leave the optional flavor blank and choose **Load adventure**. Check the
    player range. Invite players at `#/play` with the join code.
 2. Check **Campaign difficulty** before starting. Use Standard for the first

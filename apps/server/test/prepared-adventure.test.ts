@@ -57,6 +57,8 @@ test("a public route needs a unique adjacent destination and consent on this leg
   const edge=plan.routes.find(r=>r.from===from || r.to===from)!;
   const site=plan.areas.find(a=>a.id===(edge.from===from ? edge.to : edge.from))!;
   const actions=seats.map(playerId=>({playerId,text:`Travel to ${site.name}`}));
+  assert.equal(agreedTravel(play,party,seats,actions)?.ok,true);
+  delete edge.partyTravelMinutes;
   assert.equal(agreedTravel(play,party,seats,actions),undefined);
   edge.partyTravelMinutes=4;
   const solo=actions.slice(0,1);

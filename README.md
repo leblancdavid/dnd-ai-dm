@@ -760,6 +760,8 @@ Auth is a bearer token (or `?token=` for SSE, which cannot set headers).
   coverage, campaign lengths and generation, session continuity, and player actions.
 - [Future play experience](docs/gameplay-and-campaign-plan.md#future-play-experience) — pacing,
   narration, campaign memories, exploration and demo readiness.
+- [Prepared scenario framework](docs/scenario-framework.md) — copy a working
+  template, author clues and consequences, and rehearse multiplayer decisions.
 - [Campaign preparation and replay](docs/campaign-generation.md) — puzzle audits,
   story continuity, recovery, and scripted or live narration evaluation.
 - Optional Postgres persistence.

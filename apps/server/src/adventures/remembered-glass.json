@@ -79,8 +79,8 @@
             "finding": "Frigg rubs her thumb against her apron. \"Our glassworkers need help; Alden can tell you more inside the guildhall.\"",
             "question": "What would you like to ask or examine?",
             "suggestions": [
-              "Ask where to find Alden.",
-              "Look at the chalkboard."
+              "Read the chalkboard",
+              "Travel to Guildhall"
             ]
           },
           {
@@ -96,8 +96,8 @@
             "finding": "Several names on the chalkboard have been rubbed out, leaving empty stalls on the market list.",
             "question": "What interests you about the market preparations?",
             "suggestions": [
-              "Ask Frigg about the empty stalls.",
-              "Offer to wrap glasses."
+              "Ask Frigg about the empty stalls",
+              "Travel to Guildhall"
             ]
           },
           {
@@ -166,8 +166,8 @@
             "finding": "The rack's iron bars ring softly when touched; pale residue has settled into the grain of the nearest shelf.",
             "question": "What would you like to investigate here?",
             "suggestions": [
-              "Ask Alden about his work.",
-              "Look at the washbasin."
+              "Read the work tags",
+              "Travel to Founder's Workshop"
             ]
           },
           {
@@ -197,6 +197,7 @@
           },
           {
             "kind": "read",
+            "onArrival": true,
             "commands": [
               "Read the work tags",
               "Read the work tags by the cooling rack",
@@ -209,8 +210,8 @@
             "finding": "Alden’s tag hangs beside the names of the two absent workers. Each used this shelf on a different day. Nobody from the opposite shelf is missing.",
             "question": "What would you like to compare?",
             "suggestions": [
-              "Ask Alden about the shelves.",
-              "Examine the cooling rack."
+              "Examine the cooling rack",
+              "Travel to Founder's Workshop"
             ]
           }
         ],
@@ -310,12 +311,16 @@
       {
         "from": "courtyard",
         "to": "guildhall",
-        "description": "A broad doorway connects the courtyard and workroom in both directions."
+        "partyTravelMinutes": 1,
+        "publicArrival": true,
+        "description": "Through the broad doorway, the cries of the stallholders give way to the soft clink of glass."
       },
       {
         "from": "guildhall",
         "to": "workshop",
-        "description": "A short north passage follows the service channel to the founder's workshop and back."
+        "partyTravelMinutes": 1,
+        "publicArrival": true,
+        "description": "The north passage narrows. A warm draft stirs the dust at the workshop door."
       }
     ],
     "mainStory": {
@@ -421,6 +426,13 @@
             "the founder's glass guardians"
           ],
           "afterPuzzle": 0,
+          "solveCover": true,
+          "warning": {
+            "text": "A scrape behind the hood sends reflections racing across the ceiling. {count} glass guardians close ranks around the outlet controls. A shout gets no answer.",
+            "question": "Do you face the guardians, read the workshop sign or retreat to the guildhall?",
+            "confront": "Face the glass guardians",
+            "inspect": "Read the workshop sign"
+          },
           "opposition": "The founder's glass constructs attack anyone approaching the outlet controls. Their maker bound them to protect the running apparatus; they cannot understand a request to stand down.",
           "leverage": "Solving the station exposes a sturdy bench from which heroes can approach under cover. Bypassing it destroys the tempering tools and leaves the bench buried in debris. Securing the baffle removes its falling-glass hazard.",
           "escalation": "After the station is settled, if the party delays or tries another path to the controls, the guardians move around the hood and block them. If the heroes abandon the objective, vapor continues reaching the guildhall."

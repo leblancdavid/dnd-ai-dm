@@ -1397,6 +1397,11 @@ test("a public grant or a travelled detour clears only the earlier handoff, neve
   assert.equal(revealedExit(plan,from,1,screen,settled)?.id,to);
   const wedge=station.mechanics!.bypassCost=gate.replace("east gate","path")+", and the wedge breaks.";
   assert.equal(revealedExit(plan,from,1,wedge,settled)?.id,to);
+  station.mechanics!.brokenSpare="brass seal";
+  const priceFirst=station.mechanics!.bypassCost=`The brass seal breaks and the gate opens to ${plan.areas.find(a=>a.id===to)!.name}.`;
+  assert.equal(revealedExit(plan,from,1,priceFirst,settled)?.id,to);
+  assert.equal(revealedExit(plan,from,1,priceFirst.replace("brass seal","bridge"),settled),undefined);
+  delete station.mechanics!.brokenSpare;
   station.mechanics!.proof!.result=`${gate}.`;
   const paid=station.mechanics!.bypassCost=`${gate.replace("east gate","gate")} and the spare line snaps.`;
   assert.equal(revealedExit(plan,from,1,`${gate}.`,settled)?.id,to);

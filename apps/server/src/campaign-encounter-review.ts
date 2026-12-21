@@ -128,14 +128,25 @@ export function reviewPreparedRoster(scenario:Scenario,proposed:readonly NamedMo
       keys.sort().join(",")!==[...encounterMonsters(encounter,size)].sort().join(","))
     return reviewEncounterRoster(scenario,proposed,{oneOffClimax,allowTrim:false});
   const review=(groups:readonly NamedMonsterGroup[])=>reviewEncounterRoster(scenario,groups,{oneOffClimax,allowTrim:false,afterBattle});
+  function candidate(monsterKeys:string[]) {
+    if(monsterKeys.length!==keys.length || !monsterKeys.every(isMonsterKey)) return;
+    const groups=groupKeys(monsterKeys);
+    if(groups.length>MAX_ENCOUNTER_GROUPS || groups.some(g=>g.count>MAX_MONSTERS_PER_GROUP)) return;
+    return review(groups);
+  }
+  // Preference never relaxes the safety or burst checks. Do not promote a
+  // stronger variant when the party has already fought or taken damage.
+  if(!afterBattle && scenario.party.every(h=>h.hp===h.maxHp)) {
+    const preferred=options.find(r=>r.preferredFor && r.preferredFor===scenario.difficulty);
+    const checked=preferred && candidate(preferred.monsterKeys);
+    if(checked?.monsters) return checked;
+  }
   const original=review(proposed);
   if(original.monsters || original.issue!=="unsafe") return original;
-  for(const {monsterKeys} of options) {
-    if(monsterKeys.length!==keys.length || !monsterKeys.every(isMonsterKey)) continue;
-    const groups=groupKeys(monsterKeys);
-    if(groups.length>MAX_ENCOUNTER_GROUPS || groups.some(g=>g.count>MAX_MONSTERS_PER_GROUP)) continue;
-    const result=review(groups);
-    if(result.monsters) return result;
+  for(const {monsterKeys,preferredFor} of options) {
+    if(preferredFor) continue;
+    const result=candidate(monsterKeys);
+    if(result?.monsters) return result;
   }
   return original;
 }

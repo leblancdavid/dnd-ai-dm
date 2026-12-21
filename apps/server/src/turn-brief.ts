@@ -94,11 +94,13 @@ export function revealedExit(plan:CampaignPlan,area:string,index:number,result:s
   const directions=[...result.matchAll(/\b(?:path|way|passage|route|road|track|bridge|stairs|trail|lane|walkway) (?:to|toward|into) (?:the )?([\p{L} ’'-]+?)(?=[.,;!]|$)/giu)];
   const mechanics=plan.preparation.puzzles[index].mechanics;
   const proof=mechanics?.proof?.result;
-  // The backup may shorten "passage door" to "door". Require the same
-  // destination in the actual opening clause before the price.
+  // Prepared backups can name the broken spare before the opening.
+  // Strip only that exact price, never a warning or a second destination.
   const destination=proof && openedDestination(proof);
+  const prefix=mechanics?.brokenSpare && `The ${mechanics.brokenSpare} breaks and `;
+  const opening=prefix && result.startsWith(prefix) ? result.slice(prefix.length) : result.split(/,? and /i)[0];
   const opened=destination && (result===proof || result===mechanics?.bypassCost &&
-    openedDestination(result.split(/,? and /i)[0])===destination) ? destination : undefined;
+    openedDestination(opening)===destination) ? destination : undefined;
   if (opened ? directions.length>1 || directions.length===1 && command(directions[0][1])!==command(opened)
       : directions.length!==1) return;
   const name=command(opened ?? directions[0][1]);

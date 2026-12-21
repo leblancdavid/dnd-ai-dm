@@ -1,11 +1,22 @@
 import type { ChristmasStoryId } from "@dnd/shared/campaign-templates";
 
-import type { AdventureStory } from "../one-off-framework";
+import type { AdventureStory, AdventureTheme } from "../one-off-framework";
+
+export const christmasTheme:AdventureTheme={
+  sentry:"Tin",passage:"The passage smells of pine.",token:"a silver badge",
+  echoRelease:"The last note shakes a fringe of snow off the lintel.",
+  hazard:{name:"snow sack",title:"Snow Shower",warning:"A snow sack sways beside the screen.",
+    trigger:"Bump the sack.",success:"The sack swings safely against the wall.",
+    setback:"Snow dusts the floor, leaving the way clear.",consequence:"Snow spills over the nearest hat."},
+};
 
 // Travel from the wider world to the heroes. Keep secrets out of all three paragraphs.
 // Each choice supplies the price before commitment and the outcome after it.
 export const stories:Record<ChristmasStoryId,AdventureStory>={
   "missing-christmas-star":{
+    style:{crossing:"elimination",echoes:"sequence",keys:"matching",sockets:"adjacency",
+      post:["Watch Post","Metal heels click in time along the roof ridge.","Each gust sends flour puffing out of the sentries’ cuffs."],
+      celebration:["a victory peal rings out!","The victory bells stay quiet.","A victory peal echoes down the path."]},
     reactions:[
       "Clem listens for an answer. Outside, the children have reached the chorus.",
       "A clump of snow drops from the next rung and lands in the middle of a print.",
@@ -61,6 +72,9 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     ]
   },
   "midnight-sleigh-express":{
+    style:{crossing:"sequence",echoes:"sequence",keys:"experiment",sockets:"allocation",
+      post:["Signal Box","A green lantern swings over the rails.","A telegraph clicks behind the sentries. Each wears a paper ticket in the brim of a tin cap."],
+      celebration:["the station whistle sounds a salute!","The whistle misses its cue.","A station porter answers the whistle with a wave of his flag."]},
     reactions:[
       "Nico’s fingers close around the cord. “In twenty winters I’ve never heard it ring from back here.”",
       "The little station in the brass bends and stretches with every swing of the bell.",
@@ -116,6 +130,9 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     ]
   },
   "gingerbread-uprising":{
+    style:{crossing:"traces",echoes:"testimony",keys:"allocation",sockets:"elimination",
+      post:["Pastry Gate","A drawbridge of striped wafers creaks underfoot.","The sentries have patched holes in their shields with lumps of pink icing."],
+      celebration:["a tiny drum rolls!","The little drum stays quiet.","The drummer taps out a marching tune on a spoon."]},
     reactions:[
       "Posy looks down at the crumbs on her apron. Very carefully, she brushes them into her palm.",
       "The soldier is standing so straight that the tip of his icing hat trembles.",
@@ -172,6 +189,9 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     ]
   },
   "last-carol-at-frostgate":{
+    style:{crossing:"sequence",echoes:"testimony",keys:"adjacency",sockets:"experiment",
+      post:["Fog Station","A foghorn murmurs somewhere below the steps.","The sentries have stuffed wool in their ears. Even the gulls are quiet."],
+      celebration:["the harbor choir hits the high note!","The choir misses its cue.","A deckhand takes up the choir’s refrain."]},
     reactions:[
       "Iona holds her breath for a moment. The surf fills the silence between the choir stalls.",
       "A bead of water slips along the carved hull and drops from the bow.",
@@ -228,6 +248,9 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     ]
   },
   "reindeer-on-strike":{
+    style:{crossing:"matching",echoes:"sequence",keys:"sequence",sockets:"traces",
+      post:["Harness Shed","A line of empty harnesses sways above your heads.","The sentries brush oats from the seats of two upturned buckets."],
+      celebration:["eight hooves stamp in perfect time!","The hooves fall out of time.","The youngest reindeer copies the beat with one small hoof."]},
     reactions:[
       "Kit shakes the headset beside one ear. “That last bit came through loud and clear.”",
       "The paper tries to curl back into a little parachute at every corner.",
@@ -257,8 +280,8 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     alarm:"Those tin antlers are going straight through the supper cart!",
     voices:["Speak in clipped radio bursts. Say over when waiting for an answer.","Count the team by name. Stop to listen whenever a hoof taps."],
     thanks:"thanks {hero} over the radio for spotting the missed breaks.",
-    symbols:["hoof","antler","carrot"],
-    landmarks:["stable","hangar","paddock"],tune:"The score is the supper call. The paper has been nibbled down to the notes.",
+    symbols:["carrot","antler","hoof"],
+    landmarks:["hangar","stable","paddock"],tune:"The score is the supper call. The paper has been nibbled down to the notes.",
     discovery:"A hoof has stamped a hole through the chart exactly where the supper stop used to be.",
     mission:{goal:"Protect the reindeer’s supper",actions:["Close the oat bin","Pull the hay cart clear","Stow the apple basket"],
       saved:"The reindeer crunch through supper. For once, nobody eats the menu.",
@@ -284,6 +307,9 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     ]
   },
   "gift-of-thaw":{
+    style:{crossing:"traces",echoes:"sequence",keys:"experiment",sockets:"allocation",
+      post:["Orchard Gate","Ice crackles on the branches over the gate.","A sentry holds an upside-down teacup. The frozen tea stays put."],
+      celebration:["a winter finch begins to sing!","The finch stays quiet.","A second finch answers from the orchard wall."]},
     reactions:[
       "Fern cups her hands around the twig as gently as if it were a sleeping mouse.",
       "Light shines through the wet ice. For an instant the little shoot looks bright as stained glass.",
@@ -313,7 +339,7 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     alarm:"Hear that glass creak? A whole winter’s planting is in those jars.",
     voices:["Warm your hands on your sleeves. Compare colors to apple varieties.","Weigh each word slowly, as though deciding which branch to prune."],
     thanks:"sets aside the reddest apple for {hero}.",
-    symbols:["seed","leaf","apple"],
+    symbols:["leaf","seed","apple"],
     landmarks:["orchard","barn","pond"],tune:"The score is a spring song. A green shoot pokes through the paper.",
     discovery:"A child has tucked a blanket around a sapling. The child’s own coat has no buttons.",
     mission:{goal:"Keep the winter seed bank from freezing",actions:["Wrap the seed jars","Close the cellar vent","Pack straw under the door"],
@@ -340,6 +366,9 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     ]
   },
   "snow-globe-heist":{
+    style:{crossing:"elimination",echoes:"testimony",keys:"allocation",sockets:"experiment",
+      post:["Market Turnstile","A brass turnstile spins a quarter turn on its own.","Loose coins slide back and forth between the sentries’ boots."],
+      celebration:["the market clock plays a waltz!","The clock skips its waltz.","Two merchants dance a turn to the last bars of the waltz."]},
     reactions:[
       "For once Tess has no more to say. She just stands there with her ladle hanging from one hand.",
       "The smear catches the shop lights and breaks them into little rainbows.",
@@ -396,6 +425,9 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     ]
   },
   "twelve-nights-of-christmas":{
+    style:{crossing:"matching",echoes:"sequence",keys:"adjacency",sockets:"elimination",
+      post:["Toll Booth","A ferry ticket flutters past, then flutters past again.","The sentries are comparing two tickets with exactly the same number."],
+      celebration:["a ferry horn sounds three short blasts!","The horn misses its signal.","A child on the quay answers the horn through cupped hands."]},
     reactions:[
       "Lark tries a smile. “The first few times I thought it was a very good party.”",
       "The little flame bows almost flat in the wind, then stands up straight again.",
@@ -452,6 +484,9 @@ export const stories:Record<ChristmasStoryId,AdventureStory>={
     ]
   },
   "nutcracker-night-watch":{
+    style:{crossing:"sequence",echoes:"testimony",keys:"matching",sockets:"traces",
+      post:["Sorting Desk","A wooden chute rattles overhead.","One sentry stamps parcels while another checks the addresses with a magnifying glass."],
+      celebration:["a toy bugler sounds the salute!","The bugler misses the salute.","The mice give the bugler a standing ovation."]},
     reactions:[
       "Otto tries to keep a stern face. His painted eyebrows are nearly touching his hat.",
       "The torn ribbon quivers in the draft. A single red strand brushes the hook.",

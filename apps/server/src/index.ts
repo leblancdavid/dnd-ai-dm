@@ -1910,7 +1910,7 @@ async function runTurnChain(
   const aftermath = typeof request === "object" ? request?.outcome : undefined;
   const started=performance.now();
   const messageId = pendingStoryTurn(campaignId)?.id ?? newId();
-  logPlay(campaignId,messageId,"start",{actions:skillRound?.actions.length,rolls:skillRound?.results.length,split:!!scene,aftermath:!!aftermath});
+  logPlay(campaignId,messageId,"start",{version:1,actions:skillRound?.actions.length,rolls:skillRound?.results.length,split:!!scene,aftermath:!!aftermath});
   const initialInstruction = typeof request === "string" ? request : request ? [
     "Combat just ended. Pick up in the same scene from the recorded outcome and final combat actions.",
     "In a short scene, show what actually stopped the fight and what lingers a moment later. Use a concrete sensory detail from the setting, then show an immediate consequence for the people, place, or objective. If the record doesn't say why fighting stopped, describe the pause without inventing a surrender, escape, or death.",
@@ -4141,13 +4141,17 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
       return reply.code(409).send({error:"The scene has changed. Choose another option or describe a fresh attempt."});
   }
 
-  if(input.kind==="suggestion" && firstDeviceChoice(play,decision)) {
+  const exclusive=input.kind==="suggestion" && firstDeviceChoice(play,decision);
+  const stepAway=exclusive && input.kind==="suggestion" && decision.suggestions[input.index]==="Step away" &&
+    !decision.operations?.[input.index];
+  if(exclusive && !stepAway) {
     // This request and finishDecision run synchronously. Later submissions
     // carry the old decision ID and cannot move the device a second time.
     decision.partyPlayerIds=[...decision.answers.map(a=>a.playerId),playerId];
     delete decision.rotation;
   }
-  decision.answers.push({ playerId, input, ...(hostPass ? { passedByHost: true } : {}) });
+  // Declining the backup leaves the device untouched for the next player.
+  decision.answers.push({ playerId, input:stepAway ? {kind:"nothing"} : input, ...(hostPass ? { passedByHost: true } : {}) });
   // The final leader may use the entire clock. Give the group choice its own time.
   if (decision.timer && "endsAt" in decision.timer && decisionGroups(decision).length>1)
     decision.timer.endsAt=Date.now()+(play.session.decisionTimeSeconds ?? DEFAULT_DECISION_SECONDS)*1000;

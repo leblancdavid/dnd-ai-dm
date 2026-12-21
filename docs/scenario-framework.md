@@ -12,7 +12,7 @@ for editable briefs, [story turns](story-turns.md) for adjudication, and
 | --- | --- | --- | --- |
 | Nine flexible Christmas stories | `ready-` + story ID | 1–4 hours, levels 2–5, 2–8 seats | `buildOneOff`, standard or alternate puzzles |
 | The Christmas Star That Sneezed | `christmas-star` | 1 hour, levels 2–5, 2–8 seats | Standalone blueprint, guided by default |
-| The Glass That Remembered Stone | `remembered-glass` | 1 hour, levels 2–4, 2–4 seats | Standalone blueprint; some ordinary suggestions need generation |
+| The Glass That Remembered Stone | `remembered-glass` | 1 hour, levels 2–4, 2–4 seats | Standalone blueprint, open input by default |
 | Editable Christmas briefs | Unprefixed story ID | Generated campaign settings | A brief the host can change; generation requires a provider |
 
 Ready campaigns load locally with blank flavor. Optional flavor can involve
@@ -51,6 +51,45 @@ a campaign does not exercise those services.
 
 ## Writing sheet
 
+### Copy a working draft
+
+Copy [The Ferry on the Roof](../apps/server/test/fixtures/harbor-template.ts)
+and [its preparation test](../apps/server/test/scenario-template.test.ts).
+Keep both under `apps/server/test` while drafting. Rename the export and
+import, then change the content. Run from `apps/server`:
+
+```powershell
+node --import tsx --test test/scenario-template.test.ts
+```
+
+`compileTemplate(template, hours, level, alternate)` builds an unpublished
+children's adventure for 2–8 seats. Pass the returned `brief` and `scenario`
+to `prepareAdventure` from `src/scenario.ts`. The example checks both
+arrangements, hours 1–4, levels 2–5, and all seat variants. Compilation
+uses no campaign ID, provider, or live table. It refuses ambiguous room
+names, speakers, levers, rescue actions and opening subjects. A missing
+roster is an error. The draft has no catalog identity or automatic restart
+binding. Keep private drafts out of the web bundle.
+
+`AdventureTemplate` joins title, setting, tone, `AdventureTheme` and
+`AdventureStory`. Theme fields supply the sentry description, connecting
+passage, echo release, reward token and a harmless hazard that can be
+secured with Athletics. The harbor example uses a cargo net and corks.
+The Christmas collection uses a snow sack. This framework assumes a
+linear journey, visible documents, optional patrol, close-quarters
+construct encounters, a timed rescue and two lever endings. An adventure
+with a different structure can use a standalone blueprint.
+
+To publish a new collection, add public metadata and constraints in shared
+code, register the private template and compatible moods/settings in
+`prepared-adventure.ts`, and extend the catalog selection and restart
+tests. Review the Christmas-specific alternate option check in
+`NewCampaignSchema`, as well as `edition` and legacy `preparedSource`.
+Run the menu tests on actual published IDs. A draft passing preparation
+alone is insufficient for release.
+
+### Content fields
+
 Start with the `AdventureStory` type. The following fields work together.
 Keep every claim safe at the earliest turn when it can be spoken.
 
@@ -66,15 +105,33 @@ Keep every claim safe at the earliest turn when it can be spoken.
 | `patrol`, `foe`, `foes`, `threat`, `alarm`, `mission` | A credible reason to negotiate, a distinct unavoidable threat, a timed rescue with actions and saved/partial/lost consequences. |
 | `choices`, `loss` | Two distinct controls with price, exact result and later consequence. Explain the trade before commitment. Preserve defeat and retreat. |
 
-Example for a different setting: a ferryman points to a wet tally board.
-Reading it reveals a missing crossing. Inspecting the rope reveals blue
-fibers, unlocking a question about the sailmaker. Perception can identify
-a knot; a miss still leaves the ferry route open. The party can persuade
-the harbor watch or fight. The final choice might flood a dry dock to save
-the ferry or preserve the boats and wait for low tide. A hero who stayed
-on the opposite bank cannot claim to have inspected the fibers.
+In the harbor example, inspecting the hook reveals blue fibers and unlocks
+a question about the sail loft. Perception can identify the knots on a
+separate rope; a miss still leaves the route open. The party can persuade
+the harbor watch or fight. Lowering the ferry into the dock destroys
+the stalls; launching it into the bay costs the morning market.
 
 ## Runtime contract
+
+### Choosing a style
+
+`AdventureStyle` selects a deduction for each device independently of
+which room it lands in. The compiler checks all six arrangements. A single
+source must leave alternatives; together the clues must determine the
+target. Musical testimony uses two competing claims and a timing fact.
+Check the sequence of moves across the collection too. The key bank
+uses the room identity and ordered symbols to place the answer. Two
+different deductions can still lead to the same button. Reorder symbols
+or landmarks and recompile both clues together. `one-off-framework.test.ts`
+checks nine distinct one-hour solutions in each Christmas arrangement.
+Longer games can reuse individual moves.
+
+`post` provides a unique room name, approach and sensory detail.
+`celebration` provides a lowercase reward clause, a missed opportunity and
+one complete public sentence for the ending. The rescue and the celebration
+are independent: do not assume the rescue succeeded in either line.
+
+### Resolving a turn
 
 * `index.ts` owns eligibility, timing and persistence. The guided setting
   restricts exploration input; combat keeps tactical choices. Rotate
@@ -87,6 +144,14 @@ on the opposite bank cannot claim to have inspected the fibers.
   On exclusive guided device menus the first eligible suggestion closes
   the prompt. A pass leaves it open for others. Late clicks carry the old
   ID and receive HTTP 409. Readings and checks retain separate submissions.
+  On a locked device **Step away** yields that seat's turn. Only explicit
+  acceptance can spend the spare. `revealedExit` in `turn-brief.ts` checks
+  the paid opening against the proof destination, adjacency and outstanding
+  barriers. For “The brass seal breaks and the gate opens to High Lock
+  Chamber”, strip the price only when it matches the authored spare and
+  the whole result matches the bypass cost. See `story-key-bank.test.ts`.
+  After comparing both witnessed clues, `dm.ts` offers playable controls
+  for the current step. It must not skip straight to the correct answer.
 * `story-round.ts`, `story-local.ts` and `story-shared-actions.ts` resolve
   compatible public requests together. Only previously witnessed facts
   unlock dependent actions. Retain per-seat modifiers, Inspiration, rolls,
@@ -113,6 +178,26 @@ on the opposite bank cannot claim to have inspected the fibers.
   reviews the actual party before combat. Keep advertised enemy counts and
   use only authorized reserves. `story-state.ts` checks the objective receipt
   and audience before the epilogue. Recall only witnessed costs and help.
+
+### Combat review
+
+In flexible level-three templates, `reserveRosters[].preferredFor`
+offers a same-count candidate for six heroes on Challenging and seven
+on Standard or Challenging. Eight already face two suits of armor and
+a sword. `reviewPreparedRoster` checks the authored enemy list and
+requires an undamaged party with no previous battle before considering
+the preference. Story, smaller parties and older saves without preferences
+retain their original behavior. Named foes and unrelated proposals cannot
+trigger swaps. A failed candidate falls back to the ordinary review and
+then eligible safety reserves. Keep difficulty preferences out of the
+ordinary reserve list. `route-combat.test.ts` covers the fallback.
+
+Use `--review` with `route-combat-cli.ts` to exercise this path. Without
+it the simulator uses the base roster. Live review requires at least
+99%, 95% and 90% simulated wins on Story, Standard and Challenging,
+plus separate death, severity and first-round limits. These per-fight
+limits differ from whole-adventure goals. In particular, a fresh party's
+single finale cannot reliably hit a lower win target under that policy.
 
 ## Release checklist
 

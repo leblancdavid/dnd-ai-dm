@@ -17,7 +17,8 @@ export function firstDeviceChoice(play:CampaignPlay,d:PlayerDecision) {
   return !!play.plan?.prepared && play.session.disruptiveActions==="guided" && !d.scene &&
     d.playerId===null && !d.targeted && !d.suggestionAudiences && !d.suggestionChecks?.some(Boolean) &&
     !!d.operations?.some(o=>o?.kind==="device") &&
-    d.suggestions.every((s,i)=>d.operations?.[i]?.kind==="device" || s==="Compare the clues" || s==="Ask for a hint") &&
+    d.suggestions.every((s,i)=>d.operations?.[i]?.kind==="device" || s==="Compare the clues" || s==="Ask for a hint" ||
+      s==="Step away" && d.suggestions.length===2 && !d.operations?.[i]) &&
     !d.answers.some(a=>a.input.kind==="suggestion" || a.input.kind==="custom");
 }
 type Scene={plan:CampaignPlan; here:string; memory?:NarrativeMemory; party:Character[]; settled:Set<number>};

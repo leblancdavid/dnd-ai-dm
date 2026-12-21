@@ -8,6 +8,26 @@ import { combatProfiles } from "../src/representative-combat";
 import { startCombat } from "@dnd/rules-engine";
 import { recoveryReminder } from "../src/story-roster";
 
+test("fresh parties can earn a tougher reviewed matchup without changing the announced count",async()=>{
+  const {plan}=await generateScenario(NewCampaignSchema.parse({preparedAdventure:"ready-gingerbread-uprising",
+    oneOffHours:1,storyLanguage:"children",partyRange:{min:6,max:8},levelRange:{min:3,max:3}}));
+  for(const size of [6,7]){
+    const party=benchmarkParty(size,3,BENCHMARK_PARTY);
+    const run=(difficulty:"story"|"standard"|"challenging")=>
+      routeCombat(plan,party,difficulty,211,false,true,true).finale?.roster;
+    const base=["animated_armor","flying_sword","flying_sword"];
+    assert.deepEqual(run("story"),base);
+    assert.deepEqual(run("standard"),size===6?base:["animated_armor","animated_armor","homunculus"]);
+    assert.deepEqual(run("challenging"),["animated_armor","animated_armor",size===6?"homunculus":"flying_sword"]);
+    const prep=plan.encounters[plan.mainStory.climax!.encounterIndex].prep!;
+    const option=prep.reserveRosters!.find(r=>r.players===size && r.preferredFor==="challenging")!;
+    option.monsterKeys=["ogre","ogre","ogre"];
+    assert.deepEqual(run("challenging"),base);
+    option.monsterKeys=["animated_armor"];
+    assert.deepEqual(run("challenging"),base);
+  }
+});
+
 test("a patrol recovery reminder neither heals nor treats a downed hero as walking",()=>{
   const state=startCombat({characters:benchmarkParty(2,3,BENCHMARK_PARTY),monsters:[{kind:"guard",count:1}]});
   assert.equal(recoveryReminder(state),undefined);

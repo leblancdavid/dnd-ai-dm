@@ -22,6 +22,21 @@ import { recoverOpening } from "../src/opening-recovery";
 import { clarificationNarration, deferredOutcomes, stationaryOpening } from "../src/story-round";
 import { inspectionChoices, inspectionSplit, reunionTravel } from "../src/story-journey";
 
+test("each one-hour Christmas finale has a distinct solution within its arrangement",async()=>{
+  for(const alternatePuzzles of [undefined,true] as const){
+    const solutions=new Map<string,string>();
+    for(const entry of CHRISTMAS_ADVENTURES){
+      const {plan}=await generateScenario(NewCampaignSchema.parse({preparedAdventure:entry.id,
+        storyLanguage:entry.language,oneOffHours:1,levelRange:{min:3,max:3},alternatePuzzles}));
+      const steps=plan.preparation!.puzzles[0].mechanics!.steps!;
+      assert.ok(steps.length);
+      const solution=steps.join(" / ");
+      assert.ok(!solutions.has(solution),`${entry.id} repeats ${solutions.get(solution)}: ${solution}`);
+      solutions.set(solution,entry.id);
+    }
+  }
+});
+
 const family={storyLanguage:"children",partyRange:{min:2,max:8},levelRange:{min:3,max:3}};
 
 test("only a complete clarification fallback gets a single spoken prompt",()=>{

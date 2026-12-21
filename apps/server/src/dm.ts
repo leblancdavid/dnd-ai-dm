@@ -598,7 +598,8 @@ export async function runDmTurn(args: SkillActions & {
           const station=args.plan.preparation!.puzzles[source.index];
           const choice=!lead && !device?.locked && controls.length===1 &&
             (!device || audience.length && audience.every(id=>device.witnesses?.includes(id)) && !superseded(args.memory,device.progress))
-            ? socketDecision(station,device?.setting) ?? crossingDecision(station) : undefined;
+            ? socketDecision(station,device?.setting) ?? crossingDecision(station) ??
+              clueDecision(station,device?.completedSteps) : undefined;
           const suggestions=choice?.suggestions ?? [lead?.suggestion ?? "Inspect the controls","Ask for a hint"];
           onEvent({type:"text",value:quote});
           const operation=lead ?

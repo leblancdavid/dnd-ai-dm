@@ -3,6 +3,26 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import {playthroughMetrics} from "../src/playthrough-metrics";
+
+test("diagnostics separate campaigns, unfinished turns and retries without echoing payloads",async()=>{
+  const event=(event:string,extra={})=>JSON.stringify({event,id:"a".repeat(16),campaign:"b".repeat(16),secret:"hidden",...extra});
+  const report=await playthroughMetrics([event("start"),event("request"),event("rejection"),event("request"),
+    event("rejection"),event("validated",{run:3,elapsedMs:12}),event("finish",{elapsedMs:400}),
+    event("start",{campaign:"c".repeat(16),version:1}),event("validated",{campaign:"c".repeat(16),elapsedMs:0}),
+    event("timeout",{id:"d".repeat(16)}),"{"]);
+  assert.equal(report.malformed,1);
+  assert.equal(report.total.turns,2);
+  assert.equal(report.total.unfinished,1);
+  assert.equal(report.total.rejectedTurns,1);
+  assert.equal(report.total.requests,2);
+  assert.equal(report.total.localValidation.medianMs,0);
+  assert.equal(report.total.providerValidation.p95Ms,12);
+  assert.equal(report.total.includingPlayback.medianMs,400);
+  assert.equal(report.total.playbackTimeouts,0);
+  assert.deepEqual(report.groups.map(g=>g.version),[null,1]);
+  assert.doesNotMatch(JSON.stringify(report),/hidden/);
+});
 
 test("playthrough timings append across reopening without raw provider or player data",async t=>{
   const dir=mkdtempSync(path.join(tmpdir(),"play-log-"));
