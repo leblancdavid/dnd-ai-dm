@@ -24,6 +24,39 @@ Set `STORY_ALTERNATE_PUZZLES=1` with a flexible prepared ID to run
 the alternate arrangement. Use a separate output directory and keep
 its plan hash. A changed arrangement is a different plan.
 
+### Offline baseline at `0099985`
+
+The [suggestion rehearsal](christmas-rehearsal.md#offline-suggestion-routes)
+reached the battle prompt on 144/144 flexible routes (1,994 decisions).
+In a separate check of the two one-hour classics, choose the opening NPC,
+reading or travel suggestion unanimously at the minimum and maximum party
+sizes, then prioritize travel, correct device steps, readings and the first
+remaining suggestion, in that order. Use level-three fighters. With provider
+networking blocked, `christmas-star` reached the guards on 6/6 routes;
+`remembered-glass` requested generation on all six by the second decision.
+That is a dependency on generation, not proof of failure with a live DM.
+Also test one hero travelling while another passes: this is a different
+request from unanimous movement and required generation in both classics.
+
+At level three the flexible stories shared the same encounter rosters and
+layouts for the sampled sizes. For a paired comparison, from `apps/server`:
+
+```powershell
+node --import tsx src/route-combat-cli.ts 100 48091 3 2,4,6,7,8 ready-missing-christmas-star
+```
+
+Use the balanced party, average policy, authored rosters and no optional
+mission actions. Group by `players`, `difficulty`, `fightPatrol` and
+`cover`. Count `recovery-needed` separately from defeat. Across 6–8 seats
+with cover, 300/300 won at every difficulty after negotiating. After a
+patrol fight, 300/300, 299/300 and 298/300 won on Story, Standard and
+Challenging respectively. Full rescues after the patrol were 300, 285
+and 260. Four-seat Standard groups instead had 88 victories and 12
+recovery stops. Do not infer a table-wide difficulty adjustment from
+the large-party result. Compare participation, casualties and rescue
+outcomes separately. This benchmark omits live roster review and player
+deliberation; it cannot estimate enjoyment or session length.
+
 ### Repeatable catalog checks
 
 For human testing see [Christmas host rehearsals](christmas-rehearsal.md#nine-ready-to-play-stories).
