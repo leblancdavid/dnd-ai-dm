@@ -9,7 +9,7 @@ import { aidRequest, command, inspectionKey } from "./story-intent";
 import { preparedMove, resumeOperation } from "./story-puzzles";
 import { inspectionOffer, inspectionProof } from "./story-round";
 import { unavailableCover } from "./story-roster";
-import { passageReceipt, travelObstacle, unavailableStations } from "./story-route";
+import { passageReceipt, preparedPassageGrant, travelObstacle, unavailableStations } from "./story-route";
 import { checkDisposition, decisionKey, journeyOptions, objectiveError, openAction, recoveryDecision, resumeInvitation, settledPuzzles, trackActions } from "./story-state";
 import { obstacleDecision, stalledDecision } from "./turn-brief";
 
@@ -93,7 +93,13 @@ export function storyAdjudication(turn: Turn) {
             !((inspectionAppeal(a.text) || accessAppeal(a.text)) && round.results.some(r=>r.playerId===a.playerId && r.challengeId?.startsWith("passage:")))) continue;
         const expected=passageReceipt(plan,view.areaId,memory,settled,round,o.action,actors[o.action],view.witnesses);
         if (!expected) return "No matching passage check for this speaker and exit.";
-        if (expected!==o.quote) return `Cite the earned permission exactly: ${expected}`;
+        if (expected!==o.quote) {
+          const batch=preparedPassageGrant(plan,view.areaId,memory,settled,round,actors,view.witnesses);
+          const grant=batch?.outcomes.find(row=>row.status==="success");
+          if(!grant || batch?.outcomes[o.action]?.quote!==o.quote ||
+              !update.outcomes?.some(row=>row.action===grant.action && row.status==="success" && row.quote===grant.quote))
+            return `Cite the earned permission exactly: ${expected}`;
+        }
       }
     }
     if (update.outcomes && new Set(update.outcomes.map(o => o.action)).size !== update.outcomes.length)

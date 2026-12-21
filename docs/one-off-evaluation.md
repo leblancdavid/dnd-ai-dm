@@ -105,6 +105,15 @@ Keep the original outcomes; local reconstructions cannot replace reviews.
 
 ### Interrupted Christmas games: targeted retry
 
+Batch 153 (`7a29a09`, version 19) rechecked one-hour Snow Globe,
+alternate three-hour Gingerbread and Twelve Nights, four-hour Nutcracker
+and Sleigh Express, and alternate four-hour Reindeer. All six traces
+verified clean, with 82/82 correct valid intentions, 77/77 executable
+suggestions, 139/139 listener trials and no severe reviews. Coherence
+and payoff averaged 5, pacing 4.5 and narration 4.17 (below 4.5).
+All seven fights were pressured wins, none close. The later change to
+avoid repeating successful patrol permissions was tested offline only.
+
 Evaluation 19 shortens the simulated travel and combat transcript.
 It omits duplicate warnings and individual standing announcements,
 retains individual statuses in the evidence, and uses the same public

@@ -667,7 +667,11 @@ test("two appeals acknowledging a risk bind to the named defenders and exit",()=
     challengeId:actionCheckId(plan,from,a,check)}));
   for(const [i,a] of actions.entries()) assert.deepEqual(localProposal({...turn,results:results.slice(0,i)}),
     {kind:"check",check:{...check,characterId:a.characterId}});
-  assert.equal(localProposal({...turn,results})?.kind,"decision");
+  const paired=localProposal({...turn,results});
+  assert.ok(paired?.kind==="decision");
+  assert.equal(paired.text.match(/agree to let the party through/g)?.length,1);
+  assert.match(paired.text,/Ben asks the workers for passage. The workers nod in agreement./);
+  assert.deepEqual(paired.prompt.story.outcomes?.map(o=>o.status),["success","success"]);
   const directed=actions[1];
   const through="Ask the workers to let the party pass through the gate.";
   const opened={...directed,text:through.replace("gate","opened gate")};
@@ -692,6 +696,12 @@ test("two appeals acknowledging a risk bind to the named defenders and exit",()=
     assert.equal(allowed.text,"Ben asks the workers for passage. The workers agree to let the party through.");
   const memory=emptyMemory();
   memory.mechanisms=[...settled].map(index=>({index,outcome:"solved",progress:"Open.",witnesses}));
+  const pairReview=storyAdjudication({plan,memory,party,view:{areaId:from,location:turn.area.name,witnesses},
+    progress:{currentAreaId:from,visitedAreaIds:[from],revision:0,travelledPaths:[],elapsedMinutes:0,exploration:[],quests:[]},
+    stages:[],victory:false,allowInspection:false,round:{party:true,actions,results}});
+  assert.ok(!pairReview.assess(paired.text,paired.prompt.story).error);
+  const nod=paired.prompt.story.outcomes![1];
+  assert.ok(pairReview.assess(nod.quote,{outcomes:[nod]}).error);
   const unbound=storyAdjudication({plan,memory,party,view:{areaId:from,location:turn.area.name,witnesses},
     progress:{currentAreaId:from,visitedAreaIds:[from],revision:0,travelledPaths:[],elapsedMinutes:0,exploration:[],quests:[]},
     stages:[],victory:false,allowInspection:false,

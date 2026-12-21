@@ -1207,6 +1207,13 @@ use different statistics after a patrol without changing its identity
 mid-scene. The announced-count test in `spell-tools.test.ts` checks
 both the actual monster kind and the names entering initiative.
 
+When several prepared passage appeals succeed together, the first
+successful action in submission order holds the permission. Speak the
+other acknowledgements before it. A nod alone cannot authorize travel:
+`story-adjudication.ts` requires the full permission in the same update
+and `recordPassage` still checks the speaker's individual roll. See the
+two-appeal test in `story-key-bank.test.ts`.
+
 Several heroes may choose the same physical rescue. One miss cannot destroy
 the very object the other just saved. `preparedBenefits` in `story-benefits.ts`
 uses a challenge's optional `sharedMiss` only for distinct heroes with

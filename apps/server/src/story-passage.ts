@@ -254,6 +254,7 @@ export function passageDecision(terms: Terms, round: SkillCheckRound, actors: st
       results.some(r=>r.skill!=="persuasion" || typeof r.success!=="boolean" ||
         !actions.some(a=>a.playerId===r.playerId && a.actionId && r.challengeId===passageId(terms.encounter,a.actionId))) ||
       new Set(actions.map(a=>a.playerId)).size !== actions.length || new Set(actions.map(a=>a.actionId)).size !== actions.length) return;
+  const grantingAction=actions.findIndex(a=>rolls.get(a.playerId)?.success);
   const outcomes = [];
   for (const [action, entry] of actions.entries()) {
     const roll=rolls.get(entry.playerId);
@@ -262,13 +263,18 @@ export function passageDecision(terms: Terms, round: SkillCheckRound, actors: st
     if (!entry.actionId || !actors[action] || !witnesses.includes(entry.playerId) || !attempt ||
         entry.plannedCheck && (!roll || entry.plannedCheck.skill !== "persuasion")) return;
     const response = !roll ? "hear the request" : refused ? "refuse passage" : `refuse ${actors[action]}’s appeal`;
-    const reply=roll?.success ? passageConcession(terms.defenders) : `The ${terms.defenders} ${response}.`;
+    // One receipt grants the exit. Other successful appeals get their
+    // own acknowledgement without granting the same permission again.
+    const support=roll?.success && action!==grantingAction;
+    const reply=support ? `The ${terms.defenders} nod in agreement.` :
+      roll?.success ? passageConcession(terms.defenders) : `The ${terms.defenders} ${response}.`;
     const quote = `${actors[action]} ${attempt}. ${reply}`;
     if (quote.length > 400) return;
     outcomes.push({action,quote,status:!roll ? "resolved" as const : roll.success ? "success" as const : "failure" as const});
   }
   // Keep action indices stable but narrate the grant last, so an individual's
   // failed attempt cannot revoke permission obtained by a companion.
-  const spoken=[...outcomes].sort((a,b)=>Number(a.status==="success")-Number(b.status==="success"));
+  const grant=outcomes[grantingAction];
+  const spoken=[...outcomes].sort((a,b)=>Number(a===grant)-Number(b===grant));
   return {outcomes, refused, text:spoken.map(o=>o.quote).join("\n\n")};
 }
