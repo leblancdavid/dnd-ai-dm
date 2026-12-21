@@ -61,11 +61,30 @@ import { characterClassAbilityHelp } from "../class-ability-help";
 
 const HALF_ELF_ABILITIES = ["str", "dex", "con", "int", "wis"] as const;
 const STEPS = ["Basics", "Ability scores", "Skills & story", "Review"] as const;
+// Learning curve across the first few levels, independent of campaign difficulty.
+const DIFFICULTY = ["Easy", "Moderate", "Advanced"] as const;
+const CLASS_GUIDE = {
+  fighter: { tier: 0, tip: "A good first hero. Attack with your weapon and use Second Wind to heal yourself." },
+  barbarian: { tier: 0, tip: "Fight up close and use Rage to hit harder and shrug off weapon damage." },
+  rogue: { tier: 0, tip: "Look for enemies next to your allies to land a Sneak Attack for extra damage." },
+  ranger: { tier: 1, tip: "Start with weapon attacks, then learn when to spend spells to track or fight enemies." },
+  paladin: { tier: 1, tip: "Fight up close, share your healing pool and decide when to spend spells for extra damage." },
+  monk: { tier: 1, tip: "Choose between extra strikes, defense and quick escapes while managing a limited pool of ki." },
+  cleric: { tier: 1, tip: "Prepare spells each day and decide when to heal, protect or attack." },
+  warlock: { tier: 1, tip: "Rely on repeatable spells and save your few stronger spells for key moments between rests." },
+  bard: { tier: 1, tip: "Balance casting spells with giving allies inspiration before a big roll." },
+  wizard: { tier: 2, tip: "Choose spells from your spellbook each day and stay out of reach while casting." },
+  sorcerer: { tier: 2, tip: "Learn a small set of spells and decide how to spend points to change how they work." },
+  druid: { tier: 2, tip: "Prepare spells each day and learn the strengths of different animal forms." },
+} satisfies Record<ClassName, { tier: 0 | 1 | 2; tip: string }>;
+const byDifficulty = (a: ClassName, b: ClassName) => CLASS_GUIDE[a].tier - CLASS_GUIDE[b].tier;
+const CLASS_CHOICES = [...CLASS_NAMES].sort(byDifficulty);
+const classLabel = (key: ClassName) => `${CLASS_PRESETS[key].label} · ${DIFFICULTY[CLASS_GUIDE[key].tier]}`;
 const PLAY_STYLES = [
   { className: "fighter", icon: "shield", label: "Protect the party", description: "Stand up front and hold your ground." },
   { className: "rogue", icon: "piercing", label: "Sneak and scout", description: "Slip past danger and strike from cover." },
-  { className: "wizard", icon: "magic", label: "Cast spells", description: "Use magic to solve problems and control the fight." },
   { className: "cleric", icon: "heal", label: "Heal and support", description: "Keep allies standing and shield them from harm." },
+  { className: "wizard", icon: "magic", label: "Cast spells", description: "Use magic to solve problems and control the fight." },
 ] as const;
 const STARTER_ABILITIES: Partial<Record<ClassName, string>> = {
   barbarian: "Rage", bard: "Bardic Inspiration", druid: "Wild Shape", fighter: "Second Wind",
@@ -319,9 +338,23 @@ export default function CharacterCreator({ token, playerName, entryLevel, beginn
             <button key={suggestedClass} type="button" className="ghost-button" disabled={submitting}
               aria-pressed={className === suggestedClass} onClick={() => chooseClass(suggestedClass)}>
               <strong><ActionIcon kind={icon} />{label}</strong>
-              <span className="small">{CLASS_PRESETS[suggestedClass].label} · {description}</span>
+              <span className="small creator-class-rating">{classLabel(suggestedClass)}</span>
+              <span className="small">{description}</span>
             </button>
           ))}
+        </div>
+        <div className="creator-class-choice">
+          <label className="field">
+            <span>Class</span>
+            <select value={className} disabled={submitting} aria-describedby="class-difficulty class-tip"
+              onChange={(event) => chooseClass(event.target.value as ClassName)}>
+              {CLASS_CHOICES.map(key => <option key={key} value={key}>{classLabel(key)}</option>)}
+            </select>
+          </label>
+          <div>
+            <p id="class-difficulty" className="small muted">Easiest first. Difficulty reflects how much you’ll need to keep track of as you learn.</p>
+            <p id="class-tip" className="small" role="status"><strong>{preset.label}:</strong> {CLASS_GUIDE[className].tip}</p>
+          </div>
         </div>
         {quick && <p className="muted small">Choose a gender and ancestry to get a name. You can change it.</p>}
         <fieldset className="class-fieldset field-grid" disabled={submitting} aria-label="Character basics">
@@ -394,12 +427,6 @@ export default function CharacterCreator({ token, playerName, entryLevel, beginn
               }}>Random name</button>
             )}
           </div>
-          <label className="field">
-            <span>Class</span>
-            <select value={className} onChange={(event) => chooseClass(event.target.value as ClassName)}>
-              {CLASS_NAMES.map((key) => <option key={key} value={key}>{CLASS_PRESETS[key].label}</option>)}
-            </select>
-          </label>
           <label className="field">
             <span>Starting level</span>
             {entryLevel !== undefined ? <input type="number" value={entryLevel} readOnly /> : (

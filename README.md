@@ -344,6 +344,9 @@ device, `npm start` serves the built app at `http://127.0.0.1:8787`.
    sets the defaults for new heroes and combat. New campaigns created in the
    web app start on Beginner (Quick build and Focused combat). Intermediate
    opens Guided build and Full combat. Existing campaigns keep their settings.
+   Both builders list classes from **Easy** to **Advanced** and explain what
+   each class asks you to manage. These are suggested learning curves for the
+   first few levels. They have no effect on character strength or combat rules.
    Focused puts common actions first; **More actions** reveals the complete
    picker. Pending rolls and reactions still appear when needed. Players can
    override the display under **My combat view** in their own browser.

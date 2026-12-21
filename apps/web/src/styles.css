@@ -5731,6 +5731,21 @@ button.encounter-token[aria-pressed="true"] {
   background: var(--gold-dim);
 }
 
+.creator-class-rating {
+  font-weight: 700;
+  color: var(--gold);
+}
+
+.creator-class-choice {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.creator-class-choice p { margin: 0; }
+.creator-class-choice p + p { margin-top: 4px; }
+
 .creator-review {
   display: grid;
   gap: 8px;

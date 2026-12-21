@@ -84,6 +84,29 @@ test("new players can join a beginner table and switch build modes on a phone", 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
 
+test("both builders show the learning curve before choosing a class", async ({ page, request }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await joinBuilder(page, request);
+  const classes = page.getByRole("combobox", { name: "Class", exact: true });
+  await expect(classes).toHaveValue("fighter");
+  await expect(classes).toHaveAccessibleDescription(/A good first hero/);
+  await expect(classes.getByRole("option")).toHaveText([
+    "Fighter · Easy", "Rogue · Easy", "Barbarian · Easy",
+    "Cleric · Moderate", "Ranger · Moderate", "Bard · Moderate", "Monk · Moderate", "Paladin · Moderate", "Warlock · Moderate",
+    "Wizard · Advanced", "Druid · Advanced", "Sorcerer · Advanced",
+  ]);
+  const cards = page.getByRole("group", { name: "How do you want to play?" }).getByRole("button");
+  await expect(cards).toHaveText([/Fighter · Easy/, /Rogue · Easy/, /Cleric · Moderate/, /Wizard · Advanced/]);
+  await cards.last().click();
+  await expect(classes).toHaveAccessibleDescription(/spellbook/);
+  await page.getByRole("button", { name: "Quick build" }).click();
+  await expect(classes).toHaveValue("wizard");
+  await expect(cards.last()).toHaveAttribute("aria-pressed", "true");
+  await classes.selectOption("druid");
+  await expect(classes).toHaveAccessibleDescription(/animal forms/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
 test("guided build preserves choices when going back and saves the reviewed character", async ({ page, request }) => {
   await joinBuilder(page, request);
   const next = page.getByRole("button", { name: "Next", exact: true });
