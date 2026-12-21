@@ -19,10 +19,39 @@ import { stories } from "../src/adventures/christmas-stories";
 import { routeProblem } from "../src/one-off-framework";
 import { arrivalForDetail, investigationForDetail, openingBackdrop, openingWithParty, storyNarration } from "../src/story-narration";
 import { recoverOpening } from "../src/opening-recovery";
-import { stationaryOpening } from "../src/story-round";
-import { inspectionChoices, inspectionSplit } from "../src/story-journey";
+import { clarificationNarration, deferredOutcomes, stationaryOpening } from "../src/story-round";
+import { inspectionChoices, inspectionSplit, reunionTravel } from "../src/story-journey";
 
 const family={storyLanguage:"children",partyRange:{min:2,max:8},levelRange:{min:3,max:3}};
+
+test("only a complete clarification fallback gets a single spoken prompt",()=>{
+  const party=benchmarkParty(2,3,BENCHMARK_PARTY);
+  party[0].name="Ada"; party[1].name="Ben";
+  const actions=party.map((h,i)=>({playerId:h.playerId!,text:i?"Read the log":"Inspect the pier"}));
+  const text=deferredOutcomes(actions,["Ada","Ben"]).map(o=>o.quote).join("\n\n");
+  assert.match(clarificationNarration(text,actions,party,actions[1].playerId)!,/Ben, walk me through/);
+  assert.equal(clarificationNarration(`${text}\n\nThe pier collapses.`,actions,party,actions[1].playerId),undefined);
+});
+
+test("a reunion requires consent from every moving seat and a traversable route",async()=>{
+  const party=benchmarkParty(3,3,BENCHMARK_PARTY),seats=party.map(h=>h.playerId!);
+  const brief=NewCampaignSchema.parse({...family,oneOffHours:1,preparedAdventure:"ready-midnight-sleigh-express"});
+  const {play}=campaignLobby(brief,await generateScenario(brief));
+  const plan=play.plan!,[from,to]=plan.areas;
+  play.session.status="active";
+  play.session.partyScenes=[{location:from.name,playerIds:seats.slice(0,2)},{location:to.name,playerIds:seats.slice(2)}];
+  const actions=seats.slice(0,2).map(playerId=>({playerId,text:`Travel to ${to.name}`}));
+  const propose=()=>reunionTravel(play,party,seats,from.name,actions);
+  assert.ok(propose());
+  assert.equal(reunionTravel(play,party,seats,from.name,actions.slice(0,1)),undefined);
+  assert.equal(reunionTravel(play,party,seats,from.name,actions.slice(0,1),[{playerId:seats[1],leaderId:null}]),undefined);
+  plan.preparation!.puzzles[0].areaId=from.id;
+  plan.routes[0].description="The door opens only after puzzle 0 is solved or bypassed.";
+  assert.equal(travelObstacle(plan,from.id,to.id,play.narrative,new Set())?.kind,"puzzle");
+  assert.equal(propose(),undefined);
+  assert.equal(play.progress?.currentAreaId,from.id);
+  assert.equal(play.session.partyScenes.length,2);
+});
 
 test("local follow-ups need witnessed discoveries and never offer the same inspection again",async()=>{
   for (const entry of CHRISTMAS_ADVENTURES) {
@@ -86,7 +115,8 @@ test("three simultaneous opening leads work with a fourth hero staying behind or
   for(const entry of CHRISTMAS_ADVENTURES) {
     const {scenario,plan}=await generateScenario(NewCampaignSchema.parse({...family,preparedAdventure:entry.id,oneOffHours:1}));
     const area=plan.areas[0];
-    const actions=scenario.openingDecision!.suggestions.map((text,i)=>({text,playerId:party[i].playerId!,
+    assert.equal(new Set(scenario.openingDecision!.suggestions).size,4);
+    const actions=scenario.openingDecision!.suggestions.slice(0,3).map((text,i)=>({text,playerId:party[i].playerId!,
       characterId:party[i].id,actionId:`action-${i}`,suggestionIndex:i,plannedCheck:null}));
     const memory=emptyMemory();
     const round={party:true,actions,results:[],followers:[{playerId:party[3].playerId!,leaderId:null}]};

@@ -81,14 +81,21 @@ witness's unconditional account. Keep gated evidence in `requires`. Verify with
 
 The nine flexible Christmas adventures introduce the world, community and
 party before the incident. `one-off-framework.ts` keeps visible objects in
-the scene and their findings in observations. A witness, an object and a
-notice give three free leads. Close study can earn extra evidence. A first
+the scene and their findings in observations. A witness, two objects and a
+notice give four free leads. Close study can earn extra evidence. A first
 arrival can show a glint in soot; only an inspection identifies the feather.
 Keep the private explanation out of the quest, narration and final choice.
 State the cost of each choice even if the party skipped the investigation.
 `one-off-framework.test.ts` checks spoken order, hidden findings, recovery
 and concurrent leads. `opening-round.integration.test.ts` blocks network
 requests and plays through the first two locations with four heroes.
+
+Aim for four distinct actions in open exploration. The investigation can
+include harmless local details with no check or plot reward. `explorationMenu`
+can append unspent prepared leads without changing existing suggestion indices.
+Keep timed, targeted and witness-restricted options intact. `DecisionPrompt`
+uses Wait here, Pass and custom input to fill short group menus after filtering;
+these remain separate answer types so they cannot grant travel consent.
 
 `story-narration.ts` varies the public introduction, atmosphere and reactions
 without changing an action receipt. Only a resolved observation can add its
@@ -117,6 +124,17 @@ follow-up against its `requires` quote and only offers a closer Perception
 check after the related finding. If no local option survives, defer to
 normal adjudication instead of giving the group a travel-only menu. See
 `opening-round.integration.test.ts` for offline multiplayer coverage.
+
+Clearing the split alone leaves the party at its old map location. When the
+last group chooses the other group's destination, `reunionTravel` validates
+the complete moving roster and route. `finishDecision` merges the queues and
+commits the path, elapsed time and next prompt together. The first group's
+private history stays private. Never infer arrival from prose or a request
+to clear scenes. Unmapped locations and ambiguous movement still require
+adjudication. Check the persisted area, path and next investigation after
+reunion; `one-off-framework.test.ts` also checks a blocked route. For an
+all-deferred clarification, preserve the individual receipts but play one
+spoken question instead of reading the list of unfinished actions.
 
 Split scenes are silent on the shared screen by default. The host can opt in
 under **Settings → Narrate both groups**. Only new scene narration, transitions

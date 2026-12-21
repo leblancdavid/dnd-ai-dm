@@ -14,6 +14,7 @@ Object.assign(process.env,{
 test("four seats can investigate and leave each prepared opening without a provider or a follow prompt",async t=>{
   const network=t.mock.method(globalThis,"fetch",async()=>{throw Error("Unexpected provider call");});
   const {app}=await import("../src/index");
+  const {getCampaignPlay}=await import("../src/db");
   t.after(()=>app.close());
   async function api<T>(method:"GET"|"POST"|"PATCH",url:string,token?:string,payload?:object):Promise<T> {
     const r=await app.inject({method,url,headers:token ? {authorization:`Bearer ${token}`} : {},payload});
@@ -37,6 +38,8 @@ test("four seats can investigate and leave each prepared opening without a provi
     for (const phase of ["opening","travel","investigate"]) {
       const travel=phase==="travel";
       const decision=(await read()).play.session.decision!;
+      if (phase==="opening") assert.equal(new Set(decision.suggestions).size,4,entry.title);
+      if (phase==="travel") assert.ok(decision.suggestions.some(s=>s.startsWith("Study the ")),entry.title);
       assert.deepEqual(decision.rotation?.waitingFollowerIds,[]);
       const destination=decision.suggestions.findIndex(s=>s.startsWith("Travel to "));
       if(travel) assert.ok(destination>=0,entry.title);
@@ -64,7 +67,20 @@ test("four seats can investigate and leave each prepared opening without a provi
         for(const id of split.play.session.decision!.playerIds)
           assert.deepEqual((await api<TableState>("GET","/api/table",tokens.get(id))).play.session.decision?.suggestions,options);
         assert.equal((await api<TableState>("GET","/api/table",tokens.get(follower))).play.session.decision?.question,null);
-        break;
+        const catchUp=split.play.session.decision!;
+        for(const id of catchUp.playerIds)
+          await api("POST",`/api/table/decisions/${catchUp.id}/answer`,tokens.get(id),{kind:"suggestion",index:options.length-1});
+        const reunited=await read();
+        const destinationArea=split.plan!.areas[1];
+        assert.equal(reunited.play.session.partyScenes,undefined);
+        assert.equal(reunited.play.progress.currentAreaId,destinationArea.id);
+        const saved=getCampaignPlay(host.state.campaign.id);
+        assert.deepEqual(saved.progress?.travelledPaths,[{from:area.id,to:destinationArea.id}]);
+        assert.equal(saved.progress?.elapsedMinutes,1);
+        assert.equal(reunited.play.session.decision?.suggestions.length,4);
+        assert.match(reunited.messages.at(-1)!.content,/ join /);
+        assert.equal(network.mock.callCount(),0);
+        continue;
       }
       for(const [index,id] of decision.playerIds.entries())
         await api("POST",`/api/table/decisions/${decision.id}/answer`,tokens.get(id),{kind:"suggestion",index:travel?destination:index%decision.suggestions.length});
@@ -81,8 +97,14 @@ test("four seats can investigate and leave each prepared opening without a provi
         assert.equal(spoken.includes(object.reaction!),style==="rich",entry.title);
       }
       assert.equal(state.play.progress.currentAreaId==="start",phase==="opening");
-      if(travel) assert.equal(state.play.session.decision?.suggestions.length,2,entry.title);
-      if(phase==="investigate") assert.ok(state.play.session.decision?.suggestions.some(s=>s.startsWith("Travel to ")),entry.title);
+      if(travel) assert.equal(state.play.session.decision?.suggestions.length,4,entry.title);
+      if(phase==="investigate") {
+        assert.ok(state.play.session.decision?.suggestions.some(s=>s.startsWith("Travel to ")),entry.title);
+        const saved=getCampaignPlay(host.state.campaign.id);
+        const here=state.plan!.areas[1];
+        assert.ok(saved.narrative?.actions?.slice(0,3).every(a=>a.location===here.name && a.status==="resolved"));
+        assert.ok(spoken.includes(here.observations![2].finding));
+      }
     }
   }
 });

@@ -62,7 +62,7 @@ export function inspectionSplit(play:CampaignPlay,party:Character[],seats:string
   return {text,scenes,input,story:{outcomes,fact:pair.prompt.story.fact},together};
 }
 
-export function inspectionChoices(play:CampaignPlay,seats:string[],travel:string) {
+function investigationLeads(play:CampaignPlay,seats:string[]) {
   const {plan,narrative:memory}=play;
   const area=plan?.areas.find(a=>a.id===play.progress?.currentAreaId);
   if (!plan || !area || !memory || !seats.length) return;
@@ -85,11 +85,39 @@ export function inspectionChoices(play:CampaignPlay,seats:string[],travel:string
   }
   for(const o of observations) {
     const label=o.commands?.[0];
-    if (!label || o.requires || known(o.finding) || !play.openingDecision?.suggestions.includes(label) ||
+    if (!label || o.requires || known(o.finding) || !(o.onArrival ||
+        area.id===plan.openingAreaId && play.openingDecision?.suggestions.includes(label)) ||
         authoredCheck(plan,area.id,label)) continue;
     if (preparedObservation(plan,area.id,memory,label,"Scout",undefined,seats)) options.set(label,null);
   }
-  if (!options.size) return;
+  return options;
+}
+
+export function explorationMenu(play:CampaignPlay,seats:string[],input:RequestDecisionInput):RequestDecisionInput {
+  const {plan,narrative,progress}=play;
+  if (!plan?.prepared || !progress || play.session.partyScenes?.length || input.playerId!==null ||
+      input.responders || input.suggestionAudiences || input.timed || input.timeLimitSeconds ||
+      !input.suggestions.length || input.suggestions.length>=4 || narrative?.actions?.some(openAction) ||
+      plan.preparation?.puzzles.some(p=>p.areaId===progress.currentAreaId)) return input;
+  const area=plan.areas.find(a=>a.id===progress.currentAreaId);
+  if (!area || !input.suggestions.some(label=>area.observations?.some(o=>o.commands?.includes(label))) ||
+      narrative?.scenes.some(s=>s.location===area.name && s.danger)) return input;
+  const options=investigationLeads(play,seats);
+  if (!options?.size) return input;
+  const suggestions=[...input.suggestions],checks=[...input.suggestionChecks ?? suggestions.map(()=>null)];
+  for(const [label,check] of options) {
+    if (suggestions.length===4) break;
+    if (suggestions.includes(label) || area.observations?.some(o=>o.commands?.includes(label) &&
+        o.commands.some(c=>suggestions.includes(c)))) continue;
+    suggestions.push(label);
+    checks.push(check);
+  }
+  return {...input,suggestions,suggestionChecks:checks};
+}
+
+export function inspectionChoices(play:CampaignPlay,seats:string[],travel:string) {
+  const options=investigationLeads(play,seats);
+  if (!options?.size) return;
   const suggestions=[...options.keys()].slice(0,3);
   suggestions.push(travel);
   return {suggestions,suggestionChecks:suggestions.map(s=>options.get(s) ?? null)};
@@ -104,6 +132,27 @@ export function agreedTravel(play:CampaignPlay,party:Character[],seats:string[],
   const participants=new Set([...actions,...followers].map(a=>a.playerId));
   if (participants.size!==seats.length || seats.some(id=>!participants.has(id))) return;
   return checkedRoute(play,party,seats,actions);
+}
+
+// The destination group is already there. Only the moving scene must consent,
+// but the crossing commits the single shared clock and path for the full roster.
+export function reunionTravel(play:CampaignPlay,party:Character[],seats:string[],scene:string,actions:Intent[],followers:Follow[]=[]) {
+  const {plan,progress,session}=play;
+  const scenes=session.partyScenes;
+  if (!plan || !progress || scenes?.length!==2 || scenes[0].location!==scene ||
+      play.narrative?.actions?.some(openAction)) return;
+  const [moving,waiting]=scenes;
+  const roster=scenes.flatMap(s=>s.playerIds);
+  if (!waiting.playerIds.length || roster.length!==seats.length || seats.some(id=>!roster.includes(id)) ||
+      plan.areas.filter(a=>a.name===scene).length!==1 ||
+      !plan.areas.some(a=>a.id===progress.currentAreaId && a.name===scene) ||
+      !actions.every(a=>partyTravelCommand(a.text,waiting.location))) return;
+  const unified={...play,session:{...session,partyScenes:undefined}};
+  const result=agreedTravel(unified,party,moving.playerIds,actions,followers);
+  if (!result?.ok || !plan.areas.some(a=>a.id===result.progress.currentAreaId && a.name===waiting.location)) return;
+  const names=(ids:string[])=>new Intl.ListFormat("en").format(ids.map(id=>
+    characterNarrationName(party.find(h=>h.playerId===id)!,party)));
+  return {...result,log:`${names(moving.playerIds)} ${moving.playerIds.length===1?"joins":"join"} ${names(waiting.playerIds)} at ${waiting.location}.`};
 }
 
 function checkedRoute(play:CampaignPlay,party:Character[],seats:string[],actions:Intent[]) {

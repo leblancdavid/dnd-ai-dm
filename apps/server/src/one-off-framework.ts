@@ -54,6 +54,7 @@ export type AdventureStory = {
   gesture:string;
   curiosity:[subject:string,finding:string];
   followUp:[subject:string,detail:string,reply:string];
+  sideDetails:[[subject:string,finding:string],[subject:string,finding:string]];
   evidence:[subject:string,appearance:string];
   note:string;
   scene:string;
@@ -201,6 +202,10 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
         finding:s.record,question:"What stands out to you?",suggestions:[examine,`Travel to ${end}`]},
         {kind:"inspect",onArrival:true,commands:[examine],subjects:[subject],finding:s.discovery,reaction:s.reactions[2],
           question:"What might explain that?",suggestions:["Read the record",`Travel to ${end}`]}];
+      for(const [item,finding] of s.sideDetails) area.observations.push({
+        kind:"inspect",onArrival:true,commands:[`Inspect the ${item}`],subjects:[item],finding,
+        question:`What else catches your eye at ${name}?`,suggestions:["Read the record",examine],
+      });
       areas.push(area);
       continue;
     }
@@ -275,7 +280,7 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
   const scenario:Scenario={
     title,setting,tone,premise:s.quest,quest:s.quest,worldIntroduction:s.introduction.join("\n\n"),
     openingScene:s.scene,openingHook:s.hook,
-    openingDecision:{question:`Where do you start looking for answers?`,suggestions:[ask,inspect,read],suggestionChecks:[null,null,null]},
+    openingDecision:{question:`Where do you start looking for answers?`,suggestions:[ask,inspect,read,explore],suggestionChecks:[null,null,null,null]},
     npcs:cast.map(({name,role})=>({name,role,description:`The ${role} on duty at ${name===guide ? start : end}.`})),
     hooks:[s.quest,s.scene,s.hook],
     blueprint:{environment:setting,openingAreaId:"start",areas,npcs:cast,oneOffRoute:route,

@@ -1148,7 +1148,8 @@ test("players can draft a spell from their sheet as an answer to a story decisio
   }));
 
   const prompt = page.getByRole("region", { name: "What do you do first?" });
-  await expect(prompt.locator(".decision-options button")).toHaveCount(3);
+  await expect(prompt.locator(".decision-options button")).toHaveCount(4);
+  await expect(prompt.locator(".decision-options").getByRole("button",{name:"Wait here"})).toHaveCount(1);
   await prompt.getByText("Character actions", { exact: true }).click();
   const actions = prompt.getByLabel("Choose an action for Healer");
   const editor = prompt.locator("textarea");

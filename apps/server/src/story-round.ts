@@ -265,6 +265,19 @@ function jointReading(area:Area,requests:string[]) {
   if(matches?.length===1) return matches[0];
 }
 
+// Keep individual receipts for retry and withdrawal. Only shorten playback of
+// the exact all-deferred fallback, never a narrated obstacle or partial success.
+export function clarificationNarration(text:string,actions:SkillCheckRound["actions"],party:Character[],owner:string) {
+  if (!actions.length || !actions.some(a=>a.playerId===owner)) return;
+  const names=actions.map(a=>{
+    const hero=party.find(h=>h.playerId===a.playerId);
+    return hero && characterNarrationName(hero,party);
+  });
+  if (names.some(n=>!n) || text!==actions.map((a,i)=>unansweredQuote(names[i]!,a.text)).join("\n\n")) return;
+  const name=names[actions.findIndex(a=>a.playerId===owner)];
+  return `Let’s pause here. ${name}, walk me through what you want to try first.`;
+}
+
 function sharedInspection(plan:CampaignPlan,area:Area,memory:NarrativeMemory,
   round:SkillCheckRound,names:string[]) {
   const {actions}=round;

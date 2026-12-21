@@ -20,6 +20,7 @@ export default function DecisionPrompt({ decision, character, hidden, secondsLef
   const [draft, setDraft] = useState<{ text: string; version: number }>();
   const [error, setError] = useState<string | null>(null);
   const canAnswer = !hidden && secondsLeft !== 0;
+  const shortMenu = decision.playerId === null && decision.suggestions.length > 0 && decision.suggestions.length < 4;
   const startDraft = (text: string) => {
     setDraft((previous) => ({ text, version: (previous?.version ?? 0) + 1 }));
   };
@@ -38,6 +39,14 @@ export default function DecisionPrompt({ decision, character, hidden, secondsLef
     }
   };
 
+  const wait = <button type="button" className="ghost-button" disabled={sending || !canAnswer}
+    onClick={() => void submit({ kind: "nothing" })}>Wait here</button>;
+  const pass = <button type="button" className="ghost-button" disabled={sending || !canAnswer}
+    onClick={() => void submit({ kind: "pass" })}>Pass</button>;
+  const custom = <button type="button" className="ghost-button decision-custom" disabled={sending || !canAnswer}
+    onClick={() => startDraft("")}>Choose my own action</button>;
+  const showPass = shortMenu && decision.suggestions.length <= 2;
+  const showCustom = shortMenu && decision.suggestions.length === 1;
   return (
     <section className="panel decision-card" aria-labelledby="decision-question" hidden={hidden}>
       <div className="decision-question-row">
@@ -66,11 +75,13 @@ export default function DecisionPrompt({ decision, character, hidden, secondsLef
             <span>{suggestion}</span><span className="decision-option-arrow" aria-hidden="true">→</span>
           </button>
         ))}
+        {shortMenu && wait}
+        {showPass && pass}
+        {showCustom && !draft && custom}
       </div>}
-      {!draft && (
+      {!draft && !showCustom && (
         <div className="decision-actions">
-          <button type="button" className="ghost-button decision-custom" disabled={sending || !canAnswer}
-            onClick={() => startDraft("")}>Choose my own action</button>
+          {custom}
         </div>
       )}
       {character && character.hp > 0 && (
@@ -89,10 +100,10 @@ export default function DecisionPrompt({ decision, character, hidden, secondsLef
           onSend={(content) => submit({ kind: "custom", content })}
         />
       )}
-      <div className="decision-actions decision-skip">
-        <button type="button" className="ghost-button" disabled={sending || !canAnswer} onClick={() => void submit({ kind: "nothing" })}>Do nothing</button>
-        <button type="button" className="ghost-button" disabled={sending || !canAnswer} onClick={() => void submit({ kind: "pass" })}>Pass</button>
-      </div>
+      {!showPass && <div className="decision-actions decision-skip">
+        {!shortMenu && wait}
+        {pass}
+      </div>}
       {error && <p className="form-error" role="alert">{error}</p>}
     </section>
   );

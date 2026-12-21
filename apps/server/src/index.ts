@@ -357,9 +357,9 @@ import { combatEvents, combatFallback, combatFalls, combatScene, consistentComba
 import { playerCombat, playerMessage } from "./combat-view";
 import { prepareCombatTravel } from "./combat-travel";
 import { earlierBattles, unavailableStations } from "./story-route";
-import { agreedTravel, arrive, firstArrival, inspectionSplit } from "./story-journey";
+import { agreedTravel, arrive, explorationMenu, firstArrival, inspectionSplit, reunionTravel } from "./story-journey";
 import { applyRoundEffects } from "./story-effects";
-import { stationaryOpening } from "./story-round";
+import { clarificationNarration, stationaryOpening } from "./story-round";
 import { recoverOpening } from "./opening-recovery";
 import { syncSummonJournal } from "./summon-journal";
 import { settleStoppedTime } from "@dnd/rules-engine";
@@ -936,6 +936,7 @@ function optionScene(play:CampaignPlay,campaignId:string) {
 }
 
 function openDecision(play: CampaignPlay, input: RequestDecisionInput, players: Player[], automatic = false): boolean {
+  input=explorationMenu(play,rosterIds(players),input);
   const { responders, timed, timeLimitSeconds, suggestionChecks, ...prompt } = input;
   const seconds = timeLimitSeconds ?? (timed ? play.session.decisionTimeSeconds ?? DEFAULT_DECISION_SECONDS : undefined);
   const requested = new Set(responders);
@@ -2412,6 +2413,11 @@ async function runTurnChain(
         }),
         stageScenes: (scenes) => {
           if (!validSceneRoster(scenes, players)) return "Assign each player with a character to exactly one scene.";
+          if (scenes.length<2 && currentScene && play.plan?.length==="one-off" &&
+              play.session.partyScenes?.some(s=>s!==currentScene && play.plan?.areas.some(a=>
+                a.name===s.location && a.id!==progress.currentAreaId))) {
+            return "Keep the groups separate. Offer Travel to <destination> to the group catching up so the route can be checked and their arrival recorded.";
+          }
           if (scenes.length > 1 && followers?.some(({ playerId, leaderId }) => {
             const group = scenes.find(({ playerIds }) => playerIds.includes(playerId));
             return leaderId === null
@@ -2782,6 +2788,11 @@ async function runTurnChain(
       }
     }
     if (finalResult.text || finalResult.toolEvents.length > 0 || checkAnnouncement) {
+      if (skillRound && stagedDecision?.playerId && !checkAnnouncement && !finalResult.toolEvents.length &&
+          storyUpdate?.outcomes?.every(o=>o.status==="deferred")) {
+        const clarification=clarificationNarration(finalResult.text,skillRound.actions,party,stagedDecision.playerId);
+        if (clarification) narration=storyNarration(clarification);
+      }
       const text = [finalResult.text, checkAnnouncement].filter(Boolean).join("\n\n");
       if (checkAnnouncement) narration.push(...storyNarration(checkAnnouncement));
       const message: ChatMessage = {
@@ -4129,10 +4140,17 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
   if (actions.length) {
     const party = getCharacters(campaignId);
     const roster=[...players.values()],seats=rosterIds(roster);
-    const travel=group && !timeExpired && !decision.targeted && !decision.scene && !secretActions.length &&
+    const travel=group && !timeExpired && !decision.targeted && !secretActions.length &&
       !getCombat(campaignId)?.active && !campaignConclusion(play) && !pendingStoryTurn(campaignId) &&
-      agreedTravel(play,party,seats,actions,followers);
+      (decision.scene ? reunionTravel(play,party,seats,decision.scene,actions,followers) :
+        agreedTravel(play,party,seats,actions,followers));
     if (travel && travel.ok && play.plan && travel.progress.currentAreaId) {
+      if (decision.scene) {
+        const audience=play.session.partyScenes![0].playerIds;
+        for (const message of messages) message.privateTo ??= audience;
+        setPartyScenes(play.session,undefined,roster);
+        delete play.session.spotlightRounds;
+      }
       const areaId=travel.progress.currentAreaId;
       const first=!play.progress?.visitedAreaIds.includes(areaId);
       const crossing=arrive(play,travel.progress,party,seats);
@@ -4143,7 +4161,8 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
         victoryDecision(play.plan,memory,campaignStoryStages(play.plan,travel.progress),travel.progress,wonStoryClimax(campaignId),seats);
       if (!next || !openDecision(play,next,roster,true)) updateAutomaticDecision(campaignId,play);
       const area=play.plan.areas.find(a=>a.id===areaId);
-      const content=[travel.log,...crossing,first && area && arrivalForDetail(arrivalDescription(play.plan,area),area,play.session.storyDetail),
+      const passage=decision.scene ? crossing.filter(line=>!play.plan!.routes.some(r=>r.to===areaId && r.description===line)) : crossing;
+      const content=[travel.log,...passage,first && !decision.scene && area && arrivalForDetail(arrivalDescription(play.plan,area),area,play.session.storyDetail),
         recap?.reminder,next?.question ?? recap?.question].filter(Boolean).join("\n\n");
       messages.push(dmMessage(campaignId,content,storyNarration(content)));
       commitPlayUpdate(campaignId,play,messages,travel.character);
