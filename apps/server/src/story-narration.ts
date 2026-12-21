@@ -54,9 +54,8 @@ export function investigationForDetail(text:string,area:Area|undefined,detail:St
     if(reaction && fresh(reaction)) additions.set(quote,reaction);
     if(additions.size && detail==="balanced") break;
   }
-  const lead=atmosphere(area).filter(fresh).slice(0,detail==="rich" ? 2 : 1).join(" ");
   for(const [quote,reaction] of additions) text=text.replace(quote,()=>`${quote} ${reaction}`);
-  return lead ? `${lead}\n\n${text}` : text;
+  return text;
 }
 
 export function openingWithParty(opening: string, party: Character[], style:StoryDetail="balanced"): string {
@@ -92,6 +91,16 @@ export function characterNarrationName(character: Character, party: Character[])
   const shared = party.some((other) =>
     other.id !== character.id && firstName(other.name).toLowerCase() === first.toLowerCase());
   return shared ? character.name : first;
+}
+
+export function announceCheck(name:string, label:string, reason:string, intent?:string, introduced=false) {
+  const request=`${name}, roll for ${label}`;
+  const explanation=/[.!?]$/.test(reason) ? reason : `${reason}.`;
+  if (introduced || label!=="Perception") return `${request}: ${explanation}`;
+  const subject=intent?.trim().match(/^(?:I )?(?:inspect|study|examine|look (?:closely )?at|check) ([\p{L}\p{M} ’'-]{1,100})[.!]?$/iu)?.[1];
+  if (subject && !/\b(?:and|or|if|unless|then|my|our)\b/i.test(subject))
+    return `${name} takes a closer look at ${subject}. ${request}.`;
+  return `${name} pauses to take in the surroundings. ${request}: ${explanation}`;
 }
 
 const legacyRulesLog = /(?:\b\d+ vs (?:AC|DC) \d+\b|\bends their turn\.$|\bDodges until the start of their next turn\.$|\bends concentration on\b|\bregains \d+ HP\b|\bmoves \d+ ft to\b)/i;

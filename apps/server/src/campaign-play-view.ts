@@ -134,7 +134,7 @@ export function playView(play: CampaignPlay, viewerId: string, role: Player["rol
   }
   return {
     ruleset: RULESET,
-    ...(role==="dm" && play.plan && preparedSource(play.plan) && {canRestartLatest:true}),
+    ...(role==="dm" && play.plan && preparedSource(play.plan) && {libraryAdventure:true}),
     reminder: storyReminder(play, viewerId, role === "dm", rosterIds(roster ?? [])),
     length: play.plan?.length ?? null,
     conclusion: hideOpening ? undefined : campaignConclusion(play, progress),

@@ -23,6 +23,7 @@ type Turn = {
   stages: (StoryStage | null)[];
   victory: boolean;
   allowInspection: boolean;
+  preparedInspection?: ReturnType<typeof inspectionProof>;
 };
 
 export function actionCheckId(plan: CampaignPlan, area: string, action: SkillCheckRound["actions"][number],
@@ -68,7 +69,7 @@ export function storyAdjudication(turn: Turn) {
   const stale=actions.some(a=>a.operation && (!plan || !view.areaId ||
     !currentOption({plan,here:view.areaId,memory,party,settled},a)));
   const resolved = [...settled];
-  const proof = turn.allowInspection ? inspectionProof(plan, view, memory, round, party) : undefined;
+  const proof = turn.preparedInspection ?? (turn.allowInspection ? inspectionProof(plan, view, memory, round, party) : undefined);
   const alreadyDone = (action: SkillCheckRound["actions"][number]) =>
     !!action.actionId && !!memory?.actions?.some(a => a.actionId === action.actionId && !openAction(a));
 

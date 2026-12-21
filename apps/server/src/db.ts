@@ -171,6 +171,7 @@ ensureColumn("messages", "author_name", "author_name TEXT");
 ensureColumn("messages", "narration_json", "narration_json TEXT");
 ensureColumn("messages", "combat_turn_json", "combat_turn_json TEXT");
 ensureColumn("messages", "player_roll_by", "player_roll_by TEXT");
+ensureColumn("messages", "shared_scene", "shared_scene INTEGER");
 ensureColumn("messages", "private_to_json", "private_to_json TEXT");
 ensureColumn("messages", "scene_image", "scene_image BLOB");
 ensureColumn("messages", "scene_image_saved_at", "scene_image_saved_at INTEGER");
@@ -310,6 +311,7 @@ function rowToMessage(row: Row): ChatMessage {
     ...(narration && { narration }),
     ...(combatTurn && { combatTurn }),
     ...(playerRollBy && { playerRollBy }),
+    ...(row.shared_scene === 1 && {sharedScene:true}),
     toolEvents,
     createdAt: str(row, "created_at"),
   };
@@ -735,7 +737,7 @@ export function updateCharacter(character: Character): void {
 /* ------------------------------------------------------------------ */
 
 const messageColumns = `id, campaign_id, role, author_id, author_name, content,
-  narration_json, combat_turn_json, tool_events_json, created_at, private_to_json, player_roll_by,
+  narration_json, combat_turn_json, tool_events_json, created_at, private_to_json, player_roll_by, shared_scene,
   scene_image IS NOT NULL AS has_scene_image`;
 
 export const sceneImageLifetimeMs = 24 * 60 * 60 * 1000;
@@ -893,8 +895,8 @@ export function expireSceneImages(now = Date.now()): { campaign_id: string; id: 
 export function insertMessage(message: ChatMessage, sceneImage?: Buffer): void {
   db.prepare(
     `INSERT INTO messages
-      (id, campaign_id, role, author_id, author_name, content, narration_json, combat_turn_json, tool_events_json, created_at, private_to_json, player_roll_by, scene_image)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, campaign_id, role, author_id, author_name, content, narration_json, combat_turn_json, tool_events_json, created_at, private_to_json, player_roll_by, shared_scene, scene_image)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     message.id,
     message.campaignId,
@@ -908,6 +910,7 @@ export function insertMessage(message: ChatMessage, sceneImage?: Buffer): void {
     message.createdAt,
     message.privateTo ? JSON.stringify(message.privateTo) : null,
     message.playerRollBy ?? null,
+    message.sharedScene ? 1 : null,
     sceneImage ?? null,
   );
 }

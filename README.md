@@ -153,10 +153,9 @@ invent a roll or quietly heal a character.
   tab loads older entries on demand, and campaign backups include the full log.
 - **Host → Restart campaign** — confirm to clear the story log, journal progress,
   and encounters. Everyone returns to the lobby with the same seats, levels, and
-  gear. All heroes revive at full HP with exhaustion cleared. Choose **Start
-  session** to replay the saved edition.
-  **Restart with latest edition** replaces a recognized prepared adventure
-  with the current library version. Export a backup first to keep the old run.
+  gear. All heroes revive at full HP with exhaustion cleared. Restart automatically
+  loads the latest library edition for prepared adventures. Custom campaigns keep
+  their own plan. Export a backup first to keep the old run.
 - **Story detail** — choose Concise, Balanced or Rich in Settings. Balanced
   tells the full opening and adds sensory details and reactions to discoveries.
   Rich gives those moments more room; Concise keeps the clues and trims the

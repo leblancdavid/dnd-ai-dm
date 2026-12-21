@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { fixSentenceSpacing } from "@dnd/shared";
-import { draftNarration, legacyNarration, openingWithParty, storyNarration } from "../src/story-narration";
+import { announceCheck, draftNarration, legacyNarration, openingWithParty, storyNarration } from "../src/story-narration";
 import { benchmarkParty, BENCHMARK_PARTY } from "../src/combat-benchmark-party";
+
+it("introduces the attempted inspection without granting a result or adding a second action",()=>{
+  const announce=(intent:string)=>announceCheck("Ada","Perception","Make out the markings",intent);
+  assert.equal(announce("Study the boot prints"),"Ada takes a closer look at the boot prints. Ada, roll for Perception.");
+  assert.match(announce("I look at the harbor wall."),/closer look at the harbor wall\./);
+  assert.doesNotMatch(announce("Inspect the wall and take the key"),/key/);
+});
 
 it("introduces each hero with their complete public profile and keeps replay reversible", () => {
   const opening = "**The world**\n\nAt sea.\n\n**Opening scene**\n\nA sail!\n\n**The story begins**\n\nA horn sounds.";

@@ -765,6 +765,7 @@ export const CampaignSessionSchema = z.object({
   recaps: z.array(SessionRecapSchema).max(30).optional(),
   streamMode: z.boolean().optional(),
   dmOnlyNarration: z.boolean().optional(),
+  shareSceneNarration: z.boolean().optional(),
   difficulty: CampaignDifficultySchema.optional(),
   playerExperience: PlayerExperienceSchema.optional(),
   decisionTimeSeconds: DecisionTimeSecondsSchema.optional(),
@@ -1770,7 +1771,7 @@ export function campaignEntryLevel(play: CampaignPlay, progress = campaignProgre
 }
 
 export type CampaignPlayView = {
-  canRestartLatest?: boolean;
+  libraryAdventure?: boolean;
   reminder?: string[];
   ruleset: typeof RULESET;
   length: CampaignPlan["length"] | null;

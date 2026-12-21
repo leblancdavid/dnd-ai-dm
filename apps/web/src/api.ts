@@ -249,10 +249,10 @@ export const api = {
     }));
   },
 
-  setNarrationSettings: (token: string, dmOnlyNarration: boolean) =>
+  setNarrationSettings: (token: string, dmOnlyNarration: boolean, shareSceneNarration?:boolean) =>
     request<{ dmOnlyNarration: boolean }>(
       "/api/table/narration-settings",
-      { method: "PATCH", body: JSON.stringify({ dmOnlyNarration }) },
+      { method: "PATCH", body: JSON.stringify({ dmOnlyNarration, shareSceneNarration }) },
       token,
     ),
 
@@ -320,9 +320,9 @@ export const api = {
     }));
   },
 
-  restartStory: async (token: string, latest=false) => {
+  restartStory: async (token: string) => {
     await checkResponse(await fetch("/api/table/story/restart", {
-      method: "POST", headers: {...authHeaders(token),"Content-Type":"application/json"},body:JSON.stringify({latest}),
+      method: "POST", headers: authHeaders(token),
     }));
   },
 

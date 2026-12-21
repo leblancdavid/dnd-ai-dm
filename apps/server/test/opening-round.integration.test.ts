@@ -20,7 +20,7 @@ test("four seats can investigate and leave each prepared opening without a provi
     assert.ok(r.statusCode<400,r.body);
     return r.body ? r.json() : undefined as T;
   }
-  for (const entry of CHRISTMAS_ADVENTURES) {
+  for (const [iteration,entry] of [...CHRISTMAS_ADVENTURES,...CHRISTMAS_ADVENTURES.slice(0,2)].entries()) {
     const host=await api<SessionResponse>("POST","/api/campaigns",undefined,{
       preparedAdventure:entry.id,levelRange:{min:3,max:3},oneOffHours:1,storyLanguage:"children",
     });
@@ -40,6 +40,23 @@ test("four seats can investigate and leave each prepared opening without a provi
       assert.deepEqual(decision.rotation?.waitingFollowerIds,[]);
       const destination=decision.suggestions.findIndex(s=>s.startsWith("Travel to "));
       if(travel) assert.ok(destination>=0,entry.title);
+      if(travel && iteration>=CHRISTMAS_ADVENTURES.length) {
+        const inspect=decision.suggestions.findIndex(s=>s.startsWith("Inspect the "));
+        assert.ok(inspect>=0);
+        for (const [i,id] of decision.playerIds.entries())
+          await api("POST",`/api/table/decisions/${decision.id}/answer`,tokens.get(id),{kind:"suggestion",index:i===1?destination:inspect});
+        const follower=(await read()).play.session.decision!.rotation!.waitingFollowerIds[0];
+        await api("POST",`/api/table/decisions/${decision.id}/follow`,tokens.get(follower),{leaderId:decision.playerIds[1]});
+        await new Promise(resolve=>setImmediate(resolve));
+        const split=await read();
+        assert.equal(network.mock.callCount(),0,entry.title);
+        assert.deepEqual(split.play.session.partyScenes?.map(s=>s.playerIds.length),[2,2]);
+        assert.ok(split.play.session.partyScenes?.[1].playerIds.includes(follower));
+        const finding=split.plan!.areas[0].observations![3].finding;
+        assert.equal(split.messages.at(-1)!.content.split(finding).length,2);
+        assert.equal(split.play.session.decision?.scene,split.plan!.areas[0].name);
+        break;
+      }
       for(const [index,id] of decision.playerIds.entries())
         await api("POST",`/api/table/decisions/${decision.id}/answer`,tokens.get(id),{kind:"suggestion",index:travel?destination:index%decision.suggestions.length});
       await new Promise(resolve=>setImmediate(resolve));

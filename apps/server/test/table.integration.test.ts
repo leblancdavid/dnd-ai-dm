@@ -1191,7 +1191,7 @@ describe("multiplayer turn loop", () => {
 });
 
 describe("campaign plans and session decisions", () => {
-  it("distinguishes replaying a saved opening from refreshing a legacy adventure, including after import",async()=>{
+  it("always refreshes a legacy library adventure on restart, including after import",async()=>{
     const {getCampaignPlay,saveCampaignPlay}=await import("../src/db");
     const host=(await api("POST","/api/campaigns",{body:{preparedAdventure:"ready-midnight-sleigh-express",
       oneOffHours:2,alternatePuzzles:true,levelRange:{min:3,max:3},partyRange:{min:2,max:4},storyLanguage:"children"}})).body as SessionResponse;
@@ -1200,7 +1200,7 @@ describe("campaign plans and session decisions", () => {
       const joined=(await api("POST","/api/join",{body:{name,code:host.state.campaign.joinCode}})).body as SessionResponse;
       assert.equal((await api("POST","/api/table/characters",{token:joined.token,body:{name,ancestry:"Human",className:"fighter"}})).status,200);
       assert.equal((await api("POST","/api/table/story/restart",{token:joined.token,body:{latest:true}})).status,403);
-      assert.equal((await table(joined.token)).play.canRestartLatest,undefined);
+      assert.equal((await table(joined.token)).play.libraryAdventure,undefined);
     }
     const id=host.state.campaign.id;
     const old=getCampaignPlay(id);
@@ -1212,12 +1212,15 @@ describe("campaign plans and session decisions", () => {
     saveCampaignPlay(id,old);
     await startSession(token);
     const before=await table(token);
-    assert.ok(before.play.canRestartLatest);
+    assert.ok(before.play.libraryAdventure);
     assert.equal((await api("POST","/api/table/story/restart",{token})).status,204);
-    assert.equal(getCampaignPlay(id).pendingOpening,old.pendingOpening);
-    assert.deepEqual(getCampaignPlay(id).openingDecision,old.openingDecision);
+    assert.equal(getCampaignPlay(id).pendingOpening,original);
+    assert.notDeepEqual(getCampaignPlay(id).openingDecision,old.openingDecision);
     assert.equal((await api("PATCH","/api/table/story-detail",{token,body:{storyDetail:"concise"}})).status,200);
-    assert.equal((await api("POST","/api/table/story/restart",{token,body:{latest:true}})).status,204);
+    const stale=getCampaignPlay(id);
+    stale.pendingOpening=old.pendingOpening;
+    saveCampaignPlay(id,stale);
+    assert.equal((await api("POST","/api/table/story/restart",{token,body:{latest:false}})).status,204);
     const fresh=getCampaignPlay(id);
     assert.equal(fresh.pendingOpening,original);
     assert.deepEqual(fresh.plan?.preparation?.puzzles,plan.preparation?.puzzles);
@@ -1617,6 +1620,10 @@ describe("campaign plans and session decisions", () => {
     assert.deepEqual((await prompt(bri)).waitingPlayerIds, [seat(bri)]);
     assert.equal((await answer(bri, subset.id)).status, 202);
     assert.equal((await settled(host.token)).play.session.spotlightRounds, 1);
+    const settings={dmOnlyNarration:true,shareSceneNarration:true};
+    assert.equal((await table(host.token)).messages.at(-1)?.sharedScene,undefined);
+    assert.equal((await api("PATCH","/api/table/narration-settings",{token:ada.token,body:settings})).status,403);
+    assert.equal((await api("PATCH","/api/table/narration-settings",{token:host.token,body:settings})).status,200);
     for (let round = 2; round <= 3; round += 1) {
       const market = await prompt(ada);
       assert.equal(market.scene, "the market");
@@ -1625,6 +1632,9 @@ describe("campaign plans and session decisions", () => {
       for (const player of [ada, bri, dev]) assert.equal((await answer(player, market.id)).status, 202);
       const state = await settled(host.token);
       const passage = state.messages.slice(round === 3 ? -2 : -1).flatMap((message) => message.narration ?? []).join("\n");
+      const outgoing=state.messages.at(round===3?-2:-1)!;
+      assert.equal(outgoing.sharedScene,true);
+      assert.ok(!(await table(cal.token)).messages.some(m=>m.id===outgoing.id));
       assert.match(passage, /the voice at the door falls quiet/);
       if (round < 3) {
         assert.doesNotMatch(passage, /the wharf.*Cal/);
@@ -1632,6 +1642,7 @@ describe("campaign plans and session decisions", () => {
       } else {
         assert.match(passage, /the wharf.*Cal\./);
         assert.deepEqual(state.messages.at(-1)?.privateTo, [seat(cal)]);
+        assert.equal(state.messages.at(-1)?.sharedScene,true);
         assert.equal(state.play.session.spotlightRounds, undefined);
       }
     }
@@ -1674,6 +1685,8 @@ describe("campaign plans and session decisions", () => {
     assert.equal(restored.state.play.session.storyLanguage, "children");
     assert.equal(restored.state.play.session.disruptiveActions, "redirect");
     assert.equal(restored.state.play.session.splitSceneTurns, 3);
+    assert.equal(restored.state.play.session.shareSceneNarration,true);
+    assert.ok(restored.state.messages.some(m=>m.sharedScene && m.privateTo?.length));
     assert.equal(restored.state.play.session.partyScenes?.[0]?.location, "the wharf");
     assert.deepEqual(restored.state.play.session.decision?.playerIds, [
       restored.state.players.find(({ name }) => name === "Cal")?.id,

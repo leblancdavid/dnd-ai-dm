@@ -92,7 +92,11 @@ requests and plays through the first two locations with four heroes.
 
 `story-narration.ts` varies the public introduction, atmosphere and reactions
 without changing an action receipt. Only a resolved observation can add its
-reaction. Keep clues out of optional text. The server saves the unabridged
+reaction. Room atmosphere belongs at the opening or on arrival. Never prepend
+unused room details to an investigation or puzzle reading: they interrupt
+the exchange and can sound like new evidence. `one-off-framework.test.ts`
+checks the first spoken action across the nine stories and all detail settings.
+Keep clues out of optional text. The server saves the unabridged
 opening in `originalOpening` before rendering it; otherwise replaying after
 a Concise run permanently loses the longer opening. Older saves fall back to
 the published opening with the previous party removed. `openingWithParty`
@@ -101,9 +105,32 @@ Concise keeps just the name, ancestry and class. Never use private backstory
 or notes to fill a missing profile. `story-narration.test.ts` checks that
 replaying an eight-hero introduction neither duplicates nor truncates it.
 
-`POST /api/table/story/restart` replays the saved plan by default. A host
-can send `{"latest":true}` to replace it with a freshly validated library
-plan. `prepared-adventure.ts` uses the stored catalog ID or recognizes legacy
+`story-journey.ts` can resolve two heroes inspecting the same public landmark
+while a third takes a prepared exit with optional followers. It checks the
+route and the two inspection receipts against the same pre-turn state. The
+server checks the scene roster, action outcomes and next question before
+committing either group. The whole-party position stays put. Compound
+requests, gated exits and unresolved checks still need adjudication. See
+`opening-round.integration.test.ts` for offline multiplayer coverage.
+
+Split scenes are silent on the shared screen by default. The host can opt in
+under **Settings → Narrate both groups**. Only new scene narration, transitions
+and player rolls get `sharedScene`. Keep `privateTo` intact: it still controls
+device transcripts, history and witnesses. The host can play marked clips in
+shared mode. A private message or an old scene without the flag stays silent.
+When a cut follows a result, wait for the second passage to finish. Check
+`live-character.spec.ts` and the split-scene archive test in `table.integration.test.ts`.
+
+For slow turns, compare the final answer or follow submission with the saved
+assistant message time, then check `/api/table/narration` Server-Timing for
+queue and synthesis time. Clip requests overlap playback; adding their
+durations overstates the wait. A completed split turn with no audio requests
+can indicate that scene sharing is off.
+
+`POST /api/table/story/restart` always refreshes a prepared adventure before
+clearing progress, including requests from older clients. A missing catalog
+ID for a marked adventure blocks the restart. Custom campaigns keep their
+own plan. `prepared-adventure.ts` uses the stored catalog ID or recognizes legacy
 plans from the authored setting, cast and route. A title alone is insufficient.
 The refresh uses local content, retains the arrangement and compatible flavor,
 and replaces the opening, menu, quest and plan together. Check the legacy

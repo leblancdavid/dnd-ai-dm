@@ -20,8 +20,30 @@ import { routeProblem } from "../src/one-off-framework";
 import { arrivalForDetail, investigationForDetail, openingBackdrop, openingWithParty, storyNarration } from "../src/story-narration";
 import { recoverOpening } from "../src/opening-recovery";
 import { stationaryOpening } from "../src/story-round";
+import { inspectionSplit } from "../src/story-journey";
 
 const family={storyLanguage:"children",partyRange:{min:2,max:8},levelRange:{min:3,max:3}};
+
+test("a split inspection requires the same landmark and an authorized public exit",async()=>{
+  const party=benchmarkParty(3,3,BENCHMARK_PARTY);
+  const seats=party.map(h=>h.playerId!);
+  const brief=NewCampaignSchema.parse({...family,oneOffHours:1,preparedAdventure:"ready-midnight-sleigh-express"});
+  const {play}=campaignLobby(brief,await generateScenario(brief));
+  play.session.status="active";
+  const plan=play.plan!;
+  const inspect=plan.areas[0].observations![3].commands![0];
+  const actions=[inspect,inspect,`Travel to ${plan.areas[1].name}`].map((text,i)=>({text,playerId:seats[i],actionId:`act-${i}`}));
+  const round={actions,results:[],party:true};
+  play.narrative=emptyMemory();
+  trackActions(play.narrative,plan.areas[0].name,round,undefined,undefined,false,false,seats);
+  const propose=()=>inspectionSplit(play,party,seats,round);
+  assert.ok(propose());
+  delete plan.routes[0].publicArrival;
+  assert.equal(propose(),undefined);
+  plan.routes[0].publicArrival=true;
+  actions[1].text+=" and take it";
+  assert.equal(propose(),undefined);
+});
 
 test("alternate arrangements only apply to flexible prepared adventures",()=>{
   for(const preparedAdventure of [undefined,"christmas-star","remembered-glass"])
@@ -49,9 +71,12 @@ test("three simultaneous opening leads work with a fourth hero staying behind or
     assert.equal(passages[0],next.text);
     assert.ok(passages[0].length<passages[1].length && passages[1].length<passages[2].length);
     for(const passage of passages) {
+      assert.ok(passage.startsWith(next.prompt.story.outcomes![0].quote),entry.title);
+      assert.ok(!passage.includes(area.atmosphere!.split(". ")[0]));
       for(const {quote} of next.prompt.story.outcomes!) assert.ok(passage.includes(quote));
       assert.ok(!passage.includes(stories[entry.storyId].reactions[2]));
     }
+    assert.equal(investigationForDetail(next.text,area,"rich",[],[]),next.text);
     const destination=plan.areas[1];
     const arrivals=(["concise","balanced","rich"] as const).map(style=>arrivalForDetail(destination.description,destination,style));
     assert.ok(arrivals[0].length<arrivals[1].length && arrivals[1].length<arrivals[2].length);

@@ -531,7 +531,7 @@ export default function TableView({ session, onLeave }: Props) {
             if (playback) draftPlayback = undefined;
             if (
               event.message.narration?.length &&
-              !event.message.privateTo &&
+              (!event.message.privateTo || (event.message.sharedScene && narratesForTable)) &&
               readAloudRef.current &&
               !sharedAudioRef.current &&
               !spokenRef.current.has(messageId)
@@ -1035,10 +1035,10 @@ export default function TableView({ session, onLeave }: Props) {
     presentRoll(rollMessage);
   });
 
-  const restartStory = (latest=false) => confirmation.ask(latest ? "Restart with latest edition" : "Restart campaign",
-    (latest ? "Replace the saved adventure with the latest library edition, including its opening, clues and encounters. " : "Starting the session replays the original opening. ") +
+  const restartStory = () => confirmation.ask("Restart campaign",
+    (state.play.libraryAdventure ? "Restart with the latest library opening, clues and encounters. " : "") +
     "Everyone returns to the lobby with the same characters at full health, including fallen heroes. This clears the story log, journal progress, and current encounter for everyone. You’ll need a backup to undo this.",
-    async () => { if (await runControl(() => api.restartStory(session.token,latest))) setTab("Story"); });
+    async () => { if (await runControl(() => api.restartStory(session.token))) setTab("Story"); });
 
   const combatInputDisabled = paused || resolving || busy || connection !== "live";
   const travelPanel = combat && !paused && !resolving && !initiativePending && (isDm ? Boolean(combat.travel?.length) : myTravel) && (
@@ -1644,7 +1644,8 @@ export default function TableView({ session, onLeave }: Props) {
           {inLobby ? inviteCard : (
             <StoryDetails key={campaignSession.storyRun} art={state.characters.map(({ id, name, ancestry, className, profile }) =>
               ({ id, name, ancestry, className, profile: { portrait: profile?.portrait } }))}>
-            <StreamStory messages={state.messages}
+            <StreamStory messages={campaignSession.shareSceneNarration ? state.messages.map(m=>
+              m.sharedScene ? {...m,privateTo:undefined} : m) : state.messages}
                combat={sharedCombat} characterLabel={characterLabel}
                draft={draft?.publicTable ? draft : null} playback={storyPlayback}
                token={session.token} highlights={highlights} footer={campaignResult}>
@@ -2400,6 +2401,17 @@ export default function TableView({ session, onLeave }: Props) {
             {isDm && campaignSession.dmOnlyNarration && (
               <p className="muted">Player devices stay silent. The next prompt appears after the DM’s audio finishes.</p>
             )}
+            {isDm && <label className="small">
+              <input type="checkbox" checked={!!campaignSession.shareSceneNarration}
+                disabled={changingNarrationSettings || connection!=="live"}
+                onChange={async event=>{
+                  setChangingNarrationSettings(true);
+                  try { await api.setNarrationSettings(session.token,!!campaignSession.dmOnlyNarration,event.target.checked); }
+                  catch(error) { setError(errorMessage(error)); }
+                  finally { setChangingNarrationSettings(false); }
+                }}/>
+              Narrate both groups when the party splits. Everyone at the DM screen or stream can hear each group’s clues and rolls.
+            </label>}
             {sharedAudio ? (
               <p className="muted">Narration plays from the DM’s screen.</p>
             ) : narrationSupported() ? (
@@ -2526,17 +2538,12 @@ export default function TableView({ session, onLeave }: Props) {
                onSetDecisionTime={(seconds) => runControl(() => api.setDecisionTime(session.token, seconds))}
                 onSetDecisionLeaderLimit={(limit) => runControl(() => api.setDecisionLeaderLimit(session.token, limit))}
             />
-            {state.plan && (!inLobby || state.play.canRestartLatest) && (
+            {state.plan && (!inLobby || state.play.libraryAdventure) && (
               <section className="panel">
                 <header className="panel-head"><h2>Replay from the beginning</h2></header>
-                <p className="muted small">{inLobby ? "Updating clears ready checks." : "Restart campaign replays your saved edition from the lobby."} Heroes return to full health and keep their seats, levels and equipment.</p>
-                {!inLobby && <button type="button" className="ghost-button danger" disabled={busy || sending || resolving || connection !== "live"}
-                  onClick={() => void restartStory()}>Restart campaign</button>}
-                {state.play.canRestartLatest && <>
-                  <p className="muted small">Use the current library opening, clues and encounters with your existing level, duration and table settings.</p>
-                  <button type="button" className="ghost-button danger" disabled={busy || sending || resolving || connection !== "live"}
-                    onClick={() => void restartStory(true)}>Restart with latest edition</button>
-                </>}
+                <p className="muted small">{state.play.libraryAdventure && "Loads the latest library edition. "}{inLobby && "Clears ready checks. "}Heroes return to full health and keep their seats, levels and equipment.</p>
+                <button type="button" className="ghost-button danger" disabled={busy || sending || resolving || connection !== "live"}
+                  onClick={() => void restartStory()}>Restart campaign</button>
               </section>
             )}
             {!combat && (

@@ -357,7 +357,7 @@ import { combatEvents, combatFallback, combatFalls, combatScene, consistentComba
 import { playerCombat, playerMessage } from "./combat-view";
 import { prepareCombatTravel } from "./combat-travel";
 import { earlierBattles, unavailableStations } from "./story-route";
-import { agreedTravel, arrive, firstArrival } from "./story-journey";
+import { agreedTravel, arrive, firstArrival, inspectionSplit } from "./story-journey";
 import { applyRoundEffects } from "./story-effects";
 import { stationaryOpening } from "./story-round";
 import { recoverOpening } from "./opening-recovery";
@@ -396,9 +396,9 @@ import { prepareNarrator, renderNarration, type NarrationTiming } from "./narrat
 import { sceneImagesConfigured } from "./scene-image";
 import { registerSceneImageRoutes } from "./scene-image-routes";
 import { generateScenario, prepareAdventure } from "./scenario";
-import { refreshAdventure } from "./prepared-adventure";
+import { preparedSource, refreshAdventure } from "./prepared-adventure";
 import { describeSessionRecap } from "./session-recap";
-import { arrivalForDetail, characterNarrationName, draftNarration, openingBackdrop, openingForDetail, openingHookSeparator, openingWithParty, spokenNames, storyNarration } from "./story-narration";
+import { announceCheck, arrivalForDetail, characterNarrationName, draftNarration, openingBackdrop, openingForDetail, openingHookSeparator, openingWithParty, spokenNames, storyNarration } from "./story-narration";
 import { isLocalHostRequest, registerChatGptRoutes } from "./chatgpt-routes";
 import { createToolContext } from "./tool-context";
 import { empoweredMissileDice, pendingEmpoweredDamage, resolveEmpoweredDamage } from "./empowered-spell";
@@ -574,7 +574,7 @@ function hasSharedNarrator(campaignId: string, play: CampaignPlay): boolean {
 
 function waitForNarration(message: ChatMessage, play: CampaignPlay): Promise<void> | undefined {
   const { campaignId, id: messageId, narration } = message;
-  if (message.privateTo || !narration?.length || !hasSharedNarrator(campaignId, play)) return;
+  if ((message.privateTo && !message.sharedScene) || !narration?.length || !hasSharedNarrator(campaignId, play)) return;
 
   return new Promise((resolve) => {
     const finish = () => {
@@ -1957,6 +1957,7 @@ async function runTurnChain(
     const messageId = pendingStoryTurn(campaignId)?.id ?? newId();
     const currentScene = play.session.partyScenes?.[0];
     const restricted = currentScene && rosterIds(players).some((id) => !currentScene.playerIds.includes(id)) ? currentScene.playerIds : undefined;
+    const shareScene = !!(restricted && play.session.shareSceneNarration && sharesNarration(play.session) && !secretActions.length);
     const journal: PendingStoryTurn = { id: messageId, privateTo: restricted, round: skillRound,
       direction: initialInstruction ?? undefined, operations: [], phase: "submitted" };
     if (initialInstruction) saveStoryTurn(campaignId, journal);
@@ -2023,10 +2024,16 @@ async function runTurnChain(
     const battleWon = requiredBattle && wonStoryClimax(campaignId);
     const storyStages = play.plan ? campaignStoryStages(play.plan, progress) : undefined;
     const localSeats = !followers?.length || stationaryOpening(play.plan,view.areaId,skillRound);
+    const split = !env.mock && !currentScene && !before?.active && !aftermath && !conclusion && !battleWon &&
+      !secretActions.length && answeredDecision && !answeredDecision.targeted && skillRound
+      ? inspectionSplit(play,party,rosterIds(players),skillRound) : undefined;
     const adjudication = storyAdjudication({
       plan: play.plan, progress, memory: play.narrative, view, party, round: skillRound, stages: storyStages ?? [],
       victory: !restricted && (!requiredBattle || battleWon),
       allowInspection: !currentScene && !restricted && !battleWon && localSeats,
+      preparedInspection: split ? (entry,intent,id,operation)=>!operation && split.together.includes(entry.action) &&
+        skillRound?.actions[entry.action]?.text===intent && skillRound.actions[entry.action].playerId===id &&
+        entry.status==="resolved" && entry.quote===split.story.outcomes[entry.action].quote : undefined,
     });
     const {actors: actingNames, resolved: resolvedPuzzles, alreadyDone} = adjudication;
     const progression=play.plan && storyProgression(play.plan,play.narrative,new Set(resolvedPuzzles),view.areaId,battleWon);
@@ -2035,10 +2042,11 @@ async function runTurnChain(
     const hold = !env.mock && !conclusion && (!!skillRound || !!storyStages?.length);
     let released = "";
     let warmingFirstLine = false;
+    let warmedLine: string | undefined;
     // A local render has no source ID. Playback still requires a validated
     // line with exactly the same pronunciation and voice.
     const warmFirstLine = (complete:boolean,prediction?:string) => {
-      if (!hold || restricted || warmingFirstLine || released || currentScene || secretActions.length ||
+      if (!hold || (restricted || currentScene) && !shareScene || warmingFirstLine || released || secretActions.length ||
           !prediction && (!draftText || draftText.length > 800 || !complete && !/[.!?]["”’']?\s/.test(draftText))) return;
       const listener = [...connections.get(campaignId) ?? []].find(c =>
         c.warmVoice && c.warmVoice.until > Date.now() && (!sharesNarration(play.session) || c.role === "dm"));
@@ -2048,6 +2056,7 @@ async function runTurnChain(
       const render = renderNarration(spokenNames(line,play.plan,play.narrative?.pronunciations),
         listener.warmVoice.voice,{prefetch:true,idleOnly:true});
       warmingFirstLine = !!render;
+      if (render) warmedLine=line;
       void render?.catch(() => {});
     };
     const audience = rosterIds(players);
@@ -2078,8 +2087,8 @@ async function runTurnChain(
       if (hold && event.type === "text") {
         draftText += event.value;
         // Release only a contiguous prefix of public observations. Never skip over new prose.
+        warmFirstLine(false);
         if (!restricted) {
-          warmFirstLine(false);
           const prior = released.length;
           let end = prior;
           for (const part of draftText.slice(prior).matchAll(/\s*[^.!?\n]+[.!?](?=\s)/g)) {
@@ -2176,11 +2185,26 @@ async function runTurnChain(
         pendingVoiceWarmup.set(campaignId,warm);
         warm();
       },
-      onProseEnd: () => warmFirstLine(true),
+      onProseEnd: () => {
+        warmFirstLine(true);
+        // While the DM validates the turn, use the same local voice to
+        // prepare a short continuation. No draft audio is published here.
+        if (!warmedLine || released || !draftText || secretActions.length || restricted && !shareScene) return;
+        const voice=[...connections.get(campaignId) ?? []].find(c=>c.role==="dm" &&
+          c.warmVoice && c.warmVoice.until>Date.now())?.warmVoice?.voice;
+        if (!voice) return;
+        const parts=storyNarration(draftText);
+        if (parts[0]!==warmedLine) return;
+        for (const part of parts.slice(1,3)) {
+          if (part.length>200) break;
+          void renderNarration(spokenNames(part,play.plan,play.narrative?.pronunciations),voice,{prefetch:true})?.catch(()=>{});
+        }
+      },
       resetDraft: () => {
         if (!hold || released || storyUpdate || updatedProgress || stagedScenes || stagedSkillCheck || stagedDecision || journal.operations.length) return false;
         draftText = "";
         warmingFirstLine = false;
+        warmedLine = undefined;
         heldCue = undefined;
         return true;
       },
@@ -2247,7 +2271,21 @@ async function runTurnChain(
       ? play.session.partyScenes?.[1] : undefined;
     let stagedHandoff: string | undefined;
     let usedCover: string | undefined;
-    const result = initialInstruction && await runDmTurn({
+    const localSplit = () => {
+      if (!split || !validSceneRoster(split.scenes,players) || unverifiedEnding(split.text)) return;
+      const proposal=adjudication.decision(split.input,{text:split.text,story:split.story,
+        clarify:false,guide:false,previous:decisionKey(answeredDecision?.question ?? "")});
+      if (!proposal.ok || adjudication.missing(split.text,proposal.story).length) return;
+      const check=structuredClone(play);
+      setPartyScenes(check.session,split.scenes,players);
+      if (!openDecision(check,proposal.input,players)) return;
+      stagedScenes=split.scenes;
+      stagedDecision=proposal.input;
+      storyUpdate=proposal.story;
+      onEvent({type:"text",value:split.text});
+      return {text:split.text,toolEvents:[],missingOutcome:false,promptRejected:false};
+    };
+    const result = initialInstruction && (localSplit() ?? await runDmTurn({
       recordOutcomes,
       localCheck: !currentScene && !secretActions.length && localSeats,
       previousDecisionKey: decisionKey(answeredDecision?.question ?? ""),
@@ -2397,7 +2435,7 @@ async function runTurnChain(
       instruction: [
         initialInstruction,
         move ? `Recorded physical result: ${JSON.stringify(move)}. Narrate its quote once, exactly, and explain its significance. The table records the move; still attribute the action.` : "",
-        atmosphere ? `If it fits this first look at the area, open with this exact sensory detail as a separate paragraph: ${JSON.stringify(atmosphere)}` : "",
+        "In an established scene, begin with the response to the heroes’ actions. Weave sensory details into what they notice or hear. Save general room descriptions for arrivals.",
         followers?.length ? [
           "Only the leaders submitted actions. Followers travel with their chosen leader along the path that hero actually takes, including staying with them if they do not leave. A null leaderId means stay at the original location. Following does not repeat the leader's action, grant automatic help, or reveal private intentions.",
           "If the resolved movement separates heroes, record the resulting groups with set_party_scenes before starting combat or asking the next question. Preserve followers' placements and leave unrelated scenes alone.",
@@ -2426,7 +2464,7 @@ async function runTurnChain(
       partyResponses,
       skillActions,
       recordedChecks: skillRound?.results,
-    });
+    }));
 
     const finalResult = result || { text: "", toolEvents: [] };
     if (openingCombat && (rejectedEnding || unverifiedEnding(finalResult.text))) {
@@ -2737,9 +2775,10 @@ async function runTurnChain(
       }, getPlayers(campaignId))) {
         current.session.decision!.skillCheck = stagedSkillCheck;
         checkPlay = current;
-        const reason = /[.!?]$/.test(check.reason) ? check.reason : `${check.reason}.`;
-         const label = "tool" in check ? check.tool : SKILL_LABELS[check.skill];
-         checkAnnouncement = `${characterNarrationName(hero, party)}, roll for ${label}: ${reason}`;
+        const label = "tool" in check ? check.tool : SKILL_LABELS[check.skill];
+        const name = characterNarrationName(hero, party);
+        const intent = stagedSkillCheck.round.actions.find(a=>a.playerId===hero.playerId)?.text.trim();
+        checkAnnouncement=announceCheck(name,label,check.reason,intent,narration.some(line=>line.includes(name)));
       }
     }
     if (finalResult.text || finalResult.toolEvents.length > 0 || checkAnnouncement) {
@@ -2751,7 +2790,13 @@ async function runTurnChain(
         id: messageId,
         toolEvents: finalResult.toolEvents,
       };
-      playback = waitForNarration(message, getCampaignPlay(campaignId));
+      // Keep scene witnesses and AI history restricted. Only the host can play
+      // these clips. The host queues both passages, so wait for the last one.
+      if (shareScene) {
+        message.sharedScene = true;
+        if (handoffMessage) handoffMessage.sharedScene = true;
+      }
+      playback = waitForNarration(shareScene && handoffMessage ? handoffMessage : message, getCampaignPlay(campaignId));
       if (playback) broadcastTurn(campaignId);
       const knowledgeChanged = characterKnowledge !== play.characterKnowledge;
       const updatedPlay = checkPlay ?? scenePlay ?? ((updatedProgress || knowledgeChanged || nextMemory) && getCampaignPlay(campaignId));
@@ -3132,7 +3177,7 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
   const { voice, source, prefetch } = NarrationRequestSchema.parse(request.body);
   if ("warm" in source) {
     for (const client of connections.get(auth.campaign.id) ?? [])
-      if (client.playerId === auth.player.id) client.warmVoice = {voice,until:Date.now()+30_000};
+      if (client.playerId === auth.player.id) client.warmVoice = {voice,until:Date.now()+120_000};
     prepareNarrator();
     pendingVoiceWarmup.get(auth.campaign.id)?.();
     return reply.code(204).send();
@@ -3201,7 +3246,8 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
   } else if ("reminder" in source) {
     text = storyReminder(play, auth.player.id, auth.player.role === "dm", rosterIds(getPlayers(auth.campaign.id)))[source.part];
   } else {
-    text = saved ? (!saved.privateTo ? saved.narration?.[source.part] : undefined)
+    text = saved ? (!saved.privateTo || (saved.sharedScene && auth.player.role==="dm" && play.session.shareSceneNarration && sharedMode())
+      ? saved.narration?.[source.part] : undefined)
       : draft?.messageId === source.messageId && (prefetch || source.part === 0) ? draft.parts[source.part] : undefined;
   }
   if (!text) return reply.code(404).send({ error: "There is no story narration for this passage." });
@@ -3267,9 +3313,12 @@ app.patch("/api/table/narration-settings", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
   if (auth.player.role !== "dm") return reply.code(403).send({ error: "Only the DM can change table narration." });
-  const { dmOnlyNarration } = z.object({ dmOnlyNarration: z.boolean() }).parse(request.body);
+  const { dmOnlyNarration, shareSceneNarration } = z.object({
+    dmOnlyNarration: z.boolean(), shareSceneNarration:z.boolean().optional(),
+  }).parse(request.body);
   const play = getCampaignPlay(auth.campaign.id);
   play.session.dmOnlyNarration = dmOnlyNarration;
+  if (shareSceneNarration!==undefined) play.session.shareSceneNarration=shareSceneNarration;
   commitPlayUpdate(auth.campaign.id, play, []);
   if (!sharesNarration(play.session)) sharedNarration.get(auth.campaign.id)?.finish();
   return { dmOnlyNarration };
@@ -3557,13 +3606,15 @@ app.post("/api/table/story/restart", async (request, reply) => {
   if (auth.player.role !== "dm") {
     return reply.code(403).send({ error: "Only the host can restart the story." });
   }
-  const {latest}=z.object({latest:z.boolean().optional()}).strict().parse(request.body ?? {});
+  // Older clients sent a choice of edition. All restarts now refresh library content.
+  z.object({latest:z.boolean().optional()}).strict().parse(request.body ?? {});
   const { id: campaignId } = auth.campaign;
   if (resolving.has(campaignId)) {
     return reply.code(409).send({ error: "Wait for the current action to resolve." });
   }
   const play = getCampaignPlay(campaignId);
-  if (play.session.status === "lobby" && !latest) return reply.code(204).send();
+  const library=play.plan && (play.plan.prepared || preparedSource(play.plan));
+  if (play.session.status === "lobby" && !library) return reply.code(204).send();
   const opening = getMessages(campaignId).find(({ role, privateTo, content }) =>
     role === "assistant" && !privateTo && /^\*\*(?:The world|Opening scene)\*\*\r?\n/i.test(content));
   if (!play.plan || (!opening && !play.originalOpening && !play.pendingOpening)) {
@@ -3574,7 +3625,7 @@ app.post("/api/table/story/restart", async (request, reply) => {
   const progress = campaignProgress(play);
   const savedOpening=play.originalOpening ?? play.pendingOpening ?? openingWithParty(opening!.content, []);
   let fresh:CampaignPlay|undefined;
-  if(latest) {
+  if(library) {
     const source=refreshAdventure(play.plan,auth.campaign);
     if(!source) return reply.code(409).send({error:"No compatible library edition was found. Your story is unchanged."});
     const prepared=prepareAdventure(source.input,source.scenario);
@@ -3587,6 +3638,7 @@ app.post("/api/table/story/restart", async (request, reply) => {
     pendingOpening: fresh?.pendingOpening ?? savedOpening,
     openingDecision: fresh ? fresh.openingDecision : play.openingDecision ?? legacyOpeningDecision(savedOpening),
   };
+  restarted.session.shareSceneNarration=play.session.shareSceneNarration;
   restarted.progress = {
     ...campaignProgress(restarted),
     revision: progress.revision + 1,
@@ -3924,6 +3976,7 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
     message.playerRollBy = hero.name;
     message.toolEvents.push({ name: toolCheck ? "tool_check" : "ability_check", input: { characterId, ...check }, result });
     message.privateTo = audience;
+    if (audience && play.session.shareSceneNarration && sharesNarration(play.session)) message.sharedScene=true;
     const area = viewpoint(play.plan,campaignProgress(play).currentAreaId,[],play.session.partyScenes?.[0]).areaId;
     const continued = { ...round, results: [...round.results, { playerId,
       ...("tool" in check ? { tool: check.tool } : { skill: check.skill }), summary, success: result.check.success,

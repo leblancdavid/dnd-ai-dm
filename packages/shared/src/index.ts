@@ -2285,6 +2285,8 @@ export interface ChatMessage {
   privateTo?: string[];
   /** Character who made the roll recorded in this mechanical result. */
   playerRollBy?: string;
+  /** Only newly narrated split scenes explicitly shared on the host display. */
+  sharedScene?: boolean;
   /** Spoken story excerpts in playback order. Empty for table announcements and rules logs. */
   narration?: string[];
   combatTurn?: CombatLogTurn;

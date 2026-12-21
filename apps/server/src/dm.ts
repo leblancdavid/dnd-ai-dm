@@ -651,9 +651,8 @@ export async function runDmTurn(args: SkillActions & {
         const inspect=footingTests(p) ? "Test the footing safely from here" : "Examine the controls";
         const suggestions=choice?.suggestions ?? [next?.suggestion ?? "Compare the clues",inspect];
         const orientation = p.mechanics?.orientation;
-        const readingText = orientation && !history.some(m=>m.role==="assistant" && !m.privateTo && m.content.includes(orientation))
+        const passage = orientation && !history.some(m=>m.role==="assistant" && !m.privateTo && m.content.includes(orientation))
           && !device?.locked && !lockedKeys(p,device?.setting) && !superseded(args.memory,orientation) ? `${orientation}\n\n${clue.quote}` : clue.quote;
-        const passage=investigationForDetail(readingText,local,args.storyDetail,history);
         onEvent({type:"text",value:passage});
         const answer = await ask.execute({playerId:null,
           question:next ? `${next.lead} Do you follow that lead or ${inspect.toLowerCase()}?` :

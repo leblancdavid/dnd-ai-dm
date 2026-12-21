@@ -2977,6 +2977,50 @@ test("public dice survive refresh and rejected private actions stay off the stre
   await expect(overlay).toBeHidden();
 });
 
+test("shared split narration announces an inspection before the roll and reads its result",async({page,request})=>{
+  const host=await json<SessionResponse>(await request.post("/api/campaigns",{data:{setting:"A riverside inn",tone:"quiet"}}));
+  const headers={authorization:`Bearer ${host.token}`};
+  const seats=[];
+  for(const name of ["Scout","Piper"]) {
+    const seat=await json<SessionResponse>(await request.post("/api/join",{data:{name,code:host.state.campaign.joinCode}}));
+    const auth={authorization:`Bearer ${seat.token}`};
+    await json(await request.post("/api/table/characters",{headers:auth,data:{name,ancestry:"Human",className:"fighter"}}));
+    seats.push({id:seat.state.me.id,headers:auth});
+  }
+  await json(await request.patch("/api/table/session",{headers,data:{status:"active"}}));
+  await json(await request.patch("/api/table/party-scenes",{headers,data:seats.map((s,i)=>({
+    location:i?"Wharf":"Inn",playerIds:[s.id]}))}));
+  const clips=new Set<string>();
+  await page.route("**/api/table/narration",async route=>{
+    const {source,prefetch}=route.request().postDataJSON();
+    if(source.messageId && !prefetch) clips.add(source.messageId);
+    await route.fulfill({contentType:"audio/wav",body:silentClip()});
+  });
+  await openTable(page,host);
+  await page.getByRole("tab",{name:"Settings"}).click();
+  await page.getByLabel("Narration playback").selectOption("dm");
+  await page.getByLabel(/Narrate both groups/).click();
+  await expect(page.getByLabel(/Narrate both groups/)).toBeChecked();
+  await page.getByRole("button",{name:"Stream mode",exact:true}).click();
+  const state=()=>request.get("/api/table",{headers}).then(r=>json<TableState>(r));
+  await json(await request.post("/api/table/decisions",{headers,data:{
+    scene:"Inn",playerId:seats[0].id,question:"What do you examine?",suggestions:["Study the shutters"],
+    suggestionChecks:[{skill:"perception",dc:10,reason:"Look for marks on the shutters."}]}}));
+  const answer=async(kind:string)=>{
+    const id=(await state()).play.session.decision!.id;
+    expect((await request.post(`/api/table/decisions/${id}/answer`,{headers:seats[0].headers,
+      data:kind==="roll"?{kind}:{kind,index:0}})).status()).toBe(202);
+  };
+  await answer("suggestion");
+  await expect.poll(()=>clips.size).toBe(1);
+  await expect(page.getByRole("region",{name:"Shared story"})).toContainText("Scout, roll for Perception");
+  await expect.poll(async()=>(await state()).turn.mode).not.toBe("resolving");
+  await answer("roll");
+  await expect.poll(()=>clips.size).toBeGreaterThan(1);
+  const other=await json<TableState>(await request.get("/api/table",{headers:seats[1].headers}));
+  expect(other.messages.some(m=>clips.has(m.id))).toBe(false);
+});
+
 test("a local table reveals prose with DM audio and waits for it before showing prompts", async ({
   page: dm, browser, baseURL, request,
 }) => {
@@ -3140,11 +3184,11 @@ test("the host can restart a library adventure with its latest edition and keep 
   await json(await request.patch("/api/table/session",{headers,data:{status:"active"}}));
   await openTable(page,host);
   await page.getByRole("tab",{name:"Host"}).click();
-  const name="Restart with latest edition";
-  await expect(page.getByRole("button",{name:"Restart campaign",exact:true})).toBeVisible();
+  const name="Restart campaign";
+  await expect(page.getByRole("button",{name:/^Restart/})).toHaveCount(1);
   await page.getByRole("button",{name}).click();
   const dialog=page.getByRole("dialog",{name});
-  await expect(dialog).toContainText("Replace the saved adventure");
+  await expect(dialog).toContainText("latest library opening");
   const response=page.waitForResponse(res=>res.url().endsWith("/api/table/story/restart"));
   await dialog.getByRole("button",{name}).click();
   expect((await response).status()).toBe(204);
@@ -3186,7 +3230,6 @@ test("only the DM can restart the story and return connected players to the lobb
   await expect(page.getByRole("button", { name: "Restart campaign" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Campaign progress" })).toHaveCount(0);
   expect((await request.post("/api/table/story/restart", { headers })).status()).toBe(403);
-  expect((await request.post("/api/table/story/restart", { headers:hostHeaders,data:{latest:true} })).status()).toBe(409);
   await dm.getByRole("tab", { name: "Host" }).click();
   await expect(dm.getByRole("button", { name: "Restart campaign" })).toBeVisible();
   await dm.getByText("Campaign setup and bookkeeping", { exact: true }).click();
