@@ -216,7 +216,8 @@ test(`${entry.title}, ${hours}h: both arrangements survive storage and enforce t
     const publicScenes=[play.pendingOpening,...plan.areas.map(a=>a.description)].join("\n");
     for(const hidden of [story.discovery,story.record,story.trace,story.keeper[2],story.note,story.truth])
       assert.ok(!publicScenes.includes(hidden),`${entry.title} reveals ${hidden} on arrival`);
-    assert.deepEqual(scenario.openingDecision!.suggestionChecks,[null,null,null]);
+    assert.equal(new Set(scenario.openingDecision!.suggestions).size,4);
+    assert.deepEqual(scenario.openingDecision!.suggestionChecks,[null,null,null,null]);
     assert.ok(!scenario.openingDecision!.suggestions.some(s=>/^Catch /.test(s)));
     assert.equal(scenario.title,entry.title);
     assert.ok(!JSON.stringify({...scenario,blueprint:undefined}).includes(story.truth));
