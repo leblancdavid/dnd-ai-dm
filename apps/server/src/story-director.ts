@@ -57,7 +57,13 @@ function visibleObservation(area:CampaignPlan["areas"][number],text:string) {
   // labels explicitly attached to the same freely readable observation.
   const document=request.match(/^(?:read|inspect|examine) the ([\p{L} -]+)$/u);
   if(document && !interpret(request).clarify && !/\b(?:and|then|or|if|unless|without)\b/.test(document[1])) {
-    const entries=area.observations?.filter(o=>o.subjects.some(s=>s.toLowerCase()===document[1]));
+    const label=request.startsWith("read ") ? document[1].replace(/ aloud$/,"") : document[1];
+    // A reader can name the destination printed in the local description.
+    // Never infer it from an arbitrary exit or discard a second action.
+    const landmark=label.match(/^(.+ beside the path) to (?:the )?([\p{L} -]+)$/u);
+    const local=landmark && area.description.toLowerCase().includes(` path to ${landmark[2]}.`);
+    const entries=area.observations?.filter(o=>o.subjects.some(s=>s.toLowerCase()===label ||
+      local && s.toLowerCase()===landmark[1]));
     const entry=entries?.[0];
     if(entries?.length===1 && entry?.kind==="read" && !entry.requires && !entry.steadyToRead &&
         entry.subjects.some(s=>/\b(?:beside|pointing to|that points to)\b/i.test(s)) &&
@@ -459,7 +465,10 @@ export function pairedObservations(plan:CampaignPlan,areaId:string,memory:Narrat
     const [a,b]=actions.map(action=>inspectionKey(action.text)!);
     if (!fact || !first.text.endsWith(fact) || !second.text.endsWith(fact) || names[0]===names[1] ||
         !same && (a.kind!==b.kind || a.subject!==b.subject)) return;
-    const lead=same && actions.some(a=>/\band its contents\b/i.test(a.text)) ?
+    const aloud=same && source.kind==="read" && actions.every(a=>/^read /i.test(a.text)) &&
+      actions.some(a=>/ aloud[.!]?$/i.test(a.text));
+    const lead=aloud ? `read the ${source.subjects[0]} aloud. ${fact}` :
+      same && actions.some(a=>/\band its contents\b/i.test(a.text)) ?
       `examine the ${source.subjects[0]} and its contents. ${fact}` :
       first.text.slice(names[0].length+1).replace(/^(examines|reads) /,(_,v:string)=>v.slice(0,-1)+" ")
         .replace(/^([^.!?]+) and watches what happens to /,"$1 and watch what happens to ");

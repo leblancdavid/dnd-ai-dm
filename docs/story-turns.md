@@ -1181,6 +1181,14 @@ requires narration, `witnessedReplies` supplies the full available finding
 for a stable document so its direction cannot stand in for the clue.
 See the mixed rescue test in `one-off-framework.test.ts`.
 
+Two readers can refer to the same framed record by the path beside it
+or ask to read it aloud. `visibleObservation` accepts a destination only
+when the public local description names that path and the document has
+the corresponding landmark alias. `pairedObservations` delivers the full
+finding once and credits both readers. Splitting the sentences across
+separate readings can leave each hero with only half the clue. See the
+two-reader regression in `one-off-framework.test.ts`.
+
 Several heroes may choose the same physical rescue. One miss cannot destroy
 the very object the other just saved. `preparedBenefits` in `story-benefits.ts`
 uses a challenge's optional `sharedMiss` only for distinct heroes with

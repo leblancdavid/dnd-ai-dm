@@ -158,6 +158,21 @@ test("two readers can identify the same local document by its landmark after a r
       assert.ok(answer.text.includes(start ? story.trace : story.record));
       actions[1].text="Examine the framed record beside the waterfall.";
       assert.equal(read(),undefined);
+      if(!start) {
+        actions[0].text=`Read the framed record beside the path to the ${story.places[2]}.`;
+        actions[1].text="Read the framed record aloud.";
+        for(const order of [actions,actions.slice().reverse()]){
+          const shared=localProposal({plan,area,memory,party,actions:order,results:[],settled:new Set(),battleWon:false,puzzleScene:false});
+          assert.ok(shared?.kind==="decision",entry.title);
+          assert.ok(shared.text.includes(`aloud. ${story.record}`));
+          assert.equal(shared.text.split(story.record).length,2);
+          assert.deepEqual(shared.prompt.story.outcomes?.map(o=>o.together),[[0,1],[0,1]]);
+        }
+        actions[0].text="Read the framed record beside the path to the waterfall.";
+        assert.equal(read(),undefined);
+        actions[0].text="Read the framed record aloud and follow the path.";
+        assert.equal(read(),undefined);
+      }
     }
   }
 });
