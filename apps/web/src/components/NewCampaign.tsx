@@ -3,6 +3,7 @@ import {
   CAMPAIGN_LENGTHS,
   CAMPAIGN_LENGTH_LABELS,
   CampaignLengthSchema,
+  CHRISTMAS_ADVENTURES,
   DEFAULT_CAMPAIGN_LEVEL_RANGE,
   DEFAULT_DECISION_LEADER_LIMIT,
   DEFAULT_ONE_OFF_HOURS,
@@ -26,6 +27,7 @@ import { toStoredSession } from "../session";
 import { api } from "../api";
 import Brand from "./Brand";
 import ThemeSelect from "./ThemeSelect";
+import "./campaign-source.css";
 import { ATMOSPHERE_IDEAS, CAMPAIGN_TEMPLATE_GROUPS, CAMPAIGN_TEMPLATES, SETTING_IDEAS } from "./campaign-templates";
 
 interface Props {
@@ -34,6 +36,19 @@ interface Props {
 }
 
 const CUSTOM_SCENARIO = "custom";
+type Adventure = (typeof PREPARED_ADVENTURES)[number];
+const collections = [
+  { title: "Christmas adventures", duration: "1–4 hours", items: CHRISTMAS_ADVENTURES },
+  { title: "One-hour classics", duration: "1 hour", items: PREPARED_ADVENTURES.filter(item => !("storyId" in item)) },
+];
+
+function useTableSettings(adventure?: Adventure) {
+  const [hours, setHours] = useState(adventure?.hours ?? DEFAULT_ONE_OFF_HOURS);
+  const [level, setLevel] = useState(String(adventure ? 3 : DEFAULT_CAMPAIGN_LEVEL_RANGE.min));
+  const [min, setMin] = useState(String(adventure?.minPlayers ?? DEFAULT_PARTY_RANGE.min));
+  const [max, setMax] = useState(String(adventure?.maxPlayers ?? DEFAULT_PARTY_RANGE.max));
+  return { hours, setHours, level, setLevel, min, setMin, max, setMax };
+}
 
 function randomTemplate(excludeId?: string) {
   const choices = CAMPAIGN_TEMPLATES.filter(({ id }) => id !== excludeId);
@@ -116,7 +131,9 @@ function BriefField({ label, value, ideas, templateValue, onChange }: BriefField
 export default function NewCampaign({ onCreated, onCancel }: Props) {
   const [name, setName] = useState("");
   const [template, setTemplate] = useState(randomTemplate);
-  const [prepared,setPrepared]=useState<(typeof PREPARED_ADVENTURES)[number]>();
+  const [ready, setReady] = useState(true);
+  const [adventure, setAdventure] = useState<Adventure>(CHRISTMAS_ADVENTURES[0]);
+  const prepared = ready ? adventure : undefined;
   const [alternatePuzzles,setAlternatePuzzles]=useState(false);
   const flexible=prepared && "supportedHours" in prepared;
   const [flavor,setFlavor]=useState("");
@@ -124,14 +141,15 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
   const [customBrief, setCustomBrief] = useState({ setting: "", tone: "", premise: "" });
   const [showHook, setShowHook] = useState(false);
   const [dmName, setDmName] = useState("");
-  const [length, setLength] = useState<(typeof CAMPAIGN_LENGTHS)[number]>("one-off");
-  const [oneOffHours, setOneOffHours] = useState(DEFAULT_ONE_OFF_HOURS);
-  const [startingLevel, setStartingLevel] = useState(String(DEFAULT_CAMPAIGN_LEVEL_RANGE.min));
+  const [generatedLength, setLength] = useState<(typeof CAMPAIGN_LENGTHS)[number]>("one-off");
+  const length = ready ? "one-off" : generatedLength;
+  const readySettings = useTableSettings(adventure);
+  const generatedSettings = useTableSettings();
+  const { hours: oneOffHours, setHours: setOneOffHours, level: startingLevel, setLevel: setStartingLevel,
+    min: minPlayers, setMin: setMinPlayers, max: maxPlayers, setMax: setMaxPlayers } = ready ? readySettings : generatedSettings;
   const [finalLevel, setFinalLevel] = useState<string | null>(null);
   const [storyLanguage, setStoryLanguage] = useState(DEFAULT_STORY_LANGUAGE);
   const [playerExperience, setPlayerExperience] = useState(() => PlayerExperienceSchema.parse("beginner"));
-  const [minPlayers, setMinPlayers] = useState(String(DEFAULT_PARTY_RANGE.min));
-  const [maxPlayers, setMaxPlayers] = useState(String(DEFAULT_PARTY_RANGE.max));
   const [decisionLeaderLimit, setDecisionLeaderLimit] = useState(String(DEFAULT_DECISION_LEADER_LIMIT));
   const [stage, setStage] = useState<CampaignCreationStage | "starting" | null>(null);
   const [draftTime, setDraftTime] = useState(0);
@@ -142,7 +160,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
     ? Math.min(75, CREATION_PROGRESS.drafting.percent + draftTime)
     : progress?.percent;
   const brief = isCustom ? customBrief : template;
-  const scenarioId = prepared?.id ?? (isCustom ? CUSTOM_SCENARIO : template.id);
+  const scenarioId = isCustom ? CUSTOM_SCENARIO : template.id;
   const templateDefaults = isCustom ? undefined : CAMPAIGN_TEMPLATES.find(({ id }) => id === template.id);
 
   const updateBrief = (field: "setting" | "tone" | "premise", value: string) => {
@@ -153,21 +171,21 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
     }
   };
 
-  const selectTemplate = (id: string) => {
-    setShowHook(false);
-    const entry=PREPARED_ADVENTURES.find(item=>item.id===id);
-    setPrepared(entry);
+  const selectAdventure = (entry: Adventure) => {
+    setAdventure(entry);
     setAlternatePuzzles(false);
     setError(null);
-    if (entry) {
-      setLength("one-off");
-      setOneOffHours(entry.hours);
-      setStartingLevel(String("supportedHours" in entry ? 3 : entry.levels[Math.floor(entry.levels.length/2)]));
+    if (!("supportedHours" in entry)) setOneOffHours(entry.hours);
+    if (!entry.levels.some(level => String(level) === startingLevel)) setStartingLevel("3");
+    if (entry.maxPlayers !== adventure.maxPlayers || entry.minPlayers !== adventure.minPlayers) {
       setMinPlayers(String(entry.minPlayers));
       setMaxPlayers(String(entry.maxPlayers));
-      setIsCustom(false);
-      return;
     }
+  };
+
+  const selectTemplate = (id: string) => {
+    setShowHook(false);
+    setError(null);
     if (id === CUSTOM_SCENARIO) {
       setIsCustom(true);
       return;
@@ -254,21 +272,57 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
       <main className="form-main">
         <form className="form-card" onSubmit={(event) => void submit(event)}>
           <p className="eyebrow">New campaign</p>
-          <h1>Forge a world</h1>
-          <p className="lede small">
-            Choose an adventure, then share the table code with your players. You can keep the suggested settings.
-          </p>
-
+          <h1>Choose your adventure</h1>
+          <div className="campaign-source" role="group" aria-label="Campaign type">
+            <button type="button" aria-pressed={ready} disabled={creating}
+              onClick={() => { setReady(true); setShowHook(false); setError(null); }}>
+              <strong>Ready to play</strong>
+              <span>Load a prepared adventure immediately.</span>
+            </button>
+            <button type="button" aria-pressed={!ready} disabled={creating}
+              onClick={() => { setReady(false); setError(null); }}>
+              <strong>Generate a campaign</strong>
+              <span>Start from a template or write your own brief. Takes a few minutes.</span>
+            </button>
+          </div>
+          {prepared ? <>
+            {collections.map(({title, duration, items}) => (
+              <section className="adventure-collection" key={title} aria-label={title}>
+                <h2>{title} <small>{duration}</small></h2>
+                <div className="adventure-choices">
+                  {items.map(item => (
+                    <label key={item.id}>
+                      <input type="radio" name="adventure" value={item.id} disabled={creating}
+                        checked={prepared.id === item.id} onChange={() => selectAdventure(item)} />
+                      {item.title}
+                    </label>
+                  ))}
+                </div>
+              </section>
+            ))}
+            <div className="adventure-preview" aria-live="polite">
+              <strong>{prepared.title}</strong>
+              <p>{prepared.description}</p>
+              <small>{flexible ? "1–4 hours" : "1 hour"} · {prepared.minPlayers}–{prepared.maxPlayers} players · Levels {prepared.levels[0]}–{prepared.levels.at(-1)} · {prepared.language==="children" ? "Family-friendly" : "Adult"}</small>
+            </div>
+            {flexible && <label className="campaign-hook-toggle">
+              <input type="checkbox" checked={alternatePuzzles} onChange={event=>setAlternatePuzzles(event.target.checked)} />
+              Use alternate puzzles for a returning group
+            </label>}
+            <label className="field">
+              <span>Mood and setting (optional)</span>
+              <input value={flavor} maxLength={240} placeholder="A quiet winter morning with an eerie mood"
+                onChange={event=>setFlavor(event.target.value)} />
+              <small>Leave blank to load immediately. If available, AI picks matching details for the opening. The clues and outcomes stay the same.</small>
+            </label>
+          </> : <>
           <div className="campaign-template-picker">
             <label className="field">
               <span>Scenario template</span>
               <select value={scenarioId} onChange={(event) => selectTemplate(event.target.value)}>
                 <option value={CUSTOM_SCENARIO}>Custom scenario</option>
-                <optgroup label="Ready to play">
-                  {PREPARED_ADVENTURES.map(item=><option key={item.id} value={item.id}>{item.title}{"supportedHours" in item ? " · 1–4 hours" : ""}</option>)}
-                </optgroup>
                 {CAMPAIGN_TEMPLATE_GROUPS.map((group) => (
-                  <optgroup key={group.name} label={group.name==="Christmas" ? "Christmas · generate a new story" : group.name}>
+                  <optgroup key={group.name} label={group.name}>
                     {group.templates.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
                   </optgroup>
                 ))}
@@ -282,19 +336,6 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
               Surprise me
             </button>
           </div>
-          {prepared ? <>
-            <p className="muted small">{prepared.description} {flexible ? "1–4 hours" : `About ${prepared.hours} hour`} · {prepared.minPlayers}–{prepared.maxPlayers} players · {prepared.language==="children" ? "Family-friendly" : "Adult"} story language.</p>
-            {flexible && <label className="campaign-hook-toggle">
-              <input type="checkbox" checked={alternatePuzzles} onChange={event=>setAlternatePuzzles(event.target.checked)} />
-              Use alternate puzzles for a returning group
-            </label>}
-            <label className="field">
-              <span>Mood and setting (optional)</span>
-              <input value={flavor} maxLength={240} placeholder="A quiet winter morning with an eerie mood"
-                onChange={event=>setFlavor(event.target.value)} />
-              <small>Leave blank to load immediately. If available, AI picks matching details for the opening. The clues and outcomes stay the same.</small>
-            </label>
-          </> : <>
           <details className="setup-options" key={scenarioId} open={isCustom || undefined}>
           <summary>{isCustom ? "Describe your adventure" : "Customize the setting and story"}</summary>
 
@@ -469,7 +510,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
           {error && <p className="form-error" role="alert">{error}</p>}
 
           <button type="submit" className="primary-button" disabled={creating}>
-            {creating ? "Preparing campaign…" : prepared ? "Load adventure" : "Generate campaign"}
+            {creating ? (prepared ? "Loading adventure…" : "Preparing campaign…") : prepared ? "Load adventure" : "Generate campaign"}
           </button>
           {progress && (
             <div className="campaign-creation-progress">

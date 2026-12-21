@@ -11,6 +11,7 @@ test.use({
 
 test("the host can choose a story language when creating a campaign and change it later", async ({ page }) => {
   await page.goto("/#/dm/new");
+  await page.getByRole("button",{name:/Generate a campaign/}).click();
   const language = page.getByLabel("Story language");
   await expect(language).toHaveValue("adult");
   await language.selectOption("children");
@@ -134,6 +135,7 @@ test("a sorcerer can use Metamagic from Focused combat", async ({ page, request 
 
 test("the host can set a one-off duration and review its pacing", async ({ page }) => {
   await page.goto("/#/dm/new");
+  await page.getByRole("button",{name:/Generate a campaign/}).click();
   const length = page.getByLabel("Campaign length");
   const duration = page.getByLabel("Target session duration");
   await expect(duration).toHaveValue("1");

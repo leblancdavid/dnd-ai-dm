@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 test("menus center over narrow controls, fit phones and stay native in forced colors", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`http://127.0.0.1:${process.env.LOREKEEPER_TEST_PORT}/#/dm/new`);
+  await page.getByRole("button",{name:/Generate a campaign/}).click();
   const theme = page.getByRole("combobox", { name: "Theme", exact: true });
   const scenario = page.getByLabel("Scenario template");
   const submit = page.getByRole("button", { name: "Generate campaign" });
@@ -30,6 +31,7 @@ test("menus center over narrow controls, fit phones and stay native in forced co
   await expect(theme.locator("option:checked")).toHaveText("Christmas Tree · Dark");
   await theme.selectOption({ label: "Christmas Santa · Dark" });
   await page.reload();
+  await page.getByRole("button",{name:/Generate a campaign/}).click();
   await expect(theme).toHaveValue("christmas-santa");
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
   await expect(scenario).toHaveCSS("appearance", "base-select");

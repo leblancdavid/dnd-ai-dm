@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { NewCampaignSchema } from "@dnd/shared";
+import { CHRISTMAS_ADVENTURES, NewCampaignSchema } from "@dnd/shared";
 import { CAMPAIGN_TEMPLATES } from "../src/components/campaign-templates";
 
 test("every built-in story brief fits the campaign creation API", () => {
@@ -9,10 +9,39 @@ test("every built-in story brief fits the campaign creation API", () => {
   }
 });
 
+test("the nine Christmas adventures are visible by default and separate from editable briefs",async({page})=>{
+  await page.setViewportSize({width:360,height:740});
+  await page.goto(`http://127.0.0.1:${process.env.LOREKEEPER_TEST_PORT}/#/dm/new`);
+  const ready=page.getByRole("button",{name:/Ready to play/});
+  await expect(ready).toHaveAttribute("aria-pressed","true");
+  const group=page.getByRole("region",{name:"Christmas adventures"});
+  await expect(group.getByRole("radio")).toHaveCount(9);
+  for(const {title} of CHRISTMAS_ADVENTURES) await expect(group.getByRole("radio",{name:title})).toBeVisible();
+  await expect(page.getByLabel("Scenario template")).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360);
+  await group.getByRole("radio",{name:"The Midnight Sleigh Express"}).check();
+  await page.getByLabel("Target session duration").selectOption("4");
+  const generate=page.getByRole("button",{name:/Generate a campaign/});
+  await generate.click();
+  await expect(group).toHaveCount(0);
+  const templates=page.getByLabel("Scenario template");
+  await expect(templates.locator('option[value^="ready-"]')).toHaveCount(0);
+  for(const {storyId} of CHRISTMAS_ADVENTURES) await expect(templates.locator(`option[value="${storyId}"]`)).toHaveCount(1);
+  await templates.selectOption("custom");
+  await page.getByLabel("Custom scenario prompt").fill("Find the lost bell.");
+  await page.getByLabel("Campaign length").selectOption("short");
+  await ready.click();
+  await expect(group.getByRole("radio",{name:"The Midnight Sleigh Express"})).toBeChecked();
+  await expect(page.getByLabel("Target session duration")).toHaveValue("4");
+  await generate.click();
+  await expect(page.getByLabel("Custom scenario prompt")).toHaveValue("Find the lost bell.");
+  await expect(page.getByLabel("Campaign length")).toHaveValue("short");
+});
+
 for(const [id,language,level,max] of [["remembered-glass","adult",4,4],["christmas-star","children",5,8]] as const)
 test(`${id} opens a fresh table at the selected level without sending the private plan`,async({page})=>{
   await page.goto(`http://127.0.0.1:${process.env.LOREKEEPER_TEST_PORT}/#/dm/new`);
-  await page.getByLabel("Scenario template").selectOption(id);
+  await page.locator(`input[name="adventure"][value="${id}"]`).check();
   await page.getByText(/^Character levels ·/).click();
   await expect(page.getByLabel("Target session duration")).toHaveCount(0);
   await page.getByLabel("Character level").selectOption(String(level));
@@ -31,11 +60,10 @@ test(`${id} opens a fresh table at the selected level without sending the privat
 
 test("a returning family can load a four-hour adventure with alternate puzzles",async({page})=>{
   await page.goto(`http://127.0.0.1:${process.env.LOREKEEPER_TEST_PORT}/#/dm/new`);
-  const picker=page.getByLabel("Scenario template");
-  await picker.selectOption("ready-snow-globe-heist");
+  await page.getByRole("radio",{name:/Snow Globe Heist/}).check();
   const alternate=page.getByLabel(/Use alternate puzzles/);
   await alternate.check();
-  await picker.selectOption("ready-gingerbread-uprising");
+  await page.getByRole("radio",{name:/Gingerbread Uprising/}).check();
   await expect(alternate).not.toBeChecked();
   await alternate.check();
   await page.getByLabel("Target session duration").selectOption("4");
@@ -50,6 +78,7 @@ test("a returning family can load a four-hour adventure with alternate puzzles",
 
 test("campaign setup keeps template spoilers hidden while sending the full brief", async ({ page }) => {
   await page.goto(`http://127.0.0.1:${process.env.LOREKEEPER_TEST_PORT}/#/dm/new`);
+  await page.getByRole("button",{name:/Generate a campaign/}).click();
 
   const scenario = page.getByLabel("Scenario template");
   const reveal = page.getByRole("checkbox", { name: /Show campaign hook/ });

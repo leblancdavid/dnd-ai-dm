@@ -4,12 +4,15 @@
 
 ## Ready to play
 
-For a family game choose any of the nine Christmas titles marked **1–4 hours**.
+**New campaign** opens on **Ready to play**. Under **Christmas adventures**,
+choose one of the nine titles, select **1–4 hours** and click **Load adventure**.
 Select one level from 2–5 for 2–8 players. Level 3 is the default. For a
 returning group, **Use alternate puzzles** changes the mechanisms and clues
 while keeping the story and both endings. The original *The Christmas Star
-That Sneezed* remains a separate one-hour adventure. The **Christmas ·
-generate a new story** group still lets a host rewrite the brief.
+That Sneezed* remains under **One-hour classics**. For a new story, choose
+**Generate a campaign → Scenario template → Christmas** or **Custom scenario**.
+The two modes keep separate duration, level and party settings. Only the
+generated mode sends the editable brief; prepared selections send a catalog ID.
 
 The [one-off builder](../apps/server/src/one-off-framework.ts) takes private
 [story content](../apps/server/src/adventures/christmas-stories.ts), duration,
@@ -59,7 +62,7 @@ temporary state. It does not require players to follow that itinerary.
 interaction and puzzle vocabularies. A checked custom lobby can be reused via
 the private backup workflow below. It does not become a public catalog entry.
 
-In **New campaign → Scenario template → Ready to play**, choose **The Glass That Remembered Stone**. Allow about an hour for 2–4 characters at a single level from 2 through 4. The opening uses adult story language. Leave mood and setting blank for local preparation. Live narration still uses the table's normal provider.
+In **New campaign → Ready to play → One-hour classics**, choose **The Glass That Remembered Stone**. Allow about an hour for 2–4 characters at a single level from 2 through 4. The opening uses adult story language. Leave mood and setting blank for local preparation. Live narration still uses the table's normal provider.
 
 With a preference such as “a playful winter morning”, the [loader](../apps/server/src/prepared-adventure.ts) sends only that preference and two lists of public labels to the configured model. It accepts nullable indices into authored details. Missing or invalid selections keep the corresponding original text. Mock mode, provider failure and timeout (12 seconds) leave the original intact. Only the setting, tone, world introduction and opening scene can change. The lobby saves the resulting opening and full plan, so a resume or import needs no new selection.
 
