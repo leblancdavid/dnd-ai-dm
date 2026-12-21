@@ -20154,7 +20154,7 @@ it("waits for the host and delivers the opening and resume to connected players"
     assert.match(spoken, /Marsh Hero 0[\s\S]*Marsh Hero 1[\s\S]*Drowned Lantern[\s\S]*There's soup if you'd like it/);
     assert.doesNotMatch(spoken, /\bbell\b|runs backward|brother/i);
     assert.match(spoken, /Marsh Hero 0, an Elf ranger\. A green cloak hangs from her shoulders\.[\s\S]*Marsh Hero 1/);
-    assert.doesNotMatch(spoken, /She grew up on a ferry/);
+    assert.match(spoken, /She grew up on a ferry\.[\s\S]*Marsh Hero 1/);
     assert.doesNotMatch(spoken, /(^|\n)(The world|Opening scene|The party|The story begins)(\n|$)|A secret past\./i);
   }));
   assert.equal((await table(playerToken)).messages.length, 1);

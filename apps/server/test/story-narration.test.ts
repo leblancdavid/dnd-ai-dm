@@ -1,7 +1,27 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { fixSentenceSpacing } from "@dnd/shared";
-import { draftNarration, legacyNarration, storyNarration } from "../src/story-narration";
+import { draftNarration, legacyNarration, openingWithParty, storyNarration } from "../src/story-narration";
+import { benchmarkParty, BENCHMARK_PARTY } from "../src/combat-benchmark-party";
+
+it("introduces each hero with their complete public profile and keeps replay reversible", () => {
+  const opening = "**The world**\n\nAt sea.\n\n**Opening scene**\n\nA sail!\n\n**The story begins**\n\nA horn sounds.";
+  const party = benchmarkParty(8, 3, BENCHMARK_PARTY);
+  party[0].profile = { appearance: "A blue coat.  A silver clasp", background: "Once a sailor. Now a cook." };
+  party[1].profile = { background: "She calls the ship “Home.”" };
+  party[2].profile = { appearance: "A red scarf", background: "A red scarf." };
+  for (const style of ["balanced", "rich"] as const) {
+    const text = openingWithParty(opening, party, style);
+    const spoken = storyNarration(text).join(" ");
+    assert.ok(spoken.includes("A blue coat. A silver clasp. Once a sailor. Now a cook."));
+    assert.ok(spoken.includes("She calls the ship “Home.”"));
+    assert.equal(spoken.match(/A red scarf/g)?.length, 1);
+    for (const hero of party) assert.ok(spoken.includes(hero.name));
+    assert.equal(openingWithParty(text, party, style), text);
+    assert.equal(openingWithParty(text, []), opening);
+  }
+  assert.doesNotMatch(openingWithParty(opening, party, "concise"), /blue coat|sailor/);
+});
 
 it("warms a short action separately without changing what is heard or splitting dialogue", () => {
   const action = "Ada examines the dispatch record.";

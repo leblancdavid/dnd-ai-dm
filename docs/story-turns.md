@@ -95,7 +95,11 @@ without changing an action receipt. Only a resolved observation can add its
 reaction. Keep clues out of optional text. The server saves the unabridged
 opening in `originalOpening` before rendering it; otherwise replaying after
 a Concise run permanently loses the longer opening. Older saves fall back to
-the published opening with the previous party removed.
+the published opening with the previous party removed. `openingWithParty`
+reads the complete public appearance and background in Balanced and Rich.
+Concise keeps just the name, ancestry and class. Never use private backstory
+or notes to fill a missing profile. `story-narration.test.ts` checks that
+replaying an eight-hero introduction neither duplicates nor truncates it.
 
 `POST /api/table/story/restart` replays the saved plan by default. A host
 can send `{"latest":true}` to replace it with a freshly validated library

@@ -65,13 +65,21 @@ export function openingWithParty(opening: string, party: Character[], style:Stor
   const backdrop = openingBackdrop(opening);
   if (!party.length) return backdrop + opening.slice(hook);
 
-  const introductions = party.map(({ name, ancestry, className, profile }) => {
+  const introductions = party.map(({ name, ancestry, className, profile }, index) => {
     const identity = `${ancestry} ${className}`.replace(/\s+/g, " ");
     const article = /^[aeiou]/i.test(identity) ? "an" : "a";
-    const appearance=(profile?.appearance || profile?.background || "").replace(/\s+/g," ").trim();
-    const detail=style==="concise" ? "" : style==="rich" ? appearance : appearance.split(/(?<=[.!?])\s+/)[0];
-    const hero=`${name.replace(/\s+/g," ")}, ${article} ${identity}`;
-    return detail ? `${hero}. ${detail}${/[.!?…]["'”’)]*$/.test(detail) ? "" : "."}` : hero+".";
+    const hero = `${name.replace(/\s+/g," ")}, ${article} ${identity}.`;
+    if (style === "concise") return hero;
+
+    // Both fields are public. Never fill gaps from notes or private backstory.
+    const details = [profile?.appearance, profile?.background]
+      .map(text => text?.replace(/\s+/g, " ").trim())
+      .filter((text): text is string => !!text)
+      .map(text => /[.!?…]["'”’)]*$/.test(text) ? text : `${text}.`);
+    const lead = index === 0 ? "Meet " : index === party.length - 1 ? "And here’s " :
+      ["There’s also ", "With them is ", "Then there’s ", "Alongside them is ",
+        "Next we meet ", "Also in the company is "][index - 1] ?? "There’s also ";
+    return [lead + hero, ...new Set(details)].join(" ");
   });
   const scene=backdrop.indexOf(openingSceneSeparator);
   const at=scene<0 ? backdrop.length : scene;
