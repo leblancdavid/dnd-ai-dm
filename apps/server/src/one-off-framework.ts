@@ -53,6 +53,7 @@ export type AdventureStory = {
   hook:string;
   gesture:string;
   curiosity:[subject:string,finding:string];
+  followUp:[subject:string,detail:string,reply:string];
   evidence:[subject:string,appearance:string];
   note:string;
   scene:string;
@@ -164,6 +165,8 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
   const travel=`Travel to ${first}`,ask=`Ask ${guide} what happened`,read="Read the notice",inspect=`Inspect the ${object}`;
   const [curiosity,extra]=s.curiosity;
   const explore=`Inspect the ${curiosity}`;
+  const [subject,observation,reply]=s.followUp;
+  const closer=`Inspect the ${subject}`, inquire=`Ask ${guide} about the ${subject}`;
   const study=`Study the ${detail}`;
   const check={skill:"perception" as const,dc:10,reason:`Pick out the fine details in the ${detail}.`};
   const startArea=location("start",start,s.scene,`${guide}, notice, ${object}, ${curiosity}`,s.quest,
@@ -177,7 +180,11 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,finalRos
     {kind:"inspect",reaction:s.reactions[1],subjects:[object],commands:[inspect],finding,
       question:`What do you make of the ${detail}?`,suggestions:[explore,travel]},
     {kind:"inspect",subjects:[curiosity],commands:[explore],finding:extra,
-      question:"What do you think happened here?",suggestions:[inspect,travel]}];
+      question:`What do you make of the ${subject}?`,suggestions:[closer,inquire]},
+    {kind:"inspect",requires:extra,subjects:[subject],commands:[closer],finding:observation,
+      question:`What might explain that?`,suggestions:[inquire,travel]},
+    {kind:"ask",requires:extra,subjects:[guide,subject],commands:[inquire],finding:`${guide} says, “${reply}”`,
+      question:`What do you want to check next?`,suggestions:[closer,travel]}];
   const areas:Area[]=[startArea];
   const puzzles:Blueprint["preparation"]["puzzles"]=[];
   const fights:Encounter[]=[];

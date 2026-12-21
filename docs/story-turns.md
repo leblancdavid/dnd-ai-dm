@@ -110,7 +110,12 @@ while a third takes a prepared exit with optional followers. It checks the
 route and the two inspection receipts against the same pre-turn state. The
 server checks the scene roster, action outcomes and next question before
 committing either group. The whole-party position stays put. Compound
-requests, gated exits and unresolved checks still need adjudication. See
+requests, gated exits and unresolved checks still need adjudication. Build
+the remaining group's menu from its witnessed discoveries, including the
+joint inspection about to be published. `inspectionChoices` checks each
+follow-up against its `requires` quote and only offers a closer Perception
+check after the related finding. If no local option survives, defer to
+normal adjudication instead of giving the group a travel-only menu. See
 `opening-round.integration.test.ts` for offline multiplayer coverage.
 
 Split scenes are silent on the shared screen by default. The host can opt in

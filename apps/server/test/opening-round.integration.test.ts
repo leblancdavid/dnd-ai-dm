@@ -55,6 +55,15 @@ test("four seats can investigate and leave each prepared opening without a provi
         const finding=split.plan!.areas[0].observations![3].finding;
         assert.equal(split.messages.at(-1)!.content.split(finding).length,2);
         assert.equal(split.play.session.decision?.scene,split.plan!.areas[0].name);
+        const options=split.play.session.decision!.suggestions;
+        const area=split.plan!.areas[0];
+        assert.deepEqual(options,[
+          area.observations![4].commands![0],area.observations![5].commands![0],
+          split.plan!.mainStory.milestones[0].skillChallenges![0].commands![0],decision.suggestions[destination],
+        ]);
+        for(const id of split.play.session.decision!.playerIds)
+          assert.deepEqual((await api<TableState>("GET","/api/table",tokens.get(id))).play.session.decision?.suggestions,options);
+        assert.equal((await api<TableState>("GET","/api/table",tokens.get(follower))).play.session.decision?.question,null);
         break;
       }
       for(const [index,id] of decision.playerIds.entries())

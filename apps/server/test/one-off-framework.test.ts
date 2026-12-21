@@ -5,7 +5,7 @@ import { campaignLobby } from "../src/campaign-lobby";
 import { benchmarkParty, BENCHMARK_PARTY } from "../src/combat-benchmark-party";
 import { localProposal } from "../src/story-local";
 import { emptyMemory, preparedEnding, trackActions, victoryDecision } from "../src/story-state";
-import { achieved, witnessedReplies } from "../src/story-director";
+import { achieved, preparedObservation, record, witnessedReplies } from "../src/story-director";
 import { guardedMenu } from "../src/story-options";
 import { reviewCampaignEncounters, type RosterCache } from "../src/campaign-encounter-review";
 import { checkProseIssues, generateScenario } from "../src/scenario";
@@ -20,9 +20,38 @@ import { routeProblem } from "../src/one-off-framework";
 import { arrivalForDetail, investigationForDetail, openingBackdrop, openingWithParty, storyNarration } from "../src/story-narration";
 import { recoverOpening } from "../src/opening-recovery";
 import { stationaryOpening } from "../src/story-round";
-import { inspectionSplit } from "../src/story-journey";
+import { inspectionChoices, inspectionSplit } from "../src/story-journey";
 
 const family={storyLanguage:"children",partyRange:{min:2,max:8},levelRange:{min:3,max:3}};
+
+test("local follow-ups need witnessed discoveries and never offer the same inspection again",async()=>{
+  for (const entry of CHRISTMAS_ADVENTURES) {
+    const brief=NewCampaignSchema.parse({...family,oneOffHours:1,preparedAdventure:entry.id});
+    const {play}=campaignLobby(brief,await generateScenario(brief));
+    const plan=play.plan!,area=plan.areas[0];
+    const [,,lead,landmark,detail,reply]=area.observations!;
+    const travel=`Travel to ${plan.areas[1].name}`;
+    const memory=play.narrative=emptyMemory();
+    const seats=["first","second"];
+    const view={areaId:area.id,location:area.name,witnesses:seats};
+    const study=plan.mainStory.milestones[0].skillChallenges![0].commands![0];
+    const choices=()=>inspectionChoices(play,seats,travel);
+    const follow=[detail,reply].map(o=>o.commands![0]);
+    record(memory,{...view,witnesses:["first"]},"discovery",area.name,landmark.finding);
+    for(const label of follow) {
+      assert.ok(!choices()?.suggestions.includes(label));
+      assert.equal(preparedObservation(plan,area.id,memory,label,"Ada",undefined,seats),undefined);
+    }
+    record(memory,view,"discovery",area.name,landmark.finding);
+    assert.ok(!choices()?.suggestions.includes(study));
+    record(memory,view,"discovery",area.name,lead.finding);
+    assert.deepEqual(choices()?.suggestions,[...follow,study,travel],entry.title);
+    assert.deepEqual(choices()?.suggestionChecks?.map(c=>c?.skill),[undefined,undefined,"perception",undefined]);
+    for(const label of follow) assert.ok(preparedObservation(plan,area.id,memory,label,"Ada",undefined,seats),label);
+    record(memory,view,"discovery",area.name,detail.finding);
+    assert.ok(!choices()?.suggestions.includes(follow[0]));
+  }
+});
 
 test("a split inspection requires the same landmark and an authorized public exit",async()=>{
   const party=benchmarkParty(3,3,BENCHMARK_PARTY);

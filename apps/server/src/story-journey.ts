@@ -1,12 +1,12 @@
 import type { CampaignPlay, CampaignProgress, Character, RequestDecisionInput, SkillCheckRound } from "@dnd/shared";
 import { applyProgressCommand } from "./campaign-progress";
 import { authoredCheck, heroStatus } from "./story-benefits";
-import { pairedObservations, preparedObservation } from "./story-director";
+import { pairedObservations, preparedObservation, record } from "./story-director";
 import { arrivalDescription } from "./story-roster";
 import { arrivalForDetail, characterNarrationName } from "./story-narration";
 import { partyTravelCommand } from "./story-player-choice";
 import { blockedStations, moveCargo } from "./story-route";
-import { emptyMemory, openAction, settledPuzzles, witnessTravel } from "./story-state";
+import { emptyMemory, openAction, settledPuzzles, superseded, witnessTravel } from "./story-state";
 import { arrivalBrief } from "./turn-brief";
 import { writtenClue } from "./story-puzzles";
 
@@ -50,9 +50,49 @@ export function inspectionSplit(play:CampaignPlay,party:Character[],seats:string
     ...(action===index ? {quote:move} : {quote:pair.text,together})}));
   const text=[pair.text,move,edge.description,arrivalForDetail(arrivalDescription(plan,to),to,play.session.storyDetail)].join("\n\n");
   const scenes=[{location:from.name,playerIds:staying},{location:to.name,playerIds:leaving}];
-  const input:RequestDecisionInput={playerId:null,scene:from.name,question:`What do you do next at ${from.name}?`,
-    suggestions:[leader.text],suggestionChecks:[null]};
+  // Preview only the finding this round will publish. The real ledger is
+  // committed later, after adjudication. No other pending intent earns a clue.
+  const fact=pair.prompt.story.fact;
+  if (!fact) return;
+  const preview={...snapshot,actions:snapshot.actions?.filter(r=>!inspectors.some(a=>a.actionId===r.actionId))};
+  record(preview,{areaId:from.id,location:from.name,witnesses:seats},"discovery",from.name,fact);
+  const options=inspectionChoices({...play,narrative:preview},staying,leader.text);
+  if (!options) return;
+  const input:RequestDecisionInput={playerId:null,scene:from.name,question:`What do you do next at ${from.name}?`,...options};
   return {text,scenes,input,story:{outcomes,fact:pair.prompt.story.fact},together};
+}
+
+export function inspectionChoices(play:CampaignPlay,seats:string[],travel:string) {
+  const {plan,narrative:memory}=play;
+  const area=plan?.areas.find(a=>a.id===play.progress?.currentAreaId);
+  if (!plan || !area || !memory || !seats.length) return;
+  const known=(finding:string)=>memory.ledger?.some(e=>e.areaId===area.id && e.kind==="discovery" &&
+    e.quote===finding && seats.every(id=>e.witnesses.includes(id))) && !superseded(memory,finding);
+  const options=new Map<string,NonNullable<RequestDecisionInput["suggestionChecks"]>[number]>();
+  const observations=area.observations ?? [];
+  for(const o of observations) {
+    const label=o.commands?.[0];
+    if (!label || !o.requires || !known(o.requires) || known(o.finding) ||
+        !["inspect","ask","read"].includes(o.kind ?? "inspect") || authoredCheck(plan,area.id,label)) continue;
+    if (preparedObservation(plan,area.id,memory,label,"Scout",undefined,seats)) options.set(label,null);
+  }
+  for(const milestone of plan.mainStory.milestones) for(const task of milestone.skillChallenges ?? []) {
+    const label=task.commands?.[0];
+    if (!label || task.check.skill!=="perception" || authoredCheck(plan,area.id,label)!==task ||
+        !observations.some(o=>task.trigger.startsWith(o.finding) && known(o.finding)) ||
+        memory.actions?.some(a=>a.location===area.name && a.intent===label)) continue;
+    options.set(label,task.check);
+  }
+  for(const o of observations) {
+    const label=o.commands?.[0];
+    if (!label || o.requires || known(o.finding) || !play.openingDecision?.suggestions.includes(label) ||
+        authoredCheck(plan,area.id,label)) continue;
+    if (preparedObservation(plan,area.id,memory,label,"Scout",undefined,seats)) options.set(label,null);
+  }
+  if (!options.size) return;
+  const suggestions=[...options.keys()].slice(0,3);
+  suggestions.push(travel);
+  return {suggestions,suggestionChecks:suggestions.map(s=>options.get(s) ?? null)};
 }
 
 // Only a deliberately enabled route can be taken by the whole table in
