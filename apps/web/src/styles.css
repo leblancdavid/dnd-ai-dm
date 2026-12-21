@@ -2466,11 +2466,23 @@ summary::marker { color: var(--gold); }
   color: var(--gold-bright);
 }
 
+.decision-departure,
 .decision-check {
   display: block;
   margin-top: 3px;
   color: var(--gold-bright);
   font-weight: 500;
+}
+
+.decision-departure {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.departure-icon {
+  flex: none;
+  vertical-align: middle;
 }
 
 .decision-actions .decision-custom:not(:disabled) {

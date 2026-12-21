@@ -651,6 +651,18 @@ const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: tru
 }, "Pending decisions must have distinct eligible responders and valid answers.");
 export type PlayerDecision = z.infer<typeof DecisionSchema>;
 
+// The pre-selection warning and follower groups must agree. An intention
+// to leave is not permission to travel or evidence that the party split.
+export function decisionDestination(action:string, kind:AnswerDecisionInput["kind"]) {
+  const text=action.trim().replace(/\s+/g," ");
+  const move=text.match(/^(?:I\s+)?(?:(?:travel|go|head|walk|run|ride|return|move|sail|fly)\s+(?:back\s+)?(?:to|into)|enter|leave for|split off (?:to|toward))\s+(?:the\s+)?([\p{L}\p{N} ’'-]{1,80})[.!]?$/iu);
+  if (!move) return null;
+  if (kind==="suggestion" && /^travel to /i.test(text)) return move[1].trim();
+  if (/\b(if|unless|after|before|then|and|or|when|while|until|without|with|to|for|inspect|ask|read|check|help|look|see|find|try|search)\b/i.test(move[1]) ||
+      /\b(window|door|counter|bench|table|shelf|notice|lever|switch|button|keypad|oven|wall|sign|code|password)$/i.test(move[1])) return null;
+  return move[1].trim();
+}
+
 export function decisionPlayerIds(decision: PlayerDecision): string[] {
   return decision.playerId === null ? decision.partyPlayerIds : [decision.playerId];
 }

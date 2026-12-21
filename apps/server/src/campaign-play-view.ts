@@ -5,6 +5,7 @@ import {
   campaignProgress,
   campaignStoryStages,
   canChooseSuggestion,
+  decisionDestination,
   decisionPlayerIds,
   explorationSource,
   storyNamePattern,
@@ -52,14 +53,7 @@ export function decisionGroups(decision: PlayerDecision) {
   for (const playerId of decision.partyPlayerIds) {
     const input=decision.answers.find(a=>a.playerId===playerId)?.input;
     if (!input || "secret" in input && input.secret) return [];
-    const text=decisionAnswerText(decision,input)?.trim().replace(/\s+/g," ") ?? "";
-    // Only explicit, unconditional departures. Don't interpret inspecting a
-    // door, discussing a trip, or operating a puzzle path as leaving a scene.
-    const move=text.match(/^(?:I\s+)?(?:(?:travel|go|head|walk|run|ride|return|move|sail|fly)\s+(?:back\s+)?(?:to|into)|enter|leave for|split off (?:to|toward))\s+(?:the\s+)?([\p{L}\p{N} ’'-]{1,80})[.!]?$/iu);
-    const destination=move && (/^travel to /i.test(text) && input.kind==="suggestion" ||
-      !/\b(if|unless|after|before|then|and|or|when|while|until|without|with|to|for|inspect|ask|read|check|help|look|see|find|try|search)\b/i.test(move[1]) &&
-      !/\b(window|door|counter|bench|table|shelf|notice|lever|switch|button|keypad|oven|wall|sign|code|password)$/i.test(move[1]))
-      ? move[1].trim() : null;
+    const destination=decisionDestination(decisionAnswerText(decision,input) ?? "",input.kind);
     const key=destination?.toLowerCase() ?? "";
     const group=groups.get(key) ?? {destination,leaderIds:[],memberIds:[]};
     group.leaderIds.push(playerId);

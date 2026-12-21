@@ -4,7 +4,15 @@ import CharacterActionMenu from "./CharacterActionMenu";
 import Composer from "./Composer";
 import DecisionCountdown from "./DecisionCountdown";
 import { characterWeapon } from "@dnd/rules-engine";
-import { SKILL_LABELS } from "@dnd/shared";
+import { decisionDestination, SKILL_LABELS } from "@dnd/shared";
+
+export function DepartureIcon() {
+  return <svg className="departure-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"
+    fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="10" cy="3.5" r="1.9" fill="currentColor" stroke="none" />
+    <path d="m3 12 2-4 4-1 3 4h3M9 7l-2 7 5 3 1 5M7 14l-2 5-3 2M15 6h7m-3-3 3 3-3 3" />
+  </svg>;
+}
 
 interface Props {
   guided: boolean;
@@ -73,10 +81,14 @@ export default function DecisionPrompt({ decision, character, guided, hidden, se
       {decision.suggestions.length > 0 && <div className="decision-options">
         {decision.suggestions.map((suggestion, index) => {
           const skill=decision.suggestionSkills?.[index];
+          const leaving=decisionDestination(suggestion,"suggestion");
           return (
           <button key={index} type="button" className="ghost-button" disabled={sending || !canAnswer}
             onClick={() => void submit({ kind: "suggestion", index: decision.suggestionIndices?.[index] ?? index })}>
-            <span>{suggestion}{skill && <small className="decision-check">{SKILL_LABELS[skill]} check required</small>}</span>
+            <span>{suggestion}
+              {leaving && <small className="decision-departure"><DepartureIcon />May leave this area</small>}
+              {skill && <small className="decision-check">{SKILL_LABELS[skill]} check required</small>}
+            </span>
             <span className="decision-option-arrow" aria-hidden="true">→</span>
           </button>
         );})}

@@ -165,6 +165,12 @@ queue and synthesis time. Clip requests overlap playback; adding their
 durations overstates the wait. A completed split turn with no audio requests
 can indicate that scene sharing is off.
 
+`decisionDestination` in the shared package identifies explicit departures
+for both the walking icon in `DecisionPrompt` and the server's follower
+groups. This is a warning, not a prediction of success. “Go to the wharf”
+can separate heroes; “Go to the window” and “Read the sign” stay local.
+Only classify visible suggestions. Keep the label out of submitted actions.
+
 ### Transcript labels
 
 Player names beside hero mentions are display-only. `story-highlights.ts`

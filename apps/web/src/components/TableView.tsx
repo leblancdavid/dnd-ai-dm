@@ -69,7 +69,7 @@ import { canReact, canReleaseReadiedSpell, readiedAction } from "@dnd/rules-engi
 import CombatPartyStatus from "./CombatPartyStatus";
 import CombatTracker from "./CombatTracker";
 import Composer from "./Composer";
-import DecisionPrompt from "./DecisionPrompt";
+import DecisionPrompt, { DepartureIcon } from "./DecisionPrompt";
 import DecisionCountdown, { useDecisionCountdown } from "./DecisionCountdown";
 import DiceRollOverlay from "./DiceRollOverlay";
 import DieIcon from "./DieIcon";
@@ -2074,7 +2074,9 @@ export default function TableView({ session, onLeave }: Props) {
                                <li key={id} className="roster-item">
                                  <span className="roster-main"><strong>{destination ?? "Staying here"}</strong> · {listHeroes([...leaderIds,...memberIds])}</span>
                                  <button type="button" className="ghost-button" disabled={busy || paused || resolving || secondsLeft === 0}
-                                   onClick={() => void runControl(() => api.followDecision(session.token, decision.id, id))}>{destination ? `Go to ${destination}` : "Stay here"}</button>
+                                   onClick={() => void runControl(() => api.followDecision(session.token, decision.id, id))}>
+                                   {destination ? <><DepartureIcon /> Go to {destination}</> : "Stay here"}
+                                 </button>
                                </li>
                              );
                            })}

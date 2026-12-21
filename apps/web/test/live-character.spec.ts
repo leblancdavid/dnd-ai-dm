@@ -607,6 +607,8 @@ test("DM and stream show outstanding heroes; group choices appear only for a spl
   await expect(page.locator(".decision-groups")).toContainText("Ada Reed and Ben Reed");
   await expect(groups).toBeVisible();
   await expect(viewer.getByRole("button",{name:"Go to Harbor"})).toHaveCount(1);
+  await expect(viewer.getByRole("button",{name:"Go to Harbor"}).locator(".departure-icon")).toBeVisible();
+  await expect(viewer.getByRole("button",{name:"Stay here"}).locator(".departure-icon")).toHaveCount(0);
   await viewer.getByRole("button",{name:"Stay here",exact:true}).click();
   await expect(groups).toHaveCount(0);
   await viewer.close();
@@ -2994,12 +2996,15 @@ test("guided actions block drafts and preview only the offered skill after audie
   const auth={authorization:`Bearer ${players[0].token}`};
   await json(await request.patch("/api/table/session",{headers,data:{status:"active"}}));
   await json(await request.post("/api/table/decisions",{headers,data:{
-    playerId:null,question:"What do you check at the docks?",suggestions:["Lift the gate","Read the sign","Study the pier"],
-    suggestionAudiences:[[players[1].state.me.id],null,null],
-    suggestionChecks:[{skill:"athletics",dc:15,reason:"Raise the gate."},null,{skill:"perception",dc:10,reason:"Private check reason."}]}}));
+    playerId:null,question:"What do you check at the docks?",suggestions:["Enter the tower","Read the sign","Study the pier","Travel to Harbor"],
+    suggestionAudiences:[[players[1].state.me.id],null,null,null],
+    suggestionChecks:[{skill:"athletics",dc:15,reason:"Raise the gate."},null,{skill:"perception",dc:10,reason:"Private check reason."},null]}}));
   await openTable(page,players[0]);
   const prompt=page.getByRole("region",{name:"What do you check at the docks?"});
   const check=prompt.getByRole("button",{name:/Study the pier/});
+  const travel=prompt.getByRole("button",{name:/Travel to Harbor.*May leave this area/});
+  await expect(travel.locator(".departure-icon")).toBeVisible();
+  await expect(prompt.locator(".departure-icon")).toHaveCount(1);
   await expect(check).toContainText("Perception check required");
   await expect(prompt.getByRole("button",{name:/Read the sign/})).not.toContainText("check required");
   await prompt.getByRole("button",{name:"Choose my own action"}).click();
@@ -3014,8 +3019,8 @@ test("guided actions block drafts and preview only the offered skill after audie
   await expect(prompt.getByText("Character actions",{exact:true})).toHaveCount(0);
   await expect(prompt.getByText("Choose my own action")).toHaveCount(0);
   const menu=(await json<TableState>(await request.get("/api/table",{headers:auth}))).play.session.decision!;
-  expect(menu.suggestionSkills).toEqual([null,"perception"]);
-  expect(menu.suggestionIndices).toEqual([1,2]);
+  expect(menu.suggestionSkills).toEqual([null,"perception",null]);
+  expect(menu.suggestionIndices).toEqual([1,2,3]);
   expect(JSON.stringify(menu)).not.toMatch(/athletics|Private check reason|"dc"|suggestionChecks/);
   const url=`/api/table/decisions/${menu.id}/answer`;
   expect((await request.post(url,{headers:auth,data:{kind:"custom",content:"Inspect the rails"}})).status()).toBe(409);
