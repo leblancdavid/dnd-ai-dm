@@ -1,4 +1,5 @@
 import { firstDeviceChoice } from "./story-options";
+import {canFollowTravel,individual} from "./individual-turns";
 import {nearbyMenu} from "./nearby";
 import {
   RULESET,
@@ -101,6 +102,9 @@ export function playView(play: CampaignPlay, viewerId: string, role: Player["rol
   const progress = campaignProgress(play);
   const hideOpening = play.session.status === "lobby" && role !== "dm";
   const visited = new Set(progress.visitedAreaIds);
+  const personalScene=individual(play) && role==="player" && play.session.partyScenes?.find(s=>s.playerIds.includes(viewerId));
+  const personalArea=personalScene ? play.plan?.areas.find(a=>a.name===personalScene.location) : undefined;
+  if (personalArea) visited.add(personalArea.id);
   const {
     decision, recaps, playClock: _privateClock,
     decisionLeaderQueue: _queue, sceneDecisionQueues: _sceneQueues, decisionLeadersServed: _served, ...session
@@ -153,6 +157,7 @@ export function playView(play: CampaignPlay, viewerId: string, role: Player["rol
       recaps: role === "dm" ? recaps : recaps?.map((recap) =>
         recap.partyDecision ? recap : { ...recap, pendingDecision: null }),
       decision: decision ? {
+        ...(role==="player" && canFollowTravel(play,viewerId) && {followTravel:decision.travelFollowers?.includes(viewerId)??false}),
         id: decision.id,
         playerId: decision.playerId,
         playerIds,
@@ -197,7 +202,7 @@ export function playView(play: CampaignPlay, viewerId: string, role: Player["rol
     },
     progress: {
       revision: progress.revision,
-      currentAreaId: hideOpening ? null : progress.currentAreaId,
+      currentAreaId: hideOpening ? null : personalScene ? personalArea?.id??null : progress.currentAreaId,
       areas: hideOpening ? [] : (play.plan?.areas ?? []).filter(({ id }) => visited.has(id)).map(({ id, name }) => ({ id, name })),
       paths: progress.travelledPaths,
       quests: hideOpening ? [] : progress.quests,

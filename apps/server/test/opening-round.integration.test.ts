@@ -38,6 +38,39 @@ test("four seats can investigate and leave each prepared opening without a provi
     return r.body ? r.json() : undefined as T;
   }
   const pair=CHRISTMAS_ADVENTURES.slice(0,2);
+  for (const entry of pair) {
+    const host=await api<SessionResponse>("POST","/api/campaigns",undefined,{
+      preparedAdventure:entry.id,levelRange:{min:3,max:3},oneOffHours:1,storyLanguage:"children",decisionLeaderLimit:"individual",
+    });
+    const tokens=new Map<string,string>();
+    for(const name of ["Ada","Ben","Cal"]) {
+      const player=await api<SessionResponse>("POST","/api/join",undefined,{code:host.state.campaign.joinCode,name});
+      await api("POST","/api/table/characters",player.token,{name,ancestry:"Human",className:"fighter"});
+      tokens.set(player.state.me.id,player.token);
+    }
+    const [a,b,c]=[...tokens.keys()];
+    await api("PATCH","/api/table/session",host.token,{status:"active"});
+    const read=()=>api<TableState>("GET","/api/table",host.token);
+    const [from,to]=(await read()).plan!.areas;
+    const travel=`Travel to ${to.name}`;
+    await api("POST","/api/table/decisions",host.token,{playerId:null,question:"Where next?",suggestions:[travel]});
+    for (const [player,where] of [[a,undefined],[b,from.name],[c,from.name],[a,to.name]] as const) {
+      const current=(await read()).play.session.decision!;
+      assert.deepEqual(current.playerIds,[player]);
+      assert.equal(current.scene,where);
+      const index=where ? current.suggestions.findIndex(s=>/^(Inspect|Read) /.test(s)) : 0;
+      assert.ok(index>=0,`${where}: ${current.suggestions.join(", ")}`);
+      await api("POST",`/api/table/decisions/${current.id}/answer`,tokens.get(player),
+        player===c ? {kind:"pass"} : {kind:"suggestion",index});
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(network.mock.callCount(),0,`${entry.title}: ${current.suggestions[index]}`);
+    }
+    const next=await read();
+    assert.equal(next.play.session.decision?.scene,from.name);
+    assert.deepEqual(next.play.session.decision?.playerIds,[b]);
+    assert.deepEqual(next.messages.at(-1)?.privateTo,[a]);
+    assert.ok(!next.messages.some(m=>m.content.startsWith("Back at ")));
+  }
   for (const [iteration,entry] of [...CHRISTMAS_ADVENTURES,...pair,...pair,...pair,...pair,...pair].entries()) {
     const host=await api<SessionResponse>("POST","/api/campaigns",undefined,{
       preparedAdventure:entry.id,levelRange:{min:3,max:3},oneOffHours:1,storyLanguage:"children",
@@ -262,6 +295,8 @@ test("four seats can investigate and leave each prepared opening without a provi
           catchUp=after.play.session.decision!;
         }
         if (rolling) {
+          const rotate=iteration===CHRISTMAS_ADVENTURES.length+pair.length;
+          if (rotate) await api("PATCH","/api/table/split-scene-turns",host.token,{splitSceneTurns:1});
           for(const [index,id] of catchUp.playerIds.entries())
             await api("POST",`/api/table/decisions/${catchUp.id}/answer`,tokens.get(id),{kind:"suggestion",index});
           await new Promise(resolve=>setImmediate(resolve));
@@ -276,10 +311,33 @@ test("four seats can investigate and leave each prepared opening without a provi
               h.playerId && catchUp.playerIds.includes(h.playerId)).map(h=>h.id)),o.finding);
           }
           catchUp=(await read()).play.session.decision!;
+          if (rotate) {
+            const rotated=await read();
+            const incoming=split.play.session.partyScenes![1];
+            assert.equal(catchUp.scene,incoming.location);
+            assert.deepEqual(new Set(catchUp.playerIds),new Set(incoming.playerIds));
+            const cut=rotated.messages.at(-1)!;
+            assert.deepEqual(cut.privateTo,incoming.playerIds);
+            assert.ok(cut.content.startsWith(`Back at ${incoming.location}: `));
+            assert.equal(cut.content.split("\n").length,1);
+            assert.equal(network.mock.callCount(),0);
+            break;
+          }
           assert.equal(catchUp.suggestions.at(-1),options.at(-1));
         }
-        for(const id of catchUp.playerIds)
-          await api("POST",`/api/table/decisions/${catchUp.id}/answer`,tokens.get(id),{kind:"suggestion",index:catchUp.suggestions.length-1});
+        if (!rolling) {
+          const play=getCampaignPlay(host.state.campaign.id);
+          const waiting=play.session.partyScenes![1];
+          const actions=waiting.playerIds.map(playerId=>({playerId,actionId:randomUUID(),text:"Inspect the railing"}));
+          trackActions(play.narrative!,waiting.location,{actions,results:[],party:true},
+            actions.map((a,action)=>({action,status:"deferred",quote:a.text})),undefined,false,false,waiting.playerIds);
+          const d=play.session.decision!;
+          d.suggestions=[`Take the stairs to ${waiting.location}`,`Climb the iron ladder to ${waiting.location}`];
+          d.suggestionChecks=[null,null];
+          saveCampaignPlay(host.state.campaign.id,play);
+        }
+        for(const [i,id] of catchUp.playerIds.entries())
+          await api("POST",`/api/table/decisions/${catchUp.id}/answer`,tokens.get(id),{kind:"suggestion",index:rolling?catchUp.suggestions.length-1:i});
         const reunited=await read();
         const destinationArea=split.plan!.areas[1];
         assert.equal(reunited.play.session.partyScenes,undefined);
@@ -296,7 +354,7 @@ test("four seats can investigate and leave each prepared opening without a provi
         await api("POST",`/api/table/decisions/${decision.id}/answer`,tokens.get(id),{kind:"suggestion",index:travel?destination:index%decision.suggestions.length});
       await new Promise(resolve=>setImmediate(resolve));
       const state=await read();
-      assert.equal(network.mock.callCount(),0,entry.title);
+      assert.equal(network.mock.callCount(),0,`${iteration} ${entry.title} ${phase}: ${decision.suggestions.join(", ")}`);
       assert.notEqual(state.turn.mode,"resolving",entry.title);
       assert.ok(state.play.session.decision?.suggestions.length,entry.title);
       const spoken=state.messages.filter(m=>m.role==="assistant").at(-1)!.narration!.join(" ");
@@ -312,7 +370,13 @@ test("four seats can investigate and leave each prepared opening without a provi
         assert.ok(state.play.session.decision?.suggestions.some(s=>s.startsWith("Travel to ")),entry.title);
         const saved=getCampaignPlay(host.state.campaign.id);
         const here=state.plan!.areas[1];
-        assert.ok(saved.narrative?.actions?.slice(0,3).every(a=>a.location===here.name && a.status==="resolved"));
+        const records=saved.narrative!.actions!;
+        const pending=records.filter(a=>a.intent==="Inspect the railing");
+        assert.equal(pending.length,iteration>=CHRISTMAS_ADVENTURES.length && iteration<CHRISTMAS_ADVENTURES.length+pair.length ? 2 : 0);
+        assert.ok(pending.every(a=>a.status==="deferred" && a.witnesses?.length===2));
+        const investigated=records.filter(a=>a.intent!=="Inspect the railing").slice(0,3);
+        assert.equal(investigated.length,3);
+        assert.ok(investigated.every(a=>a.location===here.name && a.status==="resolved"),JSON.stringify(investigated));
         assert.ok(spoken.includes(here.observations![2].finding));
       }
     }

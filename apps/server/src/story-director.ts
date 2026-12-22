@@ -376,9 +376,9 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
       return name ? [`${o.kind==="read" ? "Read" : "Inspect"} the ${name}`] : [];
     }).find(s=>s.length<=160 && !plan.mainStory.milestones.some(m=>
       m.skillChallenges?.some(c=>matches(s,[c.trigger,...c.commands ?? []]))));
-    const text=`${actor} ${kind==="read" ? "reads" : "examines"} the ${subject} again. ${finding}`;
+    const text=`${actor} ${kind==="read" ? "reads" : "examines"} the ${subject} again but finds nothing new.`;
     if (text.length<=400) return {text,prompt:{playerId:null,
-      question:lead ? `The ${subject} tells you nothing new. Do you ${lead[0].toLowerCase()+lead.slice(1)} or move on?` :
+      question:lead ? `Do you ${lead[0].toLowerCase()+lead.slice(1)} or move on?` :
         `What do you do with what you learned from the ${subject}?`,
       suggestions:lead ? [lead,"Discuss the next step"] : ["Discuss the next step"],suggestionChecks:lead ? [null,null] : [null],
       story:{outcomes:[{action:0,status:"resolved" as const,quote:text}]}}};

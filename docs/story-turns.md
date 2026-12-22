@@ -40,6 +40,43 @@ authored consequence. Investigate its check binding before changing prose.
 Tests: `DM lookup` in `story-replay.test.ts`, `an invitation survives` in
 `story-state.test.ts` and `a request for access` in `story-key-bank.test.ts`.
 
+## Individual exploration
+
+The web creation form sends `decisionLeaderLimit: "individual"`. A numeric
+limit of 1 retains the older leader and follower rules. Older saves and
+API requests that omit the setting keep their existing defaults. Switch
+at a fresh decision in **Settings → Player actions → Exploration turns**.
+
+`finishDecision` moves the acting seat to the back of `decisionLeaderQueue`
+once. `focusNextHero` selects that queue's next standing hero and puts their
+location first for the existing scene and witness code. Keep the outgoing
+location active until the action and its rolls resolve. Explicit personal
+prompts and checks retain their owners. Ordinary passes rotate locally.
+Individual turns have no spotlight countdown, transition speech or separate
+recap request. Combat still uses initiative.
+
+`individual-turns.ts` checks voluntary travel on a mapped route with
+`partyTravelMinutes`. A follow choice applies only to the current hero's
+public travel suggestion on this turn. The saved scene roster records each
+seat's location. A player sees their own area and group. The common map,
+clock and cargo advance when the last travellers join the others. This
+supports two adjacent areas; regroup before advancing to a third.
+Unmapped or ambiguous journeys still require clarification or host handling.
+
+While the DM resolves an answer, only the next seat receives a provisional
+menu. `livePlayView` sends it on both reconnect and live updates. A queued
+answer stays in server memory until release; a restart discards it. No roll,
+device operation or private suggestion can be queued. `preparedAnswer`
+checks the owner, character, location, input mode and actual prompt. It
+rematches suggestions by text and check plan. A changed choice, interruption
+or required roll leaves the actual decision for its owner. Custom actions
+still require normal adjudication. The server may replace the preview with
+the confirmed menu during shared speech.
+
+Verify `individual-turns.integration.test.ts` for queue order, location,
+archive remapping, privacy and speech completion. The preparation and
+campaign settings cases in `live-character.spec.ts` exercise the browser.
+
 ## Generic story behavior
 
 `storyAdjudication.decision` checks each seat's visible suggestions
@@ -150,6 +187,26 @@ adjudication. Check the persisted area, path and next investigation after
 reunion; `one-off-framework.test.ts` also checks a blocked route. For an
 all-deferred clarification, preserve the individual receipts but play one
 spoken question instead of reading the list of unfinished actions.
+
+An unanswered request from the waiting group used to block even a unanimous
+move by the other group. Allow it to stay open only when `deferredRetry`
+still identifies that exact request at the destination for that audience,
+with no steps or outstanding loan. Preserve the original witnesses. Checks,
+conflicts and unfinished actions by the travellers still block this shortcut.
+`publicReadingMemory` leaves those private deferrals out of the temporary
+snapshot for public arrival leads. Keep them in the saved action list.
+Rechecking a stable observation everyone witnessed gives a short confirmation;
+an explicit recall can still repeat the finding.
+“Take the stairs to East Gate” and “Climb the ladder to East Gate” can share
+a destination. “Climb the ladder” alone cannot establish which area to use.
+See `one-off-framework.test.ts` and `opening-round.integration.test.ts`.
+
+`index.ts` builds one short transition from the incoming location and roster.
+`sceneHandoff` marks the next question for that group; its text is never
+played. The server can supply a guided recovery or a checked travel menu.
+Without a suitable prompt, use the automatic scene decision. Neither the
+transition nor its fallback requires another model call. The offline
+opening-round test forces a cut after one turn and rejects provider traffic.
 
 Split scenes are silent on the shared screen by default. The host can opt in
 under **Settings → Narrate both groups**. Only new scene narration, transitions

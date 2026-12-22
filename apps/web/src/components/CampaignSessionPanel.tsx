@@ -145,7 +145,7 @@ export default function CampaignSessionPanel({
           )}
         </div>
       )}
-      <details className="campaign-plan">
+      {leaderLimit!=="individual" && <details className="campaign-plan">
         <summary>Shared prompt leaders ({leaderLimit === "all" ? "everyone" : leaderLimit})</summary>
         <form onSubmit={(event) => void saveDecisionLeaderLimit(event)}>
           <label className="field">
@@ -157,7 +157,7 @@ export default function CampaignSessionPanel({
           <p className="muted small">Leave blank to let everyone in the scene answer. Changes apply to upcoming shared prompts.</p>
           <button className="primary-button" type="submit" disabled={busy || leaderLimitDraft === null}>Save leader limit</button>
         </form>
-      </details>
+      </details>}
       <details className="campaign-plan">
         <summary>Response timer ({defaultSeconds}s)</summary>
         <form onSubmit={(event) => void saveDecisionTime(event)}>

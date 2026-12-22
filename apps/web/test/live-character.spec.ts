@@ -11,12 +11,19 @@ test.use({
 
 test("the host can choose a story language when creating a campaign and change it later", async ({ page }) => {
   await page.goto("/#/dm/new");
+  await expect(page.getByLabel("Exploration turns")).toHaveValue("individual");
   await page.getByRole("button",{name:/Generate a campaign/}).click();
   const language = page.getByLabel("Story language");
   await expect(language).toHaveValue("adult");
   await language.selectOption("children");
   await page.getByRole("button", { name: "Generate campaign" }).click();
   await page.getByRole("tab", { name: "Settings" }).click();
+  const turns=page.getByLabel("Exploration turns");
+  await expect(turns).toHaveValue("individual");
+  await turns.selectOption("shared");
+  await expect(page.getByLabel("Turns per split-party group")).toBeVisible();
+  await turns.selectOption("individual");
+  await expect(page.getByLabel("Turns per split-party group")).toHaveCount(0);
   await expect(language).toHaveValue("children");
 
   const saved = page.waitForResponse((response) =>
@@ -496,6 +503,39 @@ async function openTable(page: Page, { token, state: { campaign, me } }: Session
   }, { token, campaign, me });
   await page.goto("/#/table");
 }
+
+test("the next player can prepare and cancel an action during shared narration",async({page,request})=>{
+  const host=await json<SessionResponse>(await request.post("/api/campaigns",{data:{
+    setting:"A harbour",tone:"mysterious",decisionLeaderLimit:"individual"}}));
+  const headers={authorization:`Bearer ${host.token}`};
+  const players:SessionResponse[]=[];
+  for(const name of ["Ada","Ben"]){
+    const player=await json<SessionResponse>(await request.post("/api/join",{data:{name,code:host.state.campaign.joinCode}}));
+    players.push(player);
+    await json(await request.post("/api/table/characters",{headers:{authorization:`Bearer ${player.token}`},
+      data:{name,ancestry:"Human",className:"fighter"}}));
+  }
+  await json(await request.patch("/api/table/session",{headers,data:{status:"active"}}));
+  await json(await request.patch("/api/table/narration-settings",{headers,data:{dmOnlyNarration:true}}));
+  await json(await request.post("/api/table/decisions",{headers,data:{playerId:null,question:"What next?",
+    suggestions:["Wave","Listen","Travel to East Dock"]}}));
+  await page.setViewportSize({width:390,height:844});
+  await openTable(page,players[1]);
+  await page.getByRole("button",{name:/Follow Ada/}).click();
+  await expect(page.getByRole("button",{name:/Stay here instead/})).toBeVisible();
+  const state=await json<TableState>(await request.get("/api/table",{headers}));
+  const controller=new AbortController();
+  try {
+    await fetch(`http://127.0.0.1:${process.env.LOREKEEPER_TEST_PORT}/api/table/events?token=${host.token}&narrator=1`,{signal:controller.signal});
+    await json(await request.post(`/api/table/decisions/${state.play.session.decision!.id}/answer`,{
+      headers:{authorization:`Bearer ${players[0].token}`},data:{kind:"suggestion",index:0}}));
+    await expect(page.getByRole("heading",{name:"Prepare your turn"})).toBeVisible();
+    await page.getByRole("button",{name:"Listen",exact:true}).click();
+    await expect(page.getByText("Queued: Listen")).toBeVisible();
+    await page.getByRole("button",{name:"Cancel queued action"}).click();
+    await expect(page.getByText("Queued: Listen")).toHaveCount(0);
+  } finally {controller.abort();}
+});
 
 test("story timing from submitting an answer through the next playable decision", async ({ page, request }, testInfo) => {
   const audio = process.env.STORY_AUDIO_TEST === "1";

@@ -1028,6 +1028,19 @@ export function deferredRetry(memory:NarrativeMemory,playerId:string,location:st
   if (current.length===1) return current[0].actionId;
 }
 
+export function waitingRequest(memory:NarrativeMemory,a:Action,location:string,group:string[]) {
+  return a.status==="deferred" && a.location===location && group.includes(a.playerId) && !a.steps?.length &&
+    !memory.custody?.some(c=>c.permission?.loanActionId===a.actionId) &&
+    deferredRetry(memory,a.playerId,location,group,a.intent)===a.actionId;
+}
+
+// A subgroup's unanswered questions supply neither evidence nor an obstacle
+// to reading public information after reunion. Never persist this projection.
+export function publicReadingMemory(memory:NarrativeMemory,location:string,seats:string[]) {
+  return {...memory,actions:memory.actions?.filter(a=>!a.witnesses || a.witnesses.length>=seats.length ||
+    !a.witnesses.every(id=>seats.includes(id)) || !waitingRequest(memory,a,location,a.witnesses))};
+}
+
 const actionRef=(entry:Action)=>createHash("sha256").update(entry.actionId).digest("hex").slice(0,10);
 const canWithdraw=(entry:Action)=>openAction(entry) && !entry.pendingCommand &&
   entry.status!=="awaiting-roll" && entry.status!=="pending-effect";

@@ -22,7 +22,15 @@ invent a roll or quietly heal a character.
 - **Session continuity** — new campaigns wait for the host to start. The host
   can also pause or resume a session, and connected players are notified when play begins. Directed
   free-play decisions stay pending while paused. The host or AI can ask one
-  player or the whole party. Each split-party scene has its own queue. Shared
+  player or the whole party.
+- **Exploration turns** — the new-campaign screen defaults to one player
+  at a time. The host can switch existing tables under **Settings → Player
+  actions → Exploration turns**. Each hero keeps their place in the turn
+  order when the party splits. The next player can queue, change or cancel
+  an action during narration. To travel with the acting hero, select
+  **Follow** before they choose a route. Otherwise decide on your own turn.
+  [Location and preparation rules](docs/story-turns.md#individual-exploration).
+- **Shared decisions** — each split-party scene has its own queue. Shared
   prompts take the next three seats by default, starting in join order. The
   host can set a different limit or let everyone answer. The DM and stream
   show who still needs to respond. Other heroes stay with the party unless

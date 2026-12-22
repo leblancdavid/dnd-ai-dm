@@ -1,4 +1,5 @@
-import { createHash, randomInt, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import {canFollowTravel, individual, individualMove, locationOf, ordinaryTurn, preparations, preparedAnswer, previewTurn} from "./individual-turns";
 import { existsSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import path from "node:path";
@@ -359,7 +360,7 @@ import { combatEvents, combatFallback, combatFalls, combatScene, consistentComba
 import { playerCombat, playerMessage } from "./combat-view";
 import { prepareCombatTravel } from "./combat-travel";
 import { earlierBattles, unavailableStations } from "./story-route";
-import { agreedTravel, arrive, explorationMenu, firstArrival, guidedRetryMenu, inspectionSplit, reunionTravel, resumeSceneRecovery, sceneInvestigation, sceneRecovery, sceneStudy } from "./story-journey";
+import { agreedTravel, arrivalLeads, arrive, explorationMenu, firstArrival, guidedRetryMenu, inspectionSplit, reunionTravel, resumeSceneRecovery, sceneInvestigation, sceneRecovery, sceneStudy } from "./story-journey";
 import { applyRoundEffects } from "./story-effects";
 import { clarificationNarration, stationaryOpening } from "./story-round";
 import { recoverOpening } from "./opening-recovery";
@@ -749,7 +750,7 @@ function buildState(player: Player): TableState {
     turn: computeTurn(campaign.id),
     onlinePlayerIds: onlinePlayerIds(campaign.id),
     lobby: lobbyView(campaign.id),
-    play: playView(play, me.id, me.role, players),
+    play: livePlayView(campaign.id,play,me.id,me.role,players),
     ...(me.role === "dm" && sceneImagesConfigured() && { sceneImagesEnabled: true }),
     ...(me.role === "dm" && !env.mock && { combatRulingSuggestionsEnabled: true }),
     ...(me.role === "dm" && play.plan ? { plan: play.plan } : {}),
@@ -839,6 +840,36 @@ function dmMessage(campaignId: string, content: string, narration: string[] = []
   };
 }
 
+function livePlayView(campaignId:string,play:CampaignPlay,id:string,role:Player["role"],roster:Player[]) {
+  const view=playView(play,id,role,roster);
+  const prep=preparations.get(campaignId);
+  if (prep && prep.playerId===id && role==="player" && individual(play) && !play.session.decision?.skillCheck) {
+    const input=prep.input;
+    view.session.preparation={id:prep.id,location:prep.location,suggestions:prep.options.map(o=>o.text),
+      queued:input?.kind==="suggestion" ? prep.options[input.index]?.text : input?.kind==="custom" ? input.content : undefined};
+  }
+  return view;
+}
+
+function preparePlayback(campaignId:string,play:CampaignPlay) {
+  const d=play.session.decision;
+  if (!individual(play) || !ordinaryTurn(d) || d.timer) return;
+  const hero=getCharacters(campaignId).find(h=>h.playerId===d.partyPlayerIds[0]);
+  if (!hero) return;
+  const previous=preparations.get(campaignId);
+  const preview=previewTurn(newId(),play,hero,d,[],d.operations);
+  if (previous && previous.playerId===hero.playerId && previous.location===preview.location) {
+    if (JSON.stringify(previous.options)===JSON.stringify(preview.options)) return;
+    const valid=preparedAnswer(previous,play,hero);
+    if (valid?.kind==="custom") preview.input=valid;
+    if (valid?.kind==="suggestion") {
+      const index=preview.options.findIndex(o=>o.text===d.suggestions[valid.index]);
+      if (index>=0) preview.input={kind:"suggestion",index};
+    }
+  }
+  preparations.set(campaignId,preview);
+}
+
 function commitPlayUpdate(campaignId: string, play: CampaignPlay, log: ChatMessage | ChatMessage[], updates?: Character | Character[], round?: SkillCheckRound) {
   if (play.session.status === "active" && !play.session.playClock) setPlayClock(play,true);
   const messages = Array.isArray(log) ? log : [log];
@@ -858,7 +889,7 @@ function commitPlayUpdate(campaignId: string, play: CampaignPlay, log: ChatMessa
   });
   scheduleDecisionTimer(campaignId, play);
   const roster = getPlayers(campaignId);
-  broadcast(campaignId, ({ playerId, role }) => ({ type: "campaign-play", play: playView(play, playerId, role, roster) }));
+  broadcast(campaignId, ({ playerId, role }) => ({ type: "campaign-play", play: livePlayView(campaignId,play,playerId,role,roster) }));
   for (const message of messages) broadcastMessage(message);
   if (characters.length) broadcastState(campaignId);
 }
@@ -907,11 +938,73 @@ function decisionLeaderOrder(session: CampaignPlay["session"], seatIds: string[]
 function nextDecisionLeaders(session: CampaignPlay["session"], seatIds: string[], location?: string): string[] {
   const queue = decisionLeaderOrder(session, seatIds, location);
   const limit = session.decisionLeaderLimit ?? DEFAULT_DECISION_LEADER_LIMIT;
-  return limit === "all" ? queue : queue.slice(0, limit);
+  return limit === "all" ? queue : queue.slice(0, limit==="individual" ? 1 : limit);
+}
+
+function nextHero(play:CampaignPlay,players:Player[],party:Character[]) {
+  const order=decisionLeaderOrder(play.session,rosterIds(players));
+  for (const id of order) {
+    const hero=party.find(h=>h.playerId===id);
+    if (hero && heroStatus(hero)==="standing") return hero;
+  }
+}
+
+function focusNextHero(play:CampaignPlay,players:Player[],party:Character[]) {
+  const scenes=play.session.partyScenes;
+  if (!individual(play) || !scenes?.length) return false;
+  const hero=nextHero(play,players,party);
+  const next=scenes.find(s=>hero?.playerId && s.playerIds.includes(hero.playerId));
+  if (!next || scenes[0]===next) return false;
+  play.session.partyScenes=[next,...scenes.filter(s=>s!==next)];
+  return true;
+}
+
+function individualMenu(play:CampaignPlay,players:Player[],party:Character[]):RequestDecisionInput {
+  const scene=play.session.partyScenes?.[0];
+  const hero=nextHero(play,players,party);
+  const seats=rosterIds(players);
+  const location=scene?.location ?? locationOf(play,hero?.playerId ?? "");
+  const area=play.plan?.areas.find(a=>a.name===location);
+  const recovery=scene && sceneRecovery(play,party);
+  if (recovery && !recovery.playerId) return recovery;
+  const previous=play.recentSceneChoices?.find(p=>sameChoiceAudience(p,play.progress?.currentAreaId??null,scene?.location,scene?.playerIds??seats));
+  const options=new Map<string,NonNullable<RequestDecisionInput["suggestionChecks"]>[number]>();
+  const known=(label:string)=>area?.observations?.some(o=>o.commands?.includes(label) && play.narrative?.ledger?.some(e=>
+    e.areaId===area.id && e.kind==="discovery" && e.quote===o.finding && e.witnesses.includes(hero?.playerId??"")));
+  for (const [i,label] of (previous?.suggestions??[]).entries()) {
+    if (known(label)) continue;
+    options.set(label,previous?.suggestionChecks?.[i]??null);
+  }
+  if (area && play.plan && hero?.playerId) {
+    for (const label of arrivalLeads(play,area.id,scene?.playerIds??seats)) {
+      if (!options.has(label) && !known(label)) options.set(label,null);
+    }
+    if (scene) {
+      const other=play.session.partyScenes?.[1];
+      const travel=`Travel to ${other?.location}`;
+      const move=other && individualMove(play,party,seats,hero.playerId,travel,[]);
+      if (move && move.next) {
+        options.delete(travel);
+        while (options.size>=4) options.delete(options.keys().next().value!);
+        options.set(travel,null);
+      }
+    }
+  }
+  const suggestions=[...options.keys()].slice(0,4);
+  return {playerId:null,scene:scene?.location,question:`What do you do at ${location}?`,suggestions,
+    suggestionChecks:suggestions.map(s=>options.get(s)??null)};
 }
 
 function setPartyScenes(session: CampaignPlay["session"], scenes: PartyScenes | undefined, players: Player[]): void {
   const seatIds = players.filter(({ role }) => role === "player").map(({ id }) => id);
+  if (session.decisionLeaderLimit==="individual") {
+    session.decisionLeaderQueue=decisionLeaderOrder(session,seatIds);
+    session.partyScenes=scenes && scenes.length>1 ? scenes : undefined;
+    delete session.sceneDecisionQueues;
+    delete session.spotlightRounds;
+    delete session.decisionLeadersServed;
+    return;
+  }
   const previous = session.partyScenes?.length
     ? session.partyScenes.map(({ location, playerIds }) => decisionLeaderOrder(session, playerIds, location))
     : [decisionLeaderOrder(session, seatIds)];
@@ -975,7 +1068,17 @@ function openDecision(play: CampaignPlay, input: RequestDecisionInput, players: 
   }
   if (!validSuggestionAudiences(input, input.playerId === null ? partyPlayerIds : [input.playerId])) return false;
   let rotation: PlayerDecision["rotation"];
-  if (!responders && input.playerId === null) {
+  if (individual(play) && input.playerId===null) {
+    const [leader]=nextDecisionLeaders(play.session,partyPlayerIds);
+    partyPlayerIds=[leader];
+    if (input.suggestionAudiences) {
+      const allowed=input.suggestions.flatMap((_,i)=>!input.suggestionAudiences?.[i] ||
+        input.suggestionAudiences[i]?.includes(leader) ? [i] : []);
+      prompt.suggestions=allowed.map(i=>input.suggestions[i]);
+      prompt.suggestionAudiences=allowed.map(i=>input.suggestionAudiences![i] ? [leader] : null);
+      input={...input,...prompt,suggestionChecks:suggestionChecks && allowed.map(i=>suggestionChecks[i])};
+    }
+  } else if (!responders && input.playerId === null) {
     const leaders = nextDecisionLeaders(play.session, partyPlayerIds, scene?.location);
     const followerIds = partyPlayerIds.filter((id) => !leaders.includes(id));
     if (followerIds.length) rotation = { followerIds, choices: [] };
@@ -984,7 +1087,7 @@ function openDecision(play: CampaignPlay, input: RequestDecisionInput, players: 
   const world=(!rotation || play.plan?.prepared && play.session.disruptiveActions==="guided") &&
     input.suggestions.length && players[0] && optionScene(play,players[0].campaignId);
   const prepared=world ? prepareMenu(world,input) : undefined;
-  const checks=prepared?.suggestionChecks ?? suggestionChecks;
+  const checks=prepared?.suggestionChecks ?? input.suggestionChecks;
   play.session.decision = {
     ...prompt, id: newId(), partyPlayerIds, answers: [],
     ...(prepared?.operations && {operations:prepared.operations}),
@@ -1046,19 +1149,22 @@ function updateAutomaticDecision(campaignId: string, play: CampaignPlay): boolea
   }
 
   const players = getPlayers(campaignId);
+  const heroes=individual(play) ? getCharacters(campaignId) : [];
+  if (individual(play)) focusNextHero(play,players,heroes);
   const scene = play.session.partyScenes?.[0];
   const ids = players.filter(({ role, id, characterId }) =>
     role === "player" && characterId && (!scene || scene.playerIds.includes(id))).map(({ id }) => id);
   if (existing) {
     const audience = decisionAudience(existing);
-    const leaders = nextDecisionLeaders(play.session, ids, scene?.location);
-    if (ids.length === audience.length && ids.every((id) => audience.includes(id)) &&
+    const leaders = nextDecisionLeaders(play.session,individual(play) ?
+      ids.filter(id=>heroes.some(h=>h.playerId===id && heroStatus(h)==="standing")) : ids, scene?.location);
+    if ((individual(play) ? existing.scene===scene?.location : ids.length === audience.length && ids.every((id) => audience.includes(id))) &&
       existing.partyPlayerIds.length === leaders.length &&
       leaders.every((id, index) => id === existing.partyPlayerIds[index])) return false;
   }
 
   const previous = existing?.scene === scene?.location ? existing : null;
-  const prompt = play.pendingOpeningDecision ?? previous;
+  const prompt = play.pendingOpeningDecision ?? previous ?? (individual(play) ? individualMenu(play,players,heroes) : undefined);
   const options = prompt?.suggestions.flatMap((text, index) => {
     const audience = prompt === previous ? previous?.suggestionAudiences?.[index] : null;
     const present = audience?.filter((id) => ids.includes(id));
@@ -1197,11 +1303,32 @@ const combatNarrationQueues = new Map<string, { beats: CombatBeat[]; done: Promi
 const pendingCombatAftermath = new Map<string, CombatEnd>();
 
 function releaseTurn(campaignId: string): void {
+  const prep=preparations.get(campaignId);
+  preparations.delete(campaignId);
   resolving.delete(campaignId);
   const aftermath = pendingCombatAftermath.get(campaignId);
   pendingCombatAftermath.delete(campaignId);
   if (aftermath) void runTurnChain(campaignId, aftermath);
   broadcastTurn(campaignId);
+  if (prep && !aftermath && !getCombat(campaignId)?.active) {
+    const play=getCampaignPlay(campaignId);
+    const d=play.session.decision;
+    const hero=getCharacterById(prep.characterId)??undefined;
+    const input=preparedAnswer(prep,play,hero);
+    if (d && input && !campaignConclusion(play) && !pendingStoryTurn(campaignId) &&
+        !(input.kind==="custom" && nearbyMenu(play,d,hero)?.options.some(o=>o.text.toLowerCase()===input.content.trim().replace(/[.!]$/,"").toLowerCase()))) {
+      d.answers.push({playerId:prep.playerId,input});
+      try {
+        finishDecision(campaignId,play,d);
+      } catch (error) {
+        app.log.error(error,"Could not resolve a prepared exploration action");
+        broadcast(campaignId,c=>c.playerId===prep.playerId ? {type:"error",message:"Check your turn before trying again."} : null);
+      }
+    } else {
+      broadcast(campaignId,c=>c.playerId===prep.playerId ?
+        {type:"campaign-play",play:playView(play,c.playerId,c.role,getPlayers(campaignId))} : null);
+    }
+  }
 }
 
 function publishCombatMessages(
@@ -2246,7 +2373,9 @@ async function runTurnChain(
       memory: play.narrative,
       battleWon: requiredBattle ? battleWon : undefined,
       activePlayMs: activePlayMs(play),
-      progress: { ...playView(play, actor.id, actor.role).progress, demiplanes: progress.demiplanes, storyStages },
+      progress: { ...playView(play, actor.id, actor.role).progress,
+        ...(individual(play) && currentScene && {currentAreaId:view.areaId??null}),
+        demiplanes: progress.demiplanes, storyStages },
       conclusion,
       storyDetail: play.session.storyDetail,
       storyLanguage: play.session.storyLanguage,
@@ -2296,7 +2425,7 @@ async function runTurnChain(
     const splitSceneTurns = play.session.splitSceneTurns ?? DEFAULT_SPLIT_SCENE_TURNS;
     const resolvedScenePrompt = Boolean(currentScene && scene === currentScene.location && (answeredDecision || skillRound));
     const nextSpotlightRounds = Math.min(splitSceneTurns, (play.session.spotlightRounds ?? 0) + Number(resolvedScenePrompt));
-    const handoffDue = Boolean((resolvedScenePrompt || aftermath) && nextSpotlightRounds >= splitSceneTurns);
+    const handoffDue = !individual(play) && Boolean((resolvedScenePrompt || aftermath) && nextSpotlightRounds >= splitSceneTurns);
     const scheduledHandoff = handoffDue && !before?.active
       ? play.session.partyScenes?.[1] : undefined;
     let stagedHandoff: string | undefined;
@@ -2452,6 +2581,7 @@ async function runTurnChain(
            stageToolCheck: stageExplorationCheck,
         }),
         stageScenes: (scenes) => {
+          if (individual(play)) return "Locations are server-controlled. Offer a separate Travel to <area> choice instead.";
           if (!validSceneRoster(scenes, players)) return "Assign each player with a character to exactly one scene.";
           if (scenes.length<2 && currentScene && play.plan?.length==="one-off" &&
               play.session.partyScenes?.some(s=>s!==currentScene && play.plan?.areas.some(a=>
@@ -2480,8 +2610,9 @@ async function runTurnChain(
       }),
       instruction: [
         initialInstruction,
+        individual(play) ? "One hero acts at a time. Describe only this action and its immediate result in one or two short sentences. Never move other heroes or announce a cut. Locations are server-controlled. Offer movement as a separate no-roll Travel to <exact area> suggestion. Use playerId null for the next ordinary choice; the table rotates heroes." : "",
         move ? `Recorded physical result: ${JSON.stringify(move)}. Narrate its quote once, exactly, and explain its significance. The table records the move; still attribute the action.` : "",
-        "In an established scene, begin with the response to the heroes’ actions. Weave sensory details into what they notice or hear. Save general room descriptions for arrivals.",
+        "Begin with what changes. Save room descriptions for arrivals. Acknowledge familiar clues briefly without repeating dialogue or findings. For identical results on the same task, name the heroes together and describe the result once; keep individual action receipts with matching together indices.",
         followers?.length ? [
           "Only the leaders submitted actions. Followers travel with their chosen leader along the path that hero actually takes, including staying with them if they do not leave. A null leaderId means stay at the original location. Following does not repeat the leader's action, grant automatic help, or reveal private intentions.",
           "If the resolved movement separates heroes, record the resulting groups with set_party_scenes before starting combat or asking the next question. Preserve followers' placements and leave unrelated scenes alone.",
@@ -2498,10 +2629,11 @@ async function runTurnChain(
         ].join("\n") : "",
         play.session.partyScenes?.length ? [
           `Recorded split: ${JSON.stringify(play.session.partyScenes)}.`,
+          "The recorded locations remain in force until a movement tool succeeds. Never narrate a reunion or arrival from intent alone. For travel to another group offer one no-roll choice 'Travel to <exact location>'; if the route is unclear, ask for that choice before describing departure.",
           scene ? `Resolve only the submitted actions at ${scene}.` : "",
           scheduledHandoff ? [
              `A cut to ${JSON.stringify(scheduledHandoff)} is due once this group's actions and any required rolls are resolved, unless combat starts or the scene groups change. Do not queue a targeted follow-up.`,
-            "Stream only the current group's outcome as story prose. Then call ask_player with playerId null and the incoming scene's exact location. In sceneHandoff, write 1–3 sentences reminding the incoming heroes of their established immediate goal and what they can see happening now. The table adds the transition line. Stay in their perspective, don't resolve new actions, and put their question and choices only in the tool arguments.",
+            "Narrate only the current group's outcome. Call ask_player with playerId null and the incoming scene's exact location in both scene and sceneHandoff. The table announces the cut. Skip recaps; put the next question and choices only in the tool arguments.",
             sceneChoiceContext(play, progress.currentAreaId, scheduledHandoff, players),
           ].filter(Boolean).join("\n") : "Stay with the current group. The table schedules handoffs.",
         ].filter(Boolean).join(" ") : "",
@@ -2786,56 +2918,15 @@ async function runTurnChain(
       const [outgoing, incoming, ...waiting] = nextScenes;
       nextScenes = [incoming, ...waiting, outgoing];
       spotlightRounds = 0;
-      const names = party.filter(({ playerId }) => playerId && incoming.playerIds.includes(playerId)).map(({ name }) => name);
+      const names = party.filter(({ playerId }) => playerId && incoming.playerIds.includes(playerId))
+        .map(hero=>characterNarrationName(hero,party));
       const heroes = new Intl.ListFormat("en").format(names) || "the rest of the party";
-      const openings = [
-        `Meanwhile, at ${incoming.location}, we rejoin ${heroes}.`,
-        `Over at ${incoming.location}, the story picks up with ${heroes}.`,
-        `The scene shifts to ${incoming.location}, where we find ${heroes}.`,
-      ];
-      const bridge = openings[randomInt(openings.length)];
-      let handoffText = scheduledHandoff?.location === incoming.location && sameSceneGroup(scheduledHandoff, incoming)
-        ? stagedHandoff ?? "" : "";
-      if (!handoffText) stagedDecision = undefined;
-      if (!handoffText && !env.mock) {
-        try {
-          const { ask_player } = buildTools(context, (input) => {
-            if (input.playerId !== null || input.responders || (input.scene && input.scene !== incoming.location)) {
-              return "Ask one shared question for the whole incoming scene.";
-            }
-            const prompt = { ...input, scene: incoming.location };
-            const check = { ...play, session: { ...play.session, partyScenes: nextScenes } };
-            if (!openDecision(check, prompt, players)) return "Use only the incoming group's seat IDs in suggestion audiences.";
-            stagedDecision = prompt;
-            return null;
-          });
-          const handoff = await measureGeneration(campaignId,messageId,"handoff",runDmTurn,{
-            ...turn,
-            memory: nextMemory ?? play.narrative,
-            scene: incoming,
-            characterKnowledge,
-            history: [...sceneHistory(incoming), dmMessage(campaignId, bridge)],
-            earlierStory: undefined,
-            tools: { ask_player },
-            instruction: [
-              `Continue directly after the narrated cut: ${JSON.stringify(bridge)}`,
-              "In one or two short paragraphs, reorient the incoming heroes: show what is happening around them now, remind them of their established immediate goal or unfinished task, and give them a concrete situation to respond to. Use the incoming group's last established events where available. If they have no established goal, give them an observable situation and leave their intentions open.",
-               "Stay with these heroes' perspective. Do not repeat the cut, resolve actions, advance the other scene, or give this group knowledge that was not shared in the story. Finish with a shared ask_player prompt for these heroes about what they do now. Put the question and suggestions only in the tool arguments.",
-               sceneChoiceContext(play, progress.currentAreaId, incoming, players),
-            ].filter(Boolean).join("\n"),
-            onEvent: () => {},
-          });
-          if (storyNarration(handoff.text).length) handoffText = handoff.text;
-          else stagedDecision = undefined;
-        } catch (error) {
-          app.log.warn(error, "Could not generate a split-party handoff");
-          stagedDecision = undefined;
-        }
-      }
-      const transition = [bridge, unverifiedEnding(handoffText) ? "" : handoffText].filter(Boolean).join("\n\n");
+      const transition = `Back at ${incoming.location}: ${heroes}.`;
+      if (!stagedHandoff || scheduledHandoff?.location !== incoming.location || !sameSceneGroup(scheduledHandoff, incoming))
+        stagedDecision = undefined;
       const recovery=sceneRecovery({...play,narrative:nextMemory ?? play.narrative,
         session:{...play.session,partyScenes:nextScenes}},party);
-      if (recovery?.playerId) stagedDecision=recovery;
+      if (recovery) stagedDecision=recovery;
       handoffMessage = { ...dmMessage(campaignId, transition, storyNarration(transition)), privateTo: incoming.playerIds };
     }
 
@@ -2845,7 +2936,14 @@ async function runTurnChain(
     const scenePlay = scene || stagedScenes || (aftermath && currentScene) ? getCampaignPlay(campaignId) : undefined;
     if (scenePlay) {
       setPartyScenes(scenePlay.session, nextScenes, players);
-      scenePlay.session.spotlightRounds = spotlightRounds || undefined;
+      scenePlay.session.spotlightRounds = individual(play) ? undefined : spotlightRounds || undefined;
+      if (individual(play) && !stagedSkillCheck && !stagedDecision?.playerId && !stagedDecision?.responders &&
+          !outcomeMissing && !getCombat(campaignId)?.active && focusNextHero(scenePlay,players,party)) {
+        nextScenes=scenePlay.session.partyScenes;
+        stagedDecision=individualMenu({...scenePlay,narrative:nextMemory??scenePlay.narrative},players,party);
+        if (!stagedDecision.suggestions.length && play.session.disruptiveActions==="guided")
+          stagedDecision={...stagedDecision,suggestions:["Look around","Listen carefully"],suggestionChecks:[null,null]};
+      }
     }
     if (stagedSkillCheck && !getCombat(campaignId)?.active) {
       const current = scenePlay ?? getCampaignPlay(campaignId);
@@ -2908,6 +3006,10 @@ async function runTurnChain(
         const next = stagedDecision && !justConcluded && !conclusion && !stagedSkillCheck && !openingCombat
           ? { input: stagedDecision, automatic: !!aftermath, purpose: storyUpdate?.purpose, focus: storyUpdate?.focus, situation }
           : undefined;
+        if (playback && next && individual(updatedPlay)) {
+          const preview={...updatedPlay,session:{...updatedPlay.session}};
+          if (openDecision(preview,next.input,players,next.automatic)) preparePlayback(campaignId,preview);
+        }
         saveStoryTurn(campaignId, { ...journal, phase: "validated", message, handoff: handoffMessage, play: updatedPlay, next });
         commitPlayUpdate(campaignId, updatedPlay, handoffMessage ? [message, handoffMessage] : message);
       } else {
@@ -2925,7 +3027,9 @@ async function runTurnChain(
     touchCampaign(campaignId);
     broadcastState(campaignId);
 
-    if (!env.mock && !outcomeMissing && !stagedDecision && !stagedSkillCheck && !conclusion && !justConcluded &&
+    // A cut without a prepared question uses the incoming scene's automatic
+    // decision on release. Never hold up the table for a second generation.
+    if (!env.mock && !individual(play) && !handoffMessage && !outcomeMissing && !stagedDecision && !stagedSkillCheck && !conclusion && !justConcluded &&
       (returningToStory || answeredDecision || skillRound) && narration.length && !getCombat(campaignId)?.active) {
       const nextScene = nextScenes?.[0];
       const promptPlay = { ...play, session: { ...(scenePlay?.session ?? play.session) } };
@@ -2987,6 +3091,7 @@ async function runTurnChain(
       }
     }
   } catch (error) {
+    preparations.delete(campaignId);
     logPlay(campaignId,messageId,"error",{elapsedMs:performance.now()-started});
     app.log.error(error);
     if (openingCombat && getCombat(campaignId)?.active) {
@@ -3796,7 +3901,24 @@ app.patch("/api/table/decision-leader-limit", async (request, reply) => {
   if (resolving.has(campaignId)) return reply.code(409).send({ error: "Wait for the current prompt to resolve." });
   const { limit } = z.object({ limit: DecisionLeaderLimitSchema }).parse(request.body);
   const play = getCampaignPlay(campaignId);
+  const switching=individual(play)!==(limit==="individual");
+  const pending=play.session.decision;
+  if (switching && getCombat(campaignId)?.active)
+    return reply.code(409).send({error:"Wait until combat ends before changing exploration turns."});
+  if (switching && pending && (pending.answers.length || pending.rotation?.choices.length || pending.skillCheck ||
+      pending.playerId || pending.targeted || pending.timer))
+    return reply.code(409).send({error:"Finish the current decision before switching turn modes."});
   play.session.decisionLeaderLimit = limit;
+  if (switching) {
+    const players=getPlayers(campaignId);
+    setPartyScenes(play.session,play.session.partyScenes,players);
+    play.session.decision=null;
+    if (pending && !focusNextHero(play,players,getCharacters(campaignId))) {
+      const {scene,question,suggestions,suggestionChecks,suggestionAudiences}=pending;
+      if (!openDecision(play,{playerId:null,scene,question,suggestions,suggestionChecks,suggestionAudiences},players,pending.automatic))
+        return reply.code(409).send({error:"Finish this decision before changing exploration turns."});
+    }
+  }
   updateAutomaticDecision(campaignId, play);
   commitPlayUpdate(campaignId, play, []);
   return playView(play, auth.player.id, auth.player.role);
@@ -4195,16 +4317,15 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
 function commitNarratedTurn(campaignId:string,play:CampaignPlay,messages:ChatMessage[],updates?:Character|Character[]){
   const playback=waitForNarration(messages.at(-1)!,play);
   if(playback){
+    preparePlayback(campaignId,play);
     resolving.add(campaignId);
     broadcastTurn(campaignId);
-    void playback.finally(()=>{
-      resolving.delete(campaignId);
-      broadcastTurn(campaignId);
-    }).catch(error=>app.log.error(error,"Could not release narration"));
+    void playback.finally(()=>releaseTurn(campaignId)).catch(error=>app.log.error(error,"Could not release narration"));
   }
   try {
     commitPlayUpdate(campaignId,play,messages,updates);
   } catch(error){
+    preparations.delete(campaignId);
     if(playback) sharedNarration.get(campaignId)?.finish();
     throw error;
   }
@@ -4230,7 +4351,16 @@ function finishNearby(campaignId:string,play:CampaignPlay,resume:NonNullable<Pla
       if(play.session.shareSceneNarration && sharesNarration(play.session)) message.sharedScene=true;
     }
     messages.push(message);
-    play.session.decision=resumeNearby(resume,round,scene);
+    if (individual(play)) {
+      const roster=getPlayers(campaignId);
+      const heroes=getCharacters(campaignId).map(h=>updates.find(u=>u.id===h.id)??h);
+      const queue=decisionLeaderOrder(play.session,rosterIds(roster));
+      play.session.decisionLeaderQueue=[...queue.filter(id=>!seats.includes(id)),...seats];
+      play.session.decision=null;
+      const prompt=focusNextHero(play,roster,heroes) ? individualMenu(play,roster,heroes) :
+        {playerId:null,scene,question:resume.question,suggestions:resume.suggestions,suggestionChecks:resume.suggestionChecks};
+      openDecision(play,prompt,roster,true);
+    } else play.session.decision=resumeNearby(resume,round,scene);
     commitNarratedTurn(campaignId,play,messages,updates);
     if(result.elapsed && !updates.length) broadcastState(campaignId);
     return;
@@ -4284,7 +4414,10 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
     const scenes = session.partyScenes;
     const scene = scenes?.find(({ location }) => location === decision.scene);
     const leaders = decision.partyPlayerIds;
-    if (scene) {
+    if (individual(play)) {
+      const queue=decisionLeaderOrder(session,rosterIds([...players.values()]));
+      session.decisionLeaderQueue=[...queue.filter(id=>!leaders.includes(id)),...leaders];
+    } else if (scene) {
       if (!session.sceneDecisionQueues) setPartyScenes(session, scenes, [...players.values()]);
       const queue = decisionLeaderOrder(session, scene.playerIds, scene.location);
       session.sceneDecisionQueues = session.sceneDecisionQueues?.map((entry) => entry.location === scene.location
@@ -4314,11 +4447,11 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
   const group = decision.playerId === null;
   if (group && !decision.targeted && decision.suggestions.length) {
     const areaId = campaignProgress(play).currentAreaId;
-    const playerIds = decisionAudience(decision);
+    const playerIds = individual(play) ? play.session.partyScenes?.[0]?.playerIds ?? rosterIds([...players.values()]) : decisionAudience(decision);
     const attempted = new Set(responses.map(({ text }) => text.toLowerCase()));
     const { suggestionChecks } = decision;
     const unchosen = decision.suggestions.flatMap((suggestion, index) =>
-      !decision.suggestionAudiences?.[index] && !attempted.has(suggestion.toLowerCase())
+      !decision.suggestionAudiences?.[index] && !(individual(play) && decision.operations?.[index]) && !attempted.has(suggestion.toLowerCase())
         ? [{ suggestion, index }] : []);
     play.recentSceneChoices = [
       {
@@ -4348,6 +4481,50 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
   }
   const actions = publicResponses.flatMap(({ kind, playerId, text, characterId, plannedCheck, suggestionIndex, operation }) =>
     characterId && (kind === "custom" || kind === "suggestion") ? [{ playerId, text, plannedCheck, suggestionIndex, operation, actionId: newId() }] : []);
+  if (individual(play) && ordinaryTurn(decision) && !secretActions.length && !timeExpired) {
+    const roster=[...players.values()],party=getCharacters(campaignId);
+    const seats=rosterIds(roster);
+    const action=actions[0];
+    const move=action && !action.plannedCheck && !action.operation && !getCombat(campaignId)?.active &&
+      !campaignConclusion(play) && !pendingStoryTurn(campaignId) &&
+      individualMove(play,party,seats,action.playerId,action.text,
+        action.suggestionIndex!==undefined && !decision.suggestionAudiences?.[action.suggestionIndex]
+          ? decision.travelFollowers??[] : []);
+    if (move || !actions.length) {
+      const first=move && move.next && !play.progress?.visitedAreaIds.includes(move.to.id);
+      if (move && move.next) {
+        setPartyScenes(play.session,move.next,roster);
+        const passage=move.progress ? arrive(play,move.progress,party,seats).filter(line=>
+          !play.plan?.routes.some(r=>r.to===move.to.id && r.description===line)) : [];
+        const description=first && !decision.scene && play.plan &&
+          arrivalForDetail(arrivalDescription(play.plan,move.to),move.to,"concise");
+        const content=[move.log,...passage,description].filter(Boolean).join("\n\n");
+        const arrival=dmMessage(campaignId,content,storyNarration(content));
+        if (move.next.length>1) {
+          arrival.privateTo=move.next.find(s=>s.location===move.to.name)!.playerIds;
+          if (play.session.shareSceneNarration) arrival.sharedScene=true;
+        }
+        messages.push(arrival);
+      } else if (move) {
+        messages.push({...dmMessage(campaignId,move.error),privateTo:[action.playerId]});
+      }
+      focusNextHero(play,roster,party);
+      const menu=first && move && move.next && move.progress && play.plan && play.narrative ?
+        firstArrival(play,seats,arrivalBrief(play.plan,play.narrative,move.to.id,seats,true,settledPuzzles(play.narrative,move.progress),[])) : undefined;
+      openDecision(play,menu??individualMenu(play,roster,party),roster,true);
+      if (move && move.next) commitNarratedTurn(campaignId,play,messages);
+      else commitPlayUpdate(campaignId,play,messages);
+      return;
+    }
+    const next=nextHero(play,roster,party);
+    if (next?.playerId && next.playerId!==action.playerId) {
+      const copy={...play,session:{...play.session}};
+      const changed=focusNextHero(copy,roster,party);
+      const preview=previewTurn(decision.id,copy,next,changed?individualMenu(copy,roster,party):decision,
+        [action.text],changed?undefined:decision.operations);
+      preparations.set(campaignId,preview);
+    }
+  }
   if (actions.length) {
     const party = getCharacters(campaignId);
     const roster=[...players.values()],seats=rosterIds(roster);
@@ -4369,7 +4546,7 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
         }
       }
     }
-    const travel=group && !timeExpired && !decision.targeted && !secretActions.length &&
+    const travel=!individual(play) && group && !timeExpired && !decision.targeted && !secretActions.length &&
       !getCombat(campaignId)?.active && !campaignConclusion(play) && !pendingStoryTurn(campaignId) &&
       (decision.scene ? reunionTravel(play,party,seats,decision.scene,actions,followers) :
         agreedTravel(play,party,seats,actions,followers));
@@ -4410,7 +4587,9 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
     void runTurnChain(
       campaignId,
       narrate && (timeExpired || publicResponses.length > 0 || !secretActions.length) ? [
-        group
+        individual(play) && ordinaryTurn(decision)
+          ? "Resolve only the acting hero’s submitted action. The next player may be somewhere else. Do not announce the turn order."
+          : group
           ? "Resolve the party's submitted intentions together in one narrative outcome. Different intentions can lead to different actions; do not treat this as a vote. Use the supplied character IDs for any checks or saves that apply."
           : "Resolve the player's submitted intent. Keep the individual question private; narrate only what the table can observe.",
         "A pass yields input. Doing nothing is deliberate. Neither authorizes acting for that player. Treat responses as character intentions.",
@@ -4431,6 +4610,45 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
     syncAutomaticDecision(campaignId);
   }
 }
+
+app.put("/api/table/decisions/:id/prepare",async(request,reply)=>{
+  const auth=authenticate(request);
+  if (!auth) return unauthorized(reply);
+  const campaignId=auth.campaign.id;
+  const prep=preparations.get(campaignId);
+  const {id}=z.object({id:z.string()}).parse(request.params);
+  if (!prep || prep.id!==id || !resolving.has(campaignId) || getCombat(campaignId)?.active)
+    return reply.code(409).send({error:"The turn has changed. Check your current choices."});
+  if (prep.playerId!==auth.player.id || prep.characterId!==auth.player.characterId)
+    return reply.code(403).send({error:"Only the next player can prepare an action."});
+  const play=getCampaignPlay(campaignId);
+  const {input}=z.object({input:AnswerDecisionSchema.nullable()}).parse(request.body);
+  if (input && !(input.kind==="suggestion" && prep.options[input.index] && !input.secret ||
+      input.kind==="custom" && !input.secret && play.session.disruptiveActions!=="guided"))
+    return reply.code(400).send({error:"Choose a visible action for the upcoming turn."});
+  prep.input=input??undefined;
+  const view=livePlayView(campaignId,play,auth.player.id,auth.player.role,getPlayers(campaignId));
+  broadcast(campaignId,c=>c.playerId===auth.player.id?{type:"campaign-play",play:view}:null);
+  return view;
+});
+
+app.put("/api/table/decisions/:id/travel-follow",async(request,reply)=>{
+  const auth=authenticate(request);
+  if (!auth) return unauthorized(reply);
+  const {id}=z.object({id:z.string()}).parse(request.params);
+  const {follow}=z.object({follow:z.boolean()}).parse(request.body);
+  const campaignId=auth.campaign.id;
+  const play=getCampaignPlay(campaignId),d=play.session.decision;
+  if (d?.id!==id || resolving.has(campaignId) || getCombat(campaignId)?.active || play.session.status!=="active")
+    return reply.code(409).send({error:"This turn is no longer available."});
+  if (auth.player.role!=="player" || !auth.player.characterId || !canFollowTravel(play,auth.player.id))
+    return reply.code(403).send({error:"You can only follow a hero here."});
+  const ids=new Set(d.travelFollowers);
+  if (follow) ids.add(auth.player.id); else ids.delete(auth.player.id);
+  d.travelFollowers=ids.size?[...ids]:undefined;
+  commitPlayUpdate(campaignId,play,[]);
+  return playView(play,auth.player.id,auth.player.role);
+});
 
 app.post("/api/table/decisions/:id/answer", async (request, reply) => submitDecisionAnswer(request, reply, false));
 app.post("/api/table/decisions/:id/pass", async (request, reply) => submitDecisionAnswer(request, reply, true));
@@ -5187,6 +5405,8 @@ app.delete("/api/table/players/:id", async (request, reply) => {
   disconnectPlayer(auth.campaign.id, target.id);
   deletePlayer(target.id);
   const play = getCampaignPlay(auth.campaign.id);
+  if (play.session.decision?.travelFollowers)
+    play.session.decision.travelFollowers=play.session.decision.travelFollowers.filter(id=>id!==target.id);
   if (play.session.decisionLeaderQueue?.includes(target.id) || play.session.decisionLeadersServed?.includes(target.id)) {
     play.session.decisionLeaderQueue = decisionLeaderOrder(play.session, getPlayers(auth.campaign.id)
       .filter(({ role }) => role === "player").map(({ id }) => id));

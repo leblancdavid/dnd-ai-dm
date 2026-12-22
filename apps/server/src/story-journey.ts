@@ -9,7 +9,7 @@ import { arrivalForDetail, characterNarrationName } from "./story-narration";
 import { partyTravelCommand } from "./story-player-choice";
 import { fallbackChoices, informationRound, inspectionProof, proofFor } from "./story-round";
 import { blockedStations, moveCargo } from "./story-route";
-import { emptyMemory, guidedRecovery, openAction, settledPuzzles, superseded, witnessTravel } from "./story-state";
+import { emptyMemory, guidedRecovery, openAction, publicReadingMemory, settledPuzzles, superseded, waitingRequest, witnessTravel } from "./story-state";
 import { arrivalBrief } from "./turn-brief";
 import { writtenClue } from "./story-puzzles";
 import { guardedMenu } from "./story-options";
@@ -147,7 +147,17 @@ export function sceneInvestigation(play:CampaignPlay,party:Character[],round:Ski
     const hero=party.find(h=>h.playerId===a.playerId);
     return hero && heroStatus(hero)==="standing" ? characterNarrationName(hero,party) : "";
   });
-  const result=informationRound(plan,area.id,narrative,round,names,here.playerIds);
+  const [action]=round.actions;
+  const single=session.decisionLeaderLimit==="individual" && round.actions.length===1;
+  if (single) {
+    if (!names[0] || !action.actionId || !here.playerIds.includes(action.playerId) ||
+        authoredCheck(plan,area.id,action.text) || !narrative.actions?.some(a=>a.actionId===action.actionId &&
+          a.status==="pending" && a.playerId===action.playerId && a.intent===action.text && a.location===here.location &&
+          !a.conflict && !a.check && !a.evidence && a.witnesses?.length===here.playerIds.length &&
+          here.playerIds.every(id=>a.witnesses!.includes(id)))) return;
+  }
+  const result=single ? preparedObservation(plan,area.id,narrative,action.text,names[0],action.actionId,here.playerIds) :
+    informationRound(plan,area.id,narrative,round,names,here.playerIds);
   if (!result) return;
   const {story,...prompt}=result.prompt;
   const input:RequestDecisionInput={...prompt,playerId:null,scene:here.location};
@@ -286,9 +296,12 @@ export function agreedTravel(play:CampaignPlay,party:Character[],seats:string[],
 export function reunionTravel(play:CampaignPlay,party:Character[],seats:string[],scene:string,actions:Intent[],followers:Follow[]=[]) {
   const {plan,progress,session}=play;
   const scenes=session.partyScenes;
-  if (!plan || !progress || scenes?.length!==2 || scenes[0].location!==scene ||
-      play.narrative?.actions?.some(openAction)) return;
+  if (!plan || !progress || scenes?.length!==2 || scenes[0].location!==scene) return;
   const [moving,waiting]=scenes;
+  // An unanswered request at the destination does not move with the travellers.
+  // Keep its original witnesses and identity; arrival neither grants nor cancels it.
+  const memory=play.narrative;
+  if (memory?.actions?.some(a=>openAction(a) && !waitingRequest(memory,a,waiting.location,waiting.playerIds))) return;
   const roster=scenes.flatMap(s=>s.playerIds);
   if (!waiting.playerIds.length || roster.length!==seats.length || seats.some(id=>!roster.includes(id)) ||
       plan.areas.filter(a=>a.name===scene).length!==1 ||
@@ -327,6 +340,18 @@ export function arrive(play:CampaignPlay,progress:CampaignProgress,party:Charact
   return before ? witnessTravel(play,before,seats) : [];
 }
 
+export function arrivalLeads(play:CampaignPlay,areaId:string,seats:string[]) {
+  const {plan}=play;
+  const area=plan?.areas.find(a=>a.id===areaId);
+  if (!plan || !area || !seats.length) return [];
+  const memory=publicReadingMemory(play.narrative??emptyMemory(),area.name,seats);
+  return (area.observations??[]).flatMap(o=>{
+    const label=o.commands?.[0];
+    if (!label || !o.onArrival || o.requires || !(o.publicReply || ["inspect","read"].includes(o.kind??"inspect"))) return [];
+    return preparedObservation(plan,areaId,memory,label,"Reader",undefined,seats) ? [label] : [];
+  });
+}
+
 // Reveal only explicitly public, immediately usable commands. Never copy
 // private findings, authored solutions or abilities into a travel menu.
 export function firstArrival(play:CampaignPlay,seats:string[],recap:ReturnType<typeof arrivalBrief>):RequestDecisionInput|undefined {
@@ -346,11 +371,7 @@ export function firstArrival(play:CampaignPlay,seats:string[],recap:ReturnType<t
     return stations[0].writtenSources?.includes(s) && !authoredCheck(plan,area.id,label) &&
       writtenClue(stations[0],label,"Reader") ? [label] : [];
   }) : [];
-  const leads=(area.observations ?? []).flatMap(o=>{
-    const label=o.commands?.[0];
-    if (!label || !o.onArrival || o.requires || !(o.publicReply || ["inspect","read"].includes(o.kind ?? "inspect"))) return [];
-    return preparedObservation(plan,area.id,memory,label,"Reader",undefined,seats) ? [label] : [];
-  });
+  const leads=arrivalLeads(play,area.id,seats);
   // Keep single readings for groups who split the investigation. Never
   // crowd an authored arrival action off the menu to add a shortcut.
   const pair=`Read the ${published.join(" and the ")}`;

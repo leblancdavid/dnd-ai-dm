@@ -684,7 +684,7 @@ export function buildTools(
         story: (options?.outgoingProse ? decisionStorySchema : storyUpdateSchema).optional(),
         suggestionChecks: RequestDecisionSchema.shape.suggestionChecks.unwrap(),
         sceneHandoff: z.string().trim().min(1).max(600).optional()
-          .describe("Only for a scheduled cut: brief narration from the incoming group's perspective, before its question."),
+          .describe("Only for a scheduled cut: repeat the exact incoming scene location here. The server narrates the transition."),
       }),
       execute: async ({ sceneHandoff, story, ...input }) => {
         if (ctx.combat?.active) return fail("Directed decisions are only available in free play.");

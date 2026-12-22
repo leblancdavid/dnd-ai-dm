@@ -537,7 +537,7 @@ export const DEFAULT_DISRUPTIVE_ACTIONS: DisruptiveActions = "consequences";
 export const DEFAULT_SPLIT_SCENE_TURNS = 2;
 export const SplitSceneTurnsSchema = z.number().int().min(1).max(3);
 export const DEFAULT_DECISION_LEADER_LIMIT = 3;
-export const DecisionLeaderLimitSchema = z.union([z.number().int().positive().safe(), z.literal("all")]);
+export const DecisionLeaderLimitSchema = z.union([z.number().int().positive().safe(), z.literal("all"), z.literal("individual")]);
 export type DecisionLeaderLimit = z.infer<typeof DecisionLeaderLimitSchema>;
 
 
@@ -625,6 +625,7 @@ const pendingSkillRoll = z.object({
 });
 
 const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: true, timeLimitSeconds: true }).extend({
+  travelFollowers:z.array(key).optional(),
   nearbyReturn:RequestDecisionSchema.pick({question:true,suggestions:true,suggestionChecks:true}).extend({
     areaId:key,operations:z.array(storyOperation.nullable()).max(4).optional(),
     automatic:z.literal(true).optional(),
@@ -662,6 +663,9 @@ const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: tru
   const rotation = decision.rotation;
   const followers = new Set(rotation?.followerIds);
   const check = decision.skillCheck;
+  if (decision.travelFollowers && (decision.playerId!==null || decision.targeted || rotation ||
+      playerIds.length!==1 || new Set(decision.travelFollowers).size!==decision.travelFollowers.length ||
+      decision.travelFollowers.some(id=>eligible.has(id)))) return false;
   if(decision.nearbyReturn && (!check || !check.round.party || check.round.actions.some(a=>a.actionId || a.operation) ||
       !check.round.actions.some(a=>a.nearby) ||
       new Set(check.round.actions.map(a=>a.playerId)).size!==check.round.actions.length)) return false;
@@ -705,7 +709,8 @@ export type PlayerDecision = z.infer<typeof DecisionSchema>;
 // like "the trail map" or an investigation along the way.
 export function routeDestination(action: string) {
   const text = action.trim().replace(/\s+/g, " ");
-  const match = text.match(/^(?:I )?take (?:the )?((?:[\p{L}’'-]+ ){0,3}(?:stairs|staircase|steps|path|trail|road|route|bridge|passage|track))(?: up| down)? to ([\p{L}\p{N} ’'-]{1,80})[.!]?$/iu);
+  const match = text.match(/^(?:I )?take (?:the )?((?:[\p{L}’'-]+ ){0,3}(?:stairs|staircase|steps|path|trail|road|route|bridge|passage|track))(?: up| down)? to ([\p{L}\p{N} ’'-]{1,80})[.!]?$/iu)
+    ?? text.match(/^(?:I )?climb (?:up |down )?the ((?:[\p{L}’'-]+ ){0,3}(?:ladder|stairs|staircase|steps)) to ([\p{L}\p{N} ’'-]{1,80})[.!]?$/iu);
   if (!match || /\b(?:if|unless|after|before|then|and|or|when|while|until|without|with|from|to|for|via|inspect|ask|read|check|help|look|see|find|try|search|carry|bring|give|my|our|portable|model|toy)\b/i.test(`${match[1]} ${match[2]}`)) return null;
   return match[2].trim();
 }
@@ -744,6 +749,7 @@ export function canChooseSuggestion(
 }
 
 export type PlayerDecisionView = {
+  followTravel?:boolean;
   nearby?:{warning?:string;active:boolean;options:{action:NearbyAction;text:string;check?:string}[]};
   firstChoice?: boolean;
   id: string;
@@ -1883,7 +1889,10 @@ export type CampaignPlayView = {
   levelRange?: CampaignLevelRange;
   entryLevel?: number;
   openingArea: { name: string; description: string } | null;
-  session: Omit<CampaignSession, "decision" | "decisionLeaderQueue" | "sceneDecisionQueues" | "decisionLeadersServed"> & { decision: PlayerDecisionView | null };
+  session: Omit<CampaignSession, "decision" | "decisionLeaderQueue" | "sceneDecisionQueues" | "decisionLeadersServed"> & {
+    decision: PlayerDecisionView | null;
+    preparation?: {id:string;location:string;suggestions:string[];queued?:string};
+  };
   progress: {
     revision: number;
     currentAreaId: string | null;

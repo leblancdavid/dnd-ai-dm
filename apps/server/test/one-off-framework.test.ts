@@ -21,7 +21,7 @@ import { routeProblem } from "../src/one-off-framework";
 import { arrivalForDetail, investigationForDetail, openingBackdrop, openingWithParty, storyNarration } from "../src/story-narration";
 import { recoverOpening } from "../src/opening-recovery";
 import { clarificationNarration, deferredOutcomes, stationaryOpening } from "../src/story-round";
-import { inspectionChoices, inspectionSplit, reunionTravel } from "../src/story-journey";
+import { inspectionChoices, inspectionSplit, reunionTravel, sceneRecovery } from "../src/story-journey";
 
 test("each one-hour Christmas finale has a distinct solution within its arrangement",async()=>{
   for(const alternatePuzzles of [undefined,true] as const){
@@ -63,6 +63,27 @@ test("a reunion requires consent from every moving seat and a traversable route"
   assert.ok(propose());
   assert.equal(reunionTravel(play,party,seats,from.name,actions.slice(0,1)),undefined);
   assert.equal(reunionTravel(play,party,seats,from.name,actions.slice(0,1),[{playerId:seats[1],leaderId:null}]),undefined);
+  actions[0].text=`Take the station stairs to ${to.name}`;
+  actions[1].text=`Climb the iron ladder to ${to.name}`;
+  assert.ok(propose());
+  for (const text of ["Climb the ladder",`Climb the ladder to ${to.name} if safe`,`Take the ladder to ${to.name}`]) {
+    assert.equal(reunionTravel(play,party,seats,from.name,[actions[0],{...actions[1],text}]),undefined);
+  }
+  play.session.disruptiveActions="guided";
+  const memory=play.narrative=emptyMemory();
+  const waiting=[{playerId:seats[2],actionId:"waiting",text:"Examine the timetable"}];
+  trackActions(memory,to.name,{actions:waiting,results:[],party:true},
+    [{action:0,status:"deferred",quote:"The question is still open."}],undefined,false,false,seats.slice(2));
+  const before=structuredClone(memory.actions);
+  assert.ok(sceneRecovery(play,party)?.suggestions.includes(`Travel to ${to.name}`));
+  assert.ok(propose()?.ok);
+  assert.deepEqual(memory.actions,before);
+  memory.actions![0].status="awaiting-roll";
+  assert.equal(propose(),undefined);
+  memory.actions![0].status="deferred";
+  memory.actions![0].location=from.name;
+  assert.equal(propose(),undefined);
+  memory.actions![0].location=to.name;
   plan.preparation!.puzzles[0].areaId=from.id;
   plan.routes[0].description="The door opens only after puzzle 0 is solved or bypassed.";
   assert.equal(travelObstacle(plan,from.id,to.id,play.narrative,new Set())?.kind,"puzzle");
@@ -90,6 +111,9 @@ test("local follow-ups need witnessed discoveries and never offer the same inspe
       assert.equal(preparedObservation(plan,area.id,memory,label,"Ada",undefined,seats),undefined);
     }
     record(memory,view,"discovery",area.name,landmark.finding);
+    const repeat=preparedObservation(plan,area.id,memory,landmark.commands![0],"Ada",undefined,seats);
+    assert.ok(repeat && repeat.text.includes("nothing new"),entry.title);
+    assert.ok(!repeat.text.includes(landmark.finding));
     assert.ok(!choices()?.suggestions.includes(study));
     record(memory,view,"discovery",area.name,lead.finding);
     assert.deepEqual(choices()?.suggestions,[...follow,study,travel],entry.title);

@@ -3,7 +3,7 @@ import { accessChallenge, authoredCheck, challengeId, heroStatus, investigationC
 import { observationSubject, pairedObservations, preparedObservation, publicInspection, witnessedRequirement } from "./story-director";
 import { actorMention, approachedSpeaker, command, completedIntent, inspectionKey, interpret, matchesAction, nonEvent, objectiveCommand, situatedLook, subjectMatch, surveyRequest, words } from "./story-intent";
 import type { StoryUpdate } from "./story-memory";
-import { checkDisposition, clarificationDecision, controlSnapshot, openAction, superseded, unverifiedEnding } from "./story-state";
+import { checkDisposition, clarificationDecision, controlSnapshot, openAction, publicReadingMemory, superseded, unverifiedEnding } from "./story-state";
 import { characterNarrationName } from "./story-narration";
 
 type Outcome=NonNullable<StoryUpdate["outcomes"]>[number];
@@ -381,7 +381,11 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
         prior.witnesses && (prior.witnesses.length!==audience.length || !audience.every(id=>prior.witnesses!.includes(id)))) return;
     pending.add(prior.actionId);
   }
-  const snapshot={...memory,actions:memory.actions?.filter(r=>!pending.has(r.actionId))};
+  const publicLeads=!results.length && actions.every(a=>!a.plannedCheck && !a.operation &&
+    area.observations?.some(o=>o.onArrival && !o.requires && (o.kind==="inspect" || o.kind==="read") &&
+      o.commands?.includes(a.text)));
+  const prior=publicLeads ? publicReadingMemory(memory,area.name,audience) : memory;
+  const snapshot={...prior,actions:prior.actions?.filter(r=>!pending.has(r.actionId))};
   const joint=sharedInspection(plan,area,snapshot,round,names);
   if (joint || actions.length===1) return joint;
   if (snapshot.actions?.some(r=>r.location===area.name && openAction(r))) return;

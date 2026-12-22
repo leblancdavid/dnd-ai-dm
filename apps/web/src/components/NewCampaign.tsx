@@ -151,6 +151,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
   const [storyLanguage, setStoryLanguage] = useState(DEFAULT_STORY_LANGUAGE);
   const [playerExperience, setPlayerExperience] = useState(() => PlayerExperienceSchema.parse("beginner"));
   const [decisionLeaderLimit, setDecisionLeaderLimit] = useState(String(DEFAULT_DECISION_LEADER_LIMIT));
+  const [individualTurns,setIndividualTurns]=useState(true);
   const [stage, setStage] = useState<CampaignCreationStage | "starting" | null>(null);
   const [draftTime, setDraftTime] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -246,7 +247,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
         oneOffHours: length === "one-off" ? oneOffHours : undefined,
         storyLanguage:prepared?.language ?? storyLanguage,
         playerExperience,
-        decisionLeaderLimit: decisionLeaderLimit === "" ? "all" : Number(decisionLeaderLimit),
+        decisionLeaderLimit: individualTurns ? "individual" : decisionLeaderLimit === "" ? "all" : Number(decisionLeaderLimit),
         partyRange,
         levelRange,
       }, setStage);
@@ -477,14 +478,24 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
             </label>
           </div>
           <p className="muted small">Use the same number for a fixed-size party. The host is excluded.</p>
+          <label className="field">
+            <span>Exploration turns</span>
+            <select value={individualTurns?"individual":"shared"} onChange={e=>setIndividualTurns(e.target.value==="individual")}>
+              <option value="individual">One player at a time</option>
+              <option value="shared">Shared decisions</option>
+            </select>
+            {individualTurns && <small>Players take turns across locations. The next player can prepare an action during narration.</small>}
+          </label>
           <details className="setup-options">
           <summary>Names and shared decisions</summary>
+          {!individualTurns && <>
           <label className="field">
             <span>Players who can answer each shared prompt</span>
             <input type="number" min={1} step={1} placeholder="All players" value={decisionLeaderLimit}
               onChange={(event) => setDecisionLeaderLimit(event.target.value)} />
             <small>Leave blank to let everyone in the scene answer.</small>
           </label>
+          </>}
 
           <label className="field">
             <span>Campaign name (optional)</span>

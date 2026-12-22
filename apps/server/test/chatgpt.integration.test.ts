@@ -1209,7 +1209,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
               type: "function_call", name: "ask_player", call_id: "aftermath-handoff",
               arguments: JSON.stringify({
                 playerId: null, scene: "the ferry", question: "How do you steady the ferry?",
-                sceneHandoff: "The ferry tugs against the rope as the current picks up.",
+                sceneHandoff: "the ferry",
                 suggestions: ["Brace against the rail", "Call to the ferryman"], suggestionChecks: [null, null],
               }),
             }] },
@@ -1279,7 +1279,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
          }
         if (narrationRequests === 5 + ferryRounds) {
           assert.match(body.instructions, /A cut to \{"location":"the wharf"/);
-          assert.match(body.instructions, /In sceneHandoff, write 1–3 sentences/);
+          assert.match(body.instructions, /exact location in both scene and sceneHandoff/);
           return events({ type: "response.output_text.delta", delta: "The ferryman braces the rope against the rail." }, {
             type: "response.completed",
             response: { output: [{
@@ -1970,10 +1970,10 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   const passage = outcome.messages.slice(-2).flatMap((message) => message.narration ?? []);
   assert.deepEqual(outcome.messages.at(-1)?.privateTo, [secondPlayer.state.me.id]);
   assert.ok(!ferry.messages.some(({ content }) => content.includes("You're still watching the mooring post.")));
-  assert.equal(passage.length, 3);
+  assert.equal(passage.length, 2);
   assert.equal(passage[0], "The ferryman braces the rope against the rail.");
   assert.match(passage[1], /the wharf.*Lookout/);
-  assert.equal(passage[2], "You're still watching the mooring post. The rope draws tight against it.");
+  assert.ok(!passage.join(" ").includes("You're still watching the mooring post."));
 
   lookoutId = outcome.players.find(({ id }) => id === secondPlayer.state.me.id)!.characterId!;
   const lookoutHeaders = { authorization: `Bearer ${secondPlayer.token}` };
@@ -2063,10 +2063,9 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   const aftermath = await settled();
   assert.equal(aftermath.combat, null);
    const aftermathPassage = aftermath.messages.slice(-2).flatMap((message) => message.narration ?? []);
-   assert.equal(aftermathPassage.length, 3);
+   assert.equal(aftermathPassage.length, 2);
    assert.equal(aftermathPassage[0], combatAftermath);
    assert.match(aftermathPassage[1], /the ferry.*Scout/);
-   assert.equal(aftermathPassage[2], "The ferry tugs against the rope as the current picks up.");
     assert.equal(aftermath.play.session.decision?.question, "How do you steady the ferry?");
     assert.deepEqual(aftermath.play.session.decision?.playerIds, [player.state.me.id]);
    assert.equal((await app.inject({

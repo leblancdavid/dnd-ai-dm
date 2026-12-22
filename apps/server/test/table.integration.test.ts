@@ -1645,7 +1645,7 @@ describe("campaign plans and session decisions", () => {
         assert.doesNotMatch(passage, /the wharf.*Cal/);
         assert.equal(state.play.session.spotlightRounds, round);
       } else {
-        assert.match(passage, /the wharf.*Cal\./);
+        assert.equal(state.messages.at(-1)?.content,"Back at the wharf: Cal.");
         assert.deepEqual(state.messages.at(-1)?.privateTo, [seat(cal)]);
         assert.equal(state.messages.at(-1)?.sharedScene,true);
         assert.equal(state.play.session.spotlightRounds, undefined);

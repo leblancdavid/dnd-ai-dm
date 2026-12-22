@@ -2857,7 +2857,8 @@ test("a prepared observation is local, single use and invalidated by a change to
   const seen = rememberScene(memory, view, first.text, first.prompt.story);
   plan.areas.find(a=>a.id==="inn")!.description="A window lamp hangs above a landing sign.";
   const repeat=preparedObservation(plan,"inn",seen,inspect,"Ada",undefined,["a"])!;
-  assert.match(repeat.text,/again.*grooves/);
+  assert.match(repeat.text,/again.*nothing new/);
+  assert.doesNotMatch(repeat.text,/grooves/);
   assert.equal(repeat.prompt.suggestions[0],"Read the landing sign");
   assert.ok(!("fact" in repeat.prompt.story));
   assert.equal(checkStoryUpdate(repeat.prompt.story,repeat.text,plan,seen,view,[],[],[inspect]),null);
@@ -2867,7 +2868,7 @@ test("a prepared observation is local, single use and invalidated by a change to
   const answer = preparedObservation(plan,"inn",seen,ask,"Ada",undefined,["a"])!;
   assert.match(answer.text,/I change the panes/);
   assert.equal(checkStoryUpdate(answer.prompt.story,answer.text,plan,seen,view,[],[],[ask]),null);
-  assert.ok(preparedObservation(plan, "inn", seen, "Recall the lamp", "Ada", undefined, ["a"]));
+  assert.match(preparedObservation(plan, "inn", seen, "Recall the lamp", "Ada", undefined, ["a"])!.text,/grooves/);
   assert.equal(preparedObservation(plan, "inn", seen, "Recall the lamp", "Ada", undefined, ["a","b"]), undefined);
   assert.ok(preparedObservation(plan, "inn", memory, "Read the landing sign", "Ada"));
   assert.equal(preparedObservation(plan, "inn", seen, "Study the lamp", "Ada"), undefined);

@@ -500,9 +500,12 @@ function hasValidLinks(archive: Archive): boolean {
   const decision = archive.play?.session.decision;
   const isPlayer = (id: string) => playersById.get(id)?.role === "player";
   if (decision && (combat?.active
-    || [...decisionPlayerIds(decision), ...(decision.rotation?.followerIds ?? [])].some((id) => !isPlayer(id)))) {
+    || [...decisionPlayerIds(decision), ...(decision.rotation?.followerIds ?? []), ...(decision.travelFollowers ?? [])].some((id) => !isPlayer(id)))) {
     return false;
   }
+  if (decision?.travelFollowers?.length && (archive.play?.session.decisionLeaderLimit!=="individual" ||
+      decision.travelFollowers.some(id=>!playersById.get(id)?.characterId || decision.scene &&
+        !archive.play?.session.partyScenes?.some(s=>s.location===decision.scene && s.playerIds.includes(id))))) return false;
   if (archive.play?.session.decisionLeaderQueue?.some((id) => !isPlayer(id)) ||
     archive.play?.session.decisionLeadersServed?.some((id) => !isPlayer(id))) return false;
   if (archive.play?.session.sceneDecisionQueues?.some(({ location, playerIds }) => {
@@ -2556,6 +2559,7 @@ export function importCampaign(input: unknown) {
                 id: newId(),
                 playerId: decision.playerId === null ? null : playerIds.get(decision.playerId)!,
                 partyPlayerIds: decision.partyPlayerIds.map((id) => playerIds.get(id)!),
+                travelFollowers:decision.travelFollowers?.map(id=>playerIds.get(id)!),
                 suggestionAudiences: decision.suggestionAudiences?.map((audience) =>
                   audience && audience.map((id) => playerIds.get(id)!)),
                 answers: decision.answers.map((answer) => ({ ...answer, playerId: playerIds.get(answer.playerId)! })),

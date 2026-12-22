@@ -915,6 +915,10 @@ export default function TableView({ session, onLeave }: Props) {
     turnText = isDm
       ? `${connectedPlayers} of ${tablePlayers.length} joined players connected. Resume when everyone you’re expecting is here.`
       : "The host will resume when the table is ready.";
+  } else if (!combat && resolving && campaignSession.preparation) {
+    turnClass="turn-your";
+    turnKicker="You’re next";
+    turnText=`Prepare your action at ${campaignSession.preparation.location} or wait for the narration.`;
   } else if (narrating) {
     turnClass = "turn-resolving";
     turnKicker = "Narration";
@@ -1247,11 +1251,13 @@ export default function TableView({ session, onLeave }: Props) {
     if (showPlanToggle) setTurnPlan({ key: heroTurnKey, open: true });
     jumpToStoryControl("player-turn-picker");
   } : undefined;
-  const storyInFocus = !isDm && !showCombatControls && !showTurnPlan && !combatPrompt && !showPlayerPrompt && !(isMyTurn && proposal);
+  const preparation=!combat && !paused && resolving ? campaignSession.preparation : undefined;
+  const followTurn=!combat && !paused && !resolving && decision?.followTravel!==undefined ? decision : undefined;
+  const storyInFocus = !isDm && !preparation && !followTurn && !showCombatControls && !showTurnPlan && !combatPrompt && !showPlayerPrompt && !(isMyTurn && proposal);
   const aftermath = !isDm && !combat && !paused && !decision?.skillCheck ? latestEncounterAftermath(state.messages) : undefined;
   const { areas, currentAreaId, pinnedQuestId, quests } = state.play.progress;
   const sceneLocation = myScene?.location || areas.find(({ id }) => id === currentAreaId)?.name;
-  const sceneMessage = showScene && state.messages.filter(message => !message.privateTo && message.narration?.length).at(-1);
+  const sceneMessage = showScene && !myScene && state.messages.filter(message => !message.privateTo && message.narration?.length).at(-1);
   const pinnedLead = quests.find(({ id, status }) => id === pinnedQuestId && status === "active");
   const openPinnedLead = () => {
     setTab("Journal");
@@ -2009,7 +2015,7 @@ export default function TableView({ session, onLeave }: Props) {
               <Composer disabled={!canAct || tab !== "Story"} sending={sending} placeholder={placeholder} hint={hint} onSend={send} />
             </div>}
             {isDm ? storyLog : <>
-            {!paused && !combat && !skillCheck && (storyInFocus || pinnedLead) && (sceneLocation || pinnedLead) && (
+            {!paused && !combat && !skillCheck && (storyInFocus || pinnedLead || myScene) && (sceneLocation || pinnedLead) && (
               <div className="story-scene-context" role="group" aria-label="Current scene">
                 {sceneLocation && <button type="button" className="story-scene-location" title="Where are we?" onClick={() => setShowScene(true)}>
                   <FieldMark kind="place" /><span><span className="small muted">Location</span><strong>{sceneLocation}</strong></span>
@@ -2136,6 +2142,32 @@ export default function TableView({ session, onLeave }: Props) {
                   </div>
                 )}
 
+                {followTurn && <section className="panel decision-card">
+                  <p className="eyebrow">Travel together</p>
+                  <h2>If {heroLabelForSeat(followTurn.playerIds[0])} leaves this turn</h2>
+                  <p className="muted small">Follow their travel choice without using your turn, or stay and decide on your turn.</p>
+                  <button className="ghost-button" disabled={busy || connection!=="live"}
+                    aria-pressed={followTurn.followTravel}
+                    onClick={()=>void runControl(()=>api.followTravel(session.token,followTurn.id,!followTurn.followTravel))}>
+                    {followTurn.followTravel?"Following · Stay here instead":`Follow ${heroLabelForSeat(followTurn.playerIds[0])}`}
+                  </button>
+                </section>}
+                {preparation && <section className="panel decision-card">
+                  <p className="eyebrow">Up next · {preparation.location}</p>
+                  <h2>Prepare your turn</h2>
+                  <p className="muted small">Your action will run after narration if it’s still available. You can change it or wait.</p>
+                  {preparation.queued && <p role="status">Queued: {preparation.queued}</p>}
+                  <div className="decision-options">
+                    {preparation.suggestions.map((text,index)=><button key={index} type="button" className="ghost-button"
+                      aria-pressed={preparation.queued===text} disabled={busy || connection!=="live"}
+                      onClick={()=>void runControl(()=>api.prepareDecision(session.token,preparation.id,{kind:"suggestion",index}))}>{text}</button>)}
+                  </div>
+                  {campaignSession.disruptiveActions!=="guided" && <Composer key={preparation.id}
+                    disabled={connection!=="live"} sending={busy} placeholder="Describe your next action…" submitLabel="Queue action"
+                    onSend={content=>runControl(()=>api.prepareDecision(session.token,preparation.id,{kind:"custom",content}))}/>}
+                  {preparation.queued && <button className="ghost-button" disabled={busy} type="button"
+                    onClick={()=>void runControl(()=>api.prepareDecision(session.token,preparation.id,null))}>Cancel queued action</button>}
+                </section>}
                 {decision && isMyDecision && (
                   <DecisionPrompt
                     key={`${decision.id}:${campaignSession.disruptiveActions==="guided"}`}
@@ -2325,6 +2357,18 @@ export default function TableView({ session, onLeave }: Props) {
             <section className="panel">
               <header className="panel-head"><h2>Player actions</h2></header>
               <label className="field">
+                <span>Exploration turns</span>
+                <select value={campaignSession.decisionLeaderLimit==="individual"?"individual":"shared"}
+                  disabled={busy || resolving || !!combat || connection!=="live"}
+                  onChange={event=>{const limit=event.target.value==="individual"?"individual":"all";
+                    void runControl(()=>api.setDecisionLeaderLimit(session.token,limit));}}>
+                  <option value="individual">One player at a time</option>
+                  <option value="shared">Shared decisions</option>
+                </select>
+              </label>
+              {campaignSession.decisionLeaderLimit==="individual" ?
+                <p className="muted">Turns rotate across locations. The next player can queue an action during narration.</p> : <>
+              <label className="field">
                 <span>Turns per split-party group</span>
                 <select
                   value={campaignSession.splitSceneTurns ?? DEFAULT_SPLIT_SCENE_TURNS}
@@ -2343,6 +2387,7 @@ export default function TableView({ session, onLeave }: Props) {
               <p id="split-scene-turns-help" className="muted">
                 During free play, the DM switches to the next group after this many decisions. Follow-ups count, and any required rolls finish before the switch.
               </p>
+              </>}
               <label className="field">
                 <span>Player actions outside combat</span>
                 <select
