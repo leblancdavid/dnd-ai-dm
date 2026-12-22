@@ -241,6 +241,8 @@ export const CampaignBlueprintSchema = z.object({
     details:z.array(z.object({subject:key,finding:detail})).max(6),
     cache:z.object({
       rank:z.number().int().min(1).max(16).optional(),
+      searchLabel:key.optional(),
+      gear:z.enum(["equipment:thieves-tools","equipment:healers-kit","equipment:mirror-steel","equipment:tinderbox"]).optional(),
       interaction:z.object({verb:z.enum(["Cross","Lift","Pull","Turn"]),part:key}).optional(),
       subject:key,warning:detail,inside:detail,
       trap:z.object({
@@ -565,7 +567,7 @@ export const OpeningDecisionSchema = RequestDecisionSchema.pick({ question: true
     "Provide one suggestionChecks entry per suggestion.");
 
 const NearbyActionSchema=z.enum(["detail0","detail1","detail2","detail3","detail4","detail5",
-  "search","inspect","open","disarm","bypass","leave"]);
+  "look","search","inspect","open","disarm","bypass","leave"]);
 export type NearbyAction=z.infer<typeof NearbyActionSchema>;
 export const AnswerDecisionSchema = z.discriminatedUnion("kind", [
   z.object({kind:z.literal("explore"),action:NearbyActionSchema}),
@@ -750,7 +752,7 @@ export function canChooseSuggestion(
 
 export type PlayerDecisionView = {
   followTravel?:boolean;
-  nearby?:{warning?:string;active:boolean;options:{action:NearbyAction;text:string;check?:string}[]};
+  nearby?:{active:boolean;options:{action:NearbyAction;text:string;check?:string}[]};
   firstChoice?: boolean;
   id: string;
   playerId: string | null;
@@ -1494,7 +1496,7 @@ export const CampaignProgressSchema = z.object({
     knowledge:z.array(z.object({
       fact:z.union([NearbyActionSchema,z.literal("noticed"),z.literal("understood")]),
       witnesses:z.array(key),
-    })).max(10).optional(),
+    })).max(11).optional(),
     armed:z.boolean(),pressure:z.number().int().min(0).max(4),
     status:z.enum(["untouched","noticed","understood","disarmed","bypassed","triggered","opened","left"]),
     tried:z.array(NearbyActionSchema).max(16),

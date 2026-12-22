@@ -114,7 +114,13 @@ test("prepared tables follow only published suggestions",async t=>{
       const options=d.suggestions;
       if(nearby && mode==="related" && state.plan!.nearby?.some(r=>r.areaId===area.id) && !searched.has(area.id)){
         const menu=d.nearby;
-        assert.ok(menu?.warning,`${entry.id} ${hours} ${area.id}: missing nearby choices`);
+        assert.ok(menu,`${entry.id} ${hours} ${area.id}: missing nearby choices`);
+        if(!menu.options.some(o=>o.action==="open")){
+          assert.ok(menu.options.some(o=>o.action==="look"));
+          for(const id of d.waitingPlayerIds) await api(`/api/table/decisions/${d.id}/answer`,tokens.get(id),{kind:"explore",action:"look"});
+          turn--;
+          continue;
+        }
         assert.ok(menu.options.some(o=>o.action==="inspect"));
         const [first,...readers]=d.waitingPlayerIds;
         await api(`/api/table/decisions/${d.id}/answer`,tokens.get(first),{kind:"explore",action:"open"});

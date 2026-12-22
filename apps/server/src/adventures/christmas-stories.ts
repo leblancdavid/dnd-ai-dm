@@ -1,10 +1,8 @@
 import type { ChristmasStoryId } from "@dnd/shared/campaign-templates";
 
 import type { AdventureStory, AdventureTheme } from "../one-off-framework";
-import {winterExploration} from "./nearby";
 
 export const christmasTheme:AdventureTheme={
-  exploration:winterExploration,
   sentry:"Tin",passage:"The passage smells of pine.",token:"a silver badge",
   echoRelease:"The last note shakes a fringe of snow off the lintel.",
   hazard:{name:"snow sack",title:"Snow Shower",warning:"A snow sack sways beside the screen.",

@@ -33,7 +33,18 @@ export default function DecisionPrompt({ decision, character, guided, hidden, se
   const choices = decision.suggestions.map((suggestion, index) => ({
     suggestion, index, skill: decision.suggestionSkills?.[index],
   })).filter(({ suggestion, skill }) => skill || !/^wait(?:\s+here)?[.!]?$/i.test(suggestion.trim()));
-  const shortMenu = decision.playerId === null && choices.length > 0 && choices.length < 4;
+  const nearby = decision.nearby;
+  const options = choices.filter(({suggestion,skill})=>skill || !nearby?.options.some(o=>o.action==="look" && o.text===suggestion))
+    .map(({ suggestion, index, skill }) => ({
+    text: suggestion, check: skill && SKILL_LABELS[skill],
+    input: { kind: "suggestion", index: decision.suggestionIndices?.[index] ?? index } as AnswerDecisionInput,
+    key: `suggestion:${index}`, leaving: !!decisionDestination(suggestion, "suggestion"),
+  }));
+  const departure = options.findIndex(option => option.leaving);
+  options.splice(departure < 0 ? options.length : departure, 0, ...(nearby?.options ?? []).map(({ action, text, check }) => ({
+    text, check, input: { kind: "explore" as const, action }, key: action, leaving: false,
+  })));
+  const shortMenu = !nearby?.active && decision.playerId === null && options.length > 0 && options.length < 4;
   const startDraft = (text: string) => {
     setDraft((previous) => ({ text, version: (previous?.version ?? 0) + 1 }));
   };
@@ -58,9 +69,8 @@ export default function DecisionPrompt({ decision, character, guided, hidden, se
     onClick={() => void submit({ kind: "pass" })}>Pass</button>;
   const custom = <button type="button" className="ghost-button decision-custom" disabled={sending || !canAnswer}
     onClick={() => startDraft("")}>Choose my own action</button>;
-  const showPass = shortMenu && choices.length <= 2;
-  const showCustom = shortMenu && choices.length === 1;
-  const nearby=decision.nearby;
+  const showPass = shortMenu && options.length <= 2;
+  const showCustom = shortMenu && options.length === 1;
   return (
     <section className="panel decision-card" aria-labelledby="decision-question" hidden={hidden}>
       <div className="decision-question-row">
@@ -86,37 +96,22 @@ export default function DecisionPrompt({ decision, character, guided, hidden, se
           setStep((step + 1) % 3);
         }}>{step === 2 ? "Got it" : "Next tip"}</button>
       </details>}
-      {choices.length > 0 && <div className="decision-options">
-        {choices.map(({ suggestion, index, skill }) => {
-          const leaving=decisionDestination(suggestion,"suggestion");
-          return (
-          <button key={index} type="button" className="ghost-button" disabled={sending || !canAnswer}
-            onClick={() => void submit({ kind: "suggestion", index: decision.suggestionIndices?.[index] ?? index })}>
-            <span>{suggestion}
+      {nearby?.active && <p>Join the search or wait for the others.</p>}
+      {options.length > 0 && <div className="decision-options">
+        {options.map(({ key, text, input, check, leaving }) => (
+          <button key={key} type="button" className="ghost-button" disabled={sending || !canAnswer}
+            onClick={() => void submit(input)}>
+            <span>{text}
               {leaving && <small className="decision-departure"><DepartureIcon />May leave this area</small>}
-              {skill && <small className="decision-check">{SKILL_LABELS[skill]} check required</small>}
+              {check && <small className="decision-check">{check} check required</small>}
             </span>
             <span className="decision-option-arrow" aria-hidden="true">→</span>
           </button>
-        );})}
+        ))}
         {shortMenu && wait}
         {showPass && pass}
         {!guided && showCustom && !draft && custom}
       </div>}
-      {nearby && <details className="turn-guide decision-nearby" open={nearby.active || undefined}>
-        <summary>Explore nearby · {nearby.options.length} choices</summary>
-        <p>{nearby.active?"Join the search or wait. Everyone’s checks resolve before anyone takes a risk.":
-          "Optional. Choosing here starts a group search, then you return to the main choices."}</p>
-        {nearby.warning && <p><em>{nearby.warning}</em></p>}
-        <div className="decision-options">
-          {nearby.options.map(({action,text,check})=>
-            <button key={action} className="ghost-button" type="button" disabled={sending || !canAnswer}
-              onClick={()=>void submit({kind:"explore",action})}>
-              <span>{text}{check && <small className="decision-check">{check} check required</small>}</span>
-              <span className="decision-option-arrow" aria-hidden="true">→</span>
-            </button>)}
-        </div>
-      </details>}
       {!nearby?.active && !guided && !draft && !showCustom && (
         <div className="decision-actions">
           {custom}

@@ -190,25 +190,60 @@ For a first draft, aim for about 40% essential discoveries, 25% optional
 leads, 25% atmosphere and 10% potential hazards. Count distinct discoveries
 across the whole adventure, once each regardless of party size. Review
 4–6, 8–12, 12–18 or 16–24 atmospheric details for one to four hours.
-These are editing targets. The compiler supplies the lower bound for
-atmosphere; it does not enforce percentages.
+These are editing targets. Review the whole scene, including details in
+spoken descriptions. The library compiler does not enforce percentages.
 
-All eleven prepared adventures include **Explore nearby** on ordinary
-shared prompts. Existing runs keep their saved plans. A new table or a
-compatible library restart gets the current content. Keep optional sites
-out of mandatory routes and away from timed choices, active controls,
+All eleven prepared adventures mix local discoveries into ordinary shared
+choices. The [scene catalog](../apps/server/src/adventures/scene-sites.ts) pairs each
+library area with a visible feature, an interaction and a discovery. Add a
+site when adding or renaming an area. Write `searchLabel` as an action
+based on a visible detail in `warning`; it must fit both safe and armed
+versions of the site. `prepared-adventure.ts` rotates the
+difficulty rank only. Longer routes place the two authored `sideDetails`
+at the first station; one-hour routes already offer them on the trail.
+Keep optional sites out of mandatory routes and away from timed choices, active controls,
 patrol negotiations and victory choices. Players should be able to skip
-every site without losing a clue or fighting a harder finale.
+every site without losing a required clue.
 
-Copy `theme.exploration` from the [harbor draft](../apps/server/test/fixtures/harbor-template.ts).
+#### Adding progressive discovery to a story
+
+1. Provide one `blueprint.nearby` entry per eligible `areaId`. The prepared
+   library fills these from `scene-sites.ts`. A custom scenario can supply
+   the same data directly. Stories without this collection retain their
+   existing choices. No scene-specific UI or turn handler is needed.
+2. Write `details` in discovery order. Each `{subject, finding}` is one
+   short narrated observation. Make the first useful: a reflection might
+   draw attention to something already visible, for example. Later details
+   can reward curiosity or suggest a plausible but unimportant lead. Keep
+   these valid before and after the main investigation. They cannot grant
+   a quest fact, solve a mechanism or substitute for a required roll.
+3. Give the optional `cache` a neutral `warning` suitable for reading
+   aloud after an inspection or a survey. Introduce the object and the
+   physical detail used by `searchLabel`. A glint under a chimney cover
+   can invite investigation. Reserve what it actually is for `inside`.
+   A red herring can cost time or expose a hazard; never say an unsafe
+   action is safe or give false puzzle rules.
+4. Choose rewards independently of trap rank. `gear` optionally names one
+   tracked item (`equipment:mirror-steel`, `equipment:tinderbox`,
+   `equipment:healers-kit` or `equipment:thieves-tools`). Reserve these
+   for places someone would actually store them. The item is awarded on
+   physical interaction, even if a save was required. A survey alone
+   cannot spend a trap or collect gear. The rules engine controls passive
+   detection, saves and costs; never roll again just for reopening a menu.
+5. Check both ways into the scene: investigate an existing object, then
+   repeat from a fresh save using only “Look around”. Verify speech,
+   available actions, an unwitnessed party and a repeat visit. From the
+   repository root run `node --import tsx --test apps/server/test/nearby.test.ts apps/server/test/nearby.integration.test.ts`.
+   See [the shared turn contract](story-turns.md#nearby-exploration).
+
+For an unpublished template with details that fit **every** eligible room,
+copy `theme.exploration` from the [harbor draft](../apps/server/test/fixtures/harbor-template.ts).
 `nearbyRooms` in [the exploration collection](../apps/server/src/adventures/nearby.ts)
 distributes four short observations per hour across the available rooms.
 Provide sixteen unique `[subject, finding]` pairs for a four-hour template.
 Give each observation a payoff of its own: a worn spot on a toy, a repaired
 handle or a letter someone never sent. Avoid puzzle vocabulary and
 instructions to search again. An ordinary observation costs no roll.
-Longer Christmas routes include the story's two `sideDetails` among these
-observations. One-hour routes already offer those two in the trail room.
 
 Supply at least one more potential hazard than the duration in hours.
 Each entry needs a visible subject, a `warning` that also makes sense

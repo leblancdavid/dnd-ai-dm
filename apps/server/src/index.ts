@@ -354,7 +354,7 @@ import {
 } from "./campaign-archive";
 import { decisionAnswerText, decisionGroups, explorationRollOptions, playView, rosterIds } from "./campaign-play-view";
 import { addQuestUpdate, applyProgressCommand } from "./campaign-progress";
-import {exploring,hasTools,nearbyMenu,nearbyRound,nextNearbyCheck,resolveNearby,resumeNearby} from "./nearby";
+import {exploring,hasTools,inspectedScenery,introduceSite,nearbyMenu,nearbyRound,nextNearbyCheck,resolveNearby,resumeNearby} from "./nearby";
 import {castPartyHealing} from "./party-healing";
 import { combatEvents, combatFallback, combatFalls, combatScene, consistentCombatProse, narrateCombat } from "./combat-narration";
 import { playerCombat, playerMessage } from "./combat-view";
@@ -2899,12 +2899,29 @@ async function runTurnChain(
     if (hold && phase === "complete" && skillRound && storyUpdate && !secretActions.length && finalResult.text) {
       shareDiscoveries(finalResult.text, storyUpdate, skillRound, party, view.witnesses, !!stagedScenes, recordCharacterKnowledge);
     }
+    const justConcluded = !conclusion && updatedProgress && campaignConclusion(play, updatedProgress);
+    // Reveal scenery only after a verified inspection in the same scene.
+    // Commit its witnesses with the message, including on journal recovery.
+    let discoveryPlay:CampaignPlay|undefined;
+    if(play.plan?.nearby && phase==="complete" && !before?.active && !aftermath && !justConcluded &&
+        !conclusion && !stagedScenes && !secretActions.length && !hostCommand && narration.length &&
+        skillRound && storyUpdate?.outcomes?.some(o=>{
+          const action=skillRound.actions[o.action];
+          return action && o.status==="resolved" && inspectedScenery(play,view,action.text);
+        })){
+      const current=getCampaignPlay(campaignId);
+      const line=introduceSite(current,view.areaId,view.witnesses,party);
+      if(line){
+        discoveryPlay=current;
+        finalResult.text+=`\n\n${line}`;
+        narration.push(...storyNarration(line));
+      }
+    }
     if (hold && finalResult.text) {
       if (heldCue && !unverifiedEnding(heldCue)) illustrateScene(heldCue);
       draftText = released;
       publishEvent({ type: "text", value: finalResult.text.startsWith(released) ? finalResult.text.slice(released.length) : finalResult.text });
     }
-    const justConcluded = !conclusion && updatedProgress && campaignConclusion(play, updatedProgress);
     let nextScenes = stagedScenes ?? play.session.partyScenes;
     let spotlightRounds = currentScene && nextScenes?.length
       ? stagedSkillCheck ? play.session.spotlightRounds ?? 0 : nextSpotlightRounds
@@ -2933,7 +2950,7 @@ async function runTurnChain(
     let playback: Promise<void> | undefined;
     let checkPlay: CampaignPlay | undefined;
     let checkAnnouncement: string | undefined;
-    const scenePlay = scene || stagedScenes || (aftermath && currentScene) ? getCampaignPlay(campaignId) : undefined;
+    const scenePlay = scene || stagedScenes || (aftermath && currentScene) ? discoveryPlay ?? getCampaignPlay(campaignId) : undefined;
     if (scenePlay) {
       setPartyScenes(scenePlay.session, nextScenes, players);
       scenePlay.session.spotlightRounds = individual(play) ? undefined : spotlightRounds || undefined;
@@ -2990,7 +3007,7 @@ async function runTurnChain(
       playback = waitForNarration(shareScene && handoffMessage ? handoffMessage : message, getCampaignPlay(campaignId));
       if (playback) broadcastTurn(campaignId);
       const knowledgeChanged = characterKnowledge !== play.characterKnowledge;
-      const updatedPlay = checkPlay ?? scenePlay ?? ((updatedProgress || knowledgeChanged || nextMemory) && getCampaignPlay(campaignId));
+      const updatedPlay = checkPlay ?? scenePlay ?? discoveryPlay ?? ((updatedProgress || knowledgeChanged || nextMemory) && getCampaignPlay(campaignId));
       if (updatedPlay) {
         if (nextMemory) updatedPlay.narrative = nextMemory;
         if (knowledgeChanged) updatedPlay.characterKnowledge = characterKnowledge;

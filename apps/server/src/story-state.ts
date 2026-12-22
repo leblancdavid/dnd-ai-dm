@@ -1525,8 +1525,10 @@ export function storyReminder(play: CampaignPlay, seat: string, host: boolean, r
   const superseded = new Set(play.narrative?.world?.flatMap(({ history }) => history));
   const current = play.narrative?.world?.find(shared);
   const reminder=host ? undefined : unfinishedReminder(play.narrative,seat,location,roster);
-  return [...new Set([location, scene?.goal ?? quest?.title, scene?.danger, current?.quote, scene?.facts.at(-1),reminder,
+  const lines = [...new Set([location, scene?.goal ?? quest?.title, scene?.danger, current?.quote, scene?.facts.at(-1),reminder,
     puzzle?.clues.at(-1), scene?.recent.at(-1) ?? quest?.updates?.at(-1)?.text]
     .filter((line): line is string => !!line && (line === current?.quote || ![...superseded].some((old) => line.includes(old))))
     .map((line) => line.length > 280 ? `${line.slice(0, 276).replace(/\s+\S*$/, "")}…` : line))];
+  // The latest passage often repeats a witnessed fact before adding a reaction.
+  return lines.filter(line => line === location || !lines.some(other => other.startsWith(`${line} `) || other.startsWith(`${line}\n`)));
 }

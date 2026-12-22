@@ -1,11 +1,27 @@
 import { parentPort } from "node:worker_threads";
 import { KokoroTTS } from "kokoro-js";
+import { AutoTokenizer, StyleTextToSpeech2Model } from "@huggingface/transformers";
+import { availableParallelism } from "node:os";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 let model;
 let python;
+
+// Kokoro's convenience loader doesn't forward ONNX session options. Limit
+// thread contention on the host while keeping the same tokenizer and weights.
+async function loadKokoro() {
+  const name = "onnx-community/Kokoro-82M-v1.0-ONNX";
+  const [network, tokenizer] = await Promise.all([
+    StyleTextToSpeech2Model.from_pretrained(name, {
+      dtype: "q8", device: "cpu",
+      session_options: { intraOpNumThreads: Math.min(4, availableParallelism()) },
+    }),
+    AutoTokenizer.from_pretrained(name),
+  ]);
+  return new KokoroTTS(network, tokenizer);
+}
 
 // The server queue serializes renders, so only one response is outstanding.
 async function supertonic(phrase, voice) {
@@ -62,9 +78,7 @@ parentPort.on("message", async ({ text, phrases, voice, warm }) => {
   try {
     const started = performance.now();
     const alternate = voice?.startsWith("st_");
-    if (!alternate) model ??= KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
-      dtype: "q8", device: "cpu",
-    }).catch(error => {
+    if (!alternate) model ??= loadKokoro().catch(error => {
       model = undefined;
       throw error;
     });

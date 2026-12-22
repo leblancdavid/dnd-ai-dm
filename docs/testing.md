@@ -120,6 +120,18 @@ warning and the start of the next clip for clipped consonants and odd gaps.
 Punctuation guides pace; there is no emotion classifier. The preview endpoint
 accepts only named samples, never client-supplied prose.
 
+For pauses **within** a passage, compare `gapMs` and `waitMs` in
+[playthrough diagnostics](story-turns.md#playthrough-diagnostics). When both
+are high on part 1, compare its `synthesisMs` with the first clip's playing
+time. The serial worker can run out of buffered audio after a short first
+sentence followed by a long paragraph. `storyNarrationParts` splits early
+continuations at natural pauses and allows longer clips as playback builds a
+buffer. Keep the first clip stable for draft playback and retain paragraph
+indices for story citations (`story-narration.test.ts`). The Kokoro worker
+limits ONNX inference to four threads to reduce contention. Compare on the
+target CPU using the same voice, passage and playback speed; a long sentence
+with no natural break can still take longer to render than the preceding clip.
+
 Optional Supertonic 3 setup (Python 3.12, `uv`, Windows PowerShell, repo root):
 
 ```powershell

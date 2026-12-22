@@ -6,6 +6,12 @@ Lorekeeper targets the [D&D System Reference Document 5.1](https://media.wizards
 - **Partial:** some mechanics resolve, but the feature is incomplete or deviates from the source.
 - **Missing:** no dedicated implementation for the mechanic.
 
+Prepared exploration uses passive Perception on surveys, active Perception
+and Investigation, thieves’ tools, saving throws and tracked inventory.
+The [optional site rules](scenario-framework.md#optional-discoveries-and-traps)
+define the game's difficulty scaling and nonlethal consequences. Finding
+a tracked item does not imply automated use for every piece of equipment.
+
 | Area | Current coverage | Remaining work |
 | --- | --- | --- |
 | Ability generation and checks | **Engine-resolved:** standard array, 4d6 drop lowest, 27-point buy, ability modifiers, proficiency bonus, skill checks and skill Expertise, class saving throws, d20 advantage/disadvantage, and attack rolls with damage dice. | **Partial:** passive score support is limited. Track and verify remaining contested checks, tools, situational advantage and other modifier sources. |

@@ -1915,10 +1915,10 @@ export default function TableView({ session, onLeave }: Props) {
           className={`table-layout${combat ? " table-layout-combat" : ""}${isDm ? "" : " player-story-layout"}${transcriptExpanded ? " player-story-reading" : ""}${storyInFocus ? " player-story-following" : ""}`}>
           <div className="story-column" tabIndex={-1}>
             {!!state.play.reminder?.length && !resolving && !narrating && (!combat || isDm || transcriptExpanded) && (
-              <details className="session-opening-recap" key={campaignSession.storyRun}>
+              <details className="session-opening-recap" key={`reminder:${campaignSession.storyRun}`}>
                 <summary>Remind me what’s happening</summary>
                 {state.play.reminder.map((line) => <p key={line}>{line}</p>)}
-                {decision?.question && <p>{decision.question}</p>}
+                {decision?.question && !state.play.reminder.includes(decision.question) && <p>{decision.question}</p>}
                 {!sharedAudio && narrationSupported() && <button type="button" className="ghost-button"
                   disabled={preparingNarration} onClick={() => playNarration(session.token, narratorVoice,
                     state.play.reminder!.map((_, part) => ({ reminder: true, part })),

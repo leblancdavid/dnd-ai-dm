@@ -33,7 +33,7 @@ import { breakJournalFocus, resolveSummonJournal } from "./summon-journal";
 import { undeadSummon } from "@dnd/rules-engine";
 import { changeCoins, formatMoney } from "@dnd/rules-engine";
 
-function changeInventory(party: Character[], input: { recipientId: string; item: string; quantity: number }, operation: "add" | "remove") {
+export function changeInventory(party: Character[], input: { recipientId: string; item: string; quantity: number }, operation: "add" | "remove") {
   const recipient = party.find(({ id }) => id === input.recipientId);
   if (!recipient) return { ok: false as const, error: "Choose a hero at this table." };
   const item = TRACKED_ITEMS.get(input.item);

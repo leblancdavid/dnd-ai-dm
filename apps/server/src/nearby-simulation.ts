@@ -36,6 +36,7 @@ export function simulateExploration(plan:CampaignPlan,difficulty:CampaignDifficu
           party[index]=updated;
         }
       };
+      act(["look"]);
       act(policy==="cautious"?["search","inspect"]:policy==="mixed"?["open","inspect"]:["open"]);
       const options=nearbyMenu(play,decision)?.options??[];
       const has=(action:NearbyAction)=>options.some(o=>o.action===action);

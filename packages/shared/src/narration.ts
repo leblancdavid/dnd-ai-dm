@@ -108,6 +108,25 @@ export function fixSentenceSpacing(text: string): string {
   }).join("");
 }
 
+// The voice worker renders one clip at a time. After a short lead-in it
+// has only a few seconds to finish the next clip. Grow the first few clips
+// gradually, at natural pauses, until playback has built up a buffer.
+function continuationBreak(text: string, previous: number, earlier: number): number | undefined {
+  const target = Math.max(68, Math.ceil(previous * 1.35 + earlier * .5));
+  if (text.length <= target || target >= 260) return;
+  const limit = Math.min(280, Math.max(110, target + 24));
+  for (const match of text.matchAll(/[.!?,;:][”"’']?\s+/gu)) {
+    const end = match.index + match[0].length;
+    if (end > limit) break;
+    if (end < 28 || end === text.length) continue;
+    const prefix = text.slice(0, end).trimEnd();
+    if (/\b(?:Mr|Mrs|Ms|Dr|St|Sr|Jr|[A-Z])\.$/.test(prefix)) continue;
+    if ((prefix.match(/[“”"]/g)?.length ?? 0) % 2) continue;
+    if (/[.!?]/.test(match[0])) return end;
+    if (end <= target && !/^[“"]/.test(text.slice(end))) return end;
+  }
+}
+
 /** Extract spoken clips and retain their position in the displayed prose. */
 export function storyNarrationParts(content: string): { text: string; paragraph: number }[] {
   const parts: { text: string; paragraph: number }[] = [];
@@ -155,6 +174,13 @@ export function storyNarrationParts(content: string): { text: string; paragraph:
           remaining = remaining.slice(end);
           break;
         }
+      }
+      while (parts.length && parts.length < 5) {
+        const earlier = parts.slice(0, -1).reduce((sum, part) => sum + part.text.length, 0);
+        const end = continuationBreak(remaining, parts.at(-1)!.text.length, earlier);
+        if (!end) break;
+        parts.push({ text: remaining.slice(0, end).trimEnd(), paragraph });
+        remaining = remaining.slice(end);
       }
       while (remaining.length > 280) {
         const prefix = remaining.slice(0, 280);

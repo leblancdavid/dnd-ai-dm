@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { fixSentenceSpacing } from "@dnd/shared";
+import { fixSentenceSpacing, storyNarrationParts } from "@dnd/shared";
 import { announceCheck, draftNarration, legacyNarration, openingWithParty, storyNarration } from "../src/story-narration";
 import { benchmarkParty, BENCHMARK_PARTY } from "../src/combat-benchmark-party";
 
@@ -37,6 +37,21 @@ it("warms a short action separately without changing what is heard or splitting 
   assert.deepEqual(storyNarration(`${action} ${result}`),[action,result]);
   assert.deepEqual(draftNarration("Ada asks, “Can you hear me?” Ben"),[]);
   assert.deepEqual(draftNarration("Ada examines the note from Dr. Vell"),[]);
+});
+
+it("gives a short opening a playable continuation while preserving paragraph citations", () => {
+  const action = "Ada examines the old wooden door.";
+  const finding = "The keyhole is full of fresh white wax.";
+  const rest = "A trail of tiny footprints runs along the threshold and disappears under a loose floorboard.";
+  for (const separator of [" ", "\n\n"]) {
+    const text = `${action}${separator}${finding} ${rest}`;
+    const parts = storyNarrationParts(text);
+    assert.deepEqual(parts.map(p => p.text), [action, finding, rest]);
+    assert.deepEqual(parts.map(p => p.paragraph), separator === " " ? [0, 0, 0] : [0, 1, 1]);
+    assert.deepEqual(draftNarration(text.slice(0, -10)), [action, finding]);
+  }
+  const dialogue = "The note from the office of Dr. Vell says, “Stay here. I will return before dawn.”";
+  assert.deepEqual(storyNarration(`${action} ${dialogue}`), [action, dialogue]);
 });
 
 it("keeps action and dialogue while stripping formatted headings and status lines", () => {

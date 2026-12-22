@@ -2187,7 +2187,9 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(ending.play.session.decision, null);
   const playerEnding = (await app.inject({ url: "/api/table", headers: playerHeaders })).json<TableState>();
   assert.equal(playerEnding.play.conclusion, "completed");
-  assert.deepEqual(playerEnding.messages.at(-1)?.narration, [bellEnding, bellEpilogue]);
+  const [outcomeClip, ...epilogueClips] = playerEnding.messages.at(-1)!.narration!;
+  assert.equal(outcomeClip, bellEnding);
+  assert.equal(epilogueClips.join(" "), bellEpilogue);
 
   const imagePassageId = randomUUID();
   const imagePassage = "The group carries on talking. ".repeat(20) + ferryReveal;

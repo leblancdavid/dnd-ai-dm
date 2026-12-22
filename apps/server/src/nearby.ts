@@ -1,13 +1,16 @@
-import {DEFAULT_CAMPAIGN_DIFFICULTY,THIEVES_TOOLS,characterSupplies,type CampaignPlay,type CampaignProgress,type Character,
+import {DEFAULT_CAMPAIGN_DIFFICULTY,THIEVES_TOOLS,TRACKED_ITEMS,characterSupplies,type CampaignPlay,type CampaignProgress,type Character,
   type NearbyAction,type PlayerDecision,type PlayerDecisionView,type SkillCheckRound,type ToolEvent} from "@dnd/shared";
 import {damageHero,explorationTrap,passiveTrapNotice,trapProfile,type Rng} from "@dnd/rules-engine";
-import {applyProgressCommand} from "./campaign-progress";
+import {applyProgressCommand,changeInventory} from "./campaign-progress";
+import {observationSubject,puzzleLead} from "./story-director";
 import {newId} from "./db";
 import {resolveExplorationConcentration} from "./exploration-spells";
 import {consumeEndurance} from "./recovery-spells";
 import {heroStatus} from "./story-benefits";
 import {viewpoint} from "./story-memory";
 import {characterNarrationName} from "./story-narration";
+import {sceneSite} from "./adventures/scene-sites";
+import {winterExploration} from "./adventures/nearby";
 
 type State=NonNullable<CampaignProgress["nearby"]>[number];
 type Menu=NonNullable<PlayerDecisionView["nearby"]>;
@@ -40,7 +43,69 @@ function current(play:CampaignPlay){
   const scene=play.session.partyScenes?.[0];
   const area=viewpoint(play.plan,play.progress?.currentAreaId??null,[],scene).areaId;
   if(scene && !play.plan?.areas.some(a=>a.id===area && a.name===scene.location)) return;
-  return play.plan?.nearby?.find(r=>r.areaId===area);
+  const room=play.plan?.nearby?.find(r=>r.areaId===area);
+  // Older library saves rotated props across areas. Preserve any site already
+  // visited: its check, knowledge and detail indices refer to the saved props.
+  if(room?.cache?.rank && play.plan?.prepared && !play.progress?.nearby?.some(s=>s.areaId===area) &&
+      winterExploration.caches.some(c=>c.subject===room.cache!.subject && c.warning===room.cache!.warning)){
+    const place=play.plan.areas.find(a=>a.id===area);
+    if(place) return sceneSite(place.id,place.name,room.cache.rank)??room;
+  }
+  return room;
+}
+
+type Room=NonNullable<ReturnType<typeof current>>;
+function visit(play:CampaignPlay,room:Room,party:Character[]){
+  const states=play.progress!.nearby??=[];
+  const existing=states.find(s=>s.areaId===room.areaId);
+  if(existing) return existing;
+  const rooms=play.plan!.nearby!;
+  rooms[rooms.findIndex(r=>r.areaId===room.areaId)]=room;
+  const profile=trapProfile(party,play.plan!.oneOffHours??1);
+  const state=startState(room.areaId,profile.pressure,!!room.cache?.trap && (room.cache.rank??1)<=profile.count);
+  states.push(state);
+  return state;
+}
+
+function remember(state:State,fact:Fact,seats:string[]){
+  const records=state.knowledge??=[];
+  const record=records.find(k=>k.fact===fact);
+  if(record) record.witnesses=[...new Set([...record.witnesses,...seats])];
+  else records.push({fact,witnesses:seats});
+}
+
+// An absent record means *unseen* for introductions. Older saves can have
+// checks but no record of who heard a description. Reintroduce it safely.
+function introduced(state:State,seats:string[]){
+  const audience=state.knowledge?.find(k=>k.fact==="look")?.witnesses;
+  return !!audience && seats.every(id=>audience.includes(id));
+}
+function nextDetail(room:Room,state:State,seats:string[]){
+  return room.details.findIndex((_,i)=>!state.seen.includes(i) || !hasWitness(state,`detail${i}` as NearbyAction,seats));
+}
+function available(state:State){
+  return ["untouched","noticed","understood"].includes(state.status);
+}
+
+export function inspectedScenery(play:CampaignPlay,view:ReturnType<typeof viewpoint>,intent:string){
+  const {plan,narrative}=play;
+  if(!plan?.nearby || narrative?.finale) return false;
+  const area=plan.areas.find(a=>a.id===view.areaId);
+  if(!area?.observations || narrative?.mechanisms?.some(m=>m.outcome &&
+    plan.preparation?.puzzles[m.index]?.areaId===view.areaId)) return false;
+  const subject=observationSubject(plan,narrative,view,intent);
+  return !!subject && area.observations.some(obs=>obs.kind==="inspect" && obs.subjects.some(s=>s.toLowerCase()===subject));
+}
+
+// Call only when committing the returned line to this audience's narration.
+export function introduceSite(play:CampaignPlay,areaId:string|null,seats:string[],party:Character[]){
+  const room=current(play);
+  if(!room?.cache || !play.progress || room.areaId!==areaId || !seats.length) return;
+  const state=visit(play,room,party.filter(h=>h.playerId && seats.includes(h.playerId)));
+  if(!available(state) || introduced(state,seats)) return;
+  remember(state,"look",seats);
+  play.progress.revision++;
+  return room.cache.warning;
 }
 
 // Derive choices from the active scene for both projections and submissions.
@@ -58,34 +123,27 @@ export function nearbyMenu(play:CampaignPlay,d:PlayerDecision,hero?:Character):M
   const tried=(a:NearbyAction)=>state.tried.includes(a) && hasWitness(state,a,seats);
   const options:Menu["options"]=[];
   const add=(action:NearbyAction,text:string,check?:string)=>options.push({action,text,check});
-  room.details.forEach(({subject},i)=>{
-    const action=`detail${i}` as NearbyAction;
-    if(!state.seen.includes(i) || !hasWitness(state,action,seats)) add(action,`Look closely at the ${subject}`);
-  });
   const {cache}=room;
-  let warning:string|undefined;
-  if(cache && ["untouched","noticed","understood"].includes(state.status)){
+  const visible=introduced(state,seats);
+  if(nextDetail(room,state,seats)>=0 || cache && available(state) && !visible) add("look","Look around");
+  if(cache && available(state) && visible){
     const known=status!=="untouched";
-    warning=known && state.armed && cache.trap?(status==="understood"?cache.trap.mechanism:cache.trap.sign):cache.warning;
-    if(!known && !tried("search")) add("search",`Search around the ${cache.subject}`,"Perception");
-    if(status!=="understood" && !tried("inspect")) add("inspect",`Inspect the ${cache.interaction?.part??`${cache.subject} latch`}`,"Investigation");
+    const surveyed=!room.details.length || state.seen.some(i=>hasWitness(state,`detail${i}` as NearbyAction,seats));
+    if(surveyed && !known && !tried("search")) add("search",cache.searchLabel??`Search around the ${cache.subject}`,"Perception");
+    if(status!=="understood" && !tried("inspect")) add("inspect",`Inspect the ${cache.subject}`,"Investigation");
     if(known && state.armed && cache.trap){
       if(hero && hasTools(hero)) add("disarm","Disarm the trigger","Dexterity (Thieves’ tools)");
       if(status==="understood") add("bypass",cache.trap.bypass);
     }
     add("open",`${cache.interaction?.verb??"Open"} the ${cache.subject}${known && state.armed?" despite the trap":""}`);
-    add("leave",`Leave the ${cache.subject} alone`);
+    if(known || exploring(d)) add("leave",`Leave the ${cache.subject} alone`);
   }
-  if(options.length || exploring(d)) return {options,warning,active:exploring(d)};
+  if(options.length || exploring(d)) return {options,active:exploring(d)};
 }
 
 export function nearbyRound(play:CampaignPlay,d:PlayerDecision,party:Character[]){
   const room=current(play)!;
-  const states=play.progress!.nearby??=[];
-  const profile=trapProfile(party,play.plan!.oneOffHours??1);
-  const state=states.find(s=>s.areaId===room.areaId)??startState(room.areaId,profile.pressure,
-    !!room.cache?.trap && (room.cache.rank??1)<=profile.count);
-  if(!states.includes(state)) states.push(state);
+  const state=visit(play,room,party);
   const resume:Resume={areaId:room.areaId,question:d.question,suggestions:d.suggestions,
     suggestionChecks:d.suggestionChecks,operations:d.operations,automatic:d.automatic};
   const actions=d.partyPlayerIds.map(playerId=>{
@@ -130,12 +188,7 @@ export function resolveNearby(play:CampaignPlay,resume:Resume,round:SkillCheckRo
   const state=progress.nearby!.find(s=>s.areaId===room.areaId)!;
   const seats=[...round.actions,...round.followers??[]].map(a=>a.playerId);
   const status=localStatus(state,seats);
-  const remember=(fact:Fact)=>{
-    const records=state.knowledge??=[];
-    const record=records.find(k=>k.fact===fact);
-    if(record) record.witnesses=[...new Set([...record.witnesses,...seats])];
-    else records.push({fact,witnesses:seats});
-  };
+  const record=(fact:Fact)=>remember(state,fact,seats);
   progress.revision++;
   const lines:string[]=[];
   const events:ToolEvent[]=[];
@@ -151,19 +204,45 @@ export function resolveNearby(play:CampaignPlay,resume:Resume,round:SkillCheckRo
     const high=Math.max(...rolls.map(r=>r.total));
     return rolls.filter(r=>r.total===high).map(r=>r.h);
   };
+  const looking=actors("look");
+  const detail=looking.length?nextDetail(room,state,seats):-1;
+  if(looking.length && detail===0 && play.plan){
+    const area=play.plan.areas.find(a=>a.id===room.areaId);
+    const index=play.plan.preparation?.puzzles.findIndex(p=>p.areaId===room.areaId)??-1;
+    if(area && index>=0 && !progress.exploration.some(e=>e.kind==="puzzle" && e.index===index)){
+      const hint=puzzleLead(play.plan,index,play.narrative,{areaId:room.areaId,location:area.name,witnesses:seats});
+      if(hint) lines.push(hint.lead);
+    }
+  }
   room.details.forEach(({subject,finding},i)=>{
     const action=`detail${i}` as NearbyAction;
-    const readers=actors(action);
+    const readers=i===detail?looking:actors(action);
     if(!readers.length || state.seen.includes(i) && hasWitness(state,action,seats)) return;
     if(!state.seen.includes(i)) state.seen.push(i);
-    remember(action);
+    record(action);
     lines.push(`${names(readers)} ${readers.length===1?"studies":"study"} the ${subject}. ${finding}`);
   });
   const cache=room.cache;
+  if(looking.length && cache && available(state) && !introduced(state,seats)){
+    record("look");
+    lines.push(cache.warning);
+  }
   let elapsed=false;
   let saved:boolean|undefined;
-  const result=()=>({text:lines.join("\n\n")||"Everyone takes a moment to look around.",events,updated,elapsed,saved});
-  if(!cache || !["untouched","noticed","understood"].includes(state.status)) return result();
+  const result=(finder?:Character)=>{
+    // Only an interaction that spent the site can yield gear. Apply it to
+    // the post-save hero so inventory never rolls back damage or lost focus.
+    if(finder && cache?.gear){
+      const change=changeInventory([updated??finder],{recipientId:finder.id,item:cache.gear,quantity:1},"add");
+      if(change.ok){
+        updated=change.character;
+        const item=TRACKED_ITEMS.get(cache.gear)!.name.split(", ").reverse().join(" ").toLowerCase();
+        lines.push(`${name(finder)} finds and takes the ${item}.`);
+      } else lines.push(`${name(finder)} has no room for another item.`);
+    }
+    return {text:lines.join("\n\n")||"Everyone takes a moment to look around.",events,updated,elapsed,saved};
+  };
+  if(!cache || !available(state)) return result();
   const {subject,inside,interaction}=cache;
   const verb=interaction?.verb.toLowerCase()??"open";
   const use=`${verb==="cross"?"crosses":verb+"s"} the ${subject}`;
@@ -175,29 +254,29 @@ export function resolveNearby(play:CampaignPlay,resume:Resume,round:SkillCheckRo
       state.status="left";
       lines.push(`The party leaves the ${subject} alone.`);
     }
-    return result();
+    if(!looking.length || state.status==="left") return result();
   }
   for(const a of ["search","inspect"] as const){
     if(!actors(a).length) continue;
     if(!state.tried.includes(a)) state.tried.push(a);
-    remember(a);
+    record(a);
     const failed=actors(a).filter(h=>round.results.some(r=>r.playerId===h.playerId && !r.success));
     if(failed.length) lines.push(`${names(failed)} can’t tell ${a==="search"?"whether anything is out of place":"what will happen next"}.`);
   }
   const found=winners("search"),solved=winners("inspect");
   const difficulty=play.session.difficulty??DEFAULT_CAMPAIGN_DIFFICULTY;
   const spotters=found.length?found:party.filter(h=>!search.includes(h) && heroStatus(h)==="standing" &&
-    passiveTrapNotice(h,difficulty,state.pressure,advantage(h)));
+    (!looking.length || opener || tools.length || looking.includes(h)) && passiveTrapNotice(h,difficulty,state.pressure,advantage(h)));
   if(!trap && (found.length || solved.length)){
     state.status="understood";
-    remember("understood");
+    record("understood");
     lines.push(`${names(solved.length?solved:found)} can see it’s safe to ${verb} the ${subject}.`);
   }
   if(trap && (solved.length || status==="untouched" && spotters.length)){
     if(spotters.length && status==="untouched") lines.push(`${names(spotters)} ${spotters.length===1?"spots":"spot"} the danger. ${trap.sign}`);
     if(solved.length) lines.push(`${names(solved)} ${solved.length===1?"works":"work"} out the trick. ${trap.mechanism}`);
-    remember("noticed");
-    if(solved.length) remember("understood");
+    record("noticed");
+    if(solved.length) record("understood");
     if(state.status!=="understood") state.status=solved.length?"understood":"noticed";
     if(opener) lines.push(`${name(opener)} stops just in time.`);
     return result();
@@ -206,20 +285,20 @@ export function resolveNearby(play:CampaignPlay,resume:Resume,round:SkillCheckRo
   if(trap && careful && status==="understood"){
     state.status="bypassed";
     lines.push(`${name(careful)} finds a way around the trigger and ${use} safely. ${inside}`);
-    return result();
+    return result(careful);
   }
   const disarmed=winners("disarm");
   if(trap && disarmed.length){
     state.status="disarmed";
     lines.push(`${names(disarmed)} ${disarmed.length===1?"disconnects":"disconnect"} the trigger. ${inside}`);
-    return result();
+    return result(disarmed[0]);
   }
   const target=tools[0]??opener;
   if(!target) return result();
   if(!trap){
     state.status="opened";
     lines.push(`${name(target)} ${use}. ${inside}`);
-    return result();
+    return result(target);
   }
   state.status="triggered";
   const hit=explorationTrap(target,difficulty,trap.effect,state.pressure,rng);
@@ -248,5 +327,5 @@ export function resolveNearby(play:CampaignPlay,resume:Resume,round:SkillCheckRo
   }
   events.push({name:"trap_save",input:{targetId:target.id},result:{...hit,appliedDamage:damage,hp:updated?.hp??target.hp}});
   lines.push(inside);
-  return result();
+  return result(target);
 }

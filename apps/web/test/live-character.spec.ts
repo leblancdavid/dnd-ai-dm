@@ -3194,15 +3194,19 @@ test("nearby exploration shows skill names and restores the main choices after a
   const headers={authorization:`Bearer ${players[1].token}`};
   const d=(await json<TableState>(await request.get("/api/table",{headers}))).play.session.decision!;
   await openTable(page,players[0]);
-  const panel=page.locator(".decision-nearby");
-  await panel.locator("summary").click();
-  await expect(panel).toContainText("Investigation check required");
-  await expect(panel).not.toContainText("DC ");
-  await panel.getByRole("button",{name:/Look closely/}).first().click();
+  const panel=page.locator(".decision-card .decision-options");
+  await expect(page.getByText(/Explore nearby ·/)).toHaveCount(0);
+  await expect(panel.getByRole("button",{name:d.suggestions[0]})).toBeVisible();
+  await expect(panel).not.toContainText("gingerbread stall chest");
+  await expect(panel).not.toContainText("icing on the stall");
+  await panel.getByRole("button",{name:"Look around"}).click();
   await expect.poll(async()=>(await json<TableState>(await request.get("/api/table",{headers}))).play.session.decision?.nearby?.active).toBe(true);
   await json(await request.post(`/api/table/decisions/${d.id}/answer`,{headers,data:{kind:"pass"}}));
   await expect(page.getByRole("button",{name:d.suggestions[0]})).toBeVisible();
-  await expect(page.locator(".decision-nearby")).not.toContainText(d.nearby!.options[0].text);
+  await expect(panel).toContainText("Open the gingerbread stall chest");
+  await expect(panel).toContainText("Investigation check required");
+  await expect(panel).not.toContainText("DC ");
+  await expect(panel).not.toContainText(d.nearby!.options[0].text);
 });
 
 test("shared arrival narration holds the turn after a unanimous stair choice", async ({page, request}) => {
@@ -3240,6 +3244,10 @@ test("shared arrival narration holds the turn after a unanimous stair choice", a
   expect(arrival.turn.narrationMessageId).toBe(arrival.messages.at(-1)!.id);
   gate.resolve();
   await expect.poll(async ()=>(await state()).turn.mode).toBe("exploration");
+  const reminder=page.locator(".session-opening-recap").filter({hasText:"Remind me what’s happening"});
+  await expect(reminder).toHaveCount(1);
+  await reminder.locator("summary").click();
+  await expect(reminder.locator("p").first()).toHaveText(area.name);
 });
 
 test("a suspended host drops expired audio before the next turn and can replay it explicitly",async({page,request})=>{

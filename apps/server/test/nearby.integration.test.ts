@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {type SessionResponse,type TableState,type AnswerDecisionInput} from "@dnd/shared";
 
 test("nearby choices preserve the shared prompt, checks and secrets across an archive",async t=>{
-  Object.assign(process.env,{DM_MODE:"mock",LOREKEEPER_NO_LISTEN:"1",LOG_LEVEL:"silent",DB_PATH:":memory:",
+  Object.assign(process.env,{DM_MODE:"openai",OPENAI_API_KEY:"offline-test",LOREKEEPER_NO_LISTEN:"1",LOG_LEVEL:"silent",DB_PATH:":memory:",
     SCENE_IMAGE_AUTO_GENERATE:"false",PLAYTHROUGH_LOG_DIR:""});
   const network=t.mock.method(globalThis,"fetch",async()=>new Response("offline",{status:400}));
   t.mock.method(Math,"random",()=>.98);
@@ -33,16 +33,19 @@ test("nearby choices preserve the shared prompt, checks and secrets across an ar
   const d=(await view()).play.session.decision!;
   const [a,b,c]=d.waitingPlayerIds;
   const player=await view(tokens.get(a));
-  assert.ok(player.play.session.decision?.nearby?.warning);
+  assert.deepEqual(player.play.session.decision?.nearby?.options.map(o=>o.action),["look"]);
+  assert.ok(!JSON.stringify(player.play.session.decision).includes(room.cache!.subject));
   assert.ok(!JSON.stringify(player).includes(room.cache!.trap!.mechanism));
   assert.ok(!JSON.stringify(player).includes(room.details[0].finding));
   await answer(d.id,a,{kind:"explore",action:"disarm"},409);
-  await answer(d.id,a,{kind:"explore",action:"detail0"});
+  await answer(d.id,a,{kind:"explore",action:"open"},409);
+  await answer(d.id,a,{kind:"explore",action:"look"});
   await answer(d.id,b,{kind:"suggestion",index:0},409);
-  await answer(d.id,b,{kind:"explore",action:"detail0"});
+  await answer(d.id,b,{kind:"explore",action:"look"});
   await answer(d.id,c,{kind:"pass"});
   const after=await view();
   assert.equal(after.messages.at(-1)!.content.split(room.details[0].finding).length,2);
+  assert.ok(after.messages.at(-1)!.narration?.join(" ").includes(room.cache!.warning));
   const next=after.play.session.decision!;
   assert.deepEqual(next.suggestions,d.suggestions);
   await answer(next.id,a,{kind:"explore",action:"detail0"},409);
@@ -80,10 +83,28 @@ test("nearby choices preserve the shared prompt, checks and secrets across an ar
   assert.ok(split.nearby);
   assert.equal((await view(tokens.get(c))).play.session.decision?.nearby,undefined);
   await answer(split.id,c,{kind:"explore",action:"detail0"},403);
-  await answer(split.id,a,{kind:"explore",action:"detail0"});
+  await answer(split.id,a,{kind:"explore",action:"look"});
   await answer(split.id,b,{kind:"pass"});
   const local=(await view(tokens.get(a))).messages.at(-1)!;
   assert.deepEqual(local.privateTo?.sort(),[a,b].sort());
   assert.ok(!(await view(tokens.get(c))).messages.some(m=>m.id===local.id));
+  // Ordinary story inspections introduce a feature without requiring a survey.
+  const bakery=await api<SessionResponse>("/api/campaigns",undefined,{preparedAdventure:"ready-missing-christmas-star",
+    storyLanguage:"children",levelRange:{min:3,max:3},oneOffHours:1});
+  for(const name of ["Cora","Ben"]){
+    const seat=await api<SessionResponse>("/api/join",undefined,{name,code:bakery.state.campaign.joinCode});
+    await api("/api/table/characters",seat.token,{name,ancestry:"Human",className:"fighter"});
+    tokens.set(seat.state.me.id,seat.token);
+  }
+  await api("/api/table/session",bakery.token,{status:"active"});
+  const start=(await view(bakery.token)).play.session.decision!;
+  const index=start.suggestions.indexOf("Inspect the black specks");
+  assert.ok(index>=0);
+  for(const id of start.waitingPlayerIds) await answer(start.id,id,{kind:"suggestion",index});
+  await new Promise(resolve=>setImmediate(resolve));
+  const seen=await view(tokens.get(start.waitingPlayerIds[0]));
+  const narration=(await view(bakery.token)).messages.flatMap(m=>m.narration??[]).join(" ");
+  assert.match(narration,/star biscuit tin/,JSON.stringify([seen.messages.at(-1)?.content,seen.play.session.decision?.question]));
+  assert.ok(seen.play.session.decision?.nearby?.options.some(o=>o.action==="open"));
   assert.equal(network.mock.callCount(),0);
 });

@@ -254,12 +254,53 @@ mode. Check the Story, History and Stream test in `live-character.spec.ts`.
 ### Nearby exploration
 
 `nearby.ts` derives the same options for player snapshots, SSE and
-server validation. `campaign-play-view.ts` publishes action keys, labels,
-check names and the current warning to the scene. The trigger, tier, DC,
+server validation. `campaign-play-view.ts` publishes action keys, labels and
+check names to the scene. The trigger, tier, DC,
 unearned explanation and findings remain private. `sceneBlueprint` omits
 the collection. An exact custom label in open play can select a visible
 option; a paraphrase still needs adjudication. Use the buttons to guarantee
 the local path.
+
+**Narrate a feature before offering an action on it.** All stories with
+`plan.nearby` use this sequence. A prepared room alone grants no knowledge.
+For example, a bakery may have a biscuit tin in the plan. The first menu
+can offer “Look around”; an attempted `explore/open` at this point gets a
+409. There are two ways to introduce the tin:
+
+1. `index.ts` checks for a resolved inspection of an authored observation
+   in the same area. `inspectedScenery` uses the shared observation parser.
+   On a completed turn `introduceSite` adds the public line to the written
+   and spoken result. The story journal commits that message and its
+   witnesses together. Skip interrupted actions, private submissions,
+   changing scenes and combat. Never infer a reveal from partial speech.
+2. `resolveNearby` runs a voluntary **Look around** without a roll. The
+   group gets one unseen observation, the public introduction if still
+   needed, and a chance to spot danger with passive Perception. The first
+   observation can also point to an available source via `puzzleLead`.
+   Additional observations take another look. Once exhausted the survey
+   disappears. `nearby-simulation.ts` surveys before testing interaction
+   policies, using the same resolution path.
+
+`knowledge` fact `look` records the introduction. Every member of the
+acting group must have heard it before `nearbyMenu` names the object.
+Missing records in old saves allow a fresh introduction. `detail0` through
+`detail5` identify completed observations for storage and older rounds.
+They are never a list of objects to advertise on arrival. Replaying audio,
+requesting snapshots or reconnecting cannot advance discovery.
+
+`DecisionPrompt` renders local actions alongside suggestions, keeping their
+action keys and the original suggestion indices separate. A withdrawal
+choice appears once a search is underway or a result is known. For older
+library saves, `nearby.ts` projects the current area's authored site for
+unvisited rooms with legacy props and saves it on first exploration.
+Keep visited sites intact: their witnesses, checks and findings refer to
+the saved objects. See the roof regression in `nearby.test.ts`.
+
+`storyReminder` removes a repeated fact when the latest visible passage
+starts with it and adds a reaction. Filter by audience before comparing
+lines. `TableView` must give the reminder and the story stream distinct
+React keys; otherwise toggling narration can leave stale reminders mounted.
+The shared arrival test in `live-character.spec.ts` checks the host view.
 
 The first substantive choice determines whether the group explores nearby
 or answers the main prompt. During exploration, the other leaders can join,
@@ -285,7 +326,11 @@ spent for everyone. Use the exact authored area name for a split scene.
 
 `progress.nearby` stores the first visit's tier and armed flag, observations,
 attempts and outcomes. `commitPlayUpdate` saves the result, roll and any
-HP or clock changes together. Shared speech holds the next turn. Verify
+HP, inventory or clock changes together. A site with `gear` gives one
+tracked item to the first successful interactor or the hero who set it
+off. `changeInventory` operates on the post-save character; using the
+original character would restore lost HP. Terminal site status prevents
+another award, including after import. Shared speech holds the next turn. Verify
 with `nearby.integration.test.ts` (including a partial-roll backup and a
 split group) and `nearby.test.ts`. The [authoring guide](scenario-framework.md#optional-discoveries-and-traps)
 describes the family table rules.

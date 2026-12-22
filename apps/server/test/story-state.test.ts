@@ -3567,6 +3567,18 @@ test("a move requires a local mechanism, matching player selection and prepared 
   assert.match(puzzlePlanError(prepared)!, /evidence/);
 });
 
+test("a reminder reads a fact once when the latest passage extends it", () => {
+  const { play, plan } = fixture();
+  const view = { location: plan.areas[0].name, witnesses: ["a"] };
+  const fact = "A rope hangs from the pier.";
+  const passage = `${fact} Its end dips into the water.`;
+  play.narrative = rememberScene(undefined, view, passage, { fact });
+  const lines = storyReminder(play, "a", false);
+  assert.ok(lines.includes(passage));
+  assert.ok(!lines.includes(fact));
+  assert.ok(!storyReminder(play, "b", false).includes(passage));
+});
+
 test("host read-aloud uses the current roster, stale facts disappear from scene recall", () => {
   const { play, plan } = fixture();
   const view = { location: plan.areas[0].name, witnesses: ["b"] };

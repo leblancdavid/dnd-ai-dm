@@ -1,0 +1,153 @@
+import type { CampaignPlan } from "@dnd/shared";
+import { caches, type Detail } from "./nearby";
+
+type Room = NonNullable<CampaignPlan["nearby"]>[number];
+type Cache = NonNullable<Room["cache"]>;
+const [pellets, net, bell, powder, mallet] = caches.map(c => c.trap!);
+const ribbons = { ...net, sign: "A tug on the lid makes the ribbon overhead twitch.",
+  bypass: "Tie off the ribbon before lifting the lid" };
+
+function site(trap: NonNullable<Cache["trap"]>, subject: string, warning: string, inside: string,
+  [detail, finding]: Detail, searchLabel: string, interaction?: Cache["interaction"]): Omit<Room, "areaId"> {
+  return { details: [{ subject: detail, finding }], cache: { subject, warning, inside, trap, searchLabel, ...(interaction && { interaction }) } };
+}
+
+// Public area names from the authored plans. Only the mechanism is reusable;
+// the introduction, discovery and ordinary observation belong to the place.
+const sites = new Map<string, Omit<Room, "areaId">>([
+  ["Hollybrook Bakery", site(powder, "star biscuit tin", "Flour dusts the lid of a star biscuit tin beside the window.",
+    "A row of tiny stars lies under a piece of paper marked ‘For the sleigh mice’.",
+    ["copper pans", "In the curve of the biggest pan you catch a flash of red on the swinging iron hook. It’s too small to see clearly from here."],
+    "Look for marks in the flour by the window")],
+  ["Chimney Walk", site({
+    effect: "impact", sign: "The edge of the cover touches a slab of hard snow.",
+    mechanism: "Lifting the cover will send a shelf of packed snow sliding down the tiles.",
+    bypass: "Brush the snow off the tiles first", release: "A sheet of packed snow slides down the roof.",
+    miss: "A chunk of ice strikes a shoulder."
+  }, "chimney cover", "A trail of soot runs under a loose chimney cover. A glint of metal shows through the gap.",
+    "A sweep left a little steel mirror here for checking the flue. It reflects the lights of the bakery below.",
+    ["soot on the roof tiles", "The wind has blown the soot into dark fans. Each gust scatters the tips across the snow."],
+    "Follow the soot trail along the roof", { verb: "Lift", part: "sooty rim of the chimney cover" })],
+  ["Hearth Workshop", site(mallet, "spring case", "A brass spring pokes out of a case on the workbench.",
+    "The coils are sorted by size, from a horse’s knee down to a sparrow’s toe.",
+    ["pine shavings", "Fine curls of pine have caught in the runners of the rocking horse."], "Listen for movement on the workbench")],
+  ["Caboose", site(bell, "conductor’s box", "A conductor’s box rattles in time with the wheels.",
+    "A stack of punched tickets records a whole winter of midnight journeys.",
+    ["frost on the carriage window", "A patch has been rubbed clear at the height of the broken coupling. Someone was watching it from inside."], "Listen for the source of the rattle")],
+  ["Parcel Siding", site(ribbons, "parcel crate", "Lengths of ribbon run from a parcel crate to the sorting rack.",
+    "Every parcel bears the same address, each in a different child’s hand.",
+    ["tracks by the sorting rack", "Two narrow wheel marks end where the porters turn their carts."], "Trace the ribbons up to the sorting rack")],
+  ["Summit Points", site(mallet, "railway tool case", "A railway tool case rests beside the points.",
+    "The spanners are still warm from the engine room.",
+    ["snow between the rails", "The rails hum gently enough to make the snow dance."], "Check the snow around the railway tools")],
+  ["Fair Square", site(pellets, "gingerbread stall chest", "A gingerbread stall has a chest with little dents in its lid.",
+    "A tray of spare gingerbread boots sits in neat rows, all left feet.",
+    ["icing on the stall", "Tiny fingers have scooped out the icing between the painted letters."], "Look for more dents around the stall")],
+  ["Sugar Arcade", site(powder, "icing sugar tin", "A dusting of sugar surrounds a tin under the arcade.",
+    "A little wooden spoon is worn smooth from stirring icing.",
+    ["sugar crystals", "Each crystal breaks the lantern light into a tiny rainbow."], "Look for tracks in the spilled sugar")],
+  ["Fair Hall", site(ribbons, "prize hamper", "A ribbon from the prize hamper runs up to the bunting.",
+    "The blue rosette is for ‘Most Expressive Biscuit’.",
+    ["judges’ table", "There are more crumbs on the scorecards than scores."], "Follow the prize ribbon up to the bunting")],
+  ["Choir Loft", site(powder, "choir robe chest", "White dust lines the lid of the choir robe chest.",
+    "A small robe has been let out at the hem three winters running.",
+    ["choir benches", "A sprinkling of fine paper scrapings lies just below the song sheet."], "Look for fingerprints in the white dust")],
+  ["Memorial Walk", site(bell, "memorial lantern box", "A lantern box beside the memorial gives a faint tick.",
+    "Each candle has a name scratched into the wax.",
+    ["stone wreath", "Someone has tucked real holly among the carved leaves."], "Listen for the ticking by the memorial")],
+  ["Horn Tower", site(mallet, "horn repair kit", "A repair kit engraved with a horn sits by the stair.",
+    "The polishing cloth is green with tarnish.",
+    ["tower stones", "A low note lingers in the joints between the stones."], "Search the stair for loose tools")],
+  ["Radio Hut", site(bell, "radio parts box", "A parts box beside the radio ticks between bursts of static.",
+    "The spare valves are wrapped in old weather reports.",
+    ["radio dial", "The needle stays perfectly still during the low rumbling sound. Something outside the hut is making it."], "Listen between bursts of static")],
+  ["Feed Gallery", site(powder, "oat bin", "Oat dust is heaped along the rim of a feed bin.",
+    "There are carrot slices buried under the oats.",
+    ["tooth marks on the rail", "One reindeer has left a perfect gap where a front tooth should be."], "Check the oat dust for marks")],
+  ["Cloud Runway", site(ribbons, "harness trunk", "A harness trunk trails red ribbons up to a hitching post.",
+    "Each harness has a different pattern of bells.",
+    ["hoof marks", "The last pair of marks barely dents the cloud."], "Trace the ribbons to the hitching post")],
+  ["Valley Market", site(pellets, "fruit merchant’s chest", "A chest beneath a market stall bears a painted apple.",
+    "Wrinkled winter apples rest in nests of straw.",
+    ["frozen fruit scales", "The icicles on the side facing the gift are dripping. The others are frozen solid."], "Peer under the fruit stall")],
+  ["Apple Walk", site(mallet, "pruning kit", "A pruning kit lies among the roots of an apple tree.",
+    "The blades smell of fresh apple wood.",
+    ["apple buds", "A sliver of green shows through the brown scales of each bud."], "Search among the apple tree roots")],
+  ["Orchard Hearth", site(powder, "ash bin", "A fine layer of grey dust coats the ash bin by the hearth.",
+    "Apple pips lie among the cold ashes.",
+    ["hearth bricks", "The bricks still hold enough warmth to melt a snowflake."], "Look for disturbances in the grey dust")],
+  ["Market Square", site(bell, "market till", "A tiny brass till sits crooked on a market stall.",
+    "The coins are so thin that light shines through them.",
+    ["market awning", "Every hanging tassel leans to the left, even though there’s no wind."], "Peer beneath the tilted till")],
+  ["Glass Arcade", site(pellets, "glass merchant’s chest", "A padded chest stands beneath the glass arches.",
+    "A dozen glass snowflakes rest on velvet, each a different shape.",
+    ["reflections in the arches", "Each arch shows the square from a slightly different angle."], "Look for glass splinters near the chest")],
+  ["Seal Room", site(mallet, "engraver’s case", "A case of engraving tools bears a wax seal.",
+    "The smallest stamp would fit on a grain of rice.",
+    ["wax drips", "The wax has cooled into ridges as fine as a fingerprint."], "Look for cracks in the wax seal")],
+  ["River Inn", site(bell, "ferryman’s cashbox", "A brass cashbox on the inn counter is marked ‘Fares’. Something inside slides about like a handful of coins.",
+    "A folded fare list says that ducks travel free.",
+    ["water marks on the door", "In the bar mirror the water marks are a handspan higher than they are on the door."], "Search the inn counter for loose coins")],
+  ["Candle Walk", site(powder, "wick tin", "A tin of candle wicks sits in a ring of white dust.",
+    "The wicks are braided in pairs for the longest nights.",
+    ["wax on the riverbank", "Coloured drops of wax have cooled around the pebbles."], "Check the ring of dust for gaps")],
+  ["Ferry Pier", site(mallet, "boat repair chest", "A chest of boat tools rests against a mooring post.",
+    "There’s a carved wooden duck among the spare oarlocks.",
+    ["mooring ropes", "Years of changing tides have polished the post beneath each loop."], "Look behind the mooring post")],
+  ["Toy Workshop", site(mallet, "toy maker’s case", "A toy maker’s case rattles on the bench.",
+    "A set of wooden teeth grins up from a bed of felt.",
+    ["wood scraps", "Tiny paired grooves cut across the shavings and disappear into the soot."], "Listen for rattling on the bench")],
+  ["Ribbon Walk", site(ribbons, "ribbon hamper", "Red ribbon stretches from a hamper to the rail overhead.",
+    "Short lengths of ribbon are tied into practice bows.",
+    ["frayed ribbon ends", "Pairs of tiny tooth marks run across the cut ends."], "Follow the red ribbon up to the rail")],
+  ["Packing Room", site(pellets, "shipping crate", "A shipping crate with a dented lid stands among the parcels.",
+    "Hollows in the straw are shaped like little soldiers.",
+    ["wrapping paper", "A parade of printed toys marches from one sheet to the next."], "Check the parcels for matching dents")],
+  ["Tile Walk", site(mallet, "tiler’s case", "A tiler’s case rests on a stack of spare tiles.",
+    "The samples show every shade the glaze turns in the kiln.",
+    ["grout between the tiles", "A small bird walked here before the grout set."], "Look between the stacked tiles")],
+  ["Echo Gallery", site(bell, "tuning fork box", "A box of tuning forks hums with the echoes.",
+    "Two forks share a velvet slot. One is a little shorter than its twin.",
+    ["curved ceiling", "The curve carries the sound of a whisper from one end of the gallery to the other."], "Listen for the hum beneath the echoes")],
+  ["Clock Room", site(pellets, "clockmaker’s chest", "A chest with a clock face painted on its lid ticks softly.",
+    "A pocket watch inside runs backwards.",
+    ["brass filings", "The curls of brass are thinner than a hair."], "Listen for a change in the ticking")],
+  ["Switch Hall", site(mallet, "electrician’s case", "A case of insulated tools sits beside the wall.",
+    "Every handle is wrapped in a different colour of cloth.",
+    ["copper wiring", "The copper shines where it bends around the corners."], "Look for loose wires by the tools")],
+  ["Cookie Square", site(powder, "cake stall tin", "Sugar dusts a tin at the cake stall.",
+    "The last cake has a tiny sugar tower on top.",
+    ["tree ornaments", "Each ornament is a real cookie varnished to last the winter."], "Look for prints in the spilled sugar")],
+  ["Toy Shop", site(pellets, "toy chest", "A few small dents mark the painted lid of a toy chest.",
+    "A wooden dragon lies inside, one wing still unpainted.",
+    ["toy goose’s feet", "The orange paint has worn off the tips of its toes."], "Look for chips of paint beside the chest")],
+  ["Star Tower", site(bell, "clock oil box", "A box of clock oil bottles rattles beside the stair.",
+    "One bottle has a spout as fine as a needle.",
+    ["stair rail", "Years of hands have worn the rail to a golden shine."], "Listen for rattling beside the stair")],
+  ["Guild Courtyard", site(bell, "guild dispatch box", "A brass dispatch box bears the glassmakers’ crest.",
+    "Receipts for river sand are filed by the colour of the glass it makes.",
+    ["glass bead", "A bubble inside the bead turns the whole quay upside down."], "Look for scratches around the guild crest")],
+  ["Guildhall", site(pellets, "sample chest", "A padded sample chest has a lid inset with blue glass.",
+    "An apprentice’s first glass, crooked but intact, rests in the lining.",
+    ["glassmakers’ crest", "The crest is made of slivers of glass fused edge to edge."], "Peer through the blue glass")],
+  ["Founder's Workshop", site(mallet, "glassblower’s tool case", "Fine grooves mark the bench in front of a tool case.",
+    "The handles have been worn smooth by generations of glassblowers.",
+    ["clay handprint", "A small handprint in the clay holds a pool of blue glass, smooth as a pond."], "Trace the grooves across the bench")],
+]);
+
+// One physical item per site, independent of whether the mechanism is armed.
+const gear = new Map<string, NonNullable<Cache["gear"]>>([
+  ["Chimney Walk","equipment:mirror-steel"], ["Parcel Siding","equipment:healers-kit"],
+  ["Fair Hall","equipment:healers-kit"], ["Memorial Walk","equipment:tinderbox"],
+  ["Cloud Runway","equipment:healers-kit"], ["Apple Walk","equipment:healers-kit"],
+  ["Seal Room","equipment:thieves-tools"], ["Candle Walk","equipment:tinderbox"],
+  ["Toy Workshop","equipment:thieves-tools"], ["Toy Shop","equipment:mirror-steel"],
+  ["Founder's Workshop","equipment:thieves-tools"],
+]);
+
+export function sceneSite(areaId: string, name: string, rank: number): Room | undefined {
+  const entry = sites.get(name);
+  if (!entry) return;
+  const item=gear.get(name);
+  return structuredClone({ areaId, details: entry.details, cache: { ...entry.cache!, rank, ...(item && {gear:item}) } });
+}
