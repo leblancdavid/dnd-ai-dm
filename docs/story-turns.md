@@ -440,8 +440,11 @@ An optional `prep.mission` on a prepared finale supplies a public goal,
 three possible Use Object actions and three private ending passages.
 Keep the last three out of the encounter layout, tool announcements and
 player state. `battleWarning` uses the same `rescueDeadline` as initiative.
-Only the actual starting position determines the saved clock. The guard
-rail from a solved final puzzle grants half cover and one extra round;
+For new flexible plans, `mission.rosterLevel` selects the prepared
+opposition's level table. Party size, difficulty and the actual starting
+position determine the saved clock within that table. Older missions
+without this field use their existing deadlines. The guard rail from
+a solved final puzzle grants half cover and one extra round;
 paying the bypass price forfeits both.
 
 `missionField` checks a second policy against the chosen opponents and

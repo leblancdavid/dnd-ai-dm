@@ -148,6 +148,7 @@ function instantiate({scenario:source,rosters}:Pick<Definition,"scenario"|"roste
       return [...keys];
     };
     e.monsterKeys=roster(min);
+    if(flexible && e.prep.mission) e.prep.mission.rosterLevel=input.levelRange.min;
     e.prep.partyVariants=Array.from({length:max-min},(_,i)=>({players:min+i+1,monsterKeys:roster(min+i+1)}));
     if(flexible && input.levelRange.min===3 && scenario.blueprint.mainStory.climax?.encounterIndex===index) {
       const options=Array.from({length:max-min+1},(_,i)=>min+i).flatMap(players=>

@@ -277,7 +277,9 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
       expectedBattle=r.transitions.map(t=>`${t.reaction ? "As the reaction resolves" : `During ${t.actor}’s turn`}, ${t.target} ${t.after ? "regains consciousness" : "falls"}.`);
       // The journal speaks the briefing before any exchanges. Rebuild each
       // task from the initial layout and a legal hero turn, in spoken order.
-      const layout=r.missionStart;
+      // Release and game verification may both replay the same journal.
+      // Completing a task here must not mutate the second replay's start.
+      const layout=r.missionStart && structuredClone(r.missionStart);
       const goal=r.encounterIndex===start.encounters?.at(-1) ? start.missionGoal : undefined;
       if(goal!==layout?.mission?.goal) return;
       const brief=missionBrief({layout,round:1});
@@ -484,6 +486,10 @@ export function storyReport(logs:string[]) {
   const games=new Set<string>();
   const sessions:Session[]=[];
   const runs:z.infer<typeof summary>[] = [];
+  // Include unfinished rescue attempts. Only a verified ending with the
+  // matching finale receipt can add a success to this denominator.
+  const missionStarts:string[]=[];
+  const fullSuccesses:string[]=[];
   const reviews:z.infer<typeof review>[] = [];
   const endingReviews=new Map<string,z.infer<typeof review>[]>();
   const battles:{difficulty:string;rating:string;won:boolean;firstRoundWin:boolean;observed:number;unable:number;
@@ -538,6 +544,7 @@ export function storyReport(logs:string[]) {
       // A child can die before writing its summary. Count the attempt once,
       // including legacy logs that begin with a turn instead of a start row.
       if (row.start || !started && (row.beat || row.termination)) {
+        if(row.start?.missionGoal) missionStarts.push(row.start.difficulty ?? "unrecorded");
         diagnosis=undefined;
         adventures++;
         started=true;
@@ -696,6 +703,11 @@ export function storyReport(logs:string[]) {
           calibration.push({runId:row.runId,differences,severeDisagreement:severe(audit)!==severe(second)});
         }
         const game=verified ?? verifiedTrace(events,run,"game");
+        const start=events?.[0]?.start;
+        if(game && !games.has(game.id) && start?.missionGoal && run.termination==="completed" &&
+          row.battleWon===true && events?.some(e=>e.battle==="victory" && e.encounterIndex===start.encounters?.at(-1) &&
+            e.objective?.result==="saved" && e.objective.subject===start.missionGoal))
+          fullSuccesses.push(start.difficulty ?? "unrecorded");
         const reasons=new Set<string>();
         if (!run.reachedEnding) reasons.add("unfinished");
         if (!game || run.termination==="defeat" && row.battleWon!==false ||
@@ -846,7 +858,10 @@ export function storyReport(logs:string[]) {
       const closeWins=wins.filter(f=>f.rating==="close").length;
       const victoryTarget=difficulty==="unrecorded" ? null : victoryTargets[difficulty];
       const victoryShareOfDecided=ratio(victories,victories+defeats);
-      return group.length ? [{difficulty,summaries:group.length,victories,defeats,
+      const rescueStarts=missionStarts.filter(d=>d===difficulty).length;
+      const fullAdventureSuccesses=fullSuccesses.filter(d=>d===difficulty).length;
+      return group.length || rescueStarts ? [{difficulty,summaries:group.length,victories,defeats,
+        rescueStarts,fullAdventureSuccesses,fullSuccessRate:ratio(fullAdventureSuccesses,rescueStarts),
         victoryTarget,victoryShareOfDecided,
         ratedBattleWins:wins.length,closeWins,closeShareOfWins:ratio(closeWins,wins.length),
         missionWins:Object.fromEntries(["saved","partial","lost"].map(result=>[result,wins.filter(f=>f.objective===result).length])),

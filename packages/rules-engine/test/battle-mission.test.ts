@@ -1,6 +1,6 @@
 import { expect,it } from "vitest";
 import { BattleMissionSchema, EncounterLayoutSchema } from "@dnd/shared";
-import { encounterLayout, missionBrief, missionLayout, missionProgress, taskInTime } from "../src/index";
+import { encounterLayout, missionBrief, missionLayout, missionProgress, rescueDeadline, taskInTime } from "../src/index";
 
 const mission=BattleMissionSchema.parse({goal:"Keep the ferry afloat",
   actions:["Plug the leak","Bail the water","Secure the line"],
@@ -18,6 +18,25 @@ it("scores timely victories, partial rescues and expired clocks separately",()=>
   }
   expect(base.mission).toBeUndefined();
   expect(missionProgress({layout:base,round:1})).toBeUndefined();
+});
+
+it("uses the prepared roster clock, honors cover and keeps legacy mission deadlines",()=>{
+  for(const level of [2,3,4,5]) for(let n=2;n<=8;n++){
+    const deadlines=(["story","standard","challenging"] as const).map(d=>{
+      const base=rescueDeadline(n,d,false,level);
+      expect(rescueDeadline(n,d,true,level)).toBe(base+1);
+      expect(base).toBeGreaterThanOrEqual(2);
+      expect(base).toBeLessThanOrEqual(9);
+      return base;
+    });
+    expect(deadlines[0]).toBeGreaterThanOrEqual(deadlines[1]);
+    expect(deadlines[1]).toBeGreaterThanOrEqual(deadlines[2]);
+  }
+  const field=encounterLayout("close-quarters");
+  const calibrated=BattleMissionSchema.parse({...mission,rosterLevel:3});
+  expect(missionLayout(field,mission,7,"standard",false).mission?.byRound).toBe(4);
+  expect(missionLayout(field,calibrated,7,"standard",true).mission?.byRound).toBe(3);
+  expect(missionLayout(field,calibrated,7,"standard",false).mission?.byRound).toBe(3);
 });
 
 it("keeps the earned cover round and completed rescues across a reload",()=>{

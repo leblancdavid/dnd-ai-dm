@@ -1,5 +1,11 @@
 import { EncounterAftermathSchema, type ChatMessage } from "@dnd/shared";
 
+const rescueOutcome = {
+  saved: "Full rescue!",
+  partial: "Partial rescue. You saved what you could.",
+  lost: "Too late for the rescue. You can still choose how the story ends.",
+};
+
 export function latestEncounterAftermath(messages: ChatMessage[]) {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
@@ -10,6 +16,7 @@ export function latestEncounterAftermath(messages: ChatMessage[]) {
     const aftermath = result.success ? result.data : legacyOutcome ? {
       outcome: legacyOutcome === "Combat ends" ? "ended" : legacyOutcome.toLowerCase(),
       downedHeroes: [],
+      mission: undefined,
     } : undefined;
     if (aftermath) {
       const loot = message.toolEvents.find(({ name }) => name === "encounter_loot")?.result;
@@ -36,6 +43,9 @@ export default function EncounterAftermath({ result, question, injured, onSuppli
     <section className="encounter-aftermath" aria-label="Encounter aftermath">
       <p className="eyebrow">Encounter aftermath</p>
       <h2>{title}</h2>
+      {result.outcome === "victory" && result.mission && <p>
+        <strong>{result.mission.subject}:</strong> {rescueOutcome[result.mission.result]}
+      </p>}
       {result.downedHeroes.length > 0 && <p>
         <strong>{result.outcome === "retreat" ? "Down when the party retreated:" : "Down when combat ended:"}</strong> {result.downedHeroes.join(", ")}
       </p>}

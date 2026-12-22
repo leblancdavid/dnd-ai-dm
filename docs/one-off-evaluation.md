@@ -217,6 +217,16 @@ offline; the scores above remain those of the frozen revision.
 
 ### Patrol and finale together
 
+### Evaluation 22: full adventure success
+
+The [rescue balance comparison](framework-evaluation.md#rescue-balance)
+uses separate seeds for tuning and validation. Compare the `fullSuccess`
+flag across all starts. Keep `outcome` and `finale.objective.result` to
+distinguish a battle defeat, a pause and a missed rescue. A `saved` grade
+on a won fight is full success for this route benchmark. The full story
+report also checks the ending. Version 21 numbers below predate the new
+clocks, so rerunning those commands measures the current rules.
+
 ### Evaluation 21: victory and rescue
 
 The nine ready adventures now have timed rescues. Keep version 21
@@ -1496,10 +1506,19 @@ turn can leave an earlier valid receipt intact. This measures disposition,
 not whether the adjudication was fair. The full matrix test in
 `story-report.test.ts` covers a failed independent listener and forged proof.
 
-Compare `metrics.byDifficulty[].victoryShareOfDecided` with `victoryTarget`
-over representative parties and independent seeds. The initial adventure
-victory ranges are Story 95–100%, Standard 80–90%, Challenging 65–80%.
-Only completed victories and confirmed defeats enter this ratio. Inspect
+Compare `metrics.byDifficulty[].fullSuccessRate` with `victoryTarget` for
+adventures with rescue missions over representative parties and fresh seeds.
+The targets are Story 95–100%, Standard 80–90% and Challenging 65–80%.
+`rescueStarts` includes unfinished attempts with an announced mission.
+`fullAdventureSuccesses` requires a verified completed ending and a won
+finale with a matching full rescue receipt. No recorded mission starts
+means a null rate. Evaluation version 22 uses roster-specific deadlines
+for new flexible missions. Keep earlier runs separate. The offline route
+CLI's `fullSuccess` checks the battle and rescue only; it cannot verify a
+spoken ending. Compare with `--protect` to see the benefit of rescue tasks.
+
+`victoryShareOfDecided` still compares completed victories and confirmed
+defeats, including victories with partial or missed rescues. Inspect
 `otherOrIncomplete` and `missingSummaries` alongside it. The ranges guide
 balancing; they never change a session grade or force a combat outcome.
 

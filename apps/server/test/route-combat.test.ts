@@ -9,6 +9,22 @@ import { startCombat } from "@dnd/rules-engine";
 import { recoveryReminder } from "../src/story-roster";
 import {simulatePatrolHealing} from "../src/combat-simulation";
 
+test("a won fight can lose the rescue; spending actions can save it against the same foes",async()=>{
+  const {plan}=await generateScenario(NewCampaignSchema.parse({preparedAdventure:"ready-gingerbread-uprising",
+    oneOffHours:4,storyLanguage:"children",partyRange:{min:2,max:8},levelRange:{min:3,max:3}}));
+  const heroes=benchmarkParty(8,3,BENCHMARK_PARTY);
+  const run=(protect:boolean)=>routeCombat(plan,heroes,"challenging",81084,false,true,true,false,protect).finale;
+  const attack=run(false),protect=run(true);
+  assert.equal(attack?.outcome,"victory");
+  assert.equal(attack?.objective?.result,"lost");
+  assert.equal(protect?.outcome,"victory");
+  assert.deepEqual(protect?.roster,attack?.roster);
+  assert.equal(protect?.objective?.byRound,attack?.objective?.byRound);
+  assert.equal(protect?.objective?.done,3);
+  assert.ok(protect && protect.rounds>protect.objective!.byRound);
+  assert.equal(protect?.objective?.result,"saved");
+});
+
 test("trap damage alone cannot buy easier opponents; unsupported party sizes fail early",async()=>{
   const {plan}=await generateScenario(NewCampaignSchema.parse({preparedAdventure:"ready-last-carol-at-frostgate",
     oneOffHours:4,storyLanguage:"children",partyRange:{min:6,max:8},levelRange:{min:3,max:3}}));

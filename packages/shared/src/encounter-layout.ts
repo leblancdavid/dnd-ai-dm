@@ -30,6 +30,8 @@ const taskText=z.string().trim().min(3).max(80);
 const consequence=z.string().trim().min(5).max(140);
 export const BattleMissionSchema=z.object({
   goal:taskText,
+  // Only prepared close-quarters rosters opt into the calibrated clocks.
+  rosterLevel:z.number().int().min(2).max(5).optional(),
   actions:z.tuple([taskText,taskText,taskText]),
   saved:consequence,partial:consequence,lost:consequence,
 }).refine(m=>new Set(m.actions).size===3,"Choose three distinct rescue actions.");

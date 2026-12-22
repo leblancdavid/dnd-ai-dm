@@ -330,8 +330,15 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
   rescue.slice(0,-1).forEach((r,i)=>r.ordinal=i);
   const rescued=()=>storyReport([rescue.map(r=>JSON.stringify(r)).join("\n")]).metrics.verifiedGameEndings;
   assert.equal(rescued(),1);
+  const success=()=>storyReport([rescue.map(r=>JSON.stringify(r)).join("\n"),JSON.stringify(rescue[0])])
+    .metrics.byDifficulty.find(g=>g.rescueStarts)!;
+  assert.equal(success().fullSuccessRate,.5);
+  const withoutReview=rescue.filter(r=>!r.review);
+  const gameOnly=withoutReview.map((r,ordinal)=>JSON.stringify({...r,ordinal})).join("\n");
+  assert.equal(storyReport([gameOnly]).metrics.byDifficulty.find(g=>g.rescueStarts)?.fullSuccessRate,1);
   battle.rescues[0].round=2;
   assert.equal(rescued(),0);
+  assert.equal(success().fullSuccessRate,0);
   battle.rescues[0].round=1;
   rescue[index+1].speech.content="Fight!";
   assert.equal(rescued(),0);

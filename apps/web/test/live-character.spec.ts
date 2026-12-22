@@ -2457,6 +2457,27 @@ test(`a Hunter continues ${mode} against a different enemy after reload`, async 
 });
 }
 
+test("a missed rescue leaves a battle victory and a way to continue",async({page,request})=>{
+  const host=await json<SessionResponse>(await request.post("/api/campaigns",{data:{setting:"Harbor",tone:"heroic"}}));
+  const headers={authorization:`Bearer ${host.token}`};
+  await json(await request.patch("/api/table/session",{headers,data:{status:"active"}}));
+  const backup=await json<Record<string,unknown>>(await request.get("/api/table/export",{headers}));
+  const messages=[{id:"late",campaignId:host.state.campaign.id,role:"assistant",authorId:null,
+    authorName:"Dungeon Master",content:"**Victory.** No enemies remain in the fight.",createdAt:new Date().toISOString(),
+    toolEvents:[{name:"encounter_aftermath",input:{},result:{outcome:"victory",downedHeroes:[],
+      mission:{subject:"Save the ferry",result:"lost"}}}]}];
+  const copy=await json<SessionResponse>(await request.post("/api/campaigns/import",{data:{...backup,messages}}));
+  const player=await json<SessionResponse>(await request.post("/api/join",{data:{name:"Ada",code:copy.state.campaign.joinCode}}));
+  await json(await request.post("/api/table/characters",{headers:{authorization:`Bearer ${player.token}`},
+    data:{name:"Ada",className:"fighter",ancestry:"Human"}}));
+  await openTable(page,player);
+  const panel=page.getByRole("region",{name:"Encounter aftermath"});
+  await expect(panel.getByRole("heading",{name:"Victory"})).toBeVisible();
+  await expect(panel).toContainText("Save the ferry: Too late for the rescue.");
+  await panel.getByRole("button",{name:"Continue the story"}).click();
+  await expect(panel).toHaveCount(0);
+});
+
 test("a rescue action survives import and reload and costs the hero an action", async ({page,request})=>{
   const state=await openSavedCombat(page,request,"paladin",combat=>{
     const layout=encounterLayout("close-quarters");

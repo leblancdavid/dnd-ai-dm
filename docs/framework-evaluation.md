@@ -1,16 +1,17 @@
-# Prepared adventure evaluation at `9b81194`
+# Prepared adventure evaluation
 
 Offline tests of the nine flexible Christmas stories. No paid narration,
 private playthroughs or live campaign data. The figures below measure
-different things; don't combine them into a single pass rate.
+different things; don't combine them into a single pass rate. The original
+baseline is `9b81194`. See [rescue balance](#rescue-balance) for the new clocks.
 
 **Decision:** Keep the optional interaction and combat safety checks.
 For the next family rehearsal, start at level 3 with a balanced party.
 Track victory, full rescue and whether every hero survived separately.
 The largest gaps are repeated descriptions, passive detection at eight
-seats and the near-certainty of winning once a party skips the patrol.
+seats and the limited variety of battlefield layouts.
 
-Before changing balance, ask a group to explain each puzzle in their own
+During playtesting, ask a group to explain each puzzle in their own
 words and predict the consequence of a mistake. Record hint requests,
 turns spent repeating an action, who spoke or acted, and total minutes
 including detours. Test the same group on a second story to check how
@@ -163,7 +164,98 @@ patrol, seed 56361), down from 25/162. Rescue grades differed in 0/162,
 down from 4/162. This checks recovery and opponent selection; victory
 rates still exceed Standard and Challenging targets.
 
-## Combat and rescue
+## Rescue balance
+
+Full success requires a battle victory and a full rescue. The denominator
+includes every start, even a safety refusal or a recovery pause. Report
+partial and missed rescues separately. A hero death is tracked independently.
+Route simulations stop at the battle; the story report additionally needs
+a verified completed ending. Neither measures how much fun failure was.
+
+In a separate check of six to eight level-three heroes with earned cover,
+all 216 routes passed live roster review and won every fight taken. No
+hero died; every hero acted in 215 of the 216 finales. The three groups
+each had 72 starts:
+
+| Difficulty | Target | Full success | Partial rescue | Missed rescue |
+| --- | ---: | ---: | ---: | ---: |
+| Story | 95–100% | 72 (100%) | 0 | 0 |
+| Standard | 80–90% | 61 (84.7%) | 6 | 5 |
+| Challenging | 65–80% | 55 (76.4%) | 9 | 8 |
+
+These are aggregate targets. The eight-seat subset had 18/24 full
+successes on both Standard and Challenging. The separate task safety
+review can allow three rescue actions. The ordinary policy focuses attacks. A group that
+uses the objects can do better. Small samples and whole-round deadlines
+limit how closely individual configurations can match the bands.
+
+After fixing the deadlines, two fresh samples covered levels 2–5 and
+sizes 2–8. Each difficulty fell inside its target in both samples and
+at each level when pooling sizes. The fresh-party sample used reviewed
+opponents. The varied-route sample stress-tested base rosters without
+review. Counts of deaths below are starts with at least one death.
+
+| Sample | Difficulty | Starts | Battle victories | Full success | Partial | Missed | With death |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fresh | Story | 2,800 | 2,800 | 2,765 (98.8%) | 20 | 15 | 2 |
+| Fresh | Standard | 2,800 | 2,798 | 2,472 (88.3%) | 197 | 129 | 11 |
+| Fresh | Challenging | 2,800 | 2,797 | 2,190 (78.2%) | 338 | 269 | 17 |
+| Varied | Story | 2,016 | 2,008 | 1,969 (97.7%) | 22 | 17 | 4 |
+| Varied | Standard | 2,016 | 1,997 | 1,661 (82.4%) | 166 | 170 | 22 |
+| Varied | Challenging | 2,016 | 1,980 | 1,396 (69.2%) | 301 | 283 | 39 |
+
+The varied routes included 43 recovery pauses, five patrol casualties
+and 15 defeats. For six to eight seats, full success rates in order of
+increasing difficulty were 99.9%, 83.3% and 72.9% on varied routes and
+99.8%, 88.9% and 81.3% on fresh starts. That last rate is slightly above
+target. Keep the extra round earned by solving the puzzle. Roster review
+limits risk; it cannot guarantee survival.
+
+To isolate a tactical choice, run the level-three, eight-player Gingerbread
+finale at seed 81084 on Challenging with cover, review and no patrol.
+Focusing attacks won in round six but lost the rescue. With `--protect`,
+heroes spent three actions on the band, won in round five and saved it
+despite the round-four deadline.
+The foes and deadline were the same. Different actions change which rolls
+are used. See `route-combat.test.ts` for the paired example. The ending
+tests in `one-off-framework.test.ts` cover all three grades and protect
+unwitnessed details. In a family rehearsal ask what the party would try
+differently and whether the setback gave them a story worth retelling.
+
+### Reproduction
+
+Use four-hour plans with `partyRange:{min:2,max:8}` and `benchmarkParty`
+cycling fighter, cleric, rogue, wizard. Pair the three difficulties.
+Leave Medicine and dedicated rescue actions off for the ordinary comparison.
+Each difficulty uses the same seed for a given configuration. Use these
+samples separately. The last adjustment replayed three affected
+configurations on the same seeds, so these are calibration results:
+
+* Fresh parties: for each level 2–5 and size 2–8 with and without cover,
+  take the `routeCombat` reviewed direct finale roster from Midnight Sleigh
+  Express. Freeze it only for identical starting conditions. Use
+  `simulateBattle` with average tactics, close quarters, one monster per
+  roster entry, the chosen cover and `missionLayout` with tasks off.
+  Read `missionProgress` at victory. Run 100 seeds starting at
+  `900000 + 10000*level + 1000*size + (cover ? 0 : 500)`.
+* Varied routes: for the same sizes and levels, take `j` from 0 through 53,
+  story index `j % 9`, cover on even `j`, and cycle mixed, cautious and
+  reckless exploration. Run both patrol choices with `routeCombat`,
+  recovery enabled and base rosters, at
+  `1000000 + 10000*level + 1000*size + 2*j + Number(patrol)`. This stress
+  test includes unrehearsed opponents. Its deaths and pauses should never
+  be treated as live safety estimates.
+* Reviewed large parties: same route procedure using `500000` as the
+  base, level 3, sizes 6–8, `j` from 0 through 11, cover always earned,
+  and roster review enabled for every fight. Eight heroes on Challenging
+  received an extra round after the first run. The two other adjustments
+  were on Standard: one more round for six level-two heroes, one fewer
+  for five level-four heroes.
+* For the fresh validation samples in the second table, repeat the first
+  procedure at base `1100000` with 50 seeds and the second procedure at
+  base `1200000` with `j` from 0 through 35. Keep those seeds out of tuning.
+
+## Combat and rescue (original baseline)
 
 The 216 guided fighter parties won all base-roster finales. They saved
 149 objectives fully, 28 partly and lost 39. Everyone acted in 215 battles;

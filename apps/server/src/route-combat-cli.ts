@@ -28,7 +28,8 @@ for(const players of sizes.split(",").map(Number)) {
     for(const difficulty of ["story","standard","challenging"] as const)
       for(let i=0;i<trials;i++) for(const fightPatrol of (hours>=3?[false,true]:[false])) for(const cover of [false,true]) {
         const result=routeCombat(plan,heroes,difficulty,seed+i,fightPatrol,cover,review,attemptMedicine,protectMission,policy,recover);
-        console.log(JSON.stringify({id,hours,players,level,difficulty,profile,seed:seed+i,fightPatrol,cover,review,attemptMedicine,protectMission,...result}));
+        const fullSuccess=result.outcome==="victory" && result.finale?.objective?.result==="saved";
+        console.log(JSON.stringify({id,hours,players,level,difficulty,profile,seed:seed+i,fightPatrol,cover,review,recover,attemptMedicine,protectMission,fullSuccess,...result}));
       }
   }
 }

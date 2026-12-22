@@ -1,6 +1,21 @@
 import type { BattleMission, CampaignDifficulty, CombatState, EncounterLayout } from "@dnd/shared";
 
-export function rescueDeadline(players:number,difficulty:CampaignDifficulty,cover:boolean) {
+// Rounds before earned cover, indexed by the prepared opposition's level
+// and 2–8 seats. Enemy mixes change in steps; another seat can also add
+// another defender. Never shorten a clock because a hero was injured.
+const rescueRounds:Record<number,Record<"standard"|"challenging",readonly number[]>>={
+  2:{standard:[5,4,4,3,4,3,3],challenging:[4,3,3,2,3,3,3]},
+  3:{standard:[5,6,6,7,4,3,3],challenging:[4,5,4,6,3,3,3]},
+  4:{standard:[5,6,6,6,5,4,4],challenging:[4,6,4,6,5,4,3]},
+  5:{standard:[3,5,5,5,5,4,4],challenging:[3,4,4,4,5,4,3]},
+};
+
+export function rescueDeadline(players:number,difficulty:CampaignDifficulty,cover:boolean,rosterLevel?:number) {
+  if(rosterLevel && difficulty!=="story"){
+    const rounds=rescueRounds[rosterLevel]?.[difficulty][players-2];
+    if(rounds) return rounds+Number(cover);
+  }
+  // Keep existing plans, custom missions and Story clocks unchanged.
   return {story:7,standard:4,challenging:3}[difficulty]+(players===2 ? 2 : players===6 ? 1 : 0)+(cover?1:0);
 }
 
@@ -9,7 +24,7 @@ export function rescueDeadline(players:number,difficulty:CampaignDifficulty,cove
 export function missionLayout(layout:EncounterLayout,mission:BattleMission,players:number,
     difficulty:CampaignDifficulty,allowTasks:boolean):EncounterLayout {
   const cover=layout.zones.find(z=>z.id===layout.partyStart)?.halfCover;
-  const byRound=rescueDeadline(players,difficulty,!!cover);
+  const byRound=rescueDeadline(players,difficulty,!!cover,mission.rosterLevel);
   const count=allowTasks && players>=6 ? (players===6 ? 2 : 3)-(difficulty==="story"?1:0) : 0;
   const tasks=mission.actions.slice(0,count).map((name,i)=>({
     kind:"use-object" as const,id:`mission-${i}`,name,zoneId:layout.partyStart,

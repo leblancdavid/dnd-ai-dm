@@ -124,11 +124,11 @@ export function battleWarning(plan:CampaignPlan,areaId:string,station:number,siz
   }
   const bonus=teamBonus(plan.encounters[climax.encounterIndex],size);
   const mission=plan.encounters[climax.encounterIndex].prep?.mission;
-  const race=clock ? `Win by the end of round ${rescueDeadline(size,clock.difficulty,clock.cover)}${clock.cover ? " thanks to the extra round from cover" : ""}.` :
+  const race=clock ? `Win by the end of round ${rescueDeadline(size,clock.difficulty,clock.cover,mission?.rosterLevel)}${clock.cover ? " thanks to the extra round from cover" : ""}. One round late still saves part.` :
     "Winning quickly protects it. Cover buys an extra round.";
   const text=announcement.replaceAll("{count}",String(count))+
     (mission ? ` ${mission.goal}. ${race}` : "")+
-    (bonus ? ` ${bonus.goal}, and ${bonus.reward}` : "");
+    (bonus ? ` ${mission ? "Team bonus: " : ""}${bonus.goal}, and ${bonus.reward}` : "");
   if (contradictsRoster(text,count)) return;
   return {warning:text,question:inspect===warning.inspect ? warning.question : "How do you respond to the threat?",
     suggestions:[warning.confront,inspect]};

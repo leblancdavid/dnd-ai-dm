@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {encounterLayout,missionLayout} from "@dnd/rules-engine";
 import { CampaignPlaySchema, CHRISTMAS_ADVENTURES, NewCampaignSchema, ONE_OFF_PACING } from "@dnd/shared";
 import { campaignLobby } from "../src/campaign-lobby";
 import { benchmarkParty, BENCHMARK_PARTY } from "../src/combat-benchmark-party";
@@ -281,7 +282,12 @@ test(`${entry.title}, ${hours}h: both arrangements survive storage and enforce t
     for(let size=2;size<=8;size++){
       const menu=battleWarning(plan,area,puzzles.length-1,size,undefined,{difficulty:"standard",cover:true});
       assert.ok(menu);
-      assert.ok(menu.warning.includes(`Win by the end of round ${size===2?7:size===6?6:5}`));
+      const field=encounterLayout("close-quarters");
+      field.zones.find(z=>z.id===field.partyStart)!.halfCover=true;
+      const mission=plan.encounters[climax.encounterIndex].prep!.mission!;
+      const deadline=missionLayout(field,mission,size,"standard",false).mission!.byRound;
+      assert.ok(menu.warning.includes(`Win by the end of round ${deadline}`));
+      assert.match(menu.warning,/One round late still saves part/);
       // The warning shares the final move's narration. It must not
       // introduce a second action, such as an unattributed transfer.
       const view={areaId:area,location:plan.areas.find(a=>a.id===area)!.name,witnesses:["a"]};

@@ -774,6 +774,10 @@ export type PlayerDecisionView = {
 export const EncounterAftermathSchema = z.object({
   outcome: z.enum(["victory", "defeat", "retreat", "ended"]),
   downedHeroes: z.array(z.string()),
+  mission:z.object({
+    subject:BattleMissionSchema.shape.goal,
+    result:z.enum(["saved","partial","lost"]),
+  }).optional().catch(undefined),
 });
 
 export function encounterOpeningLine(description?: string): string {

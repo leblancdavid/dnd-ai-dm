@@ -174,6 +174,11 @@ are independent: do not assume the rescue succeeded in either line.
   Replay is local, interruptible and must never resubmit an action.
 * Solving the last flexible station earns half cover and one rescue round.
   Bypassing it breaks a spare and forfeits both. Both endings require victory.
+  Give a missed rescue a specific cost and a memorable response from the
+  people affected. For example, a band that lost its instruments can lead
+  a parade with pots and spoons. Preserve both final choices and give the
+  party credit for the fight. Keep these details in the mission's authored
+  `lost` and `partial` lines, private until the appropriate ending.
   The engine owns dice, initiative, damage and mission progress. `tools.ts`
   reviews the actual party before combat. Keep advertised enemy counts and
   use only authorized reserves. `story-state.ts` checks the objective receipt
@@ -262,8 +267,22 @@ Use `--review` with `route-combat-cli.ts` to exercise this path. Without
 it the simulator uses the base roster. Live review requires at least
 99%, 95% and 90% simulated wins on Story, Standard and Challenging,
 plus separate death, severity and first-round limits. These per-fight
-limits differ from whole-adventure goals. In particular, a fresh party's
-single finale cannot reliably hit a lower win target under that policy.
+limits protect players in every encounter. Full success also requires
+saving the entire rescue objective. Missing it can still leave a won
+battle, a completed quest and a memorable ending.
+
+`prepared-adventure.ts` stamps the selected enemy table's `rosterLevel`
+on new flexible missions. `battle-mission.ts` uses that level and the
+number of heroes to set the deadline. Enemy lists change in steps, so a
+larger party can need more time. Changing HP, spending slots, and taking a
+patrol never change the clock for a given table. `battleWarning` announces
+the same deadline that `missionLayout` snapshots at initiative. Keep the
+separate team bonus clearly labeled. An on-time victory or all timely
+rescue tasks plus a victory saves everything. A win one round late or
+some timely tasks saves part. Later wins with no tasks lose the rescue.
+Older plans without the level keep their original clocks, and saved
+battles use the existing `byRound`. Check `battle-mission.test.ts`,
+`one-off-framework.test.ts` and [the results](framework-evaluation.md).
 
 After a patrol, the victory panel highlights living heroes at half HP or
 less. Before anyone answers the next automatic prompt, use **Open supplies**
@@ -295,6 +314,6 @@ Report menu reachability, actual combat simulation, ending validation,
 and human listening separately. A known-answer traversal cannot measure
 whether a child can solve a puzzle. Record participation, knockdowns,
 deaths, recovery stops, rescue grades and victories by size, difficulty,
-level and route. Target ordinary wins of 95–100% Story, 80–90% Standard and
+level and route. Target full successes of 95–100% Story, 80–90% Standard and
 65–80% Challenging. Never lower a safety gate to reach a target. Collect
 anonymous pacing and fairness feedback before claiming family readiness.
