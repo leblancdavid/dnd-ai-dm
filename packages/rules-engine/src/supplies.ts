@@ -103,7 +103,7 @@ export function songOfRestDie(bard: Character) {
   return bard.level >= 17 ? 12 : bard.level >= 13 ? 10 : bard.level >= 9 ? 8 : 6;
 }
 
-export function useSupplies(character: Character, input: Exclude<UseSuppliesInput, { kind: "lay-on-hands" }>, rng: Rng = defaultRng, performingBard?: Character, campaignMinute = 0) {
+export function useSupplies(character: Character, input: Exclude<UseSuppliesInput, { kind: "lay-on-hands"|"healing-spell" }>, rng: Rng = defaultRng, performingBard?: Character, campaignMinute = 0) {
   const supplies = characterSupplies(character);
   if (input.revision !== supplies.revision) return { ok: false as const, error: "Supplies changed. Try again from the updated sheet." };
   if (character.hp === 0) return { ok: false as const, error: "A hero at 0 HP cannot use supplies." };

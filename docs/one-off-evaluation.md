@@ -1441,6 +1441,20 @@ Compare `sites`, `armed`, `detected`, `avoided`, `triggered`, `savesPassed`,
 starting HP. Delays measure fictional time. The simulation doesn't model
 player discussion, spell preparation or a host changing the route.
 
+To replay the patrol recovery cases from `apps/server`, keep `DB_PATH`
+set to `:memory:` and compare these commands with and without `--recover`:
+
+```powershell
+node --import tsx src/route-combat-cli.ts 1 53381 3 8 ready-midnight-sleigh-express --hours=4 --review --recover --traps=reckless
+node --import tsx src/route-combat-cli.ts 1 57361 3 6 ready-gift-of-thaw --hours=4 --review --recover --traps=cautious
+```
+
+Select `fightPatrol:true, cover:true` and inspect `healing`, `patrol.endingHp`
+and `finale.startingHp`. The policy uses a separate random stream, spends
+real level-one slots and leaves subsequent trap damage in place. The
+default run still stops for a downed party member. The route simulator
+rejects party sizes outside the plan's authored roster range.
+
 In a four-hour Standard Gingerbread rehearsal (balanced party, cover,
 no patrol or roster review, seeds 48400–48439), the totals for 40 runs
 per policy were:
@@ -1453,9 +1467,13 @@ per policy were:
 | 8 / 3 | 4 | 0 / 99 / 160 | 95 / 142 |
 | 8 / 5 | 5 | 0 / 134 / 200 | 193 / 216 |
 
-Each policy won 199 of 200 finales. The sample shows a cost for taking
-risks, with little effect on victory rates. Keep the combat safety review
-and measure mission outcomes and human experience separately.
+**Correction:** Each policy won 200 of 200 finales and saved the full
+objective 193 times. The earlier 199/200 result used the default 3–5
+player plan outside its supported range. `prepared-adventure.ts` builds
+variants only for the requested range. Set `partyRange:{min:2,max:8}`
+when comparing all sizes, or use the CLI which sets the exact size.
+The trap totals above were unchanged. See the [framework evaluation](framework-evaluation.md)
+for a broader sample, including a separate roster review.
 
 ## Difficulty and close victories
 

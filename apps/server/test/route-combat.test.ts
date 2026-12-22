@@ -7,6 +7,53 @@ import { routeCombat } from "../src/route-combat";
 import { combatProfiles } from "../src/representative-combat";
 import { startCombat } from "@dnd/rules-engine";
 import { recoveryReminder } from "../src/story-roster";
+import {simulatePatrolHealing} from "../src/combat-simulation";
+
+test("trap damage alone cannot buy easier opponents; unsupported party sizes fail early",async()=>{
+  const {plan}=await generateScenario(NewCampaignSchema.parse({preparedAdventure:"ready-last-carol-at-frostgate",
+    oneOffHours:4,storyLanguage:"children",partyRange:{min:6,max:8},levelRange:{min:3,max:3}}));
+  const heroes=benchmarkParty(7,3,BENCHMARK_PARTY);
+  assert.throws(()=>routeCombat(plan,heroes.slice(0,4),"standard",1,false,true),/roster range/);
+  const run=(policy:"cautious"|"reckless")=>routeCombat(plan,heroes,"challenging",55370,false,true,true,false,false,policy);
+  const before=run("cautious");
+  const after=run("reckless");
+  assert.ok(before.finale && after.finale);
+  assert.equal(before.traps?.damage,0);
+  assert.ok(after.traps && after.traps.damage>0);
+  assert.equal(after.finale.startingHp[0],heroes[0].hp-after.traps.damage);
+  assert.deepEqual(after.finale.roster,before.finale.roster);
+  assert.equal(after.finale.objective?.result,before.finale.objective?.result);
+});
+
+test("patrol recovery spends prepared slots, preserves injuries and reruns the safety review",async()=>{
+  for(const [id,size,seed] of [["ready-midnight-sleigh-express",8,53381],["ready-gift-of-thaw",6,57361]] as const){
+    const {plan}=await generateScenario(NewCampaignSchema.parse({preparedAdventure:id,
+      oneOffHours:4,storyLanguage:"children",partyRange:{min:2,max:8},levelRange:{min:3,max:3}}));
+    const heroes=benchmarkParty(size,3,BENCHMARK_PARTY);
+    for(const difficulty of ["standard","challenging"] as const) for(const policy of ["cautious","reckless"] as const){
+      const run=routeCombat(plan,heroes,difficulty,seed,true,true,true,false,false,policy,true);
+      assert.equal(run.outcome,"victory");
+      assert.ok(run.finale && run.patrol && run.healing?.length);
+      assert.equal(run.finale.deaths,0);
+      assert.equal(run.finale.startingHp[2],run.patrol.endingHp[2]+run.healing.reduce((s,c)=>s+c.restored,0));
+      assert.ok(run.finale.startingHp[2]<heroes[2].maxHp);
+    }
+    assert.ok(heroes.every(h=>h.hp===h.maxHp));
+  }
+  const noHealer=benchmarkParty(2,3,["fighter"]);
+  noHealer[1].hp=0;
+  assert.deepEqual(simulatePatrolHealing(noHealer,1),{party:noHealer,casts:[]});
+  const depleted=benchmarkParty(2,3,BENCHMARK_PARTY);
+  depleted[0].hp=0;
+  depleted[1].slotsUsed=[4,0];
+  assert.deepEqual(simulatePatrolHealing(depleted,1),{party:depleted,casts:[]});
+  depleted[1].slotsUsed=[3,0];
+  const lastSlot=simulatePatrolHealing(depleted,1);
+  assert.equal(lastSlot.casts.length,1);
+  assert.ok(lastSlot.party[0].hp>0);
+  assert.equal(lastSlot.party[1].slotsUsed[0],4);
+  assert.equal(depleted[1].slotsUsed[0],3);
+});
 
 test("fresh parties can earn a tougher reviewed matchup without changing the announced count",async()=>{
   const {plan}=await generateScenario(NewCampaignSchema.parse({preparedAdventure:"ready-gingerbread-uprising",

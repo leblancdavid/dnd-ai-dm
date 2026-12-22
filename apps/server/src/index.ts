@@ -354,6 +354,7 @@ import {
 import { decisionAnswerText, decisionGroups, explorationRollOptions, playView, rosterIds } from "./campaign-play-view";
 import { addQuestUpdate, applyProgressCommand } from "./campaign-progress";
 import {exploring,hasTools,nearbyMenu,nearbyRound,nextNearbyCheck,resolveNearby,resumeNearby} from "./nearby";
+import {castPartyHealing} from "./party-healing";
 import { combatEvents, combatFallback, combatFalls, combatScene, consistentCombatProse, narrateCombat } from "./combat-narration";
 import { playerCombat, playerMessage } from "./combat-view";
 import { prepareCombatTravel } from "./combat-travel";
@@ -7906,14 +7907,28 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
   if (input.kind === "trade" && !getCampaignPlay(campaignId).progress?.marketOpen) {
     return reply.code(409).send({ error: "The market is closed." });
   }
-  if (input.kind === "lay-on-hands") {
+  if (input.kind === "lay-on-hands" || input.kind==="healing-spell") {
     if (input.revision !== characterSupplies(character).revision) {
       return reply.code(409).send({ error: "Supplies changed. Try again from the updated sheet." });
     }
     const recipient = getCharacterById(input.targetId);
     if (!recipient || recipient.campaignId !== campaignId) return reply.code(404).send({ error: "Hero not found." });
-    if (!samePartyScene(character, recipient, getCampaignPlay(campaignId).session.partyScenes)) {
+    const play=getCampaignPlay(campaignId);
+    if (!samePartyScene(character, recipient, play.session.partyScenes)) {
       return reply.code(409).send({ error: "The recipient is in a different scene." });
+    }
+    if(input.kind==="healing-spell"){
+      if(recipient.hp!==input.targetHp || (character.slotsUsed[0]??0)!==input.slotsUsed)
+        return reply.code(409).send({error:"Hit points or slots changed. Check the updated sheet."});
+      const party=getCharacters(campaignId).filter(h=>samePartyScene(character,h,play.session.partyScenes));
+      const healing=castPartyHealing({campaign:auth.campaign,players:getPlayers(campaignId),actor:auth.player},
+        party,character,recipient,input.spell);
+      if(!healing.ok) return reply.code(409).send({error:healing.error});
+      const message=dmMessage(campaignId,healing.result.summary);
+      message.toolEvents=[{name:"cast_spell",input:healing.cast,result:healing.result}];
+      message.privateTo=play.session.partyScenes?.find(s=>s.playerIds.includes(character.playerId!))?.playerIds;
+      commitPlayUpdate(campaignId,play,message,healing.party.filter((h,i)=>h!==party[i]));
+      return healing.party.find(h=>h.id===id);
     }
     const result = layOnHands(character, recipient, input.points);
     if (!result.ok) return reply.code(409).send({ error: result.error });

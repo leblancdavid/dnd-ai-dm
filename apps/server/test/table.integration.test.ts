@@ -5159,6 +5159,35 @@ describe("structured combat", () => {
     assert.deepEqual(copy.state.combat?.combatants.find(actor => actor.name === "Ada")?.conditions, ["prone"]);
   });
 
+  it("requires the healer's seat, current HP and a shared scene for free-play healing",async()=>{
+    const host=(await api("POST","/api/campaigns",{body:{setting:"A fishing village",tone:"heroic"}})).body as SessionResponse;
+    await startSession(host.token);
+    const join=async(name:string,className:string)=>{
+      const {token}=(await api("POST","/api/join",{body:{name,code:host.state.campaign.joinCode}})).body as SessionResponse;
+      const hero=(await api("POST","/api/table/characters",{token,body:{name,ancestry:"Human",className}})).body as Character;
+      return {hero,token};
+    };
+    const healer=await join("Fin","cleric"),ally=await join("Mara","rogue");
+    const {updateCharacter}=await import("../src/db");
+    updateCharacter({...ally.hero,hp:0,life:{status:"dying",successes:0,failures:1}});
+    const cast=(token:string,targetHp=0)=>api("POST",`/api/table/characters/${healer.hero.id}/supplies`,{token,
+      body:{kind:"healing-spell",spell:"healing_word",targetId:ally.hero.id,revision:healer.hero.supplies?.revision??0,slotsUsed:0,targetHp}});
+    assert.equal((await cast(ally.token)).status,403);
+    assert.equal((await cast(healer.token,1)).status,409);
+    const split=(body:unknown)=>api("PATCH","/api/table/party-scenes",{token:host.token,body});
+    assert.equal((await split([{location:"Beach",playerIds:[healer.hero.playerId]},{location:"Pier",playerIds:[ally.hero.playerId]}])).status,200);
+    assert.equal((await cast(healer.token)).status,409);
+    assert.equal((await split([])).status,200);
+    const healed=await cast(healer.token);
+    assert.equal(healed.status,200,JSON.stringify(healed.body));
+    assert.equal((await cast(healer.token)).status,409);
+    const state=await table(ally.token);
+    const patient=state.characters.find(h=>h.id===ally.hero.id)!;
+    assert.ok(patient.hp>0);
+    assert.equal(patient.life,undefined);
+    assert.equal(state.characters.find(h=>h.id===healer.hero.id)?.slotsUsed[0],1);
+  });
+
   it("spends the same Lay on Hands pool in combat and free play", async () => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "A roadside shrine", tone: "heroic" },

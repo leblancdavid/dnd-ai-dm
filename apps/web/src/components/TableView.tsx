@@ -2030,6 +2030,8 @@ export default function TableView({ session, onLeave }: Props) {
               <div className="player-action-controls">
                 {aftermath && aftermath.id !== dismissedAftermath && (
                   <EncounterAftermath result={aftermath} question={isMyDecision ? decision?.question : undefined}
+                    injured={myCharacter ? state.characters.filter(h=>samePartyScene(myCharacter,h,campaignSession.partyScenes) &&
+                      h.hp*2<=h.maxHp && lifeAtZero(h)?.status!=="dead").map(h=>`${h.name} (${h.hp}/${h.maxHp} HP)`) : undefined}
                     onTreasure={() => {
                       setTab("Journal");
                       window.requestAnimationFrame(() => document.getElementById("party-treasure")?.focus());

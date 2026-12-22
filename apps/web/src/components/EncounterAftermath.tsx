@@ -19,9 +19,10 @@ export function latestEncounterAftermath(messages: ChatMessage[]) {
   }
 }
 
-export default function EncounterAftermath({ result, question, onSupplies, onTreasure, onContinue }: {
+export default function EncounterAftermath({ result, question, injured, onSupplies, onTreasure, onContinue }: {
   result: NonNullable<ReturnType<typeof latestEncounterAftermath>>;
   question?: string | null;
+  injured?: string[];
   onSupplies?: () => void;
   onTreasure: () => void;
   onContinue: () => void;
@@ -38,6 +39,10 @@ export default function EncounterAftermath({ result, question, onSupplies, onTre
       {result.downedHeroes.length > 0 && <p>
         <strong>{result.outcome === "retreat" ? "Down when the party retreated:" : "Down when combat ended:"}</strong> {result.downedHeroes.join(", ")}
       </p>}
+      {injured?.length && result.outcome==="victory" ? <p>
+        <strong>Check wounds before moving on:</strong> {injured.join(", ")}.
+        Open supplies for healing spells or a short rest. Heroes at 0 HP need help first.
+      </p> : null}
       {question && <p><strong>Next question:</strong> {question}</p>}
       {treasure && <details>
         <summary>Review loot</summary>

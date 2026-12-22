@@ -7,6 +7,7 @@ import {
 } from "@dnd/rules-engine";
 import { playHeroTurn } from "./combat-simulation-policy";
 import { buildTools, type ToolContext } from "./tools";
+import {castPartyHealing} from "./party-healing";
 
 export const PLAYER_POLICIES = ["dumb", "average", "smart"] as const;
 export type PlayerPolicy = typeof PLAYER_POLICIES[number];
@@ -78,6 +79,35 @@ const player: Player = {
   id: "simulation-player", campaignId: campaign.id, name: "Simulation",
   role: "player", characterId: null, createdAt: epoch,
 };
+
+// Explicit rehearsal policy only. Live players choose every cast themselves.
+export function simulatePatrolHealing(heroes:readonly Character[],seed:number){
+  let party=[...heroes];
+  const context={campaign,actor:player,players:[player],rng:simulationRng(seed^0x515eed)};
+  const casts:{casterId:string;targetId:string;spell:string;restored:number}[]=[];
+  for(const injured of [...heroes].sort((a,b)=>a.hp/a.maxHp-b.hp/b.maxHp)){
+    let target=party.find(h=>h.id===injured.id)!;
+    while(target.hp*2<=target.maxHp){
+      const healers=party.filter(h=>h.hp>0 && remainingSlots(h,1)>0);
+      let healed=false;
+      for(const caster of healers){
+        for(const spell of ["cure_wounds","healing_word"] as const){
+          const hit=castPartyHealing(context,party,caster,target,spell);
+          if(!hit.ok) continue;
+          party=hit.party;
+          const next=party.find(h=>h.id===target.id)!;
+          casts.push({...hit.cast,restored:next.hp-target.hp});
+          healed=next.hp>target.hp;
+          target=next;
+          break;
+        }
+        if(healed) break;
+      }
+      if(!healed) break;
+    }
+  }
+  return {party,casts};
+}
 
 function validateScenario({ party, monsters, maxRounds = DEFAULT_SIMULATION_ROUNDS }: SimulationScenario) {
   if (party.length === 0 || party.some(({ hp }) => hp <= 0) || new Set(party.map(({ id }) => id)).size !== party.length) {

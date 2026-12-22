@@ -1652,6 +1652,36 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
   return () => request.get("/api/table", { headers: restoredHeaders }).then((response) => json<TableState>(response));
 }
 
+test("a cleric can revive a dying ally from supplies and the spent slot survives reload",async({page,request})=>{
+  const host=await json<SessionResponse>(await request.post("/api/campaigns",{data:{setting:"A ferry landing",tone:"heroic"}}));
+  const headers={authorization:`Bearer ${host.token}`};
+  await json(await request.patch("/api/table/session",{headers,data:{status:"active"}}));
+  for(const [name,className] of [["Fin","cleric"],["Ada","fighter"]]){
+    const seat=await json<SessionResponse>(await request.post("/api/join",{data:{name,code:host.state.campaign.joinCode}}));
+    await json(await request.post("/api/table/characters",{headers:{authorization:`Bearer ${seat.token}`},data:{name,className,ancestry:"Human"}}));
+  }
+  const backup=await json<{characters:Character[]}>(await request.get("/api/table/export",{headers}));
+  const ally=backup.characters.find(h=>h.name==="Ada")!;
+  ally.hp=0;
+  ally.life={status:"dying",failures:1,successes:0};
+  const copy=await json<SessionResponse>(await request.post("/api/campaigns/import",{data:backup}));
+  const auth={authorization:`Bearer ${copy.token}`};
+  const {seats}=await json<{seats:{playerId:string;seatCode:string}[]}>(await request.get("/api/table/seats",{headers:auth}));
+  const caster=copy.state.characters.find(h=>h.name==="Fin")!;
+  const player=await json<SessionResponse>(await request.post("/api/join",{data:{name:"Fin",code:copy.state.campaign.joinCode,
+    seatCode:seats.find(s=>s.playerId===caster.playerId)!.seatCode}}));
+  await openTable(page,player);
+  await page.getByRole("tab",{name:"Character"}).click();
+  await page.locator(".sheet-supplies > summary").click();
+  await page.getByRole("button",{name:/Cast Healing Word on Ada/}).click();
+  const state=()=>request.get("/api/table",{headers:auth}).then(r=>json<TableState>(r));
+  await expect.poll(async()=>(await state()).characters.find(h=>h.name==="Ada")!.hp).toBeGreaterThan(0);
+  await page.reload();
+  const after=await state();
+  expect(after.characters.find(h=>h.name==="Ada")!.life).toBeUndefined();
+  expect(after.characters.find(h=>h.name==="Fin")!.slotsUsed[0]).toBe(1);
+});
+
 test("a level 3 bard starts one hour of rest and a wounded ally joins after reload", async ({ page, browser, request, baseURL }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", { data: { setting: "A roadside inn", tone: "heroic" } }));
   const headers = { authorization: `Bearer ${host.token}` };

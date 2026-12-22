@@ -134,9 +134,9 @@ export function reviewPreparedRoster(scenario:Scenario,proposed:readonly NamedMo
     if(groups.length>MAX_ENCOUNTER_GROUPS || groups.some(g=>g.count>MAX_MONSTERS_PER_GROUP)) return;
     return review(groups);
   }
-  // Preference never relaxes the safety or burst checks. Do not promote a
-  // stronger variant when the party has already fought or taken damage.
-  if(!afterBattle && scenario.party.every(h=>h.hp===h.maxHp)) {
+  // A scratch must not buy a weaker encounter. Test the intended roster
+  // against actual HP and resources; a previous battle still rules it out.
+  if(!afterBattle) {
     const preferred=options.find(r=>r.preferredFor && r.preferredFor===scenario.difficulty);
     const checked=preferred && candidate(preferred.monsterKeys);
     if(checked?.monsters) return checked;

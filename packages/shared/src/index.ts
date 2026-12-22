@@ -509,6 +509,11 @@ export const UseSuppliesSchema = z.discriminatedUnion("kind", [
     operation: z.enum(["buy", "sell"]), item: z.string().min(1).max(120), quantity: z.number().int().min(1).max(9999) }),
   GripSchema,
   z.object({ kind: z.literal("drink-potion"), revision: CharacterSuppliesSchema.shape.revision, tier: HealingPotionTierSchema.optional() }),
+  z.object({
+    kind:z.literal("healing-spell"), revision:CharacterSuppliesSchema.shape.revision,
+    spell:z.enum(["cure_wounds","healing_word"]), targetId:z.string().min(1).max(200),
+    targetHp:z.number().int().nonnegative(), slotsUsed:z.number().int().nonnegative(),
+  }),
   z.object({ kind: z.literal("second-wind"), revision: CharacterSuppliesSchema.shape.revision }),
   z.object({ kind: z.literal("wholeness-of-body"), revision: CharacterSuppliesSchema.shape.revision }),
   z.object({ kind: z.literal("eldritch-master"), revision: CharacterSuppliesSchema.shape.revision }),

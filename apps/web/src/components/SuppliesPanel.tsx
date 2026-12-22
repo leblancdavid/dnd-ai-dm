@@ -1,4 +1,5 @@
 import { useState } from "react";
+import {characterSpells,remainingSlots} from "@dnd/rules-engine";
 import { characterSupplies, GearKeySchema, MetamagicSchema, TRACKED_ITEMS, versatileDamage, type Character, type UseSuppliesInput } from "@dnd/shared";
 import { canDualWield, canEquipArmor, canEquipShield, channelDivinityRemaining, channelDivinityUses, CLASS_PRESETS, gearName, isGearWeapon, isLightMeleeWeapon, kiRemaining, layOnHandsRemaining, lifeAtZero, slotRecoveryOptions, sorcerousRestorationPoints, weaponFitsShield } from "@dnd/rules-engine";
 import WildShapeControls from "./WildShapeControls";
@@ -61,9 +62,24 @@ export default function SuppliesPanel({ character, party, marketOpen, rest, prog
   const minimumDice = hasShortRestRecovery || performSong ? 0 : 1;
   const canRest = !disabled && character.hp > 0 && (canHeal && remaining > 0 || hasShortRestRecovery || Boolean(performSong));
   const diceToSpend = canHeal ? Math.min(remaining, Math.max(minimumDice, dice)) : 0;
+  const healing=characterSpells(character).flatMap(({key,name})=>
+    key==="cure_wounds" || key==="healing_word" ? [{key,name} as const] : []);
+  const patients=party.filter(h=>h.hp<h.maxHp && lifeAtZero(h)?.status!=="dead" && !h.supplies?.carriedWildShape);
   return (
     <details className="sheet-supplies">
       <summary>Inventory, supplies and short rest</summary>
+      {healing.length>0 && patients.length>0 && <fieldset className="combat-action-fields"
+        disabled={disabled || !character.hp || !remainingSlots(character,1) || !!character.supplies?.carriedWildShape}>
+        <legend>Heal the party · {remainingSlots(character,1)} level 1 slots left</legend>
+        {patients.map(h=><div key={h.id}>
+          <strong>{h.name} · {h.hp}/{h.maxHp} HP</strong>
+          {healing.map(({key,name})=>
+            <button key={key} type="button" className="ghost-button"
+              onClick={()=>onUse({kind:"healing-spell",revision,spell:key,targetId:h.id,targetHp:h.hp,slotsUsed:character.slotsUsed[0]??0})}>
+              Cast {name} on {h.name} · 1 slot
+            </button>)}
+        </div>)}
+      </fieldset>}
       <BackgroundChoices key={character.id} character={character} disabled={disabled} onUse={onUse} />
       <CopyWrittenSpell character={character} disabled={disabled} onUse={onUse} />
       {character.className === "warlock" && <WarlockChoices character={character} disabled={disabled} onUse={onUse} />}

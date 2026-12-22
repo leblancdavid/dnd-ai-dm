@@ -1,6 +1,6 @@
 import { canTakeCombatAction, encounterLayout, isMonsterKey, missionProgress } from "@dnd/rules-engine";
 import { encounterMonsters, type CampaignDifficulty, type CampaignPlan, type Character } from "@dnd/shared";
-import { simulateBattle } from "./combat-simulation";
+import { simulateBattle,simulatePatrolHealing } from "./combat-simulation";
 import { missionField, reviewPreparedRoster } from "./campaign-encounter-review";
 import { earnedTeamBonus } from "./story-roster";
 import {simulateExploration,type TrapPolicy} from "./nearby-simulation";
@@ -8,7 +8,9 @@ import {simulateExploration,type TrapPolicy} from "./nearby-simulation";
 // Pair the same finale rolls across routes. Never give a downed hero
 // free healing to satisfy the simulator's conscious-party precondition.
 export function routeCombat(plan:CampaignPlan,heroes:Character[],difficulty:CampaignDifficulty,seed:number,
-    fightPatrol:boolean,cover:boolean,review=false,attemptMedicine=false,protectMission=false,policy?:TrapPolicy) {
+    fightPatrol:boolean,cover:boolean,review=false,attemptMedicine=false,protectMission=false,policy?:TrapPolicy,recover=false) {
+  if(plan.partyRange && (heroes.length<plan.partyRange.min || heroes.length>plan.partyRange.max))
+    throw Error("Benchmark party is outside the prepared roster range.");
   const final=plan.mainStory.climax?.encounterIndex;
   const fights=plan.oneOffRoute?.filter(b=>b.kind==="combat").map(b=>b.index);
   if(final===undefined || fights?.at(-1)!==final ||
@@ -52,9 +54,12 @@ export function routeCombat(plan:CampaignPlan,heroes:Character[],difficulty:Camp
   if(patrol && "blocked" in patrol) return {traps,...patrol,outcome:"blocked-roster"};
   if(patrol && patrol.outcome!=="victory") return {traps,patrol,outcome:patrol.outcome};
   if(patrol?.deaths) return {traps,patrol,outcome:"patrol-casualty"};
-  if(party.some(h=>h.hp<=0)) return {traps,patrol,outcome:"recovery-needed"};
+  const recovery=patrol && recover?simulatePatrolHealing(party,seed):undefined;
+  if(recovery) party=recovery.party;
+  const healing=recovery?.casts;
+  if(party.some(h=>h.hp<=0)) return {traps,patrol,healing,outcome:"recovery-needed"};
   if(exploration) party=exploration.visit(party,false);
   const finale=fight(final,cover,seed);
-  if("blocked" in finale) return {traps,patrol,...finale,outcome:"blocked-roster"};
-  return {traps,patrol,finale,outcome:finale.outcome};
+  if("blocked" in finale) return {traps,patrol,healing,...finale,outcome:"blocked-roster"};
+  return {traps,patrol,healing,finale,outcome:finale.outcome};
 }

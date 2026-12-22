@@ -249,8 +249,10 @@ In flexible level-three templates, `reserveRosters[].preferredFor`
 offers a same-count candidate for six heroes on Challenging and seven
 on Standard or Challenging. Eight already face two suits of armor and
 a sword. `reviewPreparedRoster` checks the authored enemy list and
-requires an undamaged party with no previous battle before considering
-the preference. Story, smaller parties and older saves without preferences
+considers the preference before the first battle, even if an optional
+trap cost HP. It runs the full safety and opening burst checks with the
+party's actual HP and remaining resources. A previous battle still rules
+out the preference. Story, smaller parties and older saves without preferences
 retain their original behavior. Named foes and unrelated proposals cannot
 trigger swaps. A failed candidate falls back to the ordinary review and
 then eligible safety reserves. Keep difficulty preferences out of the
@@ -262,6 +264,15 @@ it the simulator uses the base roster. Live review requires at least
 plus separate death, severity and first-round limits. These per-fight
 limits differ from whole-adventure goals. In particular, a fresh party's
 single finale cannot reliably hit a lower win target under that policy.
+
+After a patrol, the victory panel highlights living heroes at half HP or
+less. Before anyone answers the next automatic prompt, use **Open supplies**
+to cast a prepared healing spell, spend other available resources or rest.
+Live players control every expenditure. `--recover` opts into a rehearsal
+policy that spends available first-level slots on the most injured heroes
+first, stopping above half HP. It tries Cure Wounds, then Healing Word.
+It never invents a caster, rest or slot. Missing healing can still leave a
+recovery stop or a rejected roster. See [the evaluation](framework-evaluation.md).
 
 ## Release checklist
 

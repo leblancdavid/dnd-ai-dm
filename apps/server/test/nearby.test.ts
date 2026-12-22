@@ -108,7 +108,7 @@ test("safe containers stay safe when reinforcements arrive; sleeping powder adva
 
 test("optional hazard policies carry damage into the real finale and preserve the benchmark party",async()=>{
   const input=NewCampaignSchema.parse({preparedAdventure:"ready-gingerbread-uprising",oneOffHours:4,
-    levelRange:{min:3,max:3},storyLanguage:"children"});
+    partyRange:{min:2,max:8},levelRange:{min:3,max:3},storyLanguage:"children"});
   const {plan}=await generateScenario(input);
   const party=benchmarkParty(6,3,["fighter"]);
   const run=(policy:"cautious"|"mixed"|"reckless",seed:number)=>

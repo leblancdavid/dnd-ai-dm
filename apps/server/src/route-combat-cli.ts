@@ -11,11 +11,12 @@ const policy=args.find(a=>a.startsWith("--traps="))?.slice(8);
 if(policy!==undefined && policy!=="cautious" && policy!=="mixed" && policy!=="reckless")
   throw Error("Choose --traps=cautious, --traps=mixed or --traps=reckless.");
 const review=args.includes("--review");
+const recover=args.includes("--recover");
 const attemptMedicine=args.includes("--medicine");
 const protectMission=args.includes("--protect");
 const profiles=Object.entries(combatProfiles).filter(([k])=>args.includes("--profiles") || k==="balanced");
 const [count="50",base="48091",levelText="3",sizes="6,7,8",id=CHRISTMAS_ADVENTURES[0].id]=
-  args.filter(a=>!a.startsWith("--hours=") && !a.startsWith("--traps=") && !["--review","--profiles","--medicine","--protect"].includes(a));
+  args.filter(a=>!a.startsWith("--hours=") && !a.startsWith("--traps=") && !["--review","--profiles","--medicine","--protect","--recover"].includes(a));
 const trials=Number(count),seed=Number(base),level=Number(levelText);
 if(!Number.isSafeInteger(trials) || trials<1 || !Number.isSafeInteger(seed) || seed<0 || seed+trials>2**32 ||
    !CHRISTMAS_ADVENTURES.some(entry=>entry.id===id)) throw Error("Expected trials, seed, level, player counts and ready adventure ID");
@@ -26,7 +27,7 @@ for(const players of sizes.split(",").map(Number)) {
     const heroes=benchmarkParty(players,level,classes);
     for(const difficulty of ["story","standard","challenging"] as const)
       for(let i=0;i<trials;i++) for(const fightPatrol of (hours>=3?[false,true]:[false])) for(const cover of [false,true]) {
-        const result=routeCombat(plan,heroes,difficulty,seed+i,fightPatrol,cover,review,attemptMedicine,protectMission,policy);
+        const result=routeCombat(plan,heroes,difficulty,seed+i,fightPatrol,cover,review,attemptMedicine,protectMission,policy,recover);
         console.log(JSON.stringify({id,hours,players,level,difficulty,profile,seed:seed+i,fightPatrol,cover,review,attemptMedicine,protectMission,...result}));
       }
   }
