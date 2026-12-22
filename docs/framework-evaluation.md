@@ -154,6 +154,15 @@ then passed review and won without deaths. The regression in
 `apps/server/test/route-combat.test.ts` also checks unavailable healing
 and the last slot. No hero is healed automatically during live play.
 
+Repeating the same 324 reviewed starts on `2e513bb` with `--recover`,
+16 routes used healing. All 324 won with every hero acting in the finale
+and no deaths. Full rescues were 108/108 Story, 106/108 Standard and
+96/108 Challenging. Finales with a knockdown numbered 12, 46 and 72,
+respectively. Different opponents appeared in 1/162 pairs (Standard
+patrol, seed 56361), down from 25/162. Rescue grades differed in 0/162,
+down from 4/162. This checks recovery and opponent selection; victory
+rates still exceed Standard and Challenging targets.
+
 ## Combat and rescue
 
 The 216 guided fighter parties won all base-roster finales. They saved
