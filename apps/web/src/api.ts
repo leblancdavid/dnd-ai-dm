@@ -369,8 +369,6 @@ export const api = {
 
   prepareDecision: (token:string,id:string,input:AnswerDecisionInput|null) =>
     request<CampaignPlayView>(`/api/table/decisions/${id}/prepare`,{method:"PUT",body:JSON.stringify({input})},token),
-  followTravel: (token:string,id:string,follow:boolean) =>
-    request<CampaignPlayView>(`/api/table/decisions/${id}/travel-follow`,{method:"PUT",body:JSON.stringify({follow})},token),
   answerDecision: (token: string, id: string, input: AnswerDecisionInput) =>
     request<CampaignPlayView & RollFeedback>(
       `/api/table/decisions/${encodeURIComponent(id)}/answer`,

@@ -409,7 +409,10 @@ test("a prepared inspection and eligible post-battle command open validated deci
       onRequest:()=>assert.fail(`Unexpected provider request: ${text}`),
       onEvent:e=>{if(e.type==="text") draft+=e.value;}});
     assert.equal(response.promptRejected,false,text);
-    assert.ok(response.text.includes(board.mechanics.orientation!));
+    if(text==="Read the letter") {
+      assert.match(response.text,/The letter says/);
+      assert.doesNotMatch(response.text,/open the sluice|Place the peg|The reply says/);
+    } else assert.ok(response.text.includes(board.mechanics.orientation!));
     assert.ok(!response.text.includes(tune.mechanics.orientation!));
     assert.equal(memory.puzzles[0].index,plan.preparation!.puzzles.indexOf(board));
     assert.equal(memory.mechanisms?.some(m=>m.outcome || m.locked) ?? false,false);
@@ -1169,13 +1172,12 @@ test("connects a local host, refreshes the plan token, and generates and narrate
              }] } });
          }
          if (body.instructions.includes("Bring the two groups back together.")) {
-           assert.match(body.instructions, /A shared question must use only what its recipients know in common/);
+           assert.match(body.instructions, /All heroes hear public narration/);
            const knowledge = body.instructions.split("## Discoveries and who learned them\n")[1].split("\n")[1];
             const discoveries = JSON.parse(knowledge);
-            assert.deepEqual(discoveries[0], {
-              fact: scarfDiscovery,
-              knownBy: [{ name: "Lookout", playerId: splitScenes[1].playerIds[0] }],
-            });
+             assert.equal(discoveries[0].fact,scarfDiscovery);
+             assert.deepEqual(new Set(discoveries[0].knownBy.map(({ playerId }: { playerId: string }) => playerId)),
+               new Set(splitScenes.flatMap(({ playerIds }) => playerIds)));
             assert.equal(discoveries[1].fact, ropeDiscovery);
             assert.deepEqual(new Set(discoveries[1].knownBy.map(({ playerId }: { playerId: string }) => playerId)),
               new Set(splitScenes.flatMap(({ playerIds }) => playerIds)));
@@ -1993,7 +1995,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   })).statusCode, 202);
   const inspected = await settled();
   investigationRoll.mock.restore();
-  assert.ok(!(await app.inject({ url: "/api/table", headers: playerHeaders })).json<TableState>().messages
+  assert.ok((await app.inject({ url: "/api/table", headers: playerHeaders })).json<TableState>().messages
     .some(({ content }) => content.includes(scarfDiscovery)));
   assert.equal(narrationRequests, 7 + ferryRounds);
   assert.equal(inspected.play.session.spotlightRounds, 1);
@@ -2102,7 +2104,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     assert.ok(copiedPlay.narrative?.actions?.some((entry) => entry.playerId === copiedLookout.id &&
       entry.check?.includes("Investigation") && entry.evidence === scarfDiscovery));
     assert.deepEqual(new Set(copiedPlay.narrative?.callbacks[0].witnesses), new Set([copiedScout.id, copiedLookout.id]));
-    assert.deepEqual(copiedPlay.characterKnowledge?.[0], { fact: scarfDiscovery, characterIds: [copiedLookout.characterId] });
+     assert.equal(copiedPlay.characterKnowledge?.[0]?.fact,scarfDiscovery);
+     assert.deepEqual(new Set(copiedPlay.characterKnowledge?.[0]?.characterIds),new Set([copiedScout.characterId,copiedLookout.characterId]));
     assert.equal(copiedPlay.characterKnowledge?.[1]?.fact, ropeDiscovery);
     assert.deepEqual(new Set(copiedPlay.characterKnowledge?.[1]?.characterIds),
       new Set([copiedScout.characterId, copiedLookout.characterId]));

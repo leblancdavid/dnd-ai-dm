@@ -1144,7 +1144,8 @@ export default function CombatActionsPanel({
           </button>}
        {!planning && !support && dying.length > 0 && (
          <button type="button" className="ghost-button" onClick={() => selectCategory("Heal & aid")}>
-           Dying: {dying.map(ally => ally.name).join(", ")} · See aid options
+           Dying: {dying.map(ally => ally.life?.status==="dying" && ally.life.failures===2
+             ? `${ally.name} (one failure from death)` : ally.name).join(", ")} · {allies.length ? "Medicine or healing" : "See aid options"}
          </button>
        )}
        {support && !supportMenu && <button type="button" className="ghost-button"

@@ -107,7 +107,7 @@ export default function CampaignSessionPanel({
         <div className="decision-progress">
           <h3>{prompt.scene ?? (prompt.skillCheck ? "Skill check" : prompt.playerId === null ? "Party decision" : "Individual decision")}</h3>
           <p>{prompt.question}</p>
-          {prompt.rotation && <p className="muted small">Leaders rotate after each prompt. Everyone else chooses a group only if the party splits.</p>}
+          {prompt.rotation && <p className="muted small">When a hero leaves, others in the area can follow or stay.</p>}
           <ul className="roster">
             {prompt.playerIds.map((id) => {
               const name = playerLabel(id);

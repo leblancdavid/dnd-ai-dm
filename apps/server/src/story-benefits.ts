@@ -12,6 +12,7 @@ type Challenge = NonNullable<CampaignPlan["mainStory"]["milestones"][number]["sk
 // before falling back to the milestone, never search every room by skill.
 export function challengeArea(plan:CampaignPlan, fallback:string, challenge:Challenge) {
   if (challenge.areaId) return challenge.areaId;
+  if (challenge.requiresFact) return fallback;
   const trigger = ` ${command(challenge.trigger)} `;
   const matches = plan.areas.filter(a => trigger.includes(` ${command(a.name)} `) ||
     trigger.includes(` at ${command(a.id)} `) || trigger.includes(` in ${command(a.id)} `));

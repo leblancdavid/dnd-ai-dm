@@ -5,6 +5,7 @@ import star, { closeQuartersRosters } from "./adventures/christmas-star";
 import { CHRISTMAS_STORIES } from "@dnd/shared/campaign-templates";
 import { christmasTheme, stories } from "./adventures/christmas-stories";
 import {sceneSite} from "./adventures/scene-sites";
+import {includeOpeningLeads} from "./adventures/opening-leads";
 import { buildOneOff, savedArrangement, type AdventureStory, type AdventureTheme } from "./one-off-framework";
 
 type Brief=z.output<typeof NewCampaignSchema>;
@@ -104,6 +105,16 @@ export function preparedSource(plan:CampaignPlan) {
   }
 }
 
+// Saved editions may predate the public description of the screen.
+export function puzzleContext(plan:CampaignPlan,index:number) {
+  const puzzle=plan.preparation?.puzzles[index];
+  if(!puzzle || puzzle.context || plan.preparation?.puzzles.at(-1)!==puzzle) return puzzle?.context;
+  const source=preparedSource(plan);
+  if(!source || !("storyId" in source.entry)) return;
+  const story=stories[source.entry.storyId];
+  if(savedArrangement(plan,story)!==undefined) return story.screen;
+}
+
 export function edition(input:Brief,scenario:Scenario) {
   const entry=PREPARED_ADVENTURES.find(e=>e.id===input.preparedAdventure);
   if(!entry) return;
@@ -112,7 +123,9 @@ export function edition(input:Brief,scenario:Scenario) {
       "On market morning in Reedcross, barges bring sand to the glassmakers and take finished glass downriver. The guild courtyard overlooks the quay.";
   const settings="storyId" in entry ? star.settings : library[entry.id].settings;
   const setting=settings.find(s=>scenario.worldIntroduction.endsWith(s.detail));
+  const text="storyId" in entry && stories[entry.storyId].conversationCoda;
   return {id:entry.id,...(input.alternatePuzzles && {alternatePuzzles:input.alternatePuzzles}),
+    ...(text && {conversationCoda:{npc:0,factId:"follow-up",text}}),
     shortWorld:setting ? `${short} ${setting.detail}` : short};
 }
 
@@ -122,6 +135,7 @@ function baseAdventure(input:Brief) {
   const source=definition(entry,input);
   const scenario=instantiate(source,input,"storyId" in entry);
   const b=scenario.blueprint;
+  includeOpeningLeads(id,b);
   const areas=b.areas.filter(a=>a.id!=="patrol");
   const offset="storyId" in entry ? stories[entry.storyId].explorationOffset??0 : entry.id==="christmas-star"?4:3;
   b.nearby=areas.map(({id,name},i)=>{
@@ -140,6 +154,22 @@ function baseAdventure(input:Brief) {
 function instantiate({scenario:source,rosters}:Pick<Definition,"scenario"|"rosters">,input:Brief,flexible:boolean){
   // Parsing produces a fresh tree. A table may never mutate the library.
   const scenario=ScenarioSchema.parse(source);
+  // IDs are scoped to an area of the saved edition. Resolve legacy references
+  // once while compiling, never by fuzzy matching the player's words.
+  for(const area of scenario.blueprint.areas) {
+    const entries=area.observations ?? [];
+    entries.forEach((o,i)=>{o.factId??=`observation-${i}`;});
+    for(const o of entries) {
+      if(o.requiresFact) {
+        const source=entries.find(other=>other.factId===o.requiresFact);
+        if(!source) throw Error(`Missing fact ${area.id}/${o.requiresFact}`);
+        o.requires=source.finding;
+      } else if(o.requires) {
+        const candidates=entries.filter(other=>other.finding===o.requires);
+        if(candidates.length===1) o.requiresFact=candidates[0].factId;
+      }
+    }
+  }
   const {min,max}=input.partyRange;
   for (const [index,e] of scenario.blueprint.encounters.entries()) {
     if (e.kind!=="combat") continue;

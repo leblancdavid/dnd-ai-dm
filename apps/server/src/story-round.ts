@@ -1,6 +1,7 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import { accessChallenge, authoredCheck, challengeId, heroStatus, investigationChallenge, recordedOutcomes, recordedPassage } from "./story-benefits";
-import { observationSubject, pairedObservations, preparedObservation, publicInspection, witnessedRequirement } from "./story-director";
+import { observationSubject, pairedObservations, preparedObservation, publicInspection } from "./story-director";
+import { observationGraph } from "./story-graph";
 import { actorMention, approachedSpeaker, command, completedIntent, inspectionKey, interpret, matchesAction, nonEvent, objectiveCommand, situatedLook, subjectMatch, surveyRequest, words } from "./story-intent";
 import type { StoryUpdate } from "./story-memory";
 import { checkDisposition, clarificationDecision, controlSnapshot, openAction, publicReadingMemory, superseded, unverifiedEnding } from "./story-state";
@@ -457,6 +458,7 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
   // A large table can split between several leads. Merge only identical
   // public requests after validating every seat; retain one receipt per seat.
   const leads:Decision[]=[];
+  const graph=observationGraph(area,snapshot,audience);
   for(const d of decisions) {
     if(d.outcome.together && d.outcome.together[0]!==d.outcome.action) continue;
     const group=d.fact ? decisions.filter(other=>other.fact===d.fact) : [d];
@@ -464,7 +466,7 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
       if(group[0]!==d) continue;
       const together=group.map(g=>g.outcome.action);
       const first=together[0],request=normalize(actions[first].text);
-      const source=area.observations?.filter(o=>witnessedRequirement(snapshot,{areaId,location:area.name,witnesses:audience},o.requires) && o.finding===d.fact &&
+      const source=area.observations?.filter(o=>graph.unlocked(o) && o.finding===d.fact &&
         o.commands?.some(c=>normalize(c)===request));
       if(source?.length!==1 || !group.every(g=>!actions[g.outcome.action].operation && normalize(actions[g.outcome.action].text)===request &&
           g.callback?.npc===d.callback?.npc && g.outcome.status==="resolved")) return;
@@ -493,7 +495,7 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
   for (const d of leads) {
     if (!d.fact || d===primary) continue;
     const subject=observationSubject(plan,snapshot,{areaId,location:area.name,witnesses:audience},actions[d.outcome.action].text);
-    if (!subject || !area.observations?.some(o=>witnessedRequirement(snapshot,{areaId,location:area.name,witnesses:audience},o.requires) && o.finding===d.fact &&
+    if (!subject || !area.observations?.some(o=>graph.unlocked(o) && o.finding===d.fact &&
         (o.kind==="read" || (o.kind ?? "inspect")==="inspect") && o.subjects.some(s=>command(s)===subject))) return;
   }
   const outcomes=decisions.map(d=>d.outcome);
@@ -507,7 +509,7 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
     for(const label of o.commands ?? []) spent.add(normalize(label));
   if(suggestions.some(s=>spent.has(normalize(s)))) {
     suggestions=[...new Set([primary,...decisions].flatMap(d=>d.prompt?.suggestions ?? []))]
-      .filter(s=>!spent.has(normalize(s))).slice(0,4);
+      .filter(s=>!spent.has(normalize(s)));
     if (!suggestions.length) return;
     const exit=suggestions.find(s=>s.startsWith("Travel to "));
     question=exit && suggestions.length===1 ? `Are you ready to leave for ${exit.slice(10)}?` : `What do you do next at ${area.name}?`;

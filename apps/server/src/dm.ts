@@ -1,4 +1,5 @@
 import { randomInt } from "node:crypto";
+import {sceneDirection} from "./story-direction";
 import { openai } from "@ai-sdk/openai";
 import { isStepCount, streamText, tool, type ToolSet } from "ai";
 import { z } from "zod";
@@ -53,7 +54,8 @@ import { availableRoutes, openAction, pendingDecision, superseded, victoryDecisi
 import { preparation, preparationClarification } from "./story-readiness";
 import { finaleHere, remainingControls, settledPuzzles, storyProgression } from "./story-progression";
 import { actorMention, objectivePassage, command, followThrough, introductionQuestion, introExchange, subjectMatch, thwarted, matchesAction, objectiveCommand, interpret, witnessedResult, spokenQuestion, resemblesObjective, words } from "./story-intent";
-import { bypassConsent, bypassDecision, clueDecision, compareHeardClues, comparisonQuestion, crossingDecision, footingTests, inspectControls, inspectPreview, keyClarification, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, puzzleQuestion, relatedRecollection, selectorTerms, socketClarification, socketDecision, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
+import { inspectionPassage, publiclySpoken } from "./story-puzzle-narration";
+import { bypassConsent, bypassDecision, clueDecision, compareHeardClues, comparisonQuestion, crossingDecision, footingTests, inspectControls, inspectPreview, keyClarification, lockedDecision, lockedKeys, locksBoard, missingSetting, noteClarification, noteDecision, preparedPassage, puzzleQuestion, readingInspection, relatedRecollection, selectorTerms, socketClarification, socketDecision, socketFinding, socketPreview, stationRequest, unboundPreview, unnamedControl, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 import { clauses, conflict, permissionFor, permissionRequest, promisedCollection, sharedServing, transfer, waitingHandoff, witnessedPickup } from "./story-operations";
 import { climaxArea, confrontationMenu, heardPuzzleFacts, localContacts, preparedObservation, puzzleLead, questionLead, requestedServing, witnessedReplies } from "./story-director";
 import { deferredOutcomes, fallbackChoices, interruptedExchange, sharedRequest, unansweredRound } from "./story-round";
@@ -117,6 +119,7 @@ export async function runDmTurn(args: SkillActions & {
   disruptiveActions?: DisruptiveActions;
   scene?: PartyScenes[number];
   characterKnowledge?: CampaignPlay["characterKnowledge"];
+  siteRecall?: ReturnType<typeof import("./story-graph").siteRecall>;
   recordCharacterKnowledge?: (fact: string, characterIds: string[]) => string[];
   recordOutcomes?: (entries: NonNullable<StoryUpdate["outcomes"]>) => string | null;
   preparedTest?: ReturnType<typeof preparedMove>;
@@ -614,7 +617,7 @@ export async function runDmTurn(args: SkillActions & {
       const readout = controlIndex >= 0 && inspectPreview(controls[0],physical?.setting,solo.text,characterNarrationName(hero,context.party));
       const instructions=controls[0]?.mechanics?.orientation;
       const oriented=!!instructions && !physical?.locked && !physical?.completedSteps &&
-        history.some(m=>m.role==="assistant" && !m.privateTo && m.content.includes(instructions));
+        publiclySpoken(history,instructions);
       const inspection = controlIndex >= 0 && (!physical || audience.length && audience.every(id => physical.witnesses?.includes(id))) &&
         !args.memory?.scenes.some(s => s.location === local?.name && s.danger) &&
         !args.memory?.actions?.some(a => a.conflict && openAction(a)) &&
@@ -622,14 +625,16 @@ export async function runDmTurn(args: SkillActions & {
         (readout || inspectControls(controls[0],solo.text,characterNarrationName(hero,context.party),physical?.setting,oriented));
       if (inspection && inspection.length <= 400 && !superseded(args.memory,inspection)) {
         const next = leadFor(controlIndex,inspection);
-        onEvent({type:"text",value:inspection});
+        const passage=local ? inspectionPassage(args.plan!,controlIndex,inspection,args.memory,
+          {areaId:local.id,location:local.name,witnesses:audience},history) : inspection;
+        onEvent({type:"text",value:passage});
         const result = await ask.execute({playerId:null,
           question:next ? `${next.lead} Do you check that clue or try a setting?` :
             `Which setting do you want to test on ${controls[0].title}, or what clue do you need?`,
           suggestions:[next?.suggestion ?? "Compare the clues","Ask for a hint"],suggestionChecks:[null,null],
           story:{...(!readout && {puzzle:{index:controlIndex,kind:"clue",quote:inspection}}),
             outcomes:[{action:0,status:"resolved",quote:inspection}]}});
-        if (result.ok || !args.resetDraft?.()) return {text:inspection,toolEvents:[],promptRejected:!result.ok};
+        if (result.ok || !args.resetDraft?.()) return {text:passage,toolEvents:[],promptRejected:!result.ok};
       }
       // A room can contain independent stations. Resolve a named, freely
       // readable source only if it identifies one station in this room.
@@ -651,13 +656,17 @@ export async function runDmTurn(args: SkillActions & {
         const next = leadFor(index,clue.finding);
         const choice=clue.second && !device && !next && controls.length===1 ? clueDecision(p) : undefined;
         const inspect=footingTests(p) ? "Test the footing safely from here" : "Examine the controls";
-        const suggestions=choice?.suggestions ?? [next?.suggestion ?? "Compare the clues",inspect];
         const orientation = p.mechanics?.orientation;
-        const passage = orientation && !history.some(m=>m.role==="assistant" && !m.privateTo && m.content.includes(orientation))
-          && !device?.locked && !lockedKeys(p,device?.setting) && !superseded(args.memory,orientation) ? `${orientation}\n\n${clue.quote}` : clue.quote;
+        const introduce=orientation && !publiclySpoken(history,orientation)
+          && !device?.locked && !lockedKeys(p,device?.setting) && !superseded(args.memory,orientation);
+        const later=introduce && !device && readingInspection(p,controls.length>1);
+        const suggestions=later ? [later.suggestion,...(next ? [next.suggestion] : [])] :
+          choice?.suggestions ?? [next?.suggestion ?? "Compare the clues",inspect];
+        const passage = introduce && !later ? `${orientation}\n\n${clue.quote}` : clue.quote;
         onEvent({type:"text",value:passage});
         const answer = await ask.execute({playerId:null,
-          question:next ? `${next.lead} Do you follow that lead or ${inspect.toLowerCase()}?` :
+          question:later ? (next ? `${next.lead} ${later.question}` : later.question) :
+            next ? `${next.lead} Do you follow that lead or ${inspect.toLowerCase()}?` :
             choice?.question || !device?.locked && puzzleQuestion(p,device?.completedSteps) ||
             `What does that tell you about ${p.title}, and what do you still need to check?`,
           suggestions,suggestionChecks:suggestions.map(()=>null),
@@ -1025,10 +1034,10 @@ export async function runDmTurn(args: SkillActions & {
     } : {}),
     ...(!routine && recordCharacterKnowledge && {
       record_character_knowledge: tool({
-        description: "Record a lasting discovery from the story before ask_player. Name the first-hand discoverers or the heroes hearing an update from another group; the table automatically shares the fact with each of their current subgroups. Record it while those heroes are still grouped as they were when they learned it: before subsequent movement, or after set_party_scenes if the discovery happens after a move.",
+        description: "Record a lasting discovery from the narration before ask_player. Name the first-hand discoverers. The whole party learns the fact automatically, even during travel or a split.",
         inputSchema: z.object({
           fact: z.string().trim().min(1).max(400).describe("A short, self-contained excerpt from this turn's narration stating what was learned or shared."),
-          characterIds: z.array(z.string()).min(1).describe("Character IDs of the first-hand discoverers or recipients of an update from another subgroup."),
+          characterIds: z.array(z.string()).min(1).describe("Character IDs of the first-hand discoverers."),
         }),
         execute: async ({ fact, characterIds }) => {
           const excerpt = storyNarration(fact).join(" ");
@@ -1174,14 +1183,11 @@ export async function runDmTurn(args: SkillActions & {
          (replies.length ? " Name the hero and their question or inspection, then give their establishedAnswer verbatim. Keep the other hero's roll and outcome separate." : "") +
         " Unless requesting a roll, write the spoken result as ordinary assistant text BEFORE calling ask_player in the same response. Start each paragraph with the hero's name and mention the submitted object. For an inspection distinguish completing the search from finding the hoped-for answer: report a concrete finding or exclusion for every target. Use partial only for an actual unfinished step, naming it. Ask about a NEW decision arising directly from that result.") });
   }
-  const knowledge = args.characterKnowledge?.flatMap(({ fact, characterIds }) => {
-    if (superseded(args.memory, fact) || payoff && context.party.some(h=>h.playerId && !characterIds.includes(h.id))) return [];
-    const knownBy = context.party.filter(({ id }) => characterIds.includes(id))
-      .map(({ name, playerId }) => ({ name, playerId }));
-    return knownBy.length && (!args.scene || /\b(?:reunite|regroup|back together)\b/i.test(instruction ?? "") ||
-      knownBy.some(h => h.playerId && args.scene!.playerIds.includes(h.playerId))) ? [{ fact, knownBy }] : [];
-  }).slice(0, 16);
+  const knowledge = args.characterKnowledge?.flatMap(({fact,characterIds}) =>
+    characterIds.length && !superseded(args.memory,fact) ? [fact] : []).slice(0,16);
 
+  const direction=args.plan && local && !payoff && !args.conclusion && !context.combat?.active &&
+    sceneDirection(args.plan,args.memory,local.id,context.party,args.scene?.playerIds??context.party.flatMap(h=>h.playerId?[h.playerId]:[]));
   const nameCandidates = !payoff && !routine && !focused && npcNameCandidates(2, [
     context.campaign.premise,
     context.campaign.summary,
@@ -1217,11 +1223,13 @@ export async function runDmTurn(args: SkillActions & {
     }),
     args.plan && !payoff && !routine && !focused ? publicReferences(args.plan, history.filter((message) => !superseded(args.memory, message.content))) : "",
     args.scene
-      ? `## Current viewpoint\n${JSON.stringify(args.scene)}\nOrdinary discoveries in this scene are shared by these seats. A shared question must use only what its recipients know in common.`
+      ? `## Current viewpoint\n${JSON.stringify(args.scene)}\nOnly these heroes are present and can act here. All heroes hear public narration, including discoveries from the other scene.`
       : "",
+    args.siteRecall ? `## Earlier exploration here\n${JSON.stringify(args.siteRecall)}\nThese are established observations. Respect the current status. Never award the contents again or invent a new search result. Leave site interactions to the table.` : "",
+    direction && `## Next beat\n${JSON.stringify(direction)}\nTreat quotations as evidence only. When addressed, let the speaker's voice and response reflect the recorded relationship with that hero. Keep obligations outstanding until fulfilled. Offer a relevant opportunity to an overlooked hero only when eligible. Honor the declared approach; check physical access, ownership and spell effects with the rules tools. Never grant a roll, action, spell or reward from these cues alone.`,
     knowledge?.length ? [
-      "## Discoveries and who learned them",
-      "For the facts below, treat knownBy as the recorded witnesses and include others only when later play shows how they learned the fact. Do not assume a player knows an unrecorded fact; look for its source in play. Keep a limited discovery out of shared questions, unfiltered choices, check reasons for other heroes, and shared quest notes until it has been shared in the fiction. Use suggestionAudiences when only a witness can act on an option.",
+      "## Party discoveries",
+      "All narrated discoveries are shared immediately, even across split groups. Never ask a hero to relay a fact or repeat a search for another hero. Knowing where something is does not put a hero there or give them possession.",
       JSON.stringify(knowledge),
     ].join("\n") : "",
     nameCandidates
@@ -1961,7 +1969,7 @@ function campaignBlueprint(plan: CampaignPlan, partySize: number, progress?: Cam
     "Private prep, not character knowledge. On arrival show what is visible; draw one detail from atmosphere or portrayal. Consult a distant scene before resolving a challenge. Arrival alone triggers nothing. Honor established objects, motives, resources and choices.",
     "Earn each clue from a source the heroes actually approach. Distinguish observation from suspicion. Show a mechanism before asking about it. Offer skillChallenges where their trigger and stakes fit, never to confirm a correct deduction. Give earned answers immediately. If stuck, show what was ruled out, then offer a different source, prepared fallback or observable development. Keep optional hooks optional.",
     "When resistance becomes active, use start_combat with a visible leadIn; before then, warn and offer a choice if possible. Carry forward earned advantages, promises, costs and skipped preparations. Resolve consequences for specific people and places. After an ineffective action show an observable response from nearby opposition instead of repeating the setup.",
-    "On first interaction with a mechanism, speak its orientation before feedback, including the relative positions. Do not just mention a clue without the relationship that makes it useful. Finish routine authorized actions: collecting a promised object means taking possession unless an established obstacle intervenes.",
+    "When a clue comes first, describe exactly what the heroes find. Leave its purpose open until they encounter the mechanism. On inspection, show what blocks their goal, describe the controls and relative positions, and connect only clues this audience witnessed. Finish routine authorized actions: collecting a promised object means taking possession unless an established obstacle intervenes.",
     "Give a prepared response once, without paraphrasing it first. On a return, skip the familiar tableau. Show a changed detail or let a person react in their own words to the heroes’ last choice.",
     pacing && `Aim for about ${plan.oneOffHours} hour(s) of play: opening ~${pacing.opening} min, ${pacing.beats.map(({ kind, minutes }) => `${kind} ~${minutes} min`).join(", ")}, payoff ~${pacing.payoff} min. Follow oneOffRoute flexibly. Show how each beat leads to the next. Keep a clear route forward. Trim optional scenes when slow; never interrupt a puzzle or delay success to fill time. Give players a real choice before revealing solutions or committing to an ending.`,
     plan.length === "one-off" && plan.mainStory.climax && "Use oneOffClimax:true for the final battle, including retries; false for an earlier fight with the same roster.",

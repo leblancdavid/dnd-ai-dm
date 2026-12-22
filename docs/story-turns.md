@@ -18,6 +18,91 @@ submitted actions and applying their consequences. Files below are in
 | Which changes survive into the next turn? | `rememberScene` builds the outgoing scene. `story-effects.ts` applies action records, custody, passage, benefits, preparation and branch effects to the working narrative. |
 | What gets published or saved? | The live adapter owns the turn journal, SQLite transaction, audience-specific delivery and recovery. The simulator records observations for independent review. |
 
+## Prepared adventure graph
+
+The saved plan defines the graph for that run. `story-route.ts` checks
+travel and access, `story-graph.ts` checks discoveries, and `site-graph.ts`
+defines the exploration choices and resolves simultaneous attempts. Keep
+the canonical records in progress, narrative memory and character inventories.
+Changing an option label or narrating a guess cannot award an item.
+
+`observationGraph` reads the local, current discovery receipts visible to
+every seat in its audience. Check prerequisites against the state **before**
+the round, then build the next menu from the committed results. Two simultaneous
+requests cannot satisfy one another's prerequisites. `rememberScene` binds
+unique authored findings to IDs after validation. Older quote-only records
+still work. A private receipt, a deduction and an obsolete fact each have a
+regression in `test/story-graph.test.ts`. A site can be known throughout the
+party while the tools, roll and resulting gear belong to a single hero.
+
+`siteRequest` accepts a complete, unambiguous request for a visible action
+when custom actions are enabled. For example, “I carefully examine the brass
+hatch” can request Investigation. Adding “and lift it” leaves the compound
+action for the story adjudicator. `siteRecall` gives the narrator only local
+details already revealed and the current object status. A successful inspection
+can warn an opener. If a hero was already trying to disarm a known trap,
+another hero's inspection cannot cancel a failed disarm. See `test/nearby.test.ts`.
+
+### Revisits, setbacks and recognition
+
+An opening menu can shrink to a single exit when earlier suggestions are
+spent. `explorationMenu` in `story-journey.ts` also checks public exits for
+unfinished local leads. On load, `restoreOpeningMenu` can append choices to
+an unanswered travel-only prompt without changing its ID or travel index.
+The menu still holds four suggestions. A route's public `travelHint` explains
+the destination without changing the command. For example, inspecting the
+bakery ladder leaves the hero in the bakery. Either local `requiresFact` or
+`alternativeFact` must be witnessed before offering that inspection. See
+`test/nearby.integration.test.ts` and `test/story-graph.test.ts`.
+
+`resolveNearby` in `nearby.ts` writes failed search and inspection narration
+directly. For example, a low Investigation roll at a tin should describe
+the obscured seam and the uncertainty about opening it. `scene-sites.ts`
+supplies visible color independent of the trap roll. Derive follow-up leads
+from `siteEdges` after resolving simultaneous actions. Never suggest another
+search of an object someone just opened. `test/nearby.test.ts` compares
+armed and harmless versions of the same prop and checks an impatient opener.
+
+Leaving an optional object alone keeps the attempt history. Returning to it
+is a separate action. `nearby.ts` restores the strongest verified warning
+from site knowledge; the return cannot open the object. After an unsuccessful
+inspection, a hero carrying a steel mirror can make one further Investigation
+check from a different angle. This is an adventure ruling. It uses the same
+difficulty, consumes the site's mirror attempt even on failure, and never
+changes the normal rules for spellcasting or tool checks. Recheck the gear
+at submission, roll and resolution. A compound custom request still goes
+through adjudication.
+
+`siteReturn` projects a public reminder from the recorded status. For a
+triggered trap with authored aftermath, `triggeredAt` is the sum of travel
+and activity minutes before applying the trap delay. Show the later detail
+after ten game minutes. Older saves without that time use a generic reminder.
+Only the initial resolution can award equipment or cause a save. Archive
+and replay coverage lives in `test/nearby.integration.test.ts`.
+
+`story-direction.ts` uses the two most recent completed local actions for
+setback guidance. Two heroes can stall in one round. The spotlight cue
+counts completed local story actions; it omits incapacitated and off-scene
+heroes. Relationship cues require a present speaker and evidence witnessed
+by the whole audience. These are instructions to the narrator, with no
+authority to change the recipient, roll, inventory or turn order.
+
+In `story-state.ts`, a prepared conversation epilogue requires the linked
+local conversation receipt, current evidence and a shared audience. An
+unavailable or contradicted speaker suppresses the callback. Optional gear
+credit records who recovered an item, without assuming current custody.
+Neither callback settles a quest or replaces the chosen objective.
+
+`saveCampaignPlay` records changed graph values in private `storyEvents` in
+the SQLite transaction that writes the play. Array order matters: several
+commits can have the same progress revision. A null value removes a node,
+for example when a split party regroups. First save of an active legacy game
+starts with a snapshot; restart begins a new history. Import remaps player
+IDs. Never send the log to a client or use it to grant a reward. `replayGraph`
+reconstructs this projection for comparison to `graphSnapshot`; complete
+inventory, dialogue, rolls and pending actions still need the campaign archive.
+See [the offline checks](one-off-evaluation.md#prepared-graph-checks).
+
 ## What the DM can see
 
 `dm.ts` resolves local proposals first. For shared one-off submissions that
@@ -56,8 +141,15 @@ Individual turns have no spotlight countdown, transition speech or separate
 recap request. Combat still uses initiative.
 
 `individual-turns.ts` checks voluntary travel on a mapped route with
-`partyTravelMinutes`. A follow choice applies only to the current hero's
-public travel suggestion on this turn. The saved scene roster records each
+`partyTravelMinutes`. Before rotating the queue, `finishDecision` checks
+the public suggestion or typed move and saves the actor's answer with
+`rotation.travelDestination`. Only standing companions in the same area
+without an open action get the choice. The destination is visible to them
+without exposing the actor's menu. Host passes and expired replies mean stay.
+After replies, validate travel again with just the consenting companions.
+Older saves can still contain `travelFollowers`; ask again for the actual
+destination. Verify reload, export and regrouping in `individual-turns.integration.test.ts`.
+The saved scene roster records each
 seat's location. A player sees their own area and group. The common map,
 clock and cargo advance when the last travellers join the others. This
 supports two adjacent areas; regroup before advancing to a third.
@@ -78,6 +170,24 @@ archive remapping, privacy and speech completion. The preparation and
 campaign settings cases in `live-character.spec.ts` exercise the browser.
 
 ## Generic story behavior
+
+Reading a source and examining its controls are separate actions. For
+example, reading a reply about a socket can establish one clue before
+anyone has learned how the lock works. `readingInspection` in
+`story-puzzles.ts` defers instructions only when the server can resolve
+the suggested inspection. Other puzzles keep their existing introduction.
+Keep the exact reading in the witness record. On inspection, use
+`heardPuzzleFacts` to reconnect only evidence witnessed by the audience.
+Keep the inspection receipt separate from the surrounding narration.
+When a shared round completes both readings at a visible device,
+`sharedReadings` connects the documents to its controls before offering
+the group a move. One reading alone still leaves the second source open.
+
+`puzzle.context` holds public scenery. `prepared-adventure.ts` supplies
+the authored purpose for older matching catalog finales. Never substitute
+private setup, proof or outcomes. Check the prepared inspection in
+`chatgpt.integration.test.ts` and both arrangements in
+`scenario-template.test.ts` and `one-off-framework.test.ts`.
 
 `storyAdjudication.decision` checks each seat's visible suggestions
 after filtering `suggestionAudiences`. “Jo takes the compass” is Jo's
@@ -100,9 +210,9 @@ additional unauthorized player pickup still fails.
 `decisionGroups` in `campaign-play-view.ts` groups the leaders' completed
 public answers by explicit destination. The live adapter uses the same groups
 as the snapshot and event stream. Staying in one room needs no follow requests.
-If every leader names the same destination, the other seats travel with them.
-If leaders head to different places or some stay, the remaining seats choose
-a group. A group describes intent; it cannot open a locked route. Detection is
+If any leader leaves, waiting seats can follow a group or stay. When every
+leader leaves, the stay option has no leader and sends `leaderId: null`.
+A group describes intent; it cannot open a locked route. Detection is
 conservative: conditional, compound or indirect travel requests may need DM
 clarification. Test the eight-seat rotation in `table.integration.test.ts`.
 
@@ -208,19 +318,20 @@ Without a suitable prompt, use the automatic scene decision. Neither the
 transition nor its fallback requires another model call. The offline
 opening-round test forces a cut after one turn and rejects provider traffic.
 
-Split scenes are silent on the shared screen by default. The host can opt in
-under **Settings → Narrate both groups**. Only new scene narration, transitions
-and player rolls get `sharedScene`. Keep `privateTo` intact: it still controls
-device transcripts, history and witnesses. The host can play marked clips in
-shared mode. A private message or an old scene without the flag stays silent.
+`index.ts` publishes completed story narration to the whole table, including
+individual turns and split scenes. Pass the party roster to `rememberScene`
+for that narration and record discoveries for every seated hero. Keep the
+local viewpoint for actions, rolls, physical effects and turn permissions.
+Private messages, legacy secrets and unfinished scene drafts retain their
+audience. **Settings → Narrate both groups** lets the shared screen also
+play marked scene transitions and rolls. It does not gate discoveries.
 When a cut follows a result, wait for the second passage to finish. Check
 `live-character.spec.ts` and the split-scene archive test in `table.integration.test.ts`.
 
 For slow turns, compare the final answer or follow submission with the saved
 assistant message time, then check `/api/table/narration` Server-Timing for
 queue and synthesis time. Clip requests overlap playback; adding their
-durations overstates the wait. A completed split turn with no audio requests
-can indicate that scene sharing is off.
+durations overstates the wait.
 
 `decisionDestination` in the shared package identifies explicit departures
 for both the walking icon in `DecisionPrompt` and the server's follower
@@ -281,8 +392,10 @@ can offer “Look around”; an attempted `explore/open` at this point gets a
    disappears. `nearby-simulation.ts` surveys before testing interaction
    policies, using the same resolution path.
 
-`knowledge` fact `look` records the introduction. Every member of the
-acting group must have heard it before `nearbyMenu` names the object.
+`knowledge` fact `look` records the introduction. Once any hero has heard
+it, `nearbyMenu` can name the object for anyone at the site. Observations,
+attempts and trap knowledge are shared, including in older saves. Witness
+IDs record who was present. Only the acting hero acquires loot or takes damage.
 Missing records in old saves allow a fresh introduction. `detail0` through
 `detail5` identify completed observations for storage and older rounds.
 They are never a list of objects to advertise on arrival. Replaying audio,

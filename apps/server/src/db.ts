@@ -1,5 +1,8 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { advanceDevelopments } from "./story-state";
+import { journalGraph } from "./story-graph";
+import {includeOpeningLeads} from "./adventures/opening-leads";
+import {restoreExplorationMenu} from "./story-journey";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -417,6 +420,12 @@ export function getCampaignPlay(id: string): CampaignPlay {
   if (play.session.decision && !play.session.decision.answers) {
     play.session = CampaignSessionSchema.parse(play.session);
   }
+  if(play.plan?.prepared) {
+    includeOpeningLeads(play.plan.prepared.id,play.plan);
+    const d=play.session.decision;
+    if(d?.suggestions.length)
+      restoreExplorationMenu(play,[...d.partyPlayerIds,...d.rotation?.followerIds??[]]);
+  }
   return play;
 }
 
@@ -426,6 +435,7 @@ export function saveCampaignPlay(id: string, play: CampaignPlay): void {
       const previous = getCampaignPlay(id);
       const before = previous.progress;
       if (previous.session.storyRun === play.session.storyRun) advanceDevelopments(play, before);
+      journalGraph(previous,play);
       const now = play.progress.elapsedMinutes + (play.progress.activityMinutes ?? 0);
       if (now > (before?.elapsedMinutes ?? 0) + (before?.activityMinutes ?? 0)) {
         for (const hero of getCharacters(id)) {

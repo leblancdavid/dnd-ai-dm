@@ -40,7 +40,7 @@ test("matching inspectors use one request and one verified finding around anothe
   assert.deepEqual(audit.missing(combined.text,combined.update),[]);
   assert.deepEqual(combined.update.outcomes[2].together,[0,2]);
   const facts:string[]=[];
-  shareDiscoveries(combined.text,combined.update,round,party,seats,false,f=>facts.push(f));
+  shareDiscoveries(combined.text,combined.update,round,party,seats,f=>facts.push(f));
   assert.deepEqual(facts,[combined.update.outcomes[0].quote]);
 });
 

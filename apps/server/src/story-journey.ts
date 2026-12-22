@@ -1,4 +1,5 @@
 import type { CampaignPlay, CampaignProgress, Character, RequestDecisionInput, SkillCheckRound } from "@dnd/shared";
+import {MAX_DECISION_CHOICES} from "@dnd/shared";
 import { applyProgressCommand } from "./campaign-progress";
 import { authoredCheck, heroStatus, recordedOutcomes, recordedPassage } from "./story-benefits";
 import { matchingObservations } from "./story-shared-actions";
@@ -8,11 +9,12 @@ import { arrivalDescription } from "./story-roster";
 import { arrivalForDetail, characterNarrationName } from "./story-narration";
 import { partyTravelCommand } from "./story-player-choice";
 import { fallbackChoices, informationRound, inspectionProof, proofFor } from "./story-round";
-import { blockedStations, moveCargo } from "./story-route";
+import { blockedStations, moveCargo, travelObstacle } from "./story-route";
 import { emptyMemory, guidedRecovery, openAction, publicReadingMemory, settledPuzzles, superseded, waitingRequest, witnessTravel } from "./story-state";
 import { arrivalBrief } from "./turn-brief";
 import { writtenClue } from "./story-puzzles";
 import { guardedMenu } from "./story-options";
+import {observationGraph} from "./story-graph";
 
 type Intent={playerId:string;text:string;plannedCheck?:unknown;operation?:unknown};
 type Follow={playerId:string;leaderId:string|null};
@@ -167,7 +169,7 @@ export function sceneInvestigation(play:CampaignPlay,party:Character[],round:Ski
     const preview={...narrative,actions:narrative.actions?.filter(r=>!round.actions.some(a=>a.actionId===r.actionId))};
     const leads=investigationLeads({...play,narrative:preview},here.playerIds);
     for (const a of round.actions) leads?.delete(a.text);
-    input.suggestions=Array.from(leads?.keys() ?? []).slice(0,3);
+    input.suggestions=Array.from(leads?.keys() ?? []).filter(s=>s!==travel).slice(0,MAX_DECISION_CHOICES-1);
     input.suggestions.push(travel);
     input.suggestionChecks=input.suggestions.map(s=>leads?.get(s) ?? null);
     input.question=`Are you ready to join the others at ${away.location}?`;
@@ -208,27 +210,27 @@ function investigationLeads(play:CampaignPlay,seats:string[]) {
   const {plan,narrative:memory}=play;
   const area=plan?.areas.find(a=>a.id===play.progress?.currentAreaId);
   if (!plan || !area || !memory || !seats.length) return;
-  const known=(finding:string)=>memory.ledger?.some(e=>e.areaId===area.id && e.kind==="discovery" &&
-    e.quote===finding && seats.every(id=>e.witnesses.includes(id))) && !superseded(memory,finding);
+  const graph=observationGraph(area,memory,seats);
   const options=new Map<string,NonNullable<RequestDecisionInput["suggestionChecks"]>[number]>();
   const observations=area.observations ?? [];
   for(const o of observations) {
     const label=o.commands?.[0];
-    if (!label || !o.requires || !known(o.requires) || known(o.finding) ||
+    if (!label || !o.requires || !graph.unlocked(o) || graph.heard(o) ||
         !["inspect","ask","read"].includes(o.kind ?? "inspect") || authoredCheck(plan,area.id,label)) continue;
     if (preparedObservation(plan,area.id,memory,label,"Scout",undefined,seats)) options.set(label,null);
   }
   for(const milestone of plan.mainStory.milestones) for(const task of milestone.skillChallenges ?? []) {
     const label=task.commands?.[0];
     if (!label || task.check.skill!=="perception" || authoredCheck(plan,area.id,label)!==task ||
-        !observations.some(o=>task.trigger.startsWith(o.finding) && known(o.finding)) ||
+        !(task.requiresFact ? graph.hasFact(task.requiresFact) :
+          observations.some(o=>task.trigger.startsWith(o.finding) && graph.heard(o))) ||
         memory.actions?.some(a=>a.location===area.name && a.intent===label)) continue;
     options.set(label,task.check);
   }
   for(const o of observations) {
     const label=o.commands?.[0];
-    if (!label || o.requires || known(o.finding) || !(o.onArrival ||
-        area.id===plan.openingAreaId && play.openingDecision?.suggestions.includes(label)) ||
+    if (!label || o.requires || graph.heard(o) || !(o.onArrival ||
+        area.id===plan.openingAreaId && (play.openingDecision?.suggestions.includes(label) || o.publicIntroduction)) ||
         authoredCheck(plan,area.id,label)) continue;
     if (preparedObservation(plan,area.id,memory,label,"Scout",undefined,seats)) options.set(label,null);
   }
@@ -251,18 +253,48 @@ export function guidedRetryMenu(play:CampaignPlay,seats:string[],input:RequestDe
 export function explorationMenu(play:CampaignPlay,seats:string[],input:RequestDecisionInput):RequestDecisionInput {
   if (input.playerId) return guidedRetryMenu(play,seats,input);
   const {plan,narrative,progress}=play;
-  if (!plan?.prepared || !progress || play.session.partyScenes?.length || input.playerId!==null ||
+  if (!plan?.prepared || !progress || input.playerId!==null ||
       input.responders || input.suggestionAudiences || input.timed || input.timeLimitSeconds ||
-      !input.suggestions.length || input.suggestions.length>=4 || narrative?.actions?.some(openAction) ||
-      plan.preparation?.puzzles.some(p=>p.areaId===progress.currentAreaId)) return input;
-  const area=plan.areas.find(a=>a.id===progress.currentAreaId);
-  if (!area || !input.suggestions.some(label=>area.observations?.some(o=>o.commands?.includes(label))) ||
-      narrative?.scenes.some(s=>s.location===area.name && s.danger)) return input;
-  const options=investigationLeads(play,seats);
+      !input.suggestions.length || narrative?.actions?.some(openAction)) return input;
+  const groups=play.session.partyScenes;
+  const scene=input.scene ? groups?.find(g=>g.location===input.scene) : groups?.[0];
+  if(input.scene && !scene) return input;
+  const area=plan.areas.find(a=>scene ? a.name===scene.location : a.id===progress.currentAreaId);
+  if (!area || narrative?.finale || narrative?.scenes.some(s=>s.location===area.name && s.danger)) return input;
+  const local=scene?.playerIds??seats;
+  const memory=narrative??emptyMemory();
+  const settled=settledPuzzles(memory,progress);
+  const blocked=blockedStations(plan,memory,settled);
+  const stations=plan.preparation?.puzzles.flatMap((p,index)=>p.areaId===area.id && !settled.has(index) &&
+    !blocked.has(index) ? [{p,index}] : [])??[];
+  const station=stations.length===1 ? stations[0] : undefined;
+  const sources=station?.p.writtenSources??[];
+  const exit=(label:string)=>plan.routes.some(r=>r.from===area.id && r.partyTravelMinutes && r.publicArrival &&
+    plan.areas.some(to=>to.id===r.to && partyTravelCommand(label,to.name)) && !travelObstacle(plan,area.id,r.to,memory,settled));
+  // Only expand free exploration. A commitment, an exclusive device move
+  // or a timed response must not be transformed into an ordinary group turn.
+  if(!(input.suggestions.length===1 && exit(input.suggestions[0])) &&
+      !input.suggestions.some(label=>area.observations?.some(o=>o.commands?.includes(label)) ||
+        sources.some(s=>label===`Read the ${s}`))) return input;
+  const options=investigationLeads({...play,narrative:memory,progress:{...progress,currentAreaId:area.id}},local);
+  if(!options) return input;
+  if(station) for(const source of sources) {
+    const label=`Read the ${source}`;
+    const reading=writtenClue(station.p,label,"Reader");
+    if(!reading || authoredCheck(plan,area.id,label) || superseded(memory,reading.finding)) continue;
+    const read=memory.puzzles.some(p=>p.index===station.index && p.witnesses.length &&
+      p.clues.some(line=>line.includes(reading.finding) && !superseded(memory,line)));
+    if(!read) options.set(label,null);
+  }
+  // A route remains available once a published discovery has offered it.
+  // A split group may only rejoin via the route validated by its own turn.
+  const graph=observationGraph(area,memory,local);
+  if(!scene) for(const o of area.observations??[]) if(graph.heard(o))
+    for(const label of o.suggestions) if(exit(label) && !input.suggestions.some(exit)) options.set(label,null);
   if (!options?.size) return input;
   const suggestions=[...input.suggestions],checks=[...input.suggestionChecks ?? suggestions.map(()=>null)];
   for(const [label,check] of options) {
-    if (suggestions.length===4) break;
+    if (suggestions.length>=MAX_DECISION_CHOICES) break;
     if (suggestions.includes(label) || area.observations?.some(o=>o.commands?.includes(label) &&
         o.commands.some(c=>suggestions.includes(c)))) continue;
     suggestions.push(label);
@@ -271,11 +303,25 @@ export function explorationMenu(play:CampaignPlay,seats:string[],input:RequestDe
   return {...input,suggestions,suggestionChecks:checks};
 }
 
+// An already published exit may be the sole survivor of filtering spent
+// suggestions. Append only: older clients still submit the same index.
+export function restoreExplorationMenu(play:CampaignPlay,seats:string[]) {
+  const d=play.session.decision;
+  if(!play.plan?.prepared || !d || d.playerId!==null || d.answers.length || d.skillCheck ||
+      d.timer || d.targeted || d.operations || d.nearbyReturn || d.suggestionAudiences ||
+      d.rotation?.choices.length || play.session.status!=="active") return;
+  const menu=explorationMenu(play,seats,d);
+  if(menu.suggestions.length>d.suggestions.length) {
+    d.suggestions=menu.suggestions;
+    d.suggestionChecks=menu.suggestionChecks;
+  }
+}
+
 export function inspectionChoices(play:CampaignPlay,seats:string[],travel:string,spent?:string) {
   const options=investigationLeads(play,seats);
   if (spent) options?.delete(spent);
   if (!options?.size) return;
-  const suggestions=[...options.keys()].slice(0,3);
+  const suggestions=[...options.keys()].filter(s=>s!==travel).slice(0,MAX_DECISION_CHOICES-1);
   suggestions.push(travel);
   return {suggestions,suggestionChecks:suggestions.map(s=>options.get(s) ?? null)};
 }
@@ -345,9 +391,10 @@ export function arrivalLeads(play:CampaignPlay,areaId:string,seats:string[]) {
   const area=plan?.areas.find(a=>a.id===areaId);
   if (!plan || !area || !seats.length) return [];
   const memory=publicReadingMemory(play.narrative??emptyMemory(),area.name,seats);
+  const graph=observationGraph(area,memory,seats);
   return (area.observations??[]).flatMap(o=>{
     const label=o.commands?.[0];
-    if (!label || !o.onArrival || o.requires || !(o.publicReply || ["inspect","read"].includes(o.kind??"inspect"))) return [];
+    if (!label || !o.onArrival || o.requires || graph.heard(o) || !(o.publicReply || ["inspect","read"].includes(o.kind??"inspect"))) return [];
     return preparedObservation(plan,areaId,memory,label,"Reader",undefined,seats) ? [label] : [];
   });
 }
@@ -377,7 +424,7 @@ export function firstArrival(play:CampaignPlay,seats:string[],recap:ReturnType<t
   const pair=`Read the ${published.join(" and the ")}`;
   const together=sources.length===2 && published.length===2 && leads.length<2 &&
     !authoredCheck(plan,area.id,pair) && writtenClue(stations[0],pair,"Reader")?.second;
-  const suggestions=[...new Set([...(together ? [pair] : []),...sources,...leads])].slice(0,4);
+  const suggestions=[...new Set([...(together ? [pair] : []),...sources,...leads])].slice(0,MAX_DECISION_CHOICES);
   if (!suggestions.length) return guardedMenu({plan,here:area.id,memory,settled});
   return {playerId:null,question:recap?.question ?? `What do you investigate first at ${area.name}?`,
     suggestions,suggestionChecks:suggestions.map(()=>null)};

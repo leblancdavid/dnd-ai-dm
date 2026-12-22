@@ -27,14 +27,15 @@ invent a roll or quietly heal a character.
   at a time. The host can switch existing tables under **Settings → Player
   actions → Exploration turns**. Each hero keeps their place in the turn
   order when the party splits. The next player can queue, change or cancel
-  an action during narration. To travel with the acting hero, select
-  **Follow** before they choose a route. Otherwise decide on your own turn.
+  an action during narration. When a hero chooses a route, companions in
+  the same area see the destination and choose **Follow** or **Stay here**.
+  Neither choice uses their turn.
   [Location and preparation rules](docs/story-turns.md#individual-exploration).
 - **Shared decisions** — each split-party scene has its own queue. Shared
   prompts take the next three seats by default, starting in join order. The
   host can set a different limit or let everyone answer. The DM and stream
-  show who still needs to respond. Other heroes stay with the party unless
-  the leaders split up, when they choose a group. Once the prompt resolves, its leaders go to the
+  show who still needs to respond. When leaders leave, waiting heroes can
+  join a group or stay behind. Once the prompt resolves, its leaders go to the
   back of the queue, so a four-player scene goes 1–2–3, then 4–1–2, then 3–4–1.
   Leaders can choose a
   suggestion, type or dictate an action, pass, or do nothing.
@@ -696,7 +697,7 @@ will play. Mock campaign drafts use their scripted rosters.
   current journal revision.
 - `POST /api/table/decisions` — host requests a directed free-play decision.
 - `POST /api/table/decisions/:id/answer` — the requested player answers or passes.
-- `POST /api/table/decisions/:id/follow` — after a split, a waiting player selects a group by its leader.
+- `POST /api/table/decisions/:id/follow` — after a departure choice, a waiting player sends `leaderId` to follow, or `null` to stay.
 - `DELETE /api/table/decisions/:id` — host withdraws a pending decision.
 - `GET /api/table/export` — host-only JSON backup of the current campaign,
   without session tokens, join codes or seat recovery codes.

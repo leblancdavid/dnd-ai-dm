@@ -77,7 +77,7 @@ export function compileOptions(scene:Scene,menu:Menu) {
     }
     const trip=invitations.find(o=>o.request===text);
     if (trip) return {kind:"invite",from:here,npc:trip.npc,to:trip.to,preparationId:trip.preparationId};
-    const move=preparedMove(plan,here,text,unavailable,memory?.mechanisms);
+    const move=preparedMove(plan,here,text,unavailable,memory?.mechanisms,undefined,settled);
     if (!move?.moves?.length || move.moves.length>16) return null;
     return {kind:"device",from:here,station:move.index,moves:move.moves,state:controlSnapshot(memory ?? emptyMemory())};
   });
@@ -90,7 +90,7 @@ export function selectedMove({plan,here,memory,settled}:Scene,action:Action) {
   const op=action.operation;
   if (op?.kind!=="device" || op.from!==here || action.plannedCheck ||
       op.state!==controlSnapshot(memory ?? emptyMemory())) return;
-  const move=preparedMove(plan,here,action.text,unavailableStations(plan,memory,settled),memory?.mechanisms,op.station);
+  const move=preparedMove(plan,here,action.text,unavailableStations(plan,memory,settled),memory?.mechanisms,op.station,settled);
   if (move?.moves?.join(",")===op.moves.join(",")) return move;
 }
 

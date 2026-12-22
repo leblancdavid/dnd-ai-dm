@@ -1348,7 +1348,7 @@ describe("campaign plans and session decisions", () => {
     assert.equal(everyone.rotation, undefined);
   });
 
-  it("rotates eight seats, asking followers only after public actions split the group", async () => {
+  it("rotates eight seats, asking followers after public travel choices", async () => {
     const { getCampaignPlay } = await import("../src/db");
     const created = await api("POST", "/api/campaigns", { body: { setting: "A fork in the road", tone: "tense" } });
     assert.equal(created.status, 200, JSON.stringify(created.body));
@@ -1380,7 +1380,8 @@ describe("campaign plans and session decisions", () => {
     }))});
     assert.deepEqual(groups(["Go to the window","Go to the wharf if it is safe","Read the map"]).map(g=>g.destination),[null]);
     assert.deepEqual(groups(["Travel to Wharf","Go to the inn","I head to the wharf."]).map(g=>g.leaderIds),
-      [[ids[0],ids[2]],[ids[1]]]);
+      [[ids[0],ids[2]],[ids[1]],[]]);
+    assert.deepEqual(groups(["Travel to Wharf","Go to Wharf","I head to the wharf."]).map(g=>g.destination),["Wharf",null]);
     assert.deepEqual(groups(["Go to Wharf","Go to Inn","Read the map"],true),[]);
     assert.equal((await follow(players[3].token, first.id, ids[0])).status,409);
     assert.equal((await answer(players[3].token, first.id)).status, 403);
@@ -1639,7 +1640,7 @@ describe("campaign plans and session decisions", () => {
       const passage = state.messages.slice(round === 3 ? -2 : -1).flatMap((message) => message.narration ?? []).join("\n");
       const outgoing=state.messages.at(round===3?-2:-1)!;
       assert.equal(outgoing.sharedScene,true);
-      assert.ok(!(await table(cal.token)).messages.some(m=>m.id===outgoing.id));
+      assert.ok((await table(cal.token)).messages.some(m=>m.id===outgoing.id));
       assert.match(passage, /the voice at the door falls quiet/);
       if (round < 3) {
         assert.doesNotMatch(passage, /the wharf.*Cal/);

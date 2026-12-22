@@ -22,6 +22,7 @@ const sites = new Map<string, Omit<Room, "areaId">>([
   ["Chimney Walk", site({
     effect: "impact", sign: "The edge of the cover touches a slab of hard snow.",
     mechanism: "Lifting the cover will send a shelf of packed snow sliding down the tiles.",
+    aftermath:{recent:"The slide has scraped a clean path across the roof.",later:"Fresh snow softens the edges of the slide across the tiles."},
     bypass: "Brush the snow off the tiles first", release: "A sheet of packed snow slides down the roof.",
     miss: "A chunk of ice strikes a shoulder."
   }, "chimney cover", "A trail of soot runs under a loose chimney cover. A glint of metal shows through the gap.",
@@ -134,6 +135,52 @@ const sites = new Map<string, Omit<Room, "areaId">>([
     "The handles have been worn smooth by generations of glassblowers.",
     ["clay handprint", "A small handprint in the clay holds a pool of blue glass, smooth as a pond."], "Trace the grooves across the bench")],
 ]);
+
+// Optional color for the visible prop only. Keep this outside the saved
+// mechanics so existing tables get the same narration, armed or unarmed.
+const inspectionDetails=new Map<string,string>([
+  ["star biscuit tin","Flour fills the narrow seam where the lid meets the tin."],
+  ["chimney cover","A gust sends a curl of soot over the edge of the cover."],
+  ["spring case","Light glints between the tight coils of the brass spring."],
+  ["conductor’s box","Every jolt of the carriage sets the box rattling again."],
+  ["parcel crate","The ribbons cross and twist until it’s hard to follow a single strand."],
+  ["railway tool case","The case gives a little shiver with every vibration of the rails."],
+  ["gingerbread stall chest","In the slanting light, the dents look like a scattering of tiny thumbprints."],
+  ["icing sugar tin","Fine white sugar clings to the rim in little drifts."],
+  ["prize hamper","The ribbon disappears between two tightly woven strips of wicker."],
+  ["choir robe chest","White dust lies thickest along the edge of the lid."],
+  ["memorial lantern box","The tick is so faint it gets lost in the sound of breathing."],
+  ["horn repair kit","The engraved horn catches the light with every shift of the eye."],
+  ["radio parts box","A burst of static swallows the next few ticks."],
+  ["oat bin","The fine oat dust blurs the line of the rim."],
+  ["harness trunk","The red ribbons lie flat against one another where they meet the trunk."],
+  ["fruit merchant’s chest","The painted apple shines even in the deep shade under the stall."],
+  ["pruning kit","Twisting roots crowd the underside of the kit."],
+  ["ash bin","The grey dust makes every edge look soft."],
+  ["market till","A wedge of shadow runs beneath the tilted brass till."],
+  ["glass merchant’s chest","The padding folds over the edges of the chest."],
+  ["engraver’s case","The wax is thick enough to hide the join beneath it."],
+  ["ferryman’s cashbox","The sliding sound fades to a soft clink."],
+  ["wick tin","A few grains of white dust sparkle along the rim."],
+  ["boat repair chest","The mooring post casts a dark stripe across the chest."],
+  ["toy maker’s case","The workbench carries the rattle from one end to the other."],
+  ["ribbon hamper","The red ribbon twists back on itself at the rim of the hamper."],
+  ["shipping crate","Shallow dents overlap on the lid, one inside another."],
+  ["tiler’s case","The top tile throws a thin reflection up onto the case."],
+  ["tuning fork box","The hum of the box blends with the echoes overhead."],
+  ["clockmaker’s chest","The painted hands stand still as the ticking goes on."],
+  ["electrician’s case","The gap between the case and the wall is barely a finger wide."],
+  ["cake stall tin","Sugar crystals glitter all along the lip of the tin."],
+  ["toy chest","The paint has pooled in the bottoms of the little dents."],
+  ["clock oil box","The bottles rattle against one another in quick, uneven bursts."],
+  ["guild dispatch box","The raised edges of the crest gleam against the dull brass."],
+  ["sample chest","The blue glass reflects the light from above."],
+  ["glassblower’s tool case","The fine grooves vanish into shadow beneath the case."],
+]);
+
+export function inspectionDetail(areaName:string|undefined,subject:string) {
+  if(areaName && sites.get(areaName)?.cache?.subject===subject) return inspectionDetails.get(subject);
+}
 
 // One physical item per site, independent of whether the mechanism is armed.
 const gear = new Map<string, NonNullable<Cache["gear"]>>([

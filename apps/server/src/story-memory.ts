@@ -8,7 +8,7 @@ import {preparationClarification} from "./story-readiness";
 import { blockedStations, missingStationInput } from "./story-route";
 import { locationEvidence, npcNames, npcPresence } from "./story-presence";
 import { actorMention, preparedSequence, subjectMatch, command, thwarted, checkSetback, causalResult, matchesAction, objectiveCommand, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence, introductionQuestion, introExchange, executesUnconfirmed, fasteningPassage, approachedFastening, nonEvent } from "./story-intent";
-import { climaxArea, direct, localContacts, observationSubject, oppositionAt, record, requestedServing, witnessedRequirement } from "./story-director";
+import { climaxArea, direct, localContacts, observationSubject, oppositionAt, record, requestedServing } from "./story-director";
 import { approachedSpeaker, caughtObjectFinding, helpAndAsk, helpExchange } from "./story-intent";
 import { validRescueCall } from "./story-benefits";
 import { pulledClear } from "./moving-items";
@@ -18,6 +18,7 @@ import { accessInspection, equipmentOffer, namedTool, openingHandoff, permission
 import { ambiguousCustody, clauses, conflict, custodyLabel, interception, narratedTransfer, nonPossessive, permitsTransfer, receivedFrom, reciprocal, sharedServing, takingRoute, transfer, transferEvidence, witnessedInterception } from "./story-operations";
 
 import { groupEvidence, groupTravelSchema, preservesPassengers, saveGroup } from "./story-transport";
+import { bindDiscoveries, observationGraph } from "./story-graph";
 const quote = z.string().trim().min(1).max(400);
 const index = z.number().int().min(0).max(15);
 const hints = ["notice", "compare", "fallback"] as const;
@@ -285,6 +286,14 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
   memory: NarrativeMemory | undefined, intents: string[], party: Character[], actorIds: (string | undefined)[] = [], view?:View,
   proof?:InspectionProof) {
   const mentions = (line: string, subject: string) => ` ${command(line)} `.includes(` ${command(subject)} `);
+  const localArea=plan?.prepared && plan.areas.find(a=>a.id===view?.areaId);
+  if(localArea?.observations && view) {
+    const graph=observationGraph(localArea,memory,view.witnesses);
+    for(const o of localArea.observations) {
+      if(o.requiresFact && !graph.unlocked(o) && spoken.includes(o.finding))
+        return "That finding requires an earlier discovery. Describe only the available evidence.";
+    }
+  }
   // A closing quotation can end the previous actor's paragraph. Keep the
   // next actor's physical result attached to its own citation.
   const sentences = spoken.split(/(?<=[.!?][”"]?)\s+/);
@@ -1251,7 +1260,8 @@ function answeredRequest(memory:NarrativeMemory|undefined,view:View,prior:Scene|
 
 /** Persist only the outgoing viewpoint, never a handoff, a proposed choice or secret input. */
 export function rememberScene(memory: NarrativeMemory | undefined, view: View, text: string, update: StoryUpdate = {},
-  interrupted: string[] = [], plan?: CampaignPlan | null, actions:SkillCheckRound["actions"]=[]): NarrativeMemory {
+  interrupted: string[] = [], plan?: CampaignPlan | null, actions:SkillCheckRound["actions"]=[],
+  present=view.witnesses): NarrativeMemory {
   const { scenes = [], callbacks = [], puzzles = [] } = memory ?? {};
   const prior = memory && recallScene(memory, view).scene;
   const passage = storyNarration(text);
@@ -1288,14 +1298,17 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
   if (answered) next.actions=memory!.actions!.map(a=>a===answered.request
     ? {...a,status:"resolved",fulfilledBy:answered.answer} : a);
   if (plan && update.outcomes && update.outcomes.length>1) {
+    // Simultaneous discoveries cannot satisfy one another's prerequisites.
+    const area=plan.areas.find(a=>a.id===view.areaId);
+    const graph=area && observationGraph(area,memory,view.witnesses);
     for (const outcome of update.outcomes) {
       const action=actions[outcome.action];
       if (outcome.status!=="resolved" || !action || !view.witnesses.includes(action.playerId) ||
           !passage.join(" ").includes(outcome.quote)) continue;
       const subject=observationSubject(plan,memory,view,action.text);
       if(!subject) continue;
-      const findings=plan.areas.find(a=>a.id===view.areaId)?.observations?.filter(o=>
-        (o.kind==="read" || (o.kind ?? "inspect")==="inspect") && witnessedRequirement(memory,view,o.requires) && !superseded(memory,o.finding) &&
+      const findings=area?.observations?.filter(o=>
+        (o.kind==="read" || (o.kind ?? "inspect")==="inspect") && graph?.unlocked(o) &&
         o.subjects.some(s=>command(s)===subject) && outcome.quote.endsWith(`. ${o.finding}`));
       if (findings?.length!==1) continue;
       const finding=findings[0].finding;
@@ -1303,7 +1316,8 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
       record(next,view,"discovery",view.location,finding);
     }
   }
-  if (plan && view.areaId) saveGroup(next,plan,view.areaId,view.witnesses,actions,update);
+  // The party hears the preparation, but only the local group can depart.
+  if (plan && view.areaId) saveGroup(next,plan,view.areaId,present,actions,update);
   for (const { subject, quote } of update.world ?? []) currentFact(next, subject, quote, view.witnesses);
   const changes:NonNullable<StoryUpdate["npcs"]>=[];
   for (const entry of update.npcs ?? []) {
@@ -1351,8 +1365,8 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
   }
   if (update.complete || update.settled) next.actions = next.actions?.map((action) => {
     const done = update.complete?.find((item) => item.actionId === action.actionId) ??
-      (action.status === "deferred" && action.location === view.location && view.witnesses.includes(action.playerId) &&
-        (!action.witnesses || view.witnesses.every(id => action.witnesses!.includes(id)))
+      (action.status === "deferred" && action.location === view.location && present.includes(action.playerId) &&
+        (!action.witnesses || present.every(id => action.witnesses!.includes(id)))
         ? update.settled?.find(({ index }) => prior?.deferred?.[index] === action.evidence) : undefined);
     return done ? { ...action, status: "resolved", evidence: done.quote,
       steps:action.steps?.map(step => ({...step,done:true})) } : action;
@@ -1439,6 +1453,8 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
   }
   if (text.trim()) {
     direct(next, view, {...update,npcs:changes}, !prior, memory);
+    const area=plan?.areas.find(a=>a.id===view.areaId);
+    if(area && next.ledger) bindDiscoveries(area,next.ledger.slice(0,next.ledger.length-(memory?.ledger?.length??0)));
     next.ledger = next.ledger?.map(item => {
       if (item.kind !== "branch" || item.areaId !== view.areaId || !spoken.includes(item.quote)) return item;
       const fact = next.world?.find(f => f.subject === item.subject);
@@ -1456,7 +1472,7 @@ export function recallScene(memory: NarrativeMemory, view: View) {
   const callbacks = memory.callbacks.filter(shared)
     .sort((a, b) => Number(samePlace(b, view)) - Number(samePlace(a, view)))
     .slice(0, 5).map(({ location, quote, npc }) => ({ location, quote, npc }));
-  const known = memory.puzzles.filter(shared);
+  const known = memory.puzzles.filter(p=>view.witnesses.length && p.witnesses.length);
   const puzzles = [...new Set(known.map(({ index }) => index))].map((index) => {
     const rows = known.filter((row) => row.index === index);
     const { witnesses, ...latest } = rows[0];

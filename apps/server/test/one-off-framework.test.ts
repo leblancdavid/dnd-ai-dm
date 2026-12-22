@@ -18,6 +18,7 @@ import { travelObstacle } from "../src/story-route";
 import { objectivePassage } from "../src/story-intent";
 import { stories } from "../src/adventures/christmas-stories";
 import { routeProblem } from "../src/one-off-framework";
+import { puzzleContext } from "../src/prepared-adventure";
 import { arrivalForDetail, investigationForDetail, openingBackdrop, openingWithParty, storyNarration } from "../src/story-narration";
 import { recoverOpening } from "../src/opening-recovery";
 import { clarificationNarration, deferredOutcomes, stationaryOpening } from "../src/story-round";
@@ -268,6 +269,19 @@ test(`${entry.title}, ${hours}h: both arrangements survive storage and enforce t
     assert.deepEqual(plan.oneOffRoute!.map(b=>b.kind),ONE_OFF_PACING[hours].beats.map(b=>b.kind));
     const settled=new Set<number>();
     const puzzles=plan.preparation!.puzzles;
+    const last=puzzles.length-1;
+    const context=puzzleContext(plan,last)!;
+    assert.ok(context?.includes(story.screen));
+    assert.ok(plan.areas.at(-1)!.description.includes(context));
+    for(const source of puzzles[last].writtenSources!) {
+      assert.ok(context.includes(source));
+      assert.ok(!context.includes(writtenClue(puzzles[last],`Read the ${source}`,"Ada")!.finding));
+    }
+    assert.ok(!context.includes(puzzles[last].mechanics!.proof!.result));
+    const old=structuredClone(plan);
+    delete old.preparation!.puzzles[last].context;
+    assert.equal(puzzleContext(old,last),story.screen);
+    if(last>0) assert.equal(puzzleContext(plan,0),undefined);
     arrangements.push(puzzles.map(p=>p.mechanics!.steps));
     for(const [index,puzzle] of puzzles.entries()){
       const {areaId,mechanics}=puzzle;

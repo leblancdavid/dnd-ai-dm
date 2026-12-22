@@ -1,4 +1,5 @@
 import {createHash} from "node:crypto";
+import {explorationCoda} from "./site-graph";
 import { campaignConclusion, campaignProgress, type CampaignPlay, type CampaignPlan, type CampaignProgress, type Character,
   type NarrativeMemory, type StoryStage, type SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
@@ -487,6 +488,17 @@ function bypassReminders(plan:CampaignPlan,memory:NarrativeMemory,witnesses:stri
     `Along the way, ${last} was broken.`;
 }
 
+export function conversationCoda(plan:CampaignPlan,memory:NarrativeMemory,witnesses:string[]) {
+  const coda=plan.prepared?.conversationCoda;
+  if(!coda || !witnesses.length || memory.relationships?.some(r=>r.npc===coda.npc &&
+      !["knowledge","disclosed","favor","objective"].includes(r.facet))) return;
+  const npc=plan.npcs[coda.npc];
+  const source=plan.areas.find(a=>a.id===npc?.areaId)?.observations?.find(o=>o.factId===coda.factId && o.kind==="ask");
+  if(!npc || !source || superseded(memory,source.finding) || superseded(memory,coda.text)) return;
+  if(memory.ledger?.some(e=>e.kind==="discovery" && e.areaId===npc.areaId && e.factId===coda.factId &&
+      !superseded(memory,e.quote) && e.witnesses.length)) return coda.text;
+}
+
 export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, stages:(StoryStage|null)[],
   won:boolean, witnesses:string[],party:Character[]=[]) {
   const {plan,narrative} = play;
@@ -526,7 +538,10 @@ export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, sta
       witnesses.every(id=>e.witnesses.includes(id)))).map(h=>characterNarrationName(h,party)) : [];
   const credit=helpers.length ? `Three cheers for ${new Intl.ListFormat("en").format(helpers)} for helping with the rescue!` : "";
   const callback=ending?.later && [help,losses,branchCoda(plan,narrative,witnesses,party),outcome,credit,celebration].filter(Boolean).join(" ");
-  const epilogue=callback && ending?.later ? ending.text.replace(ending.later,`${callback} ${ending.later}`) : ending?.text;
+  const routeText=callback && ending?.later ? ending.text.replace(ending.later,`${callback} ${ending.later}`) : ending?.text;
+  // Keep a new speaker out of the middle of a route's two-sentence scene.
+  const epilogue=routeText && [routeText,conversationCoda(plan,narrative,witnesses),
+    explorationCoda(plan,progress,witnesses,party)].filter(Boolean).join("\n\n");
   if (!objective || !epilogue || !source?.witnesses?.includes(source.playerId) ||
       source.location !== plan.areas.find(a => a.id === progress.currentAreaId)?.name ||
       !witnesses.every(id => source.witnesses!.includes(id)) ||
@@ -1520,13 +1535,17 @@ export function storyReminder(play: CampaignPlay, seat: string, host: boolean, r
   const quest = progress.quests.find(({ status, id }) => status === "active" && id === progress.pinnedQuestId) ??
     progress.quests.find(({ status }) => status === "active");
   const settled = settledPuzzles(play.narrative, progress);
-  const puzzle = play.narrative?.puzzles.find((entry) => shared(entry) && !settled.has(entry.index) &&
+  const puzzle = play.narrative?.puzzles.find((entry) => entry.witnesses.length && !settled.has(entry.index) &&
     play.plan?.areas.find(({ id }) => id === play.plan?.preparation?.puzzles[entry.index]?.areaId)?.name === location);
   const superseded = new Set(play.narrative?.world?.flatMap(({ history }) => history));
-  const current = play.narrative?.world?.find(shared);
+  const current = play.narrative?.world?.find(entry=>entry.witnesses.length);
+  // Share published facts across locations, never a remote scene's pending
+  // actions, unrevealed developments or private preparation.
+  const discovery=play.narrative?.ledger?.find(e=>e.kind==="discovery" && e.witnesses.length &&
+    ![...superseded].some(old=>e.quote.includes(old)));
   const reminder=host ? undefined : unfinishedReminder(play.narrative,seat,location,roster);
   const lines = [...new Set([location, scene?.goal ?? quest?.title, scene?.danger, current?.quote, scene?.facts.at(-1),reminder,
-    puzzle?.clues.at(-1), scene?.recent.at(-1) ?? quest?.updates?.at(-1)?.text]
+    discovery?.quote,puzzle?.clues.at(-1), scene?.recent.at(-1) ?? quest?.updates?.at(-1)?.text]
     .filter((line): line is string => !!line && (line === current?.quote || ![...superseded].some((old) => line.includes(old))))
     .map((line) => line.length > 280 ? `${line.slice(0, 276).replace(/\s+\S*$/, "")}…` : line))];
   // The latest passage often repeats a witnessed fact before adding a reaction.

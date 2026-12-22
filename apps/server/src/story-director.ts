@@ -1,5 +1,6 @@
 import type { CampaignPlan, CampaignProgress, Character, ChatMessage, CombatState, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
+import {observationGraph} from "./story-graph";
 import { npcNames, npcPresence } from "./story-presence";
 import { characterNarrationName } from "./story-narration";
 import { actorMention, causalResult, command, completed, confirmsVerb, directRequest, inspectionKey, interpret, matchesAction as matches, objectiveCommand, surveyRequest, thwarted, witnessedResult, words } from "./story-intent";
@@ -49,14 +50,6 @@ export function observationSubject(plan:CampaignPlan,memory:NarrativeMemory|unde
     if (contacts.length!==1 || !contacts[0].names.includes(person)) return subject;
   }
   return item;
-}
-
-// A second discovery in one round must be earned before the round began.
-// A simultaneous action or another group's knowledge cannot unlock it.
-export function witnessedRequirement(memory:NarrativeMemory|undefined,view:View,requires?:string) {
-  return !requires || (!!view.witnesses.length && !superseded(memory,requires) &&
-    !!memory?.ledger?.some(e=>e.kind==="discovery" && e.areaId===view.areaId && e.quote===requires &&
-      view.witnesses.every(id=>e.witnesses.includes(id))));
 }
 
 function visibleObservation(area:CampaignPlan["areas"][number],text:string) {
@@ -281,7 +274,8 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
       suggestions:["Discuss the next step","Look around"],suggestionChecks:[null,null],
       story:{outcomes:[{action:0,status:"resolved" as const,quote:text}]}}};
   }
-  const known = memory?.ledger?.filter(e => e.areaId === areaId && e.kind === "discovery" && shared(e) && !superseded(memory, e.quote)) ?? [];
+  const graph=observationGraph(area,memory,audience);
+  const known=graph.receipts;
   // A broad survey can point out a visible landmark. Never search a container,
   // read a document or reveal a concealed feature on the player's behalf.
   if (survey && audience.length &&
@@ -315,7 +309,7 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
   const help=verb==="ask" && command(intent).match(/^ask ([\p{L} -]+?) what (?:urgent |immediate )?(?:trouble|problem|issue) ([\p{L}-]+) needs help with$/u);
   const choices = area.observations?.filter(o => {
     const kind = o.kind ?? "inspect";
-    if (recall) return ["inspect","read","ask"].includes(kind) && known.some(e => e.quote === o.finding) &&
+    if (recall) return ["inspect","read","ask"].includes(kind) && graph.heard(o) &&
       o.subjects.some(alias => command(alias) === subject);
     if (kind === "inspect" || kind === "read") return (/^(inspect|examine|study|look|check)$/.test(verb) || kind === verb) &&
       (o===explicit || detail && detail.includes(o) || o.subjects.some(alias => command(alias) === (subjectHere ?? subject)) || matches(intent,o.commands ?? []));
@@ -333,6 +327,7 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
   }) ?? [];
   if (choices.length !== 1) return;
   const { finding, question, suggestions, subjects, kind = "inspect", requires,publicIntroduction,publicReply } = choices[0];
+  if(choices[0].requiresFact && !graph.unlocked(choices[0])) return;
   const contact = kind==="ask" && !recall ? localContacts(plan,memory,{areaId,location:area.name,witnesses:audience},intent) : [];
   const speaker = contact.length===1 ? contact[0] : undefined;
   if (kind==="ask" && !recall && (!speaker || !speaker.names.includes(command(subjects[0])) ||
@@ -346,8 +341,8 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
       publicIntroduction && memory?.actions?.some(a=>a.actionId!==actionId && a.location!==area.name) ||
       plan.mainStory.milestones.some(m=>m.skillChallenges?.some(c=>matches(intent,c.commands ?? []))))) return;
   const prerequisite = memory?.world?.find(f => f.quote === requires && shared(f));
-  const heard=requires && !superseded(memory,requires) && known.some(e=>e.quote===requires ||
-    kind==="ask" && e.quote.split(/(?<=[.!?])\s+/).includes(requires));
+  const heard=requires && !superseded(memory,requires) && (graph.unlocked(choices[0]) ||
+    kind==="ask" && known.some(e=>e.quote.split(/(?<=[.!?])\s+/).includes(requires)));
   if ((requires && !prerequisite && !heard) ||
       (kind === "collect" && (!prerequisite || !subjects.some(s => command(s) === subject) ||
         !subjects.some(s => ` ${command(prerequisite.subject)} `.includes(` ${command(s)} `)) ||
@@ -359,7 +354,7 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
   // Rechecking a public, stable finding is not a fresh discovery or a new
   // chance to roll. Prefer a visible, unexamined lead over the old question.
   if (plan.length==="one-off" && !recall && ["inspect","read"].includes(kind) &&
-      known.some(e=>e.quote===finding) && !memory?.finale &&
+      graph.heard(choices[0]) && !memory?.finale &&
       !memory?.ledger?.some(e=>e.areaId===areaId && ["branch","combat"].includes(e.kind)) &&
       !plan.preparation?.puzzles.some(p=>p.areaId===areaId) &&
       !plan.mainStory.milestones.some(m=>m.skillChallenges?.some(c=>matches(intent,[c.trigger,...c.commands ?? []]))) &&
@@ -369,7 +364,7 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
     const visible=` ${command(area.description)} `;
     const lead=area.observations?.flatMap(o=>{
       if (o.requires || !["inspect","read"].includes(o.kind ?? "inspect") || superseded(memory,o.finding) ||
-          known.some(e=>e.quote===o.finding)) return [];
+          graph.heard(o)) return [];
       const name=o.subjects.find(s=>visible.includes(` ${command(s)} `) &&
         !memory?.world?.some(f=>words(f.subject).some(w=>words(s).includes(w))) &&
         !memory?.custody?.some(c=>words(c.item).some(w=>words(s).includes(w))));
@@ -410,7 +405,7 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
   if (text.length > 400) return;
   // Keep explicit re-inspections available, but stop prompting the whole
   // table to rediscover a lead every listener has already heard.
-  const spent=new Set(area.observations?.flatMap(o=>known.some(e=>e.quote===o.finding)
+  const spent=new Set(area.observations?.flatMap(o=>graph.heard(o)
     ? o.commands?.map(command) ?? [] : []));
   const fresh=suggestions.filter(s=>!spent.has(command(s)));
   const options=fresh.length ? fresh : suggestions;
@@ -424,7 +419,7 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
 export function record(memory: NarrativeMemory, view: View, kind: Entry["kind"], subject: string, quote: string) {
   const item = { subject: subject.slice(0, 80), quote: quote.slice(0, 400).trim(), kind,
     witnesses: view.witnesses, areaId: view.areaId ?? undefined };
-  if (!item.quote || memory.ledger?.some(e => e.kind === kind && e.subject === item.subject &&
+  if (!item.quote || memory.ledger?.some(e => e.kind === kind && e.areaId===item.areaId && e.subject === item.subject &&
     e.quote === item.quote && same(e.witnesses, view.witnesses))) return;
   memory.ledger = [item, ...memory.ledger ?? []];
 }
@@ -751,7 +746,7 @@ export function heardPuzzleFacts(plan:CampaignPlan,index:number,memory:Narrative
   const puzzle = plan.preparation?.puzzles[index];
   if (!puzzle || !memory || !view.witnesses.length || puzzle.areaId !== view.areaId ||
       memory.mechanisms?.some(m => m.index === index && m.outcome)) return [];
-  const visible = (entry:{witnesses:string[]}) => view.witnesses.every(id => entry.witnesses.includes(id));
+  const visible = (entry:{witnesses:string[]}) => !!entry.witnesses.length;
   const local = memory.puzzles.filter(p => p.index === index && visible(p));
   if (local.some(p => p.outcome)) return [];
   const readings=history.flatMap(m=>m.role==="assistant" && !m.privateTo && m.narration ?
@@ -860,14 +855,14 @@ export function puzzleLead(plan:CampaignPlan, index:number, memory:NarrativeMemo
   if (!puzzle || puzzle.areaId !== view.areaId || !view.witnesses.length || !freeEvidence(puzzle).length ||
       memory?.mechanisms?.some(m => m.index === index && m.outcome)) return;
   const visible = (entry:{witnesses?:string[]}) => view.witnesses.every(id => entry.witnesses?.includes(id));
-  const heard = [current,...memory?.puzzles.filter(p => p.index === index && visible(p)).flatMap(p => p.clues) ?? [],
+  const heard = [current,...memory?.puzzles.filter(p => p.index === index && p.witnesses.length).flatMap(p => p.clues) ?? [],
     ...memory?.callbacks.filter(visible).map(c => c.quote) ?? [],
     ...memory?.actions?.filter(a => visible(a) && ["success","resolved","partial"].includes(a.status)).map(a => a.evidence ?? "") ?? []]
     .filter(line => line && !superseded(memory,line));
   // A narrator may cite "the entry says ..." rather than repeat the full
   // source description. Match the complete proposition, not overlapping nouns.
   const known = (fact:string) => {
-    if (memory?.puzzles.some(p=>p.index===index && visible(p) && p.clues.some(line=>
+    if (memory?.puzzles.some(p=>p.index===index && p.witnesses.length && p.clues.some(line=>
         !superseded(memory,line) && spokenReading(fact,line.split(/(?<=[.!?][”"]?)\s+/)[0])))) return true;
     const claim = command(fact).split(/\b(?:says|recalls) (?:that )?/).at(-1)!;
     return heard.some(line => {

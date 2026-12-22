@@ -20,14 +20,6 @@ export function ordinaryTurn(d:PlayerDecision|null):d is PlayerDecision {
     !d.nearbyReturn && d.partyPlayerIds.length===1;
 }
 
-export function canFollowTravel(play:CampaignPlay,id:string) {
-  const d=play.session.decision;
-  return individual(play) && ordinaryTurn(d) && !d.partyPlayerIds.includes(id) &&
-    (!d.scene || play.session.partyScenes?.some(s=>s.location===d.scene && s.playerIds.includes(id))) &&
-    d.suggestions.some((s,i)=>!d.suggestionChecks?.[i] && !d.operations?.[i] &&
-      !d.suggestionAudiences?.[i] && !!decisionDestination(s,"suggestion"));
-}
-
 // Keep one shared progress clock. While separated, the roster is authoritative
 // for location. Commit the crossing only when the last travellers arrive.
 export function individualMove(play:CampaignPlay,party:Character[],seats:string[],actor:string,
@@ -69,7 +61,10 @@ export function individualMove(play:CampaignPlay,party:Character[],seats:string[
   else next.push({location:to.name,playerIds:moving});
   const names=new Intl.ListFormat("en").format(travellers.map(h=>characterNarrationName(h,party)));
   const log=`${names} ${arrival?"join":"arrive"}${moving.length===1?"s":""}${arrival?" the others":""} at ${to.name}.`;
-  return {next,log,moving,to,progress:next.length===1 && to.id!==progress.currentAreaId ? checked.progress : undefined};
+  const companions=here.playerIds.filter(id=>id!==actor &&
+    party.some(h=>h.playerId===id && heroStatus(h)==="standing") &&
+    !narrative?.actions?.some(a=>openAction(a) && a.playerId===id));
+  return {next,log,moving,to,companions,progress:next.length===1 && to.id!==progress.currentAreaId ? checked.progress : undefined};
 }
 
 type Preparation={

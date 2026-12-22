@@ -1,6 +1,7 @@
 import type { CampaignPlan, OneOffHours, Scenario } from "@dnd/shared";
 import { draftPacing } from "./one-off";
 import {nearbyRooms,type ExplorationSet} from "./adventures/nearby";
+import { screenLocks } from "./adventures/screen-locks";
 import { compileKeyBank, keyBankDraft } from "./story-key-bank";
 import { battleHandoff, travelObstacle } from "./story-route";
 import { emptyMemory } from "./story-state";
@@ -75,6 +76,7 @@ export type AdventureStory = {
   gesture:string;
   curiosity:[subject:string,finding:string];
   followUp:[subject:string,detail:string,reply:string];
+  conversationCoda?:string;
   sideDetails:[[subject:string,finding:string],[subject:string,finding:string]];
   evidence:[subject:string,appearance:string];
   note:string;
@@ -99,6 +101,7 @@ export type AdventureStory = {
   threat:string;
   finale:"crossing"|"echoes"|"keys"|"sockets";
   stage:string;
+  screen:string;
   lead:[object:string,finding:string,detail:string,success:string,failure:string];
   loss:string;
   choices:[Choice,Choice];
@@ -154,6 +157,10 @@ const stationDetail={
   keys:"Three springs quiver under a row of keys.",
   sockets:"A loose peg rolls against the rim of the glass strip.",
 };
+// Only describe what players can see on their side of the barrier.
+function screenContext(story:AdventureStory,device:AdventureStory["finale"]) {
+  return `${story.screen}\n\n${screenLocks[device]}`;
+}
 const release={
   crossing:"Shutters seal the two unused paths.",
   keys:"With a clunk, the brass bolt slides back.",
@@ -207,13 +214,13 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,theme,fi
     {kind:"read",subjects:["notice",`notice pointing to ${first}`,`notice that points to ${first}`],readableAfter:[detail],
       commands:[read,"Inspect the notice"],finding:s.trace,
       question:"What stands out to you?",suggestions:[ask,travel]},
-    {kind:"inspect",reaction:s.reactions[1],subjects:[object],commands:[inspect],finding,
+    {kind:"inspect",factId:"first-inspection",reaction:s.reactions[1],subjects:[object],commands:[inspect],finding,
       question:`What do you make of the ${detail}?`,suggestions:[explore,travel]},
-    {kind:"inspect",readableAfter:[detail],subjects:[curiosity],commands:[explore],finding:extra,
+    {kind:"inspect",factId:"curiosity",readableAfter:[detail],subjects:[curiosity],commands:[explore],finding:extra,
       question:`What do you make of the ${subject}?`,suggestions:[closer,inquire]},
-    {kind:"inspect",requires:extra,readableAfter:[detail],subjects:[subject],commands:[closer],finding:observation,
+    {kind:"inspect",factId:"closer-look",requiresFact:"curiosity",requires:extra,readableAfter:[detail],subjects:[subject],commands:[closer],finding:observation,
       question:`What might explain that?`,suggestions:[inquire,travel]},
-    {kind:"ask",requires:extra,readableAfter:[detail],subjects:[guide,subject],commands:[inquire],finding:`${guide} says, "${reply}"`,
+    {kind:"ask",factId:"follow-up",requiresFact:"curiosity",requires:extra,readableAfter:[detail],subjects:[guide,subject],commands:[inquire],finding:`${guide} says, "${reply}"`,
       question:`What do you want to check next?`,suggestions:[closer,travel]}];
   const areas:Area[]=[startArea];
   const puzzles:Blueprint["preparation"]["puzzles"]=[];
@@ -269,7 +276,8 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,theme,fi
     const record=i===0 ? " A framed record hangs on the wall." : "";
     const evidence=i===stations.length-2 ? ` ${s.evidence[1]}` : "";
     const tune=d.device==="echoes" ? ` ${s.tune}` : "";
-    const feature=final ? `${s.stage}\n\n${keeper}, the ${job}, looks up at the sound of your footsteps. A folded note is tucked into the frame of a closed screen.` :
+    if(final) puzzle.context=screenContext(s,d.device);
+    const feature=final ? `${s.stage}\n\n${keeper}, the ${job}, looks up at the sound of your footsteps. A folded note is tucked into the frame of a closed screen. ${puzzle.context}` :
       `${i===0 ? s.trail : stationDetail[d.device]} A closed gate bars the way to ${next.name}.`;
     const area=location(id,name,`${feature}${tune}${record}${evidence} A spare ${d.spare} sits within reach.`,
       `${puzzle.setup} ${final ? `note, ${hazard.name}, screen, ${s.choices.map(c=>c[0]+" lever").join(" and ")} behind the screen` : "gate"}`,`Use the clues or pay the price to ${purpose}.`,
@@ -316,12 +324,13 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,theme,fi
       nearby:theme.exploration && nearbyRooms(areas.filter(a=>a.id!=="patrol").map(a=>a.id),hours,
         theme.exploration,s.explorationOffset??0,hours===1?[]:s.sideDetails),
       routes:stations.map(({id},i)=>({from:areas[i].id,to:id,partyTravelMinutes:1,publicArrival:true,
+          ...puzzles.some(p=>p.areaId===areas[i].id) && {afterPuzzle:puzzles.findIndex(p=>p.areaId===areas[i].id)},
          description:id==="final" ? s.journey[2] : id==="patrol" ? approach :
           i===0 ? s.journey[0] : i===stations.length-2 ? s.journey[1] : theme.passage})),
       encounters:hours===1 ? [investigate,finale] : hours===2 ? [finale,investigate] : [...fights,finale],
       mainStory:{conflict:s.truth,stakes:s.loss,milestones:[{areaId:stations[0].id,objective:s.quest,
         clue:{revelation:s.truth,discovery:s.discovery,fallback:"The keeper can describe what happened if asked."},
-        skillChallenges:[{areaId:"start",commands:[study],check,parallelObservations:[ask,read,explore],sharedMiss:`The finer details escape notice.`,
+        skillChallenges:[{areaId:"start",requiresFact:"first-inspection",commands:[study],check,parallelObservations:[ask,read,explore],sharedMiss:`The finer details escape notice.`,
           trigger,success,setback:failure},
           {areaId:"final",commands:[`Secure the ${hazard.name}`],trigger:hazard.warning,
             check:{skill:"athletics",dc:10,reason:`Secure the heavy ${hazard.name}.`},success:hazard.success,setback:hazard.setback}]}],

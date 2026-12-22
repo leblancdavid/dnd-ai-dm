@@ -15,6 +15,7 @@ import { actionCheckId, storyAdjudication } from "../src/story-adjudication";
 import { compileOptions, currentOption, guardedMenu, prepareMenu, selectedMove, selectedTerms } from "../src/story-options";
 import { boundedAttempt } from "../src/story-ruling";
 import { localProposal } from "../src/story-local";
+import { inspectionPassage } from "../src/story-puzzle-narration";
 import { clauses, transfer } from "../src/story-operations";
 import { dmGuide } from "../src/dm-guide";
 import { firstArrival } from "../src/story-journey";
@@ -175,6 +176,27 @@ test("a remote backup supply can be placed locally without rewriting payment or 
   assert.deepEqual(fixed.blueprint.preparation.puzzles,[p]);
   assert.equal(dependencyPassages(scenario,["puzzles[0].mechanics.bypasses: Free access."]),undefined);
   assert.equal(dependencyPassages(scenario,["puzzles[8].fallback: Delivery missing."]),undefined);
+});
+
+test("an early reading connects to the controls only for witnesses, without revealing the other source",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
+  const puzzle=compileKeyBank({...seed,device:"sockets",sources:"correspondence"});
+  puzzle.context="Three sockets control the pump that fills the reservoir.";
+  plan.preparation!.puzzles=[puzzle];
+  const memory=emptyMemory(),view={areaId:"inn",location:plan.areas.find(a=>a.id==="inn")!.name,witnesses:["a"]};
+  const arrival=arrivalBrief(plan,memory,"inn",["a"],true,new Set(),[]);
+  assert.equal(arrival?.reminder,puzzle.context);
+  const reply=writtenClue(puzzle,"Read the reply","Ada")!;
+  const history=[{role:"assistant" as const,content:reply.quote,narration:[reply.quote]}];
+  memory.puzzles=[{index:0,witnesses:["a"],attempts:[],clues:[reply.finding]}];
+  const inspect=inspectControls(puzzle,"Examine the controls","Ada")!;
+  const passage=inspectionPassage(plan,0,inspect,memory,view,history);
+  assert.ok(passage.startsWith(puzzle.context));
+  assert.ok(passage.includes(inspect) && passage.endsWith(reply.finding));
+  assert.doesNotMatch(passage,/The letter says/);
+  assert.ok(!inspectionPassage(plan,0,inspect,memory,{...view,witnesses:["a","b"]},history).includes(reply.finding));
+  assert.ok(!inspectionPassage(plan,0,inspect,memory,view,[]).includes(reply.finding));
 });
 
 test("arrival offers only the source names announced at this specific device",()=>{
@@ -487,6 +509,19 @@ test("a partial tune cannot open a passage; a recorded battle exposes only the n
   assert.equal(missingStationInput(plan,fourth,new Set([first,second,third])),undefined);
   target.orientation="To finish the carving, choose a socket.";
   assert.equal(missingStationInput(plan,fourth,new Set([first,second])),undefined);
+  target.inputFrom={puzzle:third,item:"ceramic blank"};
+  source.accessibleAfter={kind:"combat",index:battle};
+  fight.prep!.aftermath="The courtyard falls quiet.";
+  const pending=new Set([first,second]);
+  const hidden=blockedStations(plan,emptyMemory(),pending);
+  assert.ok(hidden.has(third));
+  assert.ok(!hidden.has(fourth));
+  assert.equal(missingStationInput(plan,fourth,pending),"ceramic blank");
+  const bypass=`${target.moves!.find(m=>m.at===0 && m.effect==="bypass")!.action} and accept ${target.bypassCost}`;
+  const unavailable=new Set([...pending,...hidden]);
+  assert.equal(preparedMove(plan,to,bypass,unavailable,[],fourth,pending),undefined);
+  assert.ok(preparedMove(plan,to,bypass,unavailable,[],fourth,new Set([...pending,third])));
+  assert.ok(!blockedStations(plan,{...emptyMemory(),defeatedEncounters:[battle]},pending).has(third));
 });
 
 function guardedRoute() {

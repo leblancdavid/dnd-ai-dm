@@ -1,5 +1,5 @@
 import { firstDeviceChoice } from "./story-options";
-import {canFollowTravel,individual} from "./individual-turns";
+import {individual} from "./individual-turns";
 import {nearbyMenu} from "./nearby";
 import {
   RULESET,
@@ -57,12 +57,14 @@ export function decisionGroups(decision: PlayerDecision) {
   for (const playerId of decision.partyPlayerIds) {
     const input=decision.answers.find(a=>a.playerId===playerId)?.input;
     if (!input || "secret" in input && input.secret) return [];
-    const destination=decisionDestination(decisionAnswerText(decision,input) ?? "",input.kind);
+    const destination=rotation.travelDestination ?? decisionDestination(decisionAnswerText(decision,input) ?? "",input.kind);
     const key=destination?.toLowerCase() ?? "";
     const group=groups.get(key) ?? {destination,leaderIds:[],memberIds:[]};
     group.leaderIds.push(playerId);
     groups.set(key,group);
   }
+  // Staying is always an option, even when every leader leaves.
+  if (!groups.has("")) groups.set("",{destination:null,leaderIds:[],memberIds:[]});
   for (const {playerId,leaderId} of rotation.choices) {
     const group=[...groups.values()].find(g=>leaderId===null ? !g.destination : g.leaderIds.includes(leaderId));
     group?.memberIds.push(playerId);
@@ -112,10 +114,13 @@ export function playView(play: CampaignPlay, viewerId: string, role: Player["rol
   const playerIds = decision ? decisionPlayerIds(decision) : [];
   const answered = new Set(decision?.answers.map(({ playerId }) => playerId));
   const ownAnswer = decision?.answers.find(({ playerId }) => playerId === viewerId);
-  const rotation = decision?.rotation;
+  const pending = decision?.rotation;
+  const rotation = !pending?.travelDestination || role==="dm" || playerIds.includes(viewerId) ||
+    pending.followerIds.includes(viewerId) ? pending : undefined;
   const ownFollow = rotation?.choices.find(({ playerId }) => playerId === viewerId);
-  const canSeeQuestion = role === "dm" || playerIds.includes(viewerId) || rotation?.followerIds.includes(viewerId);
-  const groups=decision && canSeeQuestion ? decisionGroups(decision) : [];
+  const canSeeQuestion = role === "dm" || playerIds.includes(viewerId) ||
+    (!rotation?.travelDestination && rotation?.followerIds.includes(viewerId));
+  const groups=decision && (canSeeQuestion || rotation?.travelDestination) ? decisionGroups(decision) : [];
   const viewer=decision && canSeeQuestion && play.plan?.nearby && role==="player" ?
     (roster?.find(p=>p.id===viewerId)??getPlayerById(viewerId)) : undefined;
   const nearby=decision && canSeeQuestion ? nearbyMenu(play,decision,
@@ -123,6 +128,12 @@ export function playView(play: CampaignPlay, viewerId: string, role: Player["rol
   const offered = decision && canSeeQuestion && !nearby?.active ? decision.suggestions.flatMap((text, index) =>
     role === "dm" || canChooseSuggestion(decision, index, viewerId) ? [{ text, index }] : []) : [];
   const skills=offered.map(({index})=>decision?.suggestionChecks?.[index]?.skill ?? null);
+  const from=decision?.scene ? play.plan?.areas.find(a=>a.name===decision.scene)?.id : progress.currentAreaId;
+  const travelHints=offered.map(({text})=>{
+    const name=decisionDestination(text,"suggestion");
+    return name && play.plan?.routes.find(r=>r.from===from && r.travelHint &&
+      play.plan?.areas.some(a=>a.id===r.to && a.name===name))?.travelHint || null;
+  });
   const sharedCheck = canSeeQuestion ? decision?.skillCheck : undefined;
   const ownRoll = sharedCheck?.others?.find(o => o.playerId === viewerId);
   const pendingCheck = ownRoll && sharedCheck
@@ -157,7 +168,6 @@ export function playView(play: CampaignPlay, viewerId: string, role: Player["rol
       recaps: role === "dm" ? recaps : recaps?.map((recap) =>
         recap.partyDecision ? recap : { ...recap, pendingDecision: null }),
       decision: decision ? {
-        ...(role==="player" && canFollowTravel(play,viewerId) && {followTravel:decision.travelFollowers?.includes(viewerId)??false}),
         id: decision.id,
         playerId: decision.playerId,
         playerIds,
@@ -177,6 +187,7 @@ export function playView(play: CampaignPlay, viewerId: string, role: Player["rol
         question: canSeeQuestion ? nearby?.active?"What would you like to explore nearby?":decision.question : null,
         suggestions: offered.map(({ text }) => text),
         ...(skills.some(Boolean) && {suggestionSkills:skills}),
+        ...(travelHints.some(Boolean) && {suggestionTravelHints:travelHints}),
         ...(offered.some(({ index }, position) => index !== position) && {
           suggestionIndices: offered.map(({ index }) => index),
         }),

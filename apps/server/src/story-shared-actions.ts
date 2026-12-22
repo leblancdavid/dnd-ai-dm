@@ -66,8 +66,9 @@ export function sharedCheck(round: SkillCheckRound, party: Character[], playerId
   const target = actions[0].text.replace(/^(?:I )?(?:look (?:closely )?at|\w+) /i, "")
     .replace(/[.!]$/, "").replace(/^the (?:fine )?details of /i, "");
   const others = rollers.filter(r=>r.playerId !== playerId).map(({playerId,characterId})=>({playerId,characterId}));
-  const announcement=passage
-    ? `${list.format(names)} ask ${target}. ${others.length === 1 ? "Both of you" : "All of you"}, roll for ${label}.`
+  const gate=actions[0].operation;
+  const announcement=passage && gate?.kind==="passage"
+    ? `The ${gate.defenders} listen. ${list.format(names)}, roll for ${label}.`
     : `${list.format(names)}, roll for ${label} to examine ${target}.`;
   return {others,announcement};
 }
@@ -141,9 +142,9 @@ export function combineFindings(text: string, update: StoryUpdate, round: SkillC
 }
 
 // Use only published evidence, never a check reason, die summary or private
-// plan. The recorder expands the discoverer to the seats in that scene.
+// plan. The recorder shares a confirmed discovery with the whole party.
 export function shareDiscoveries(text: string, update: StoryUpdate, round: SkillCheckRound,
-  party: Character[], witnesses: string[], moving: boolean, record: (fact: string, ids: string[]) => void) {
+  party: Character[], witnesses: string[], record: (fact: string, ids: string[]) => void) {
   const spoken = storyNarration(text).join(" ");
   const seen = new Set(update.knowledge?.map(note => note.fact));
   const share = (quote: string, ids: string[]) => {
@@ -153,9 +154,7 @@ export function shareDiscoveries(text: string, update: StoryUpdate, round: Skill
     record(fact, ids);
   };
   const present = party.filter(h => h.playerId && witnesses.includes(h.playerId));
-  // During a split only the individual action identifies the destination
-  // group. A scene-wide fact has no safe audience at that boundary.
-  if (!moving && update.fact) share(update.fact, present.map(h => h.id));
+  if (update.fact) share(update.fact, present.map(h => h.id));
   for (const outcome of update.outcomes ?? []) {
     const action = round.actions[outcome.action];
     if (!action || !["resolved","success","failure"].includes(outcome.status)) continue;
@@ -164,7 +163,7 @@ export function shareDiscoveries(text: string, update: StoryUpdate, round: Skill
     if (!inspection && !rolled) continue;
     // Keep an explicit clue when it already covers this paragraph. Avoid
     // filling the discovery history with plain setbacks or physical rolls.
-    if (!moving && update.fact && outcome.quote.includes(update.fact)) continue;
+    if (update.fact && outcome.quote.includes(update.fact)) continue;
     if ((!inspection || outcome.status === "failure" || /^(?:I )?ask /i.test(action.text)) &&
         !/\b(?:finds?|discovers?|notices?|spots?|sees?|hears?|learns?|reveals?|recognizes?|identifies|confirms?|says?|explains?|admits?)\b/i.test(outcome.quote)) continue;
     const hero = present.find(h => h.playerId === action.playerId);

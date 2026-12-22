@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {appendFileSync} from "node:fs";
 import test from "node:test";
+import {narrativeScore} from "./narrative-score";
 import {CHRISTMAS_ADVENTURES,PREPARED_ADVENTURES,type SessionResponse,type TableState} from "@dnd/shared";
 
 test("prepared tables follow only published suggestions",async t=>{
@@ -12,8 +13,54 @@ test("prepared tables follow only published suggestions",async t=>{
   t.mock.method(Math,"random",()=>die);
   const {app}=await import("../src/index");
   const {getCampaignPlay}=await import("../src/db");
+  const {graphSnapshot,replayGraph,localActions}=await import("../src/story-graph");
+  const checks={snapshots:0,passages:0,adjacentRepeats:0,choices:0,blocked:0,spent:0,facts:0,uncited:0,earlyReveals:0};
+  const seenMessages=new Set<string>();
+  const seenFacts=new Set<string>();
+  const score=narrativeScore();
+  let run:ReturnType<typeof score.campaign>;
+  function audit(state:TableState) {
+    const before=checks.blocked+checks.earlyReveals+checks.uncited;
+    run.prompt(state.play.session.decision);
+    const play=getCampaignPlay(state.campaign.id);
+    assert.ok(play.storyEvents?.length);
+    assert.deepEqual(replayGraph(play.storyEvents),graphSnapshot(play));
+    assert.ok(!("storyEvents" in state.play));
+    checks.snapshots++;
+    const area=play.plan!.areas.find(a=>a.id===state.play.progress.currentAreaId)!;
+    const seats=state.characters.flatMap(h=>h.playerId?[h.playerId]:[]);
+    const graph=localActions(play.plan!,area,play.narrative,seats);
+    for(const label of state.play.session.decision?.suggestions??[]) {
+      checks.choices++;
+      const status=graph.state(label);
+      if(status==="blocked") checks.blocked++;
+      if(status==="spent") checks.spent++;
+    }
+    const spoken=state.messages.filter(m=>m.role==="assistant" && !m.privateTo && m.narration?.length);
+    for(const [i,m] of spoken.entries()) {
+      if(seenMessages.has(m.id)) continue;
+      seenMessages.add(m.id);
+      checks.passages++;
+      run.passage(m.narration!.join(" "),play.plan!,area);
+      if(i && m.content===spoken[i-1].content) checks.adjacentRepeats++;
+      const room=play.plan!.nearby?.find(s=>s.areaId===area.id);
+      const site=play.progress?.nearby?.find(s=>s.areaId===area.id);
+      if(room?.cache && m.content.includes(room.cache.inside) &&
+         !["opened","disarmed","triggered","bypassed"].includes(site?.status??"")) checks.earlyReveals++;
+    }
+    for(const fact of graph.receipts) {
+      const id=JSON.stringify([state.campaign.id,area.id,fact.factId]);
+      if(!fact.factId || seenFacts.has(id)) continue;
+      seenFacts.add(id);
+      checks.facts++;
+      const cited=spoken.some(m=>m.content.includes(fact.quote));
+      score.count("citedDiscovery",cited);
+      if(!cited) checks.uncited++;
+    }
+    score.count("consistentCheckpoint",before===checks.blocked+checks.earlyReveals+checks.uncited);
+  }
   const {routeCombat}=await import("../src/route-combat");
-  const {preparedEnding,trackActions,victoryDecision}=await import("../src/story-state");
+  const {preparedEnding,trackActions,victoryDecision,objectiveError}=await import("../src/story-state");
   const {objectivePassage}=await import("../src/story-intent");
   const {achieved}=await import("../src/story-director");
   const report=process.env.GUIDED_REPORT;
@@ -34,6 +81,7 @@ test("prepared tables follow only published suggestions",async t=>{
     return r.body?r.json():undefined as T;
   }
   async function table(entry:typeof PREPARED_ADVENTURES[number],hours:number,size:number,alternate=false){
+    run=score.campaign();
     const host=await api<SessionResponse>("/api/campaigns",undefined,{preparedAdventure:entry.id,
       partyRange:{min:entry.minPlayers,max:entry.maxPlayers},levelRange:{min:3,max:3},
       storyLanguage:entry.language,oneOffHours:hours,alternatePuzzles:alternate||undefined});
@@ -63,6 +111,7 @@ test("prepared tables follow only published suggestions",async t=>{
     for(let turn=0;turn<=12;turn++){
       await new Promise(resolve=>setImmediate(resolve));
       const state=await api<TableState>("/api/table",host.token);
+      audit(state);
       const d=state.play.session.decision;
       const context=`${entry.id} ${size}: ${path.join(" / ")}`;
       assert.equal(network.mock.callCount(),0,context);
@@ -99,6 +148,7 @@ test("prepared tables follow only published suggestions",async t=>{
     for(let turn=0;turn<32;turn++){
       await new Promise(resolve=>setImmediate(resolve));
       const state=await api<TableState>("/api/table",host.token);
+      audit(state);
       const saved=getCampaignPlay(host.state.campaign.id);
       const area=state.plan!.areas.find(a=>a.id===state.play.progress.currentAreaId)!;
       const d=state.play.session.decision;
@@ -129,7 +179,9 @@ test("prepared tables follow only published suggestions",async t=>{
         assert.deepEqual(check.waitingPlayerIds,readers);
         die=.99;
         for(const id of readers) await api(`/api/table/decisions/${check.id}/answer`,tokens.get(id),{kind:"roll"});
-        const restored=(await api<TableState>("/api/table",host.token)).play.session.decision!;
+        const inspected=await api<TableState>("/api/table",host.token);
+        audit(inspected);
+        const restored=inspected.play.session.decision!;
         assert.deepEqual(restored.suggestions,options);
         const visit=getCampaignPlay(host.state.campaign.id).progress!.nearby!.find(r=>r.areaId===area.id)!;
         assert.equal(visit.status,visit.armed?"understood":"opened");
@@ -172,6 +224,19 @@ test("prepared tables follow only published suggestions",async t=>{
         if(!won) assert.equal(menu,undefined);
         else {
           assert.equal(menu?.suggestions.length,2);
+          // Counterfactuals on the same pre-choice snapshot. Defeating the
+          // opposition alone cannot decide how to spend a shared resource.
+          const seats=witnesses.slice(0,2),names=seats.map(id=>state.characters.find(h=>h.playerId===id)!.name);
+          const conflict={party:true,results:[],actions:menu!.suggestions.map((text,i)=>({
+            text,actionId:`conflict-${i}`,playerId:seats[i],suggestionIndex:i}))};
+          const claims=conflict.actions.map(({text},action)=>({action,status:"resolved" as const,
+            quote:objectivePassage(text,plan.mainStory.climax!.routes![action].objective!,names[action])!}));
+          const view={areaId:area.id,location:area.name,witnesses};
+          assert.ok(objectiveError(saved,area.id,["climax"],true,conflict,claims,names));
+          assert.equal(achieved(plan,view,conflict,claims,undefined,true,names,progress.revision),undefined);
+          assert.equal(achieved(plan,view,conflict,[],undefined,true,names,progress.revision),undefined);
+          assert.equal(preparedEnding(saved,progress,["climax"],true,witnesses),undefined);
+          assert.equal(victoryDecision(plan,saved.narrative,["climax"],progress,false,witnesses),undefined);
           for(const [route,text] of menu!.suggestions.entries()){
             const hero=state.characters.find((_,i)=>battle.finale!.endingHp[i]>0)!;
             const narrative=structuredClone(saved.narrative!);
@@ -179,10 +244,22 @@ test("prepared tables follow only published suggestions",async t=>{
             const quote=objectivePassage(text,objective,hero.name)!;
             const round={party:true,actions:[{playerId:hero.playerId!,text,actionId:"end",suggestionIndex:route}],results:[]};
             const outcomes=[{action:0,quote,status:"resolved" as const}];
+            assert.equal(achieved(plan,view,round,outcomes,undefined,false,[hero.name],progress.revision),undefined);
             narrative.finale=achieved(plan,{areaId:area.id,location:area.name,witnesses},round,outcomes,undefined,true,[hero.name],progress.revision);
             trackActions(narrative,area.name,round,outcomes,undefined,false,false,witnesses,[hero.name]);
             const ending=preparedEnding({...saved,narrative},progress,["climax"],true,witnesses);
             assert.equal(ending?.evidence,objective.result,`${entry.id} ${hours} ${mode} ending ${route}`);
+            const coda=plan.prepared?.conversationCoda;
+            if(coda && mode==="related") {
+              const conversation=structuredClone(narrative);
+              const areaId=plan.npcs[coda.npc].areaId;
+              const answer=plan.areas.find(a=>a.id===areaId)!.observations!.find(o=>o.factId===coda.factId)!;
+              (conversation.ledger??=[]).push({kind:"discovery",subject:answer.subjects[0],quote:answer.finding,
+                factId:coda.factId,areaId,witnesses});
+              const recognized=preparedEnding({...saved,narrative:conversation},progress,["climax"],true,witnesses,state.characters);
+              assert.ok(recognized?.epilogue.includes(coda.text),`${entry.id}: missing conversation callback`);
+              assert.equal(recognized?.evidence,objective.result);
+            }
             if(bypass) for(const p of plan.preparation!.puzzles)
               assert.ok(ending?.epilogue.includes(p.mechanics!.brokenSpare!));
             endings++;
@@ -271,7 +348,10 @@ test("prepared tables follow only published suggestions",async t=>{
       if(turn===31) stop("turn limit");
     }
   }
-  t.diagnostic(JSON.stringify({classics,completed,refusals,turns,endings,sites,...Object.fromEntries(stops)}));
+  t.diagnostic(JSON.stringify(score.report()));
+  t.diagnostic(JSON.stringify({classics,completed,refusals,turns,endings,sites,checks,...Object.fromEntries(stops)}));
+  assert.ok(checks.facts>0 && checks.passages>0);
+  assert.equal(checks.blocked+checks.earlyReveals+checks.uncited+checks.adjacentRepeats+checks.spent,0);
   assert.equal(completed,stories.reduce((n,s)=>n+(modes.length-1)*s.supportedHours.length,0));
   assert.equal(refusals,stories.reduce((n,s)=>n+s.supportedHours.filter(h=>h>=3).length,0));
   assert.equal(network.mock.callCount(),0);

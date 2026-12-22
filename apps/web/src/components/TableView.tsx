@@ -382,6 +382,8 @@ export default function TableView({ session, onLeave }: Props) {
       if (shared && !sharedAudioRef.current) {
         stopNarration();
         setNarrationError(null);
+      } else if (!shared && sharedAudioRef.current) {
+        setSpeaking(null);
       }
       sharedAudioRef.current = shared;
       narratesForTable = Boolean(enabled) && role === "dm";
@@ -396,12 +398,20 @@ export default function TableView({ session, onLeave }: Props) {
     };
     // The server may release a turn on timeout or on another host tab's
     // acknowledgement. Never play that expired queue on a later click.
-    const syncNarrationTurn=(id?:string)=>{
+    const syncNarrationTurn = ({ narrationMessageId: id, mode }: TableState["turn"]) => {
       if (pendingSharedMessage && pendingSharedMessage!==id) {
         discardDraft();
         stopNarration();
       }
       pendingSharedMessage=narratesForTable ? id : undefined;
+      // A reconnect snapshot can be the first news that the passage ended.
+      if (sharedAudioRef.current && (id || mode !== "resolving")) {
+        setSpeaking((previous) => previous?.messageId === id ? previous : null);
+      }
+      if (mode !== "resolving") {
+        discardDraft();
+        setDraft(null);
+      }
     };
     let resolvingSince: number | undefined;
     let firstText = false;
@@ -468,7 +478,7 @@ export default function TableView({ session, onLeave }: Props) {
       switch (event.type) {
         case "snapshot": {
           syncSharedAudio(event.state.play.session.dmOnlyNarration || event.state.play.session.streamMode, event.state.me.role);
-          syncNarrationTurn(event.state.turn.narrationMessageId);
+          syncNarrationTurn(event.state.turn);
           const storyRun = event.state.play.session.storyRun ?? 1;
           if (storyRunRef.current !== undefined && storyRun !== storyRunRef.current) {
             discardDraft();
@@ -582,7 +592,7 @@ export default function TableView({ session, onLeave }: Props) {
           break;
         }
         case "turn": {
-          syncNarrationTurn(event.turn.narrationMessageId);
+          syncNarrationTurn(event.turn);
           if (event.turn.mode === "resolving") {
             if (resolvingSince === undefined) {
               resolvingSince = performance.now();
@@ -600,13 +610,6 @@ export default function TableView({ session, onLeave }: Props) {
           } else {
             markStory("story:turn");
             resolvingSince = undefined;
-          }
-          if (sharedAudioRef.current && (event.turn.narrationMessageId || event.turn.mode !== "resolving")) {
-            setSpeaking((previous) => previous?.messageId === event.turn.narrationMessageId ? previous : null);
-          }
-          if (event.turn.mode !== "resolving") {
-            discardDraft();
-            setDraft(null);
           }
           break;
         }
@@ -817,6 +820,8 @@ export default function TableView({ session, onLeave }: Props) {
   const streamMode = isDm && Boolean(campaignSession.streamMode);
   const decision = campaignSession.decision;
   const rotation = decision?.rotation;
+  const departure = rotation?.groups?.length===2 && rotation.groups[1].leaderIds.length===0
+    ? rotation.groups[0] : undefined;
   const isWaitingToFollow = rotation?.waitingFollowerIds.includes(state.me.id);
   const pendingDecisionIds = [...(decision?.waitingPlayerIds ?? []), ...(rotation?.waitingFollowerIds ?? [])];
   const countdown = secondsLeft === null ? null :
@@ -897,8 +902,8 @@ export default function TableView({ session, onLeave }: Props) {
   const groupOverview = isDm && rotation?.groups && !paused && !narrating && !resolving &&
     (!streamMode || !campaignSession.partyScenes?.length) && (
       <div className="decision-groups">
-        {rotation.groups.map(group=><span key={group.leaderIds[0]}>
-          <strong>{group.destination ?? "Staying here"}</strong> · {listHeroes([...group.leaderIds,...group.memberIds])}
+        {rotation.groups.map(group=><span key={group.leaderIds[0] ?? "stay"}>
+          <strong>{group.destination ?? "Staying here"}</strong> · {listHeroes([...group.leaderIds,...group.memberIds]) || "No one yet"}
         </span>)}
       </div>
     );
@@ -932,7 +937,7 @@ export default function TableView({ session, onLeave }: Props) {
     turnKicker = isDm ? "Player decisions" : isMyDecision ? "Your decision"
       : isWaitingToFollow ? "Choose whom to follow" : answeredDecision || rotation?.ownChoice ? "Answer submitted" : "Decision pending";
     if (isWaitingToFollow) {
-      turnText = "The party is splitting up. Choose which group to join.";
+      turnText = departure ? "Choose whether to follow or stay here." : "Choose which group to join or stay here.";
     } else if (isDm || isMyDecision) {
       turnText = decisionStatus;
     } else {
@@ -1252,8 +1257,7 @@ export default function TableView({ session, onLeave }: Props) {
     jumpToStoryControl("player-turn-picker");
   } : undefined;
   const preparation=!combat && !paused && resolving ? campaignSession.preparation : undefined;
-  const followTurn=!combat && !paused && !resolving && decision?.followTravel!==undefined ? decision : undefined;
-  const storyInFocus = !isDm && !preparation && !followTurn && !showCombatControls && !showTurnPlan && !combatPrompt && !showPlayerPrompt && !(isMyTurn && proposal);
+  const storyInFocus = !isDm && !preparation && !isWaitingToFollow && !showCombatControls && !showTurnPlan && !combatPrompt && !showPlayerPrompt && !(isMyTurn && proposal);
   const aftermath = !isDm && !combat && !paused && !decision?.skillCheck ? latestEncounterAftermath(state.messages) : undefined;
   const { areas, currentAreaId, pinnedQuestId, quests } = state.play.progress;
   const sceneLocation = myScene?.location || areas.find(({ id }) => id === currentAreaId)?.name;
@@ -2093,19 +2097,33 @@ export default function TableView({ session, onLeave }: Props) {
                  )}
                  {decision && rotation?.groups && (isWaitingToFollow || rotation.ownChoice) && !combat && (
                    <section className="panel" aria-labelledby="follow-question">
-                     <h2 id="follow-question" tabIndex={-1}>Choose your group</h2>
+                     <h2 id="follow-question" tabIndex={-1}>{departure
+                       ? `Follow ${listHeroes(departure.leaderIds)} to ${departure.destination}?`
+                       : "Choose your group"}</h2>
                      {rotation.ownChoice ? (
                         <p role="status">{chosenLeaderId ? `You chose to follow ${heroLabelForSeat(chosenLeaderId)}.` : "You chose to stay put."}</p>
+                     ) : departure ? (
+                       <>
+                         <p className="muted small">Following won’t use your turn. If you stay, you can leave on your own turn.</p>
+                         <div className="decision-actions">
+                           <button type="button" className="primary-button" disabled={busy || paused || resolving || secondsLeft===0 || connection!=="live"}
+                             onClick={()=>void runControl(()=>api.followDecision(session.token,decision.id,departure.leaderIds[0]))}>
+                             <DepartureIcon /> Follow
+                           </button>
+                           <button type="button" className="ghost-button" disabled={busy || paused || resolving || secondsLeft===0 || connection!=="live"}
+                             onClick={()=>void runControl(()=>api.followDecision(session.token,decision.id,null))}>Stay here</button>
+                         </div>
+                       </>
                      ) : (
                        <>
                          <p>{decision.question}</p>
                          <p className="muted small">The heroes have different plans. Pick a group to go with.</p>
                          <ul className="roster">
                            {rotation.groups.map(({destination,leaderIds,memberIds}) => {
-                             const id=leaderIds[0];
+                             const id=leaderIds[0] ?? null;
                              return (
-                               <li key={id} className="roster-item">
-                                 <span className="roster-main"><strong>{destination ?? "Staying here"}</strong> · {listHeroes([...leaderIds,...memberIds])}</span>
+                               <li key={id ?? "stay"} className="roster-item">
+                                 <span className="roster-main"><strong>{destination ?? "Staying here"}</strong> · {listHeroes([...leaderIds,...memberIds]) || "No one yet"}</span>
                                  <button type="button" className="ghost-button" disabled={busy || paused || resolving || secondsLeft === 0}
                                    onClick={() => void runControl(() => api.followDecision(session.token, decision.id, id))}>
                                    {destination ? <><DepartureIcon /> Go to {destination}</> : "Stay here"}
@@ -2142,20 +2160,11 @@ export default function TableView({ session, onLeave }: Props) {
                   </div>
                 )}
 
-                {followTurn && <section className="panel decision-card">
-                  <p className="eyebrow">Travel together</p>
-                  <h2>If {heroLabelForSeat(followTurn.playerIds[0])} leaves this turn</h2>
-                  <p className="muted small">Follow their travel choice without using your turn, or stay and decide on your turn.</p>
-                  <button className="ghost-button" disabled={busy || connection!=="live"}
-                    aria-pressed={followTurn.followTravel}
-                    onClick={()=>void runControl(()=>api.followTravel(session.token,followTurn.id,!followTurn.followTravel))}>
-                    {followTurn.followTravel?"Following · Stay here instead":`Follow ${heroLabelForSeat(followTurn.playerIds[0])}`}
-                  </button>
-                </section>}
                 {preparation && <section className="panel decision-card">
                   <p className="eyebrow">Up next · {preparation.location}</p>
                   <h2>Prepare your turn</h2>
-                  <p className="muted small">Your action will run after narration if it’s still available. You can change it or wait.</p>
+                  <p className="preparation-notice small" role="status">More options may appear when narration ends.</p>
+                  <p className="muted small">You can wait or queue an action. It’ll run if it’s still available.</p>
                   {preparation.queued && <p role="status">Queued: {preparation.queued}</p>}
                   <div className="decision-options">
                     {preparation.suggestions.map((text,index)=><button key={index} type="button" className="ghost-button"
@@ -2493,7 +2502,7 @@ export default function TableView({ session, onLeave }: Props) {
                   catch(error) { setError(errorMessage(error)); }
                   finally { setChangingNarrationSettings(false); }
                 }}/>
-              Narrate both groups when the party splits. Everyone at the DM screen or stream can hear each group’s clues and rolls.
+              Narrate both groups’ rolls and turn transitions on the shared screen. Everyone always hears story discoveries.
             </label>}
             {sharedAudio ? (
               <p className="muted">Narration plays from the DM’s screen.</p>

@@ -12,7 +12,8 @@ import { climaxArea, direct, directorBrief, localContacts, publicAnswers, puzzle
 import { command, directRequest, inspectionKey, interpret, objectiveCommand } from "./story-intent";
 import { challengeArea } from "./story-benefits";
 import { guardedMenu, passageOption } from "./story-options";
-import { puzzleActionEvidence, solvedMoves, writtenClue } from "./story-puzzles";
+import { puzzleActionEvidence, readingInspection, solvedMoves, writtenClue } from "./story-puzzles";
+import { puzzleContext } from "./prepared-adventure";
 import { characterNarrationName } from "./story-narration";
 import { unansweredQuote } from "./story-round";
 import { openingQuestionsOnly } from "./moving-items";
@@ -71,7 +72,16 @@ export function arrivalBrief(plan:CampaignPlan, memory:NarrativeMemory, areaId:s
           ` ${command(f.subject)} `.includes(` ${command(s)} `))) &&
         writtenClue(puzzle,`Read the ${sources.join(" and the ")}`,"Listener")?.second) {
       const labels=`the ${sources.join(" and the ")}`;
-      return {reminder:orientation,question:`You can read ${labels} here. Do you read them, try a safe test or take another approach?`,
+      const context=puzzleContext(plan,plan.preparation!.puzzles.indexOf(puzzle));
+      if(context && readingInspection(puzzle) && !superseded(memory,context))
+        return {reminder:area.description.includes(context) ? `You can read ${labels} here.` : context,
+          question:"What do you want to examine first?",publicSources:{areaId,labels:[...sources]}};
+      // The controls already explain safe tests. Point to the local sources
+      // once, without promising that every device can be tested safely.
+      const named=sources.every(s=>` ${command(orientation)} `.includes(` ${command(s)} `));
+      const question=named ? `What do you check first at ${area.name}?` :
+        `Will you compare ${labels} or try another approach?`;
+      return {reminder:orientation,question,
         publicSources:{areaId,labels:[...sources]}};
     }
     return {reminder:orientation,question:"What do you want to examine or try first?"};

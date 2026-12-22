@@ -97,6 +97,7 @@ Keep every claim safe at the earliest turn when it can be spoken.
 | --- | --- |
 | `places`, `introduction`, `shortWorld`, `scene`, `hook`, `quest` | World, community, reason to be present, a visible change and a reason to act. No private explanation. |
 | `atmosphere`, `journey`, `trail`, `stage`, `reactions` | A sensory arrival, a recognizable landmark on the way back, and a reaction to a specific action. Keep atmosphere out of routine receipts. |
+| `screen` | Show why the barrier matters. Give players something visible on their side, such as a diagram showing what the levers control. Leave the choice, costs, hidden opposition and solution for later. The framework adds the matching lock and reading locations from `adventures/screen-locks.ts` for either arrangement. |
 | `witness`, `gesture`, `keeper`, `voices`, `thanks` | Each speaker has a local role, first-person account and distinctive voice. Use `{hero}` for witnessed credit. |
 | `truth`, `trace`, `record`, `note`, `evidence`, `discovery` | A private cause supported by public sources. Allow travel without passing an optional check. |
 | `lead` | Visible object → free finding → detail → optional Perception success or setback. A miss cannot erase the free finding. |
@@ -112,6 +113,34 @@ the harbor watch or fight. Lowering the ferry into the dock destroys
 the stalls; launching it into the bay costs the morning market.
 
 ## Runtime contract
+
+### Authoring prerequisites
+
+Give an observation a stable `factId` within its area and put that ID in
+`requiresFact` on each dependent observation. `instantiate` fills in the
+matching `requires` sentence for older readers. It assigns edition-local
+IDs to unnamed observations and converts a legacy sentence only when it
+matches one local source. Keep explicit IDs when reordering authored content.
+The plan schema rejects duplicate IDs, missing sources, mismatches and cycles.
+
+Skill challenges can also name a local `requiresFact`. `localActions` uses
+the same challenge resolver as the roll, including recognized custom requests.
+Leave the trigger free to explain the situation. Older menus can still use
+the original finding at the beginning of the trigger.
+
+For a station behind a barrier, set `mechanics.accessibleAfter` to the
+earlier `{kind:"combat"|"puzzle", index}`. For a device that can be examined
+before its input exists, use `mechanics.inputFrom`, for example
+`{puzzle:0, item:"ceramic blank"}`. Pass separate unavailable and completed
+sets to `preparedMove`: a hidden producer has supplied nothing. Verify with
+the partial tune regression in `test/story-key-bank.test.ts`. Existing plans
+without these links still use the legacy result and aftermath checks.
+
+For a forward exit that opens on a solve or bypass, set `afterPuzzle` on
+the route to the zero-based puzzle index in its `from` area. Leave the
+return journey available. Older plans without the field retain the existing
+route and proof text checks. Run [the graph review](one-off-evaluation.md#prepared-graph-checks)
+after changing the station order, travel links, or device moves.
 
 ### Choosing a style
 
@@ -168,8 +197,9 @@ are independent: do not assume the rescue succeeded in either line.
   withdrawn. Never repeat a completed transfer, consumed item or roll.
   Repeating an answered prompt can invalidate a good result: offer a fresh
   question about the next available lead or destination.
-* `privateTo` protects knowledge. `shareSceneNarration` allows public split
-  scenes to be heard together. Preserve legacy private messages; new private
+* Public narration teaches the entire party, even across split scenes.
+  `shareSceneNarration` adds scene transitions and rolls to shared playback.
+  Preserve legacy private messages via `privateTo`; new private
   player actions are disabled. Ownership labels default to transcript only.
   Replay is local, interruptible and must never resubmit an action.
 * Solving the last flexible station earns half cover and one rescue round.
@@ -232,7 +262,7 @@ every site without losing a required clue.
    detection, saves and costs; never roll again just for reopening a menu.
 5. Check both ways into the scene: investigate an existing object, then
    repeat from a fresh save using only “Look around”. Verify speech,
-   available actions, an unwitnessed party and a repeat visit. From the
+   the next hero's options, a distant player's transcript and a repeat visit. From the
    repository root run `node --import tsx --test apps/server/test/nearby.test.ts apps/server/test/nearby.integration.test.ts`.
    See [the shared turn contract](story-turns.md#nearby-exploration).
 

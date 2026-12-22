@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type APIResponse, type Page } from "@playwright/test";
-import { STORY_PAGE_SIZE, campaignProgress } from "@dnd/shared";
+import { CHRISTMAS_ADVENTURES, STORY_PAGE_SIZE, campaignProgress } from "@dnd/shared";
 import { encounterLayout } from "@dnd/rules-engine";
 import type { CampaignPlay, Character, SessionResponse, TableState } from "@dnd/shared";
 
@@ -336,13 +336,7 @@ test("story accordions explain saved checks and notes in table language", async 
   await expect(check).not.toContainText(characterId);
 });
 
-test("the current scene illustration stays centered as the narration grows", async ({ page, request }) => {
-  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
-    data: { setting: "A marsh inn", tone: "eerie" },
-  }));
-  await json(await request.patch("/api/table/session", {
-    headers: { authorization: `Bearer ${host.token}` }, data: { status: "active" },
-  }));
+async function relayTableEvents(page: Page) {
   await page.addInitScript(() => {
     localStorage.setItem("lorekeeper.readAloud", "off");
     window.EventSource = class extends EventSource {
@@ -361,15 +355,59 @@ test("the current scene illustration stays centered as the narration grows", asy
       }
     };
   });
+  return (detail: object) => page.evaluate((data) => {
+    window.dispatchEvent(new CustomEvent("test-table-event", { detail: data }));
+  }, detail);
+}
+
+test("a reconnect snapshot releases the player transcript from missed narration", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A mountain pass", tone: "eerie" },
+  }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { name: "Scout", code: host.state.campaign.joinCode },
+  }));
+  const headers = { authorization: `Bearer ${player.token}` };
+  await json(await request.post("/api/table/characters", { headers,
+    data: { name: "Scout", ancestry: "Human", className: "fighter" } }));
+  await json(await request.patch("/api/table/session", {
+    headers: { authorization: `Bearer ${host.token}` }, data: { status: "active" },
+  }));
+  const state = await json<TableState>(await request.get("/api/table", { headers }));
+  const send = await relayTableEvents(page);
+  await openTable(page, player);
+  const feed = page.locator("#player-transcript .story-feed");
+  await expect(feed).toBeVisible();
+  state.play.session.dmOnlyNarration = true;
+  const passage = (id: string, content: string) => ({
+    id, content, role: "assistant" as const, narration: [content], toolEvents: [], createdAt: new Date().toISOString(),
+  });
+  const first = passage("pass", "The pass is silent.");
+  await send({ type: "snapshot", state: { ...state, messages: [first], turn: { ...state.turn, narrationMessageId: first.id } } });
+  await send({ type: "narration-clip", clip: { messageId: first.id, part: 0, durationMs: 1000 }, elapsedMs: 1000 });
+  await expect(feed.locator(".spoken-now")).toBeVisible();
+  await send({ type: "snapshot", state: { ...state, messages: [first, passage("snow", "Snow begins to fall.")] } });
+  await expect(feed).toContainText("Snow begins to fall.");
+  await send({ type: "narration-draft", messageId: "wind", part: 0, text: "A cold wind rises." });
+  await expect(feed.locator('[data-message-id="snow"]')).toHaveCount(0);
+  await send({ type: "snapshot", state: { ...state, messages: [passage("wind", "A cold wind rises.")] } });
+  await expect(feed.locator('[data-message-id="wind"]')).toContainText("A cold wind rises.");
+});
+
+test("the current scene illustration stays centered as the narration grows", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A marsh inn", tone: "eerie" },
+  }));
+  await json(await request.patch("/api/table/session", {
+    headers: { authorization: `Bearer ${host.token}` }, data: { status: "active" },
+  }));
+  const send = await relayTableEvents(page);
   await page.route("**/api/table/scene-images/test-scene", (route) => route.fulfill({
     contentType: "image/svg+xml",
     body: '<svg xmlns="http://www.w3.org/2000/svg" width="768" height="512"><rect width="100%" height="100%" fill="steelblue"/></svg>',
   }));
   await openTable(page, host);
   await expect(page.getByText("Opening scene", { exact: true })).toBeVisible();
-  const send = (detail: object) => page.evaluate((data) => {
-    window.dispatchEvent(new CustomEvent("test-table-event", { detail: data }));
-  }, detail);
   await send({ type: "text", value: "A lantern glows." });
   await send({ type: "scene-image", messageId: "test-scene", draft: true });
 
@@ -504,6 +542,37 @@ async function openTable(page: Page, { token, state: { campaign, me } }: Session
   await page.goto("/#/table");
 }
 
+test("companions choose follow or stay once the destination is known",async({page,request})=>{
+  const host=await json<SessionResponse>(await request.post("/api/campaigns",{data:{
+    preparedAdventure:CHRISTMAS_ADVENTURES[0].id,oneOffHours:1,levelRange:{min:3,max:3},
+    storyLanguage:"children",decisionLeaderLimit:"individual"}}));
+  const headers={authorization:`Bearer ${host.token}`};
+  const players:SessionResponse[]=[];
+  for(const name of ["Ada","Ben"]){
+    const player=await json<SessionResponse>(await request.post("/api/join",{data:{name,code:host.state.campaign.joinCode}}));
+    players.push(player);
+    await json(await request.post("/api/table/characters",{headers:{authorization:`Bearer ${player.token}`},
+      data:{name,ancestry:"Human",className:"fighter"}}));
+  }
+  await json(await request.patch("/api/table/session",{headers,data:{status:"active"}}));
+  const state=await json<TableState>(await request.get("/api/table",{headers}));
+  const to=state.plan!.areas[1];
+  await json(await request.post("/api/table/decisions",{headers,data:{playerId:null,question:"Which way?",
+    suggestions:[`Travel to ${to.name}`,"Listen"]}}));
+  await page.setViewportSize({width:390,height:844});
+  await openTable(page,players[1]);
+  const follow=page.getByRole("button",{name:"Follow",exact:true});
+  await expect(follow).toHaveCount(0);
+  const turn=await json<TableState>(await request.get("/api/table",{headers}));
+  await json(await request.post(`/api/table/decisions/${turn.play.session.decision!.id}/answer`,{
+    headers:{authorization:`Bearer ${players[0].token}`},data:{kind:"suggestion",index:0}}));
+  await expect(page.locator("#follow-question")).toContainText(to.name);
+  await expect(page.getByRole("button",{name:"Stay here",exact:true})).toBeVisible();
+  await follow.click();
+  await expect(follow).toHaveCount(0);
+  expect((await json<TableState>(await request.get("/api/table",{headers}))).play.progress.currentAreaId).toBe(to.id);
+});
+
 test("the next player can prepare and cancel an action during shared narration",async({page,request})=>{
   const host=await json<SessionResponse>(await request.post("/api/campaigns",{data:{
     setting:"A harbour",tone:"mysterious",decisionLeaderLimit:"individual"}}));
@@ -521,8 +590,7 @@ test("the next player can prepare and cancel an action during shared narration",
     suggestions:["Wave","Listen","Travel to East Dock"]}}));
   await page.setViewportSize({width:390,height:844});
   await openTable(page,players[1]);
-  await page.getByRole("button",{name:/Follow Ada/}).click();
-  await expect(page.getByRole("button",{name:/Stay here instead/})).toBeVisible();
+  await expect(page.getByRole("button",{name:/Follow Ada/})).toHaveCount(0);
   const state=await json<TableState>(await request.get("/api/table",{headers}));
   const controller=new AbortController();
   try {
@@ -530,10 +598,24 @@ test("the next player can prepare and cancel an action during shared narration",
     await json(await request.post(`/api/table/decisions/${state.play.session.decision!.id}/answer`,{
       headers:{authorization:`Bearer ${players[0].token}`},data:{kind:"suggestion",index:0}}));
     await expect(page.getByRole("heading",{name:"Prepare your turn"})).toBeVisible();
+    const notice=page.getByText("More options may appear when narration ends.");
+    await expect(notice).toBeVisible();
+    const spinner=()=>notice.evaluate(el=>getComputedStyle(el,"::before").animationName);
+    expect(await spinner()).toBe("preparation-spin");
+    await page.emulateMedia({reducedMotion:"reduce"});
+    expect(await spinner()).toBe("none");
     await page.getByRole("button",{name:"Listen",exact:true}).click();
     await expect(page.getByText("Queued: Listen")).toBeVisible();
+    await expect(notice).toBeVisible();
     await page.getByRole("button",{name:"Cancel queued action"}).click();
     await expect(page.getByText("Queued: Listen")).toHaveCount(0);
+    // Preparation can start while the narrator is still drafting the result.
+    const currentTurn=async()=> (await json<TableState>(await request.get("/api/table",{headers}))).turn;
+    await expect.poll(async()=> (await currentTurn()).narrationMessageId).toBeTruthy();
+    expect((await request.post("/api/table/narration/finished",{
+      headers,data:{messageId:(await currentTurn()).narrationMessageId},
+    })).status()).toBe(204);
+    await expect(notice).toHaveCount(0);
   } finally {controller.abort();}
 });
 
@@ -612,7 +694,7 @@ test("story timing from submitting an answer through the next playable decision"
   }
 });
 
-test("DM and stream show outstanding heroes; group choices appear only for a split",async({page,request,browser})=>{
+test("DM and stream show outstanding heroes; group choices appear after leaders answer",async({page,request,browser})=>{
   await page.addInitScript(()=>localStorage.setItem("lorekeeper.readAloud","off"));
   const host=await json<SessionResponse>(await request.post("/api/campaigns",{data:{setting:"A riverside town",tone:"heroic"}}));
   const players:SessionResponse[]=[];
@@ -2116,7 +2198,7 @@ test("focused aid separates first aid, healing magic and potion recipients on a 
   const actions = page.getByRole("form", { name: "Combat actions" });
   const aid = actions.getByRole("button", { name: "Heal & aid", exact: true });
   await expect(aid).toBeVisible();
-  await actions.getByRole("button", { name: /Dying: Rio/ }).click();
+  await actions.getByRole("button", { name: /Dying: Rio .*one failure from death.*Medicine or healing/ }).click();
   await expect(actions.getByRole("button", { name: "Help", exact: true })).toHaveCount(0);
   await actions.getByRole("button", { name: /Stabilize Rio/ }).click();
   await expect(actions.getByRole("group", { name: "Turn controls" })).toContainText("Rio");
@@ -3169,14 +3251,20 @@ test("shared split narration announces an inspection before the roll and reads i
   await answer("suggestion");
   await expect.poll(()=>clips.size).toBe(1);
   await expect(page.getByRole("region",{name:"Shared story"})).toContainText("Scout (Riley), roll for Perception");
-  const spoken=(await state()).messages.find(m=>clips.has(m.id))!.narration!.join(" ");
+  const announcement=(await state()).messages.find(m=>clips.has(m.id))!;
+  const spoken=announcement.narration!.join(" ");
   expect(spoken).toContain("Scout, roll for Perception");
   expect(spoken).not.toContain("Riley");
   await expect.poll(async()=>(await state()).turn.mode).not.toBe("resolving");
   await answer("roll");
   await expect.poll(()=>clips.size).toBeGreaterThan(1);
   const other=await json<TableState>(await request.get("/api/table",{headers:seats[1].headers}));
-  expect(other.messages.some(m=>clips.has(m.id))).toBe(false);
+  // Both groups hear the public story. Only the acting group sees the die.
+  expect(other.messages.some(m=>m.id===announcement.id)).toBe(true);
+  expect(other.messages.some(m=>m.id!==announcement.id && clips.has(m.id) && m.narration?.length)).toBe(true);
+  const roll=(await state()).messages.find(m=>m.playerRollBy==="Scout");
+  expect(roll).toBeDefined();
+  expect(other.messages.some(m=>m.id===roll!.id)).toBe(false);
 });
 
 test("nearby exploration shows skill names and restores the main choices after a discovery",async({page,request,context})=>{

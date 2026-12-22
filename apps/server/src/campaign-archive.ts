@@ -499,12 +499,18 @@ function hasValidLinks(archive: Archive): boolean {
   }
   const decision = archive.play?.session.decision;
   const isPlayer = (id: string) => playersById.get(id)?.role === "player";
+  if(archive.play?.progress?.nearby?.some(site=>site.recipient && !isPlayer(site.recipient)) ||
+      archive.play?.storyEvents?.some(event=>event.changes.some(c=>c.playerId && !isPlayer(c.playerId)))) return false;
+  if(archive.play?.narrative?.ledger?.some(entry=>entry.factId && (entry.kind!=="discovery" ||
+      !archive.play?.plan?.areas.find(area=>area.id===entry.areaId)?.observations?.some(o=>o.factId===entry.factId))))
+    return false;
   if (decision && (combat?.active
     || [...decisionPlayerIds(decision), ...(decision.rotation?.followerIds ?? []), ...(decision.travelFollowers ?? [])].some((id) => !isPlayer(id)))) {
     return false;
   }
-  if (decision?.travelFollowers?.length && (archive.play?.session.decisionLeaderLimit!=="individual" ||
-      decision.travelFollowers.some(id=>!playersById.get(id)?.characterId || decision.scene &&
+  const companions=decision?.rotation?.travelDestination ? decision.rotation.followerIds : decision?.travelFollowers;
+  if (decision && companions?.length && (archive.play?.session.decisionLeaderLimit!=="individual" ||
+      companions.some(id=>!playersById.get(id)?.characterId || decision.scene &&
         !archive.play?.session.partyScenes?.some(s=>s.location===decision.scene && s.playerIds.includes(id))))) return false;
   if (archive.play?.session.decisionLeaderQueue?.some((id) => !isPlayer(id)) ||
     archive.play?.session.decisionLeadersServed?.some((id) => !isPlayer(id))) return false;
@@ -2436,9 +2442,13 @@ export function importCampaign(input: unknown) {
         Math.min(MAX_DECISION_SECONDS * 1000, Math.max(0, timer.endsAt - (archive.exportedAt ?? Date.now()))));
       saveCampaignPlay(campaignId, {
         ...archive.play,
+        storyEvents:archive.play.storyEvents?.map(event=>({...event,changes:event.changes.map(change=>({
+          ...change,playerId:change.playerId ? playerIds.get(change.playerId) : undefined,
+        }))})),
         progress: archive.play.progress && {
            ...archive.play.progress,
-           nearby:archive.play.progress.nearby?.map(site=>({...site,knowledge:site.knowledge?.map(remapWitnesses)})),
+           nearby:archive.play.progress.nearby?.map(site=>({...site,knowledge:site.knowledge?.map(remapWitnesses),
+             recipient:site.recipient && playerIds.get(site.recipient)})),
            ghostPossessionImmunities: archive.play.progress.ghostPossessionImmunities?.map(entry => ({
              ...entry, heroId: characterIds.get(entry.heroId)!,
            })),
@@ -2564,6 +2574,7 @@ export function importCampaign(input: unknown) {
                   audience && audience.map((id) => playerIds.get(id)!)),
                 answers: decision.answers.map((answer) => ({ ...answer, playerId: playerIds.get(answer.playerId)! })),
                 rotation: decision.rotation && {
+                  travelDestination:decision.rotation.travelDestination,
                   followerIds: decision.rotation.followerIds.map((id) => playerIds.get(id)!),
                   choices: decision.rotation.choices.map(remapFollower),
                 },

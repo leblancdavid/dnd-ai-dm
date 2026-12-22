@@ -36,13 +36,13 @@ export default function DecisionPrompt({ decision, character, guided, hidden, se
   const nearby = decision.nearby;
   const options = choices.filter(({suggestion,skill})=>skill || !nearby?.options.some(o=>o.action==="look" && o.text===suggestion))
     .map(({ suggestion, index, skill }) => ({
-    text: suggestion, check: skill && SKILL_LABELS[skill],
+    text: suggestion, check: skill && SKILL_LABELS[skill], travelHint:decision.suggestionTravelHints?.[index],
     input: { kind: "suggestion", index: decision.suggestionIndices?.[index] ?? index } as AnswerDecisionInput,
     key: `suggestion:${index}`, leaving: !!decisionDestination(suggestion, "suggestion"),
   }));
   const departure = options.findIndex(option => option.leaving);
   options.splice(departure < 0 ? options.length : departure, 0, ...(nearby?.options ?? []).map(({ action, text, check }) => ({
-    text, check, input: { kind: "explore" as const, action }, key: action, leaving: false,
+    text, check, input: { kind: "explore" as const, action }, key: action, leaving: false, travelHint:undefined,
   })));
   const shortMenu = !nearby?.active && decision.playerId === null && options.length > 0 && options.length < 4;
   const startDraft = (text: string) => {
@@ -98,12 +98,13 @@ export default function DecisionPrompt({ decision, character, guided, hidden, se
       </details>}
       {nearby?.active && <p>Join the search or wait for the others.</p>}
       {options.length > 0 && <div className="decision-options">
-        {options.map(({ key, text, input, check, leaving }) => (
+        {options.map(({ key, text, input, check, leaving, travelHint }) => (
           <button key={key} type="button" className="ghost-button" disabled={sending || !canAnswer}
             onClick={() => void submit(input)}>
             <span>{text}
+              {travelHint && <small className="decision-check">{travelHint}</small>}
               {leaving && <small className="decision-departure"><DepartureIcon />May leave this area</small>}
-              {check && <small className="decision-check">{check} check required</small>}
+              {check && <small className="decision-check">{check} check required{character?.skills.some(skill=>SKILL_LABELS[skill]===check) && " · Proficient"}</small>}
             </span>
             <span className="decision-option-arrow" aria-hidden="true">→</span>
           </button>

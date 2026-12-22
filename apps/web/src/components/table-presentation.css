@@ -49,6 +49,23 @@
 .story-narration .transport { display: inline-flex; gap: .4rem; align-items: center; justify-content: center; min-height: 44px; }
 .decision-groups { display: flex; flex-wrap: wrap; gap: .4rem 1rem; font-size: .9rem; overflow-wrap: anywhere; }
 .decision-groups strong { color: var(--gold-bright); }
+.preparation-notice {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  color: var(--gold-bright);
+  font-weight: 600;
+}
+.preparation-notice::before {
+  content: "";
+  flex: none;
+  width: 1em;
+  height: 1em;
+  border: 2px solid var(--gold-line);
+  border-top-color: currentColor;
+  border-radius: 50%;
+}
+@keyframes preparation-spin { to { transform: rotate(1turn); } }
 .table-page-stream .turn-status { min-width: 0; overflow-wrap: anywhere; }
 .table-page-stream .turn-banner .turn-kicker { color: var(--gold-bright); font-size: .85rem; }
 .table-page-stream .turn-text { font-size: 1.1rem; font-weight: 600; color: var(--text); }
@@ -60,6 +77,7 @@
 }
 .spoken-now[data-paused] { outline: 1px dashed var(--gold-line); outline-offset: .25em; }
 @media (prefers-reduced-motion: no-preference) {
+  .preparation-notice::before { animation: preparation-spin 1s linear infinite; }
   .spoken-now span { transition: color 200ms ease, box-shadow 220ms ease; }
   .narration-word { animation: narration-word-in 220ms ease-out backwards; }
 }

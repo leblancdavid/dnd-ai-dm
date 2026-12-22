@@ -3264,7 +3264,7 @@ test("only the acting hero's effective outcome can commit the prepared response"
   assert.equal(checkStoryUpdate({puzzle,outcomes},quote,plan,memory,view,[],party,[intent],["a"]),null);
 });
 
-test("a mixed turn carries a witnessed answer from a complete discovery sentence, never a fragment or private clue",()=>{
+test("a mixed turn carries a party answer from a complete discovery sentence, never a fragment",()=>{
   const {plan,memory}=fixture();
   const area=plan.areas.find(a=>a.id===plan.openingAreaId)!;
   const text="Ask Mara about the seal";
@@ -3286,6 +3286,8 @@ test("a mixed turn carries a witnessed answer from a complete discovery sentence
   assert.deepEqual(replies(),[]);
   actions[1].text=text;
   memory.ledger[0].witnesses=["b"];
+  assert.deepEqual(replies(),[{index:1,answer:finding}]);
+  memory.ledger[0].witnesses=[];
   assert.deepEqual(replies(),[]);
   memory.ledger[0].witnesses=witnesses;
   memory.ledger[0].quote=`The old sign falsely claims: ${requires}`;
@@ -3584,7 +3586,7 @@ test("host read-aloud uses the current roster, stale facts disappear from scene 
   const view = { location: plan.areas[0].name, witnesses: ["b"] };
   const fact = "Ben sees the hidden token.";
   play.narrative = rememberScene(undefined, view, fact, { fact, world: [{ subject: "token", quote: fact }] });
-  assert.ok(!storyReminder(play, "host", true, ["a", "b"]).includes(fact));
+  assert.ok(storyReminder(play, "host", true, ["a", "b"]).includes(fact));
   assert.ok(storyReminder(play, "b", false).includes(fact));
   currentFact(play.narrative, "token", "The token dissolves.", []);
   assert.deepEqual(recallScene(play.narrative, view).scene?.facts, []);
@@ -4081,13 +4083,13 @@ test("background changes trigger once, expire routes, and stay private until obs
   assert.deepEqual(availableRoutes(plan, memory, [], progress), [routes[1]]);
   currentFact(memory, "Causeway", "The stones are under water.", ["a"]);
   assert.ok(storyReminder(play, "a", false).includes("The stones are under water."));
-  assert.ok(!storyReminder(play, "b", false).includes("The stones are under water."));
+  assert.ok(storyReminder(play, "b", false).includes("The stones are under water."));
   currentFact(memory, "causeway", "The water recedes.", ["b"]);
   assert.ok(!storyReminder(play, "a", false).includes("The stones are under water."));
   assert.equal(memory.world?.[0].history.length, 2);
 });
 
-test("puzzle settings persist across groups; shared clues merge without granting private hints on reunion", () => {
+test("puzzle settings, clues and narrated hints are shared across groups before reunion", () => {
   const { plan } = fixture();
   plan.preparation!.puzzles[0].mechanics!.steps = ["Turn", "Lift"];
   const all = { location: "Gate", witnesses: ["a", "b"] };
@@ -4098,8 +4100,9 @@ test("puzzle settings persist across groups; shared clues merge without granting
   memory = rememberScene(memory, a, "A notch.", { puzzle: { ...shared, hint: "compare", quote: "A notch." } });
   assert.equal(recallScene(memory, a).puzzles.length, 1);
   assert.equal(recallScene(memory, a).puzzles[0].nextHintIfStalled, "fallback");
-  assert.deepEqual(recallScene(memory, all).puzzles[0].clues, ["A ring."]);
-  assert.equal(recallScene(memory, all).puzzles[0].nextHintIfStalled, "compare");
+  assert.deepEqual(recallScene(memory, all).puzzles[0].clues, ["A ring.","A notch."]);
+  assert.deepEqual(recallScene(memory, b).puzzles,recallScene(memory, all).puzzles);
+  assert.equal(recallScene(memory, all).puzzles[0].nextHintIfStalled, "fallback");
   const finish = { index: 0, kind: "solved" as const, quote: "The gate lifts.", steps: [1] };
   assert.match(checkStoryUpdate({ puzzle: finish }, finish.quote, plan, memory, b, [])!, /consecutive/);
   memory = rememberScene(memory, a, "The ring turns.", { puzzle: { index: 0, kind: "progress", quote: "The ring turns.", steps: [0] } });

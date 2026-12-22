@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {ONE_OFF_HOURS,encounterMonsters} from "@dnd/shared";
-import {compileTemplate} from "../src/prepared-adventure";
+import {compileTemplate,puzzleContext} from "../src/prepared-adventure";
 import {prepareAdventure} from "../src/scenario";
 import {harbor} from "./fixtures/harbor-template";
 
@@ -10,6 +10,10 @@ test("preview an unpublished harbor story through production preparation without
     const {brief,scenario}=compileTemplate(harbor,hours,level,alternate);
     const {plan}=prepareAdventure(brief,scenario);
     assert.equal(plan.prepared,undefined);
+    const context=puzzleContext(plan,plan.preparation!.puzzles.length-1)!;
+    assert.ok(context.includes(harbor.story.screen));
+    assert.ok(plan.areas.at(-1)!.description.includes(context));
+    assert.ok(!context.includes(harbor.story.truth));
     assert.equal(plan.nearby?.flatMap(room=>room.details).length,4*hours);
     assert.ok(plan.nearby!.filter(room=>room.cache?.trap).length>=hours+1);
     assert.doesNotMatch(JSON.stringify(plan),/snow sack|Christmas|Tin sentries|snow off the lintel/i);

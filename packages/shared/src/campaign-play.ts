@@ -78,6 +78,7 @@ const skillChallenges = z.array(z.object({
   parallelObservations:z.array(key).min(1).max(8).optional().describe("Exact public observation commands unaffected by either result of this task."),
   coverAt: key.optional().describe("Area ID where success grants a sheltered approach for one encounter. Omit unless explicitly earned."),
   areaId: key.optional().describe("Where the check occurs, which may differ from the milestone area."),
+  requiresFact:key.optional().describe("ID of the local discovery required before offering this check."),
   trigger: detail.describe("The situation and hero's approach that make this check relevant."),
   check: PlannedSkillCheckSchema,
   success: detail.describe("What the heroes gain or can do differently on success."),
@@ -154,6 +155,7 @@ const encounterPrep = z.object({
 });
 const puzzle = z.object({
   areaId: key, title: detail, setup: detail, clues: detail, solution: detail, fallback: detail,
+  context: detail.optional().describe("Publicly visible obstacle, why it matters and where the controls are. No answers, hidden information or outcomes."),
   writtenSources:z.array(key).min(1).max(8).optional().describe("Names of freely readable objects in setup, each with one 'The <name> says ...' clue. No witnesses or gated sources."),
   mechanics: z.object({
     // Compiled controls. Positions are indexes in left-to-right order.
@@ -184,6 +186,10 @@ const puzzle = z.object({
     rule: detail, misconception: detail, distinguishingTest: detail, partialFeedback: detail,
     alternative: detail, bypassCost: detail,
     crossingExit:key.optional().describe("Area reached through the open gate when solving a crossing seals both unused paths."),
+    inputFrom:z.object({puzzle:z.number().int().min(0).max(7),item:key}).optional()
+      .describe("An earlier local station supplies this item on either solve or bypass."),
+    accessibleAfter:z.object({kind:z.enum(["combat","puzzle"]),index:z.number().int().nonnegative()}).optional()
+      .describe("Earlier local battle or puzzle that exposes this station."),
     brokenSpare:z.string().regex(/^[a-z]+(?: [a-z]+){0,3}$/).max(60).optional()
       .describe("Public spare broken by an immediate bypass. Only when all route aftermaths remain valid without it."),
   }),
@@ -247,6 +253,7 @@ export const CampaignBlueprintSchema = z.object({
       subject:key,warning:detail,inside:detail,
       trap:z.object({
         sign:detail,mechanism:detail,bypass:key,release:detail,miss:detail,
+        aftermath:z.object({recent:detail,later:detail}).optional(),
         effect:z.enum(["impact","tangle","alarm","powder"]),
       }).optional(),
     }).optional(),
@@ -275,6 +282,9 @@ export const CampaignBlueprintSchema = z.object({
       suggestions:z.array(z.string().trim().min(3).max(120)).length(2),
     }).optional().describe("Two compatible requests to contain a spill and clear debris using freely available materials."),
     observations: z.array(z.object({
+      factId: key.optional(),
+      requiresFact: key.optional(),
+      alternativeFact:key.optional().describe("Another local discovery that independently reveals this same lead."),
       kind: z.enum(["inspect","read","ask","collect","test"]).optional(),
       steadyToRead:z.object({hazard:key,above:z.array(key).max(4).optional()}).optional().describe("A flapping public notice that two readers can steady in place without taking it."),
       readableAfter:z.array(key).max(8).optional().describe("Local branch and follow-up subjects that leave this public text and its leads unchanged."),
@@ -288,7 +298,7 @@ export const CampaignBlueprintSchema = z.object({
       reaction: z.string().trim().min(1).max(240).optional().describe("Optional public sensory detail or reaction after this finding. No new evidence, actions, instructions or state changes."),
       question: z.string().trim().min(8).max(160),
       suggestions: z.array(z.string().trim().min(3).max(120)).length(2),
-    })).max(6).optional(),
+    })).max(8).optional(),
     geography: z.object({ entry: detail, distances: detail, elevation: detail, sight: detail, concealed: detail,
       objects: detail, hazards: detail }).optional(),
     discovery: detail.optional().describe("Private first-visit preparation: what heroes can interact with on arrival and what different approaches reveal"),
@@ -298,6 +308,8 @@ export const CampaignBlueprintSchema = z.object({
     pronunciation: z.string().trim().min(1).max(80).optional(),
   })).min(1).max(16),
   routes: z.array(z.object({ from: key, to: key, description: detail,
+    travelHint:z.string().trim().min(1).max(100).optional().describe("Public wayfinding text shown beside this forward travel choice."),
+    afterPuzzle: z.number().int().min(0).max(7).optional().describe("Forward travel requires this puzzle to be solved or bypassed."),
     publicArrival:z.literal(true).optional().describe("Speak this route description once on first arrival in the forward direction. No hidden clues or conditions."),
     partyTravelMinutes:z.number().int().min(1).max(60).optional()
       .describe("Opt in to unanimous public party movement on this edge. Omit for host-controlled travel."),
@@ -358,11 +370,13 @@ export const GeneratedBlueprintSchema = CampaignBlueprintSchema.extend({
   preparation: preparation.extend({ puzzles: z.array(puzzle).min(1).max(8) }),
 });
 
+const entryIndex = z.number().int().min(0).max(15);
 export const CampaignPlanSchema = CampaignBlueprintSchema.extend({
   prepared: z.object({
     id: key,
     alternatePuzzles: z.literal(true).optional(),
     shortWorld: detail.optional(),
+    conversationCoda:z.object({npc:entryIndex,factId:key,text:detail}).optional(),
   }).optional(),
   ruleset: z.literal(RULESET),
   length: CampaignLengthSchema,
@@ -371,7 +385,13 @@ export const CampaignPlanSchema = CampaignBlueprintSchema.extend({
   oneOffHours: OneOffHoursSchema.optional(),
 }).superRefine((plan, ctx) => {
   const areaIds = new Set(plan.areas.map((area) => area.id));
+  const coda=plan.prepared?.conversationCoda;
+  if(coda && !plan.areas.find(a=>a.id===plan.npcs[coda.npc]?.areaId)?.observations?.some(o=>o.kind==="ask" && o.factId===coda.factId))
+    ctx.addIssue({code:"custom",path:["prepared","conversationCoda"],message:"The speaker needs a local conversation."});
   plan.mainStory.milestones.forEach((m,i) => m.skillChallenges?.forEach((s,j) => {
+    if(s.requiresFact && !plan.areas.find(a=>a.id===(s.areaId??m.areaId))?.observations?.some(o=>o.factId===s.requiresFact))
+      ctx.addIssue({code:"custom",path:["mainStory","milestones",i,"skillChallenges",j,"requiresFact"],
+        message:"Reference a discovery in the check's area."});
     if (s.coverAt && !areaIds.has(s.coverAt)) ctx.addIssue({code:"custom",path:["mainStory","milestones",i,"skillChallenges",j,"coverAt"],
       message:"Use an existing encounter area."});
     if (s.areaId && !areaIds.has(s.areaId)) ctx.addIssue({code:"custom",path:["mainStory","milestones",i,"skillChallenges",j,"areaId"],
@@ -383,6 +403,33 @@ export const CampaignPlanSchema = CampaignBlueprintSchema.extend({
     issue("levelRange", "One-off campaigns require a single character level.");
   }
   if (areaIds.size !== plan.areas.length) issue("areas", "Area IDs must be unique.");
+  plan.areas.forEach((area,i)=>{
+    const facts=new Map<string,NonNullable<typeof area.observations>[number]>();
+    const path=["areas",i,"observations"];
+    for(const observation of area.observations ?? []) {
+      if(!observation.factId) continue;
+      if(facts.has(observation.factId)) issue(path,"Fact IDs must be unique within an area.");
+      facts.set(observation.factId,observation);
+    }
+    for(const observation of area.observations ?? []) {
+      if(observation.alternativeFact && (!observation.requiresFact || !facts.has(observation.alternativeFact)))
+        issue(path,"An alternative needs a primary prerequisite and a local source.");
+      if(!observation.requiresFact) continue;
+      const source=facts.get(observation.requiresFact);
+      if(!source || source.finding!==observation.requires) issue(path,"The prerequisite must name its local source and evidence.");
+      const cycle=(id:string|undefined,seen=new Set<string>()):boolean=>{
+        if(!id) return false;
+        if(seen.has(id)) return true;
+        const next=new Set(seen).add(id),o=facts.get(id);
+        return cycle(o?.requiresFact,next) || cycle(o?.alternativeFact,next);
+      };
+      if(cycle(observation.factId)) issue(path,"Discoveries cannot require each other in a cycle.");
+    }
+  });
+  plan.routes.forEach((edge,i)=>{
+    if(edge.afterPuzzle!==undefined && plan.preparation?.puzzles[edge.afterPuzzle]?.areaId!==edge.from)
+      issue(["routes",i,"afterPuzzle"],"An exit must be unlocked from its starting area.");
+  });
   if(plan.nearby && (new Set(plan.nearby.map(n=>n.areaId)).size!==plan.nearby.length ||
       plan.nearby.some(n=>!areaIds.has(n.areaId)))) issue("nearby","Use one nearby collection per existing area.");
   const events = plan.preparation?.developments ?? [];
@@ -442,6 +489,16 @@ export const CampaignPlanSchema = CampaignBlueprintSchema.extend({
   }
 
   const { oneOffHours, oneOffRoute } = plan;
+  plan.preparation?.puzzles.forEach((p,i)=>{
+    const position=oneOffRoute?.findIndex(b=>b.kind==="puzzle" && b.index===i)??-1;
+    const earlier=(kind:"combat"|"puzzle",index:number)=>position>0 &&
+      oneOffRoute?.slice(0,position).some(b=>b.kind===kind && b.index===index) &&
+      (kind==="combat"?plan.encounters[index]:plan.preparation?.puzzles[index])?.areaId===p.areaId;
+    const {inputFrom,accessibleAfter}=p.mechanics??{};
+    if(inputFrom && !earlier("puzzle",inputFrom.puzzle) ||
+        accessibleAfter && !earlier(accessibleAfter.kind,accessibleAfter.index))
+      issue(["preparation","puzzles",i,"mechanics"],"A station prerequisite must precede it in the same area.");
+  });
   if (plan.length !== "one-off" && oneOffHours !== undefined) {
     issue("oneOffHours", "Only one-off campaigns have a target duration in hours.");
   }
@@ -543,6 +600,9 @@ export const DecisionLeaderLimitSchema = z.union([z.number().int().positive().sa
 export type DecisionLeaderLimit = z.infer<typeof DecisionLeaderLimitSchema>;
 
 
+// Leave room for the narrator's choices plus unfinished local observations,
+// written sources, a check and an exit. Indices survive rolls and archives.
+export const MAX_DECISION_CHOICES=24;
 export const RequestDecisionSchema = z.object({
   playerId: key.nullable().describe("A player seat ID for an individual decision, or null for a shared decision."),
   scene: z.string().trim().min(1).max(120).optional()
@@ -550,10 +610,10 @@ export const RequestDecisionSchema = z.object({
   responders: z.array(key).min(1).optional()
     .describe("With playerId null, limit the question to these seats in the same scene. Omit for everyone in the scene."),
   question: z.string().trim().min(1).max(500),
-  suggestions: z.array(z.string().trim().min(1).max(160)).max(4),
-  suggestionAudiences: z.array(z.array(key).min(1).nullable()).max(4).optional()
-    .describe("One entry per suggestion: null if any prompted hero can choose it, otherwise the player seat IDs of the heroes who can. Use a restricted audience for recapping experiences or acting on knowledge only some heroes have."),
-  suggestionChecks: z.array(PlannedSkillCheckSchema.nullable()).max(4)
+  suggestions: z.array(z.string().trim().min(1).max(160)).max(MAX_DECISION_CHOICES),
+  suggestionAudiences: z.array(z.array(key).min(1).nullable()).max(MAX_DECISION_CHOICES).optional()
+    .describe("One entry per suggestion: null if any prompted hero can choose it, otherwise the player seat IDs of eligible heroes. Restrict by capability or ownership, never by knowledge of narrated discoveries."),
+  suggestionChecks: z.array(PlannedSkillCheckSchema.nullable()).max(MAX_DECISION_CHOICES)
     .describe("Private skill check plan in suggestions order: one check with base DC or null for no skill roll, per suggestion.")
     .optional(),
   timed: z.boolean().optional()
@@ -567,13 +627,13 @@ export const OpeningDecisionSchema = RequestDecisionSchema.pick({ question: true
     "Provide one suggestionChecks entry per suggestion.");
 
 const NearbyActionSchema=z.enum(["detail0","detail1","detail2","detail3","detail4","detail5",
-  "look","search","inspect","open","disarm","bypass","leave"]);
+  "look","search","inspect","mirror","open","disarm","bypass","leave","reconsider"]);
 export type NearbyAction=z.infer<typeof NearbyActionSchema>;
 export const AnswerDecisionSchema = z.discriminatedUnion("kind", [
   z.object({kind:z.literal("explore"),action:NearbyActionSchema}),
   z.object({ kind: z.literal("roll") }),
   z.object({ kind: z.literal("finish-skill-roll"), spend: z.boolean() }),
-  z.object({ kind: z.literal("suggestion"), index: z.number().int().min(0).max(3), secret: z.boolean().optional() }),
+  z.object({ kind: z.literal("suggestion"), index: z.number().int().min(0).max(MAX_DECISION_CHOICES-1), secret: z.boolean().optional() }),
   z.object({ kind: z.literal("custom"), content: z.string().trim().min(1).max(2000), secret: z.boolean().optional() }),
   z.object({ kind: z.literal("pass") }),
   z.object({ kind: z.literal("nothing") }),
@@ -606,7 +666,7 @@ const SkillCheckRoundSchema = z.object({
     actionId: key.optional(),
     playerId: key,
     text: z.string().min(1).max(2000),
-    suggestionIndex: z.number().int().min(0).max(3).optional(),
+    suggestionIndex: z.number().int().min(0).max(MAX_DECISION_CHOICES-1).optional(),
     operation:storyOperation.optional(),
     plannedCheck: PlannedSkillCheckSchema.nullable().optional(),
   })).min(1),
@@ -629,10 +689,10 @@ const pendingSkillRoll = z.object({
 const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: true, timeLimitSeconds: true }).extend({
   travelFollowers:z.array(key).optional(),
   nearbyReturn:RequestDecisionSchema.pick({question:true,suggestions:true,suggestionChecks:true}).extend({
-    areaId:key,operations:z.array(storyOperation.nullable()).max(4).optional(),
+    areaId:key,operations:z.array(storyOperation.nullable()).max(MAX_DECISION_CHOICES).optional(),
     automatic:z.literal(true).optional(),
   }).optional(),
-  operations:z.array(storyOperation.nullable()).max(4).optional(),
+  operations:z.array(storyOperation.nullable()).max(MAX_DECISION_CHOICES).optional(),
   purpose: key.optional(),
   focus: key.optional(),
   situation: z.string().max(512).optional(),
@@ -651,6 +711,7 @@ const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: tru
   }).optional(),
   partyPlayerIds: z.array(key).default([]),
   rotation: z.object({
+    travelDestination: key.optional(),
     followerIds: z.array(key).min(1),
     choices: z.array(DecisionFollowSchema),
   }).optional(),
@@ -665,6 +726,8 @@ const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: tru
   const rotation = decision.rotation;
   const followers = new Set(rotation?.followerIds);
   const check = decision.skillCheck;
+  if (rotation?.travelDestination && (playerIds.length!==1 || decision.answers.length!==1 ||
+      !["suggestion","custom"].includes(decision.answers[0].input.kind))) return false;
   if (decision.travelFollowers && (decision.playerId!==null || decision.targeted || rotation ||
       playerIds.length!==1 || new Set(decision.travelFollowers).size!==decision.travelFollowers.length ||
       decision.travelFollowers.some(id=>eligible.has(id)))) return false;
@@ -751,7 +814,6 @@ export function canChooseSuggestion(
 }
 
 export type PlayerDecisionView = {
-  followTravel?:boolean;
   nearby?:{active:boolean;options:{action:NearbyAction;text:string;check?:string}[]};
   firstChoice?: boolean;
   id: string;
@@ -770,6 +832,7 @@ export type PlayerDecisionView = {
   suggestionIndices?: number[];
   /** Aligned with visible choices only. Keep check DCs and reasons server-side. */
   suggestionSkills?: (Skill | null)[];
+  suggestionTravelHints?: (string | null)[];
   ownAnswer?: { text: string; private: boolean; passedByHost: boolean };
   automatic?: true;
   scene?: string;
@@ -904,7 +967,6 @@ export const EXPLORATION_LABELS: Record<z.infer<typeof ExplorationKindSchema>, s
   milestone: "Milestone reached",
   npc: "NPC update",
 };
-const entryIndex = z.number().int().min(0).max(15);
 const publicNote = z.string().trim().min(1).max(1000);
 const ExplorationEntrySchema = z.object({
   kind: ExplorationKindSchema,
@@ -1498,6 +1560,8 @@ export const CampaignProgressSchema = z.object({
       witnesses:z.array(key),
     })).max(11).optional(),
     armed:z.boolean(),pressure:z.number().int().min(0).max(4),
+    triggeredAt:z.number().int().nonnegative().optional(),
+    recipient:key.optional(),
     status:z.enum(["untouched","noticed","understood","disarmed","bypassed","triggered","opened","left"]),
     tried:z.array(NearbyActionSchema).max(16),
   })).max(16).optional(),
@@ -1685,7 +1749,7 @@ const narrativeMemory = z.object({
     areaId:key.optional(), witnesses:z.array(key).optional(),
     intent:z.string().min(1).max(2000), quote:memoryLine,
   }).optional() }).optional(),
-  ledger: z.array(z.object({ subject: key, quote: memoryLine, witnesses: z.array(key), areaId: key.optional(),
+  ledger: z.array(z.object({ subject: key, quote: memoryLine, witnesses: z.array(key), areaId: key.optional(), factId:key.optional(),
     kind: z.enum(["branch", "combat", "choice", "discovery", "deduction", "personal", "obligation", "objective"]) })).optional(),
   pace: z.array(z.object({ witnesses: z.array(key), beat: key, streak: z.number().int().positive(),
     quietTurns: z.number().int().min(0).max(20).optional(),
@@ -1752,6 +1816,15 @@ const narrativeMemory = z.object({
 export type NarrativeMemory = z.infer<typeof narrativeMemory>;
 
 export const CampaignPlaySchema = z.object({
+  // Private history of changes to the prepared adventure. The canonical
+  // gameplay records below remain authoritative, including for older saves.
+  storyEvents: z.array(z.object({
+    revision:z.number().int().nonnegative(),
+    changes:z.array(z.object({
+      node:z.string().min(1).max(512), value:z.string().max(2400).nullable(),
+      playerId:key.optional(),
+    })).min(1),
+  })).optional(),
   narrative: narrativeMemory.optional(),
   plan: CampaignPlanSchema.nullable(),
   session: CampaignSessionSchema,
@@ -1791,6 +1864,7 @@ export const CampaignPlaySchema = z.object({
   if(new Set(visits.map(v=>v.areaId)).size!==visits.length || visits.some(v=>{
     const room=plan?.nearby?.find(r=>r.areaId===v.areaId);
     return !room || v.armed && !room.cache?.trap || v.seen.some(i=>!room.details[i]) ||
+      v.triggeredAt!==undefined && (v.status!=="triggered" || v.triggeredAt>progress.elapsedMinutes+(progress.activityMinutes??0)) ||
       !v.armed && ["noticed","triggered","disarmed","bypassed"].includes(v.status);
   })) ctx.addIssue({code:"custom",path:["progress","nearby"],message:"Invalid nearby exploration record."});
   const seen = new Set(progress.visitedAreaIds);

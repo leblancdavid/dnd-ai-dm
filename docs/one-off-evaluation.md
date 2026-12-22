@@ -3,6 +3,123 @@
 See [How the server resolves a story turn](story-turns.md) for the runtime
 boundaries and how to turn a live failure into a regression test.
 
+## Prepared graph checks
+
+From `apps/server` in PowerShell, with no persistent game server needed:
+
+```powershell
+node --import tsx --test --test-reporter=spec test/story-graph.test.ts test/nearby*.test.ts
+$env:GUIDED_MATRIX='all'
+$env:GUIDED_NEARBY='1'
+node --import tsx --test --test-reporter=spec test/suggestion-route.integration.test.ts
+```
+
+`story-graph-review.ts` traverses areas, guard victories, puzzle steps,
+locks, resets, solves and bypasses. Reverse traversal from confrontation
+states tests whether each reachable state has a way forward. The review
+covered 74 plans (both arrangements for 36 flexible variants and two
+standalone stories), 8,404 states, 16,080 transitions and 773 reachable
+observation instances. No modeled state was stranded. This abstraction
+assumes a winnable fight and treats reversible tests as self-loops. It does
+not enumerate combinations of character resources or free-form actions.
+
+The guided API run before and after the graph changes gave identical
+results on 246 rows excluding plan hashes. All 12 standalone routes and
+216 flexible routes reached the confrontation; 18 expected refusals held.
+There were 3,251 flexible decision rounds, 135 optional sites and 432
+ending checks. The seeded combat follow-up recorded 216 victories, 48
+knockdowns and five deaths (all in The Nutcracker Night Watch). Every
+hero acted in 215 of the 216 finales. These are fixed party and seed results.
+
+The audit reproduced the saved projection at 3,982 checkpoints, including
+after inspection and before bypassing a trap. It scanned 12,123 choices
+with zero blocked or spent authored observation matches. All 1,217 distinct
+local fact IDs counted per campaign had public citations. Across 3,928
+narrated messages there were zero identical adjacent passages or premature
+local cache content matches.
+These are exact text and state checks. They can miss paraphrases, dull
+dialogue and implausible motivation. The driver knows puzzle solutions and
+blocks provider networking. Use live evaluation for prose quality.
+
+### Narrative scoring and adversarial checks
+
+The guided command above prints `narrative-score.ts` diagnostics. The same
+246 rows matched before and after the narration changes, excluding plan
+hashes. The comparison used shorter travel lines, a distinct return cue,
+local source questions and a shared roll announcement that avoids repeating
+the party's request in the outcome.
+
+| Dimension and observable proxy | Before | After |
+| --- | ---: | ---: |
+| Immersion: passage names a local area, NPC, subject or source | 2,894/3,928 | 2,894/3,928 |
+| Coherence: checkpoint matches replay | 3,982/3,982 | 3,982/3,982 |
+| Coherence: discovery has a citation | 1,217/1,217 | 1,217/1,217 |
+| Pacing: passage at most 120 words | 3,085/3,928 | 3,166/3,928 |
+| Repetition: first occurrence of a sentence within a campaign | 18,554/19,100 | 17,547/17,736 |
+| Agency: decision offers at least two distinct labels | 3,721/3,766 | 3,721/3,766 |
+
+The 95th percentile fell from 256 to 250 words. Long openings and arrivals
+remain. Sentence counts exclude lines under eight words, so shortening a
+line can remove it from the denominator. The most common remaining repeats
+were readings of puzzle evidence. Agency counts each non-roll decision ID
+once, including nearby options. Labels can lead to similar outcomes; custom
+actions can also offer more freedom than this measure captures.
+
+`story-graph.test.ts` exercises leaving and returning on 38 routes, stale
+travel, skipped objectives and reworded prerequisites. The guided test
+tries conflicting ending claims and missing outcomes against the same saved
+state before checking each ending independently. The nearby tests cover
+simultaneous inspection and failed disarm. These checks do not sample live
+players' improvised strategies.
+
+### Independent exploration decisions
+
+From `apps/server`, offline:
+
+```powershell
+node --import tsx --test --test-reporter=spec test/adversarial-exploration.test.ts test/nearby*.test.ts
+```
+
+The test starts two independently choosing heroes at each of 33 optional
+sites in the one-hour catalog. Each policy sees only that hero's current
+options. Eight seeded trials per site use a fighter and a wizard carrying
+mirrors. They may pass, disagree, leave or reconsider, for up to eight
+rounds. Skill checks and saves use the rules engine. The 264 trials
+produced 994 action rounds, 143 mixed opening attempts and 37 trap releases.
+
+* Continuity: 671/671 nonempty return descriptions matched after serialization,
+  with identical site state. The test also rejects duplicate contents or saves.
+* Creative actions: 225/225 generated inspection and mirror paraphrases
+  selected the intended visible action. Zero of 225 compound variants
+  silently selected the first action.
+* Spotlight: 525/528 seats submitted at least one eligible site action.
+  This includes simultaneous actions and measures participation only.
+
+These are bounded site tests using randomized policies. They do not measure
+unrestricted language understanding, the value of a contribution or full
+quest completion. For provider-driven play, the `disruptive` profile now
+gets each acting hero's own skills, equipment and spells and is encouraged
+to improvise and revisit. See [campaign generation](campaign-generation.md)
+for live commands and costs.
+
+### Fatality comparison
+
+From `apps/server`:
+
+```powershell
+$env:FINALE_TRIALS='100'
+node --import tsx --test --test-reporter=spec test/finale-comparison.test.ts
+```
+
+The guided driver assigned different seeds to each adventure. Pairing
+The Nutcracker Night Watch with The Missing Christmas Star on seeds
+48283–48382 produced identical mechanical outcomes in 1,200 pairs. Each
+used level-three fighters (2, 4 or 8), standard difficulty, with and without
+earned cover. Per adventure, there were 17 hero deaths across 600 fights
+without Medicine attempts and zero across 600 with attempts. Both adventures
+share a roster. This supports keeping difficulty unchanged and making urgent
+aid easier to spot. It cannot predict how often players will choose aid.
+
 ## Ready-to-play Christmas catalog
 
 Keep the ready catalog, editable briefs and original `christmas-star`

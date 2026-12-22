@@ -6,7 +6,7 @@ import { checkStoryUpdate, uncoveredActions, type StoryUpdate } from "./story-me
 import { characterNarrationName } from "./story-narration";
 import { caughtItemQuote, groupInspection, helpCommand, movingRequest, openingQuestionsOnly } from "./moving-items";
 import { clauses, equipmentOffer, namedTool, openingHandoff, permissionFor } from "./story-operations";
-import { clueDecision, puzzleQuestion, socketDecision, writtenClue } from "./story-puzzles";
+import { clueDecision, puzzleQuestion, readingInspection, socketDecision, writtenClue } from "./story-puzzles";
 import { informationRound, proofFor, type InspectionProof } from "./story-round";
 import { blockedStations, preparedPassageGrant, travelObstacle, travelParty } from "./story-route";
 import { currentOption, passageOption, preparedAppeal } from "./story-options";
@@ -331,6 +331,11 @@ function sharedReadings({plan,area,actions,memory,settled}:LocalRound,names:stri
   const story:StoryUpdate={outcomes:outcomes.sort((a,b)=>a.action-b.action),fact,puzzle:{index,kind:"clue",quote}};
   if(isolated && other && !priorClues.length) return {text:clues.join(" "),prompt:{playerId:null,
     question:`What does the ${other.target} say?`,suggestions:[`Read the ${other.target}`],suggestionChecks:[null],story}};
+  // With both sources in hand, connect them to the visible device before
+  // offering the group a choice. A lone reading above stays unexplained.
+  const orientation=p.mechanics?.orientation;
+  if(p.context && orientation && readingInspection(p) && !superseded(memory,p.context) && !superseded(memory,orientation))
+    clues.push(`The writing describes the controls in front of you. ${orientation}`);
   const choice=clueDecision(p);
   const suggestions=choice?.suggestions ?? ["Compare the clues","Examine the controls"];
   return {text:[...paragraphs,...clues].join("\n\n"),prompt:{playerId:null,question:choice?.question ?? question,story,

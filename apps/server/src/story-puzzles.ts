@@ -212,6 +212,17 @@ export function socketDecision(puzzle:Puzzle,setting?:string,repeated=false) {
   };
 }
 
+// A document can be read before anyone has examined the device. Only defer
+// instructions when the offered inspection can actually recover them.
+export function readingInspection(puzzle:Puzzle,multiple=false) {
+  const m=puzzle.mechanics;
+  if(!puzzle.writtenSources || !m?.orientation || !(m.socketBoard || m.keyBank)) return;
+  const subject=m.socketBoard ? "sockets and handle" : "spring keys";
+  const suggestion=multiple ? `Inspect the ${subject}` : "Examine the controls";
+  if(!inspectControls(puzzle,suggestion,"Reader")?.includes(m.orientation)) return;
+  return {suggestion,question:`What can you learn by examining the ${subject}?`};
+}
+
 export function puzzleQuestion(puzzle:Puzzle,step=0) {
   const m=puzzle.mechanics;
   if (m?.keyBank && !step)
@@ -1518,9 +1529,11 @@ export function needsStationInput(puzzle:Puzzle,event:Event) {
   });
 }
 
-export function preparedMove(...args:Parameters<typeof candidateMove>) {
-  const [plan,,,settled]=args;
-  const event=candidateMove(...args);
+// Hidden stations are excluded from selection. Only completed stations
+// can supply a required item, even when the producer itself is hidden.
+export function preparedMove(plan:CampaignPlan|null,areaId:string|null,request:string,unavailable:Set<number>,
+  mechanisms?:Parameters<typeof candidateMove>[4],station?:number,settled=unavailable) {
+  const event=candidateMove(plan,areaId,request,unavailable,mechanisms,station);
   if (event && plan && needsStationInput(plan.preparation!.puzzles[event.index],event) &&
       missingStationInput(plan,event.index,settled)) return;
   return event;

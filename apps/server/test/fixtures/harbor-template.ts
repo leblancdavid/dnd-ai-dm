@@ -65,6 +65,7 @@ export const harbor:AdventureTemplate={
     thanks:"stamps {hero}’s name on a free ticket.",
     journey:["The boards bounce underfoot on the way to the Rope Walk.","A loose line slaps the rail.","The pump house door swings open."],
     finale:"keys",stage:"A lifting chain runs through the ceiling. A seal peers in through a round window.",
+    screen:"A winch diagram on the screen shows two levers behind it. They control where the ferry comes down.",
     loss:"The tide tears away the market roof.",
     choices:[
       ["dock","Lower the ferry into the dock and crush the empty stalls.","The dock lever rises and the ferry settles on the empty stalls.",

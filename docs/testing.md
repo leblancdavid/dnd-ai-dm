@@ -32,6 +32,13 @@ Playwright trace when the browser test fails.
 
 ### Checking the player interface
 
+If the player still sees “Waiting for the next passage…” after the DM has
+moved on, check whether the live connection dropped during narration.
+`TableView` must reconcile shared playback and unfinished text on both turn
+events and reconnect snapshots. Otherwise the latest entry can keep showing
+an old passage even when the new messages have arrived. The “a reconnect
+snapshot” test in `live-character.spec.ts` simulates missing the end of a passage.
+
 Build the web client before running Playwright. Rebuilding while the suite
 is running can remove files the test server is serving and cause a 404.
 Run one Playwright command at a time. Separate commands start competing
@@ -122,15 +129,18 @@ accepts only named samples, never client-supplied prose.
 
 For pauses **within** a passage, compare `gapMs` and `waitMs` in
 [playthrough diagnostics](story-turns.md#playthrough-diagnostics). When both
-are high on part 1, compare its `synthesisMs` with the first clip's playing
-time. The serial worker can run out of buffered audio after a short first
-sentence followed by a long paragraph. `storyNarrationParts` splits early
-continuations at natural pauses and allows longer clips as playback builds a
-buffer. Keep the first clip stable for draft playback and retain paragraph
+are high, compare the delayed part's `synthesisMs` with the audio left to
+play when synthesis began. Check part 2 and later too: two short clips can
+leave only a few seconds to render a 240-character sentence. The serial
+worker must finish the entire clip before synchronized text can advance.
+`storyNarrationParts` prefers punctuation, then looks for a nearby phrase
+boundary outside dialogue in long early continuations. Keep the first clip
+stable for draft playback and retain paragraph
 indices for story citations (`story-narration.test.ts`). The Kokoro worker
 limits ONNX inference to four threads to reduce contention. Compare on the
 target CPU using the same voice, passage and playback speed; a long sentence
-with no natural break can still take longer to render than the preceding clip.
+with no suitable break or uninterrupted dialogue can still exhaust the buffer.
+Use fresh narration to test splitting; replay can reuse saved clips and cached audio.
 
 Optional Supertonic 3 setup (Python 3.12, `uv`, Windows PowerShell, repo root):
 
@@ -161,6 +171,12 @@ with audio duration and separate first use from subsequent clips. These
 measurements exclude browser playback and network latency.
 
 ### Shared narrator timing
+
+The `shared split narration` browser test checks both groups' access after
+an inspection. The public announcement and outcome should reach the other
+group. The separate `playerRollBy` message with the die and modifiers stays
+in the acting scene. Compare message IDs, since both the story and the roll
+can mention the same hero and skill.
 
 `voice.ts` measures elapsed audio on the original clip timeline. A rate
 change saves the position before updating the audio source. Rate zero

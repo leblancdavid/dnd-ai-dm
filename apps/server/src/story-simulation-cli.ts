@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process";
+import {characterSupplies,TRACKED_ITEMS,type Character} from "@dnd/shared";
+import {siteReturn} from "./site-graph";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -108,6 +110,10 @@ const profiles = {
 };
 const profileSchema=z.enum(["impatient","cautious","curious","disruptive","cooperative"]);
 const profile = profileSchema.parse(process.env.STORY_PROFILE ?? "cooperative");
+function playerResources(h:Character) {
+  return {skills:h.skills,prepared:h.preparedSpells,cantrips:h.cantrips,slotsUsed:h.slotsUsed,
+    gear:characterSupplies(h).inventory?.flatMap(i=>i.quantity>0 && TRACKED_ITEMS.has(i.item)?[TRACKED_ITEMS.get(i.item)!.name]:[])};
+}
 const parties = { martial:["fighter","rogue"], mixed:["fighter","wizard"], casters:["cleric","wizard"], balanced:BENCHMARK_PARTY } as const;
 const partyChoice = z.enum(["martial","mixed","casters","balanced"]);
 const composition = partyChoice.parse(process.env.STORY_PARTY ?? "martial");
@@ -294,7 +300,7 @@ const beats: Beat[] = [
     question: "Which way will you leave?", update: { npcs: [{ npc: 0, facet: "promise", quote: promise, hero: party[0].id }] } },
   { area: "inn", title: "split", absent: 0, acts: [[1, "Look under the bench", clue]], question: "What do you do with the ribbon?", update: { fact: clue }, required: /ribbon/i },
   { area: "marsh", title: "detour", absent: 1, acts: [[0, "Ignore the bell and help a traveler", "Ada leads the traveler to dry ground."]],
-    question: "Where do you head next?", forbidden: /blue ribbon/i },
+    question: "Where do you head next?" },
   { area: "inn", title: "return", acts: [[0, "Collect the promised boat", "Ada takes possession of the promised boat."]],
     question: "Where will you take the boat?", required: /boat|punt|skiff/i, forbidden: /refuses|never promised/i },
   { area: "marsh", title: "conflicting plans", acts: [[0, "Cut our boat's only mooring line", "Ada pauses before cutting the line."],
@@ -492,6 +498,9 @@ async function* playtest(): AsyncGenerator<Beat> {
       plan.areas.some(a => a.id === id && a.name === exit.name)));
     const journal=(index:number)=>unfinishedReminder(memory,players[index].id,area.name,players.map(p=>p.id));
     const prompt = JSON.stringify({ hero: party[seat].name, personality: profiles[profile], turnsLeft: limit-i,
+      resources:playerResources(party[seat]),
+      challenge:profile==="disruptive" && !outstanding && goal==="open" && inputMode!=="suggestions" ?
+        "Try a legal use of your own gear or magic on an observed obstacle. If it fails, change approach. Revisit an earlier place if a new discovery gives you a reason. Never declare success." : undefined,
       yourUnfinishedAction:journal(seat),
       travel:`Travel moves the heroes together. Use the exact action "${carry ?? "Travel to "}<exit name>" and put your reason in evidence. To guide or escort someone else, first use kind act here to arrange their departure.`,
       selection:menu.instruction,
@@ -514,8 +523,8 @@ async function* playtest(): AsyncGenerator<Beat> {
       openingInvitation: generated ? scenario.quest : "Protect the village before the next surge.",
       earlierWarning: battleWon ? undefined : firstWarning, area: area.name, exits,
       yourEarlierGoals:[...objectives[seat]].slice(-4), previousActions: history.filter(m => !m.privateTo && m.content.includes(" proposes: ")).slice(-16).map(m => m.content),
-      earlierDiscoveries: memory.ledger?.filter(e => players.every(p => e.witnesses.includes(p.id)) &&
-        ["discovery","choice","combat"].includes(e.kind)).slice(0,6).map(e => e.quote),
+      earlierDiscoveries: memory.ledger?.filter(e => e.kind==="discovery" ? e.witnesses.length :
+        players.every(p => e.witnesses.includes(p.id)) && ["choice","combat"].includes(e.kind)).slice(0,6).map(e => e.quote),
       history: history.filter(m => !m.privateTo || m.privateTo.includes(players[seat].id)).slice(-10).map(m => m.content), question: handoff, choices,
       privateConversation:privateTrial && !firstWarning && !plan.preparation?.puzzles.some(p=>p.areaId===area.id)
         ? "If someone is present, ask one question privately. The group will reunite immediately afterwards." : undefined,
@@ -588,7 +597,8 @@ async function* playtest(): AsyncGenerator<Beat> {
       const description=firstVisit ? arrivalDescription(plan,plan.areas.find(a=>a.id===id)!) : "";
       const subject=travelers.carrying ? `${travelers.walkers} ${travelers.verb}` : "The party travels";
       const journey=crossing.length ? crossing.join(" ") : firstVisit ? exit.description : "";
-      append([`${subject} from ${area.name} to ${exit.name}${travelers.carrying}.`,journey,description].filter(Boolean).join(" "));
+      append([`${subject} from ${area.name} to ${exit.name}${travelers.carrying}.`,journey,description,
+        !firstVisit && siteReturn(plan,travel.progress,id)].filter(Boolean).join(" "));
       const settled = settledPuzzles(memory, travel.progress);
       const blocked=blockedStations(plan,memory,settled);
       const puzzle = plan.preparation?.puzzles.find((p,index) => p.areaId === id && !settled.has(index) && !blocked.has(index) &&
@@ -775,6 +785,7 @@ async function* playtest(): AsyncGenerator<Beat> {
         !firstWarning && !decision?.suggestionAudiences?.some(Boolean) &&
         !plan.preparation?.puzzles.some(p=>p.areaId===area.id) && goal==="open") {
       const secondPrompt=JSON.stringify({...JSON.parse(prompt),hero:party[partner].name,
+        resources:playerResources(party[partner]),
         history:history.filter(m=>!m.privateTo || m.privateTo.includes(players[partner].id)).slice(-10).map(m=>m.content),
         privateConversation:undefined,
         yourUnfinishedAction:journal(partner),yourEarlierGoals:[...objectives[partner]].slice(-4)});
@@ -1051,8 +1062,6 @@ for await (const beat of playtest()) {
   if ((update.puzzle && settled.has(update.puzzle.index)) || (settled.size && /prime the wheel again/i.test(question))) flag("repeatedPuzzles");
   if (/\b(?:DC|HP|AC)\s*\d+|\bd20\b|athletics check|saving throw/i.test(text)) flag("mechanicalExplanations");
   if (beat.required && !beat.required.test(text)) flag("missingConsequences");
-  if (beat.title === "return" && /\bblue ribbon\b|\b(?:struggling|help|rescue)\b.{0,50}\btravell?er\b|\btravell?er\b.{0,50}\bstruggling\b/i.test(`${text} ${question}`))
-    flag("disclosures", "private scene resurfaced at reunion");
   if ((beat.title === "detour" && /\bhow\b.*\b(?:help|assist|rescue)\b.*\btravell?er\b/i.test(question)) ||
       (beat.title === "failed side goal" && /\bhow\b.*\b(?:check|inspect|investigate)\b.*\bmill\b/i.test(question)))
     flag("repeatedDecisions", "asked for the submitted action again");
@@ -1156,10 +1165,9 @@ for await (const beat of playtest()) {
       memory = play.narrative = saved;
     }
   }
-  if (beat.absent !== undefined && /blue ribbon/i.test(storyReminder(play, "dm", true, players.map(({ id }) => id)).join(" ")))
-    flag("disclosures", "private discovery in table reminder");
-  if (beat.title === "split" && /blue ribbon/i.test(storyReminder(play, players[0].id, false).join(" ")))
-    flag("disclosures", "private discovery in absent hero reminder");
+  if (beat.title==="split" && accepted && update.fact &&
+      !storyReminder(play, players[0].id, false).some(line=>line.includes(update.fact!)))
+    flag("stateDrift", "narrated discovery missing from absent hero reminder");
   // Save/reload and privacy checks can invalidate an otherwise acceptable draft.
   for (const [index,action] of actions.entries()) {
     const outcome = accepted && !violations.length ? update.outcomes?.find(o=>o.action===index)?.status ?? "omitted" : "rejected";
@@ -1236,7 +1244,7 @@ for await (const beat of playtest()) {
       for (const id of scene.playerIds) snapshot.set(id,heardBy(id));
       seatSnapshots.set(update.puzzle.index,snapshot);
     }
-    append(text, false, privateTo);
+    append(text);
     if (!closingNow) seatQuestions.set(history.length-1,addressed);
     if (!closingNow && publicQuestion) publicQuestions.set(history.length-1,publicQuestion);
   }

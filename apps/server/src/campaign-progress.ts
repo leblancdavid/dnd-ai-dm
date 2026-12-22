@@ -139,6 +139,11 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
       if (!current.travelledPaths.some(samePath)) {
         progress.travelledPaths = [...current.travelledPaths, { from, to }];
       }
+      if(play.plan.prepared && !travelers.carrying) {
+        const when=command.minutes===1 ? "A minute later, you" : command.minutes ? `After ${command.minutes} minutes, you` : "You";
+        const verb=current.visitedAreaIds.includes(to)?"return to":"reach";
+        return {ok:true,progress,log:`${when} ${verb} ${area.name}.${chestLosses}`};
+      }
       const duration = command.minutes ? ` after ${command.minutes} min of travel` : "";
       const subject=travelers.carrying ? `${travelers.walkers} ${travelers.verb} to` : "The party arrives at";
       return { ok: true, progress, log: `**Travel.** ${subject} ${area.name}${travelers.carrying}${duration}.${chestLosses}` };

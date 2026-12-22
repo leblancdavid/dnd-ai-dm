@@ -12,7 +12,7 @@ Object.assign(process.env,{
   SCENE_IMAGE_AUTO_GENERATE:"false",DB_PATH:path.join(tmpdir(),`opening-${randomUUID()}.sqlite`),
 });
 
-test("four seats can investigate and leave each prepared opening without a provider or a follow prompt",async t=>{
+test("four seats can investigate and leave each prepared opening with follow choices only on departure",async t=>{
   const logs=mkdtempSync(path.join(tmpdir(),"play-metrics-"));
   process.env.PLAYTHROUGH_LOG_DIR=logs;
   const network=t.mock.method(globalThis,"fetch",async()=>{throw Error("Unexpected provider call");});
@@ -62,13 +62,18 @@ test("four seats can investigate and leave each prepared opening without a provi
       assert.ok(index>=0,`${where}: ${current.suggestions.join(", ")}`);
       await api("POST",`/api/table/decisions/${current.id}/answer`,tokens.get(player),
         player===c ? {kind:"pass"} : {kind:"suggestion",index});
+      if (!where) for (const seat of [b,c])
+        await api("POST",`/api/table/decisions/${current.id}/follow`,tokens.get(seat),{leaderId:null});
       await new Promise(resolve=>setImmediate(resolve));
       assert.equal(network.mock.callCount(),0,`${entry.title}: ${current.suggestions[index]}`);
     }
     const next=await read();
     assert.equal(next.play.session.decision?.scene,from.name);
     assert.deepEqual(next.play.session.decision?.playerIds,[b]);
-    assert.deepEqual(next.messages.at(-1)?.privateTo,[a]);
+    const finding=next.messages.at(-1)!;
+    assert.equal(finding.privateTo,undefined);
+    const remote=await api<TableState>("GET","/api/table",tokens.get(b));
+    assert.ok(remote.messages.some(m=>m.id===finding.id && m.content===finding.content));
     assert.ok(!next.messages.some(m=>m.content.startsWith("Back at ")));
   }
   for (const [iteration,entry] of [...CHRISTMAS_ADVENTURES,...pair,...pair,...pair,...pair,...pair].entries()) {
@@ -220,13 +225,14 @@ test("four seats can investigate and leave each prepared opening without a provi
         const area=split.plan!.areas[0];
         assert.deepEqual(options,[
           area.observations![4].commands![0],area.observations![5].commands![0],
+          ...area.observations!.filter(o=>o.factId==="ladder").map(o=>o.commands![0]),
           ...rolling?[]:[split.plan!.mainStory.milestones[0].skillChallenges![0].commands![0]],decision.suggestions[destination],
         ]);
         for(const id of split.play.session.decision!.playerIds)
         {
           const menu=(await api<TableState>("GET","/api/table",tokens.get(id))).play.session.decision!;
           assert.deepEqual(menu.suggestions,options);
-          assert.deepEqual(menu.suggestionSkills,rolling?undefined:[null,null,"perception",null]);
+          assert.deepEqual(menu.suggestionSkills,rolling?undefined:options.map((_,i)=>i===options.length-2?"perception":null));
           assert.ok(!("suggestionChecks" in menu));
         }
         assert.equal((await api<TableState>("GET","/api/table",tokens.get(follower))).play.session.decision?.suggestionSkills,undefined);
@@ -291,7 +297,9 @@ test("four seats can investigate and leave each prepared opening without a provi
           assert.equal(result.split(iteration%2===0?task.success:task.setback).length,2,result);
           assert.ok(names.every(name=>result.includes(name)),result);
           assert.ok(!result.includes(iteration%2===0?task.setback:task.success),result);
-          assert.ok(!(await api<TableState>("GET","/api/table",tokens.get(follower))).messages.some(m=>m.id===messages.at(-1)!.id));
+          const remote=await api<TableState>("GET","/api/table",tokens.get(follower));
+          assert.ok(remote.messages.some(m=>m.id===messages.at(-1)!.id && m.content===result));
+          assert.ok(!remote.messages.some(m=>messages.some(local=>local.playerRollBy && local.id===m.id)));
           catchUp=after.play.session.decision!;
         }
         if (rolling) {
@@ -305,10 +313,9 @@ test("four seats can investigate and leave each prepared opening without a provi
           assert.ok(saved.narrative!.actions!.slice(0,2).every(a=>a.status==="resolved"));
           for (const o of area.observations!.slice(4,6)) {
             const fact=saved.narrative!.ledger!.find(e=>e.quote===o.finding);
-            assert.deepEqual(new Set(fact?.witnesses),new Set(catchUp.playerIds));
+            assert.deepEqual(new Set(fact?.witnesses),new Set(tokens.keys()));
             const learned=saved.characterKnowledge?.find(k=>k.fact.includes(o.finding));
-            assert.deepEqual(new Set(learned?.characterIds),new Set(split.characters.filter(h=>
-              h.playerId && catchUp.playerIds.includes(h.playerId)).map(h=>h.id)),o.finding);
+            assert.deepEqual(new Set(learned?.characterIds),new Set(split.characters.filter(h=>h.playerId).map(h=>h.id)),o.finding);
           }
           catchUp=(await read()).play.session.decision!;
           if (rotate) {
@@ -352,6 +359,12 @@ test("four seats can investigate and leave each prepared opening without a provi
       }
       for(const [index,id] of decision.playerIds.entries())
         await api("POST",`/api/table/decisions/${decision.id}/answer`,tokens.get(id),{kind:"suggestion",index:travel?destination:index%decision.suggestions.length});
+      if (travel) {
+        const invitation=(await read()).play.session.decision!;
+        assert.deepEqual(invitation.rotation?.waitingFollowerIds,decision.rotation?.followerIds);
+        for (const id of invitation.rotation!.waitingFollowerIds)
+          await api("POST",`/api/table/decisions/${decision.id}/follow`,tokens.get(id),{leaderId:decision.playerIds[0]});
+      }
       await new Promise(resolve=>setImmediate(resolve));
       const state=await read();
       assert.equal(network.mock.callCount(),0,`${iteration} ${entry.title} ${phase}: ${decision.suggestions.join(", ")}`);

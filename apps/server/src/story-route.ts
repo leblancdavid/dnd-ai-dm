@@ -56,6 +56,9 @@ export function passageGate(plan:CampaignPlan,from:string,to:string,settled:Set<
   // Some saved plans put the zero-based prerequisite on the exit rather
   // than in the mechanism's response. Match only a definite access rule.
   const path=plan.routes.find(r=>r.from===from && r.to===to || r.from===to && r.to===from);
+  if (path?.afterPuzzle!==undefined && path.from===from) {
+    return settled.has(path.afterPuzzle) ? undefined : plan.preparation?.puzzles[path.afterPuzzle];
+  }
   const gate=path?.description.match(/^(?:the )?[\p{L} ’'-]+ (?:connects(?: both ways)?|opens|is passable|is accessible) (?:only )?(?:once|after) puzzle (\d+) (?:is|has been) (?:solved or bypassed|completed|resolved)[.!]?$/iu);
   if (gate && !qualified(gate[0])) {
     const index=Number(gate[1]);
@@ -406,6 +409,8 @@ export function earlierVictoryNotice(plan:CampaignPlan,index:number,memory:Narra
 export function stationDependency(plan:CampaignPlan,index:number,settled:Set<number>) {
   if (plan.length!=="one-off" || settled.has(index)) return;
   const target=plan.preparation?.puzzles[index];
+  const required=target?.mechanics?.inputFrom;
+  if(required) return settled.has(required.puzzle) ? undefined : {source:required.puzzle,input:required.item};
   const result=target?.mechanics?.proof?.result ?? "";
   const input=result.match(/^The ([\p{L}-]+) (?:becomes|is converted into|is transformed into) (?:a|an|the) /iu)?.[1];
   if (!target || !input || qualified(result) || !new RegExp(`^To (?:prepare|convert|process|transform|transfer|finish|seal) the ${input}\\b`,"iu")
@@ -442,7 +447,9 @@ export function blockedStations(plan:CampaignPlan,memory:NarrativeMemory|undefin
     } else if (beat.kind==="puzzle" && !settled.has(beat.index)) {
       const puzzle=plan.preparation?.puzzles[beat.index];
       if (!puzzle) continue;
-      if (barriers.has(puzzle.areaId)) blocked.add(beat.index);
+      const gate=puzzle.mechanics?.accessibleAfter;
+      if(gate ? gate.kind==="combat" ? !memory?.defeatedEncounters?.includes(gate.index) : !settled.has(gate.index)
+          : barriers.has(puzzle.areaId)) blocked.add(beat.index);
       const result=puzzle.mechanics?.proof?.result ?? "";
       if (!qualified(result) && /\b(?:(?:expos(?:es|ing)|reveal(?:s|ing)|opens? (?:the )?way to) (?:the )?(?:next|last|final) (?:station|mechanism|device|puzzle)|(?:next|last|second|final) station (?:can operate|becomes usable))\b/i.test(result))
         barriers.add(puzzle.areaId);

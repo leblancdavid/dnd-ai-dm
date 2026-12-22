@@ -6,7 +6,11 @@ import {campaignLobby} from "../src/campaign-lobby";
 import {generateScenario} from "../src/scenario";
 import {introduceSite,nearbyMenu,nearbyRound,nextNearbyCheck,resolveNearby} from "../src/nearby";
 import {routeCombat} from "../src/route-combat";
+import {siteRecall} from "../src/story-graph";
+import {siteRequest,siteReturn,explorationCoda} from "../src/site-graph";
+import {storyAdjudication} from "../src/story-adjudication";
 import {caches,nearbyRooms,winterExploration} from "../src/adventures/nearby";
+import {sceneSite} from "../src/adventures/scene-sites";
 
 async function setup(cache=caches[0],wisdom=8){
   const input=NewCampaignSchema.parse({preparedAdventure:"remembered-glass",oneOffHours:1,levelRange:{min:3,max:3},
@@ -41,6 +45,57 @@ async function setup(cache=caches[0],wisdom=8){
   return {party,play,room,d,act,intro};
 }
 
+test("an actual mirror gives one new angle after failure, even after leaving and reconsidering",async()=>{
+  for(const cache of [caches[0],caches[2]]) {
+    const {play,d,party,act,room}=await setup(cache);
+    party[1].supplies={...characterSupplies(party[1]),inventory:[{item:"equipment:mirror-steel",quantity:1}]};
+    const options=(i:number)=>nearbyMenu(play,d,party[i])?.options;
+    const request=`I use my mirror to examine the ${cache.subject}.`;
+    assert.equal(siteRequest(options(1),request),undefined);
+    assert.match(act(["inspect","search"]).text,/another angle/);
+    act(["leave"]);
+    assert.equal(siteRequest(options(1),request),undefined);
+    assert.match(act(["reconsider"]).text,/return/);
+    assert.equal(siteRequest(options(0),request),undefined);
+    assert.equal(siteRequest(options(1),request)?.action,"mirror");
+    assert.equal(siteRequest(options(1),`${request} Then open it.`),undefined);
+    assert.ok(!options(1)?.some(o=>o.action==="inspect" || o.action==="search"));
+    act(["mirror"],true);
+    assert.equal(play.progress!.nearby![0].status,"untouched");
+    const result=act(["leave","mirror"],true);
+    assert.ok(result.text.includes(cache.trap!.mechanism));
+    assert.ok(!result.text.includes(cache.inside));
+    assert.equal(play.progress!.nearby![0].status,"understood");
+    act(["leave"]);
+    act(["reconsider"]);
+    assert.ok(options(0)?.some(o=>o.action==="bypass"));
+    assert.equal(siteRequest(options(1),request),undefined);
+    assert.ok(act(["bypass"]).text.includes(room.cache!.inside));
+    assert.equal(play.progress!.nearby![0].status,"bypassed");
+    assert.equal(act(["reconsider"]).events.length,0);
+    assert.equal(play.progress!.nearby![0].status,"bypassed");
+  }
+});
+
+test("triggered scenery ages with the game clock; the ending remembers a find without giving it again",async()=>{
+  const {play,party,act,room}=await setup({...caches[0],gear:THIEVES_TOOLS});
+  const seats=party.map(h=>h.playerId!);
+  assert.equal(siteReturn(play.plan,play.progress,room.areaId),undefined);
+  const result=act(["open"]);
+  assert.equal(result.events.length,1);
+  const saved=CampaignPlaySchema.parse(JSON.parse(JSON.stringify(play)));
+  const site=saved.progress!.nearby![0],after=room.cache!.trap!.aftermath!;
+  assert.equal(siteReturn(saved.plan,saved.progress,room.areaId),after.recent);
+  saved.progress!.activityMinutes=10;
+  assert.equal(siteReturn(saved.plan,saved.progress,room.areaId),after.later);
+  assert.equal(explorationCoda(saved.plan!,saved.progress!,[seats[1]],party),undefined);
+  const coda=explorationCoda(saved.plan!,saved.progress!,seats,party)!;
+  assert.ok(coda.includes(party[0].name) && coda.includes("trap went off"));
+  assert.equal(act(["open"]).updated,undefined);
+  delete site.triggeredAt;
+  assert.match(siteReturn(saved.plan,saved.progress,room.areaId)!,/set off/);
+});
+
 test("a survey can spot a trap before anyone touches it; missed signs still allow a risky find",async()=>{
   const cache={...caches[0],gear:THIEVES_TOOLS as typeof THIEVES_TOOLS};
   const alert=await setup(cache,20);
@@ -54,6 +109,7 @@ test("a survey can spot a trap before anyone touches it; missed signs still allo
   assert.equal(opened.events.length,1);
   assert.equal(opened.updated!.hp,risky.party[0].hp-1);
   assert.equal(characterSupplies(opened.updated!).inventory?.find(i=>i.item===THIEVES_TOOLS)?.quantity,1);
+  assert.equal(risky.play.progress!.nearby![0].recipient,risky.party[0].playerId);
   assert.equal(risky.act(["open"]).updated,undefined);
   const safe=await setup({...cache,rank:10});
   const reward=safe.act(["open"]);
@@ -113,6 +169,37 @@ test("a survey points to local puzzle evidence and reveals one observation per v
   assert.ok(!second.includes(room.cache!.warning));
 });
 
+test("a failed inspection describes the visible obstacle and only offers a remaining lead",async()=>{
+  for(const place of ["Hollybrook Bakery","Radio Hut"]) {
+    const cache=sceneSite("start",place,1)!.cache!;
+    const misses=[];
+    for(const rank of [1,16]) {
+      const {play,party,act,room}=await setup({...cache,rank});
+      play.plan!.areas.find(a=>a.id===room.areaId)!.name=place;
+      party[0].name="Verity Blazemark";
+      const result=act(["inspect"]);
+      const state=play.progress!.nearby![0];
+      assert.equal(state.armed,rank===1);
+      assert.equal(state.status,"untouched");
+      assert.deepEqual(state.tried,["inspect"]);
+      assert.ok(result.text.includes(`Verity studies the ${cache.subject}`));
+      assert.match(result.text,/can’t tell whether it’s safe to open/);
+      assert.ok(result.text.toLowerCase().includes(cache.searchLabel!.toLowerCase()));
+      assert.match(result.text,place==="Hollybrook Bakery"?/Flour fills the narrow seam/:/burst of static/);
+      for(const hidden of [cache.inside,cache.trap!.sign,cache.trap!.mechanism,cache.trap!.release])
+        assert.ok(!result.text.includes(hidden));
+      misses.push(result.text);
+    }
+    assert.equal(misses[0],misses[1]);
+  }
+  const concurrent=await setup();
+  const opened=concurrent.act(["inspect","open"]);
+  assert.doesNotMatch(opened.text,/You could|leave this for later/);
+  assert.equal(opened.events.length,1);
+  const known=await setup(caches[0],20);
+  assert.match(known.act(["inspect"]).text,/how to avoid the danger/);
+});
+
 test("failure stays uncertain, an impatient pair only triggers once, and the journal survives parsing",async()=>{
   const {play,party,act,room}=await setup();
   const result=act(["inspect"]);
@@ -134,8 +221,12 @@ test("passive warning, real equipment, disarm and a safe retreat",async()=>{
   assert.equal(play.progress!.nearby![0].status,"noticed");
   const disarm=()=>nearbyMenu(play,d,party[0])?.options.some(o=>o.action==="disarm");
   assert.equal(disarm(),false);
+  const attempt="I disconnect the trigger with my thieves’ tools.";
+  assert.equal(siteRequest(nearbyMenu(play,d,party[0])?.options,attempt),undefined);
   party[0].supplies={...characterSupplies(party[0]),inventory:[{item:THIEVES_TOOLS,quantity:1}]};
   assert.equal(disarm(),true);
+  assert.equal(siteRequest(nearbyMenu(play,d,party[0])?.options,attempt)?.action,"disarm");
+  assert.equal(siteRequest(nearbyMenu(play,d,party[0])?.options,attempt+" Then open it."),undefined);
   assert.equal(act(["disarm","open"],true).events.length,0);
   assert.equal(play.progress!.nearby![0].status,"disarmed");
   const other=await setup();
@@ -144,12 +235,13 @@ test("passive warning, real equipment, disarm and a safe retreat",async()=>{
   assert.equal(other.act(["open"]).events.length,0);
 });
 
-test("a different group must discover the mechanism before it can bypass it",async()=>{
+test("a different group can use a shared discovery without repeating the search",async()=>{
   const {play,d,act}=await setup();
   act(["inspect"],true);
   const away={...d,answers:[],partyPlayerIds:["other"]};
   const fresh=nearbyMenu(play,away)!;
-  assert.deepEqual(fresh.options.map(o=>o.action),["look"]);
+  assert.ok(fresh.options.some(o=>o.action==="bypass"));
+  assert.ok(!fresh.options.some(o=>o.action==="look" || o.action==="inspect"));
   assert.ok(nearbyMenu(play,d)?.options.some(o=>o.action==="bypass"));
   act(["bypass"]);
   assert.ok(!nearbyMenu(play,away)?.options.some(o=>o.action==="open"));
@@ -166,6 +258,34 @@ test("two equipped disarmers roll together; two failures cause just one save",as
   CampaignPlaySchema.parse({...play,session:{...play.session,decision:check}});
   assert.equal(act(["disarm","disarm"]).events.length,1);
   assert.equal(play.progress!.nearby![0].status,"triggered");
+});
+
+test("inspection cannot erase a failed disarm and a mismatched roll grants nothing",async()=>{
+  const {play,party,d,room,act}=await setup();
+  assert.ok(!JSON.stringify(siteRecall(play,room.areaId)).includes(room.cache!.inside));
+  const view={areaId:room.areaId,location:play.plan!.areas[0].name,witnesses:d.partyPlayerIds};
+  const assess=()=>storyAdjudication({plan:play.plan,progress:play.progress!,party,view,
+    stages:[],victory:false,allowInspection:false}).assess(room.cache!.inside,{});
+  assert.match(assess().error??"",/not been revealed/);
+  act(["search"],true);
+  party[0].supplies={...characterSupplies(party[0]),inventory:[{item:THIEVES_TOOLS,quantity:1}]};
+  d.answers=d.partyPlayerIds.map((playerId,i)=>({playerId,input:{kind:"explore",action:i?"inspect":"disarm"}}));
+  const {round,resume}=nearbyRound(play,d,party);
+  round.results=[
+    {playerId:party[0].playerId!,tool:"Thieves’ tools",summary:"slipped",total:1,success:false},
+    {playerId:party[1].playerId!,skill:"perception",summary:"studied",total:20,success:true},
+  ];
+  const before=structuredClone(play.progress);
+  assert.throws(()=>resolveNearby(play,resume,round,party),/matching exploration roll/);
+  assert.deepEqual(play.progress,before);
+  round.results[1].skill="investigation";
+  const result=resolveNearby(play,resume,round,party,undefined,()=>0);
+  assert.equal(result.events.length,1);
+  assert.equal(result.updated?.id,party[0].id);
+  assert.equal(play.progress!.nearby![0].status,"triggered");
+  assert.ok(result.text.includes(room.cache!.trap!.mechanism));
+  assert.ok(JSON.stringify(siteRecall(play,room.areaId)).includes(room.cache!.inside));
+  assert.doesNotMatch(assess().error??"",/not been revealed/);
 });
 
 test("safe containers stay safe when reinforcements arrive; sleeping powder advances the clock",async()=>{

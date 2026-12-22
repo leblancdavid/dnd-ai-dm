@@ -54,6 +54,17 @@ it("gives a short opening a playable continuation while preserving paragraph cit
   assert.deepEqual(storyNarration(`${action} ${dialogue}`), [action, dialogue]);
 });
 
+it("paces a long sentence after two short clips without cutting quoted speech", () => {
+  const lead = "Ada examines the dispatch record.\n\nThe ink is still wet here.";
+  const sentence = "A line of muddy footprints crosses the floor and disappears beneath the great brass counter where a pair of worn leather boots stands beside a stack of unopened letters addressed to the captain of the watch.";
+  const parts = storyNarrationParts(`${lead}\n\n${sentence}`);
+  assert.equal(parts[2].text, "A line of muddy footprints crosses the floor");
+  assert.equal(parts.slice(2).map(p => p.text).join(" "), sentence);
+  assert.ok(parts.slice(2).every(p => p.paragraph === 2));
+  assert.deepEqual(draftNarration(`${lead}\n\n${sentence.slice(0, 115)}`), parts.slice(0, 3).map(p => p.text));
+  assert.equal(storyNarration(`${lead}\n\n“${sentence}”`)[2], `“${sentence}”`);
+});
+
 it("keeps action and dialogue while stripping formatted headings and status lines", () => {
   assert.deepEqual(storyNarration([
     "# The inn",

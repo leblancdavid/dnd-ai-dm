@@ -1,5 +1,7 @@
 import type { CampaignPlan, CampaignProgress, Character, NarrativeMemory, RequestDecisionInput, SkillCheckRound, StoryStage } from "@dnd/shared";
 import { currentOption, passageOption, selectedMove } from "./story-options";
+import {siteKnowledge} from "./site-graph";
+import {localActions} from "./story-graph";
 export { selectedTerms } from "./story-options";
 import { benefitError, challengeId, heroStatus, stabilizationTarget } from "./story-benefits";
 import { accessAppeal, inspectionAppeal, passageCheckId, passageId } from "./story-passage";
@@ -61,6 +63,16 @@ export function submitStoryRound(plan: Turn["plan"], memory: NarrativeMemory, vi
 // narrator's proposed changes. None of these operations commit to the save.
 export function storyAdjudication(turn: Turn) {
   const {plan, progress, memory, view, party, round, stages, victory} = turn;
+  const room=plan?.nearby?.find(r=>r.areaId===view.areaId);
+  const here=plan?.areas.find(a=>a.id===view.areaId);
+  const graph=plan?.prepared && here && localActions(plan,here,memory,view.witnesses);
+  const hidden=room && siteKnowledge(room,progress.nearby?.find(s=>s.areaId===room.areaId)).hidden.map(command);
+  function siteError(text:string) {
+    if(!hidden?.length) return;
+    const line=` ${command(text)} `;
+    if(hidden.some(f=>f && line.includes(` ${f} `)))
+      return "That exploration result has not been revealed. Leave the discovery to the nearby action.";
+  }
   const actions = round?.actions ?? [];
   const actors = actingNamesFor(round, party);
   const intents = actions.map(a => a.text);
@@ -78,7 +90,7 @@ export function storyAdjudication(turn: Turn) {
     if (stale || actions.length !== 1 || action.plannedCheck || alreadyDone(action) ||
         !view.witnesses.includes(action.playerId) || !actors[0]) return;
     if (action.operation) return plan && view.areaId ? selectedMove({plan,here:view.areaId,memory,party,settled},action) : undefined;
-    return preparedMove(plan, view.areaId, action.text, unavailableStations(plan, memory, settled), memory?.mechanisms);
+    return preparedMove(plan, view.areaId, action.text, unavailableStations(plan, memory, settled), memory?.mechanisms,undefined,settled);
   }
 
   function disposition(update: StoryUpdate) {
@@ -116,7 +128,7 @@ export function storyAdjudication(turn: Turn) {
   // must expose missing physical receipts rather than silently adding them.
   function assess(text: string, update: StoryUpdate) {
     const mismatch = disposition(update);
-    const error = mismatch ?? permissionError(text) ?? medicalError(text) ?? checkStoryUpdate(update, text, plan, memory, view, resolved, party, intents, seats, proof);
+    const error = mismatch ?? siteError(text) ?? permissionError(text) ?? medicalError(text) ?? checkStoryUpdate(update, text, plan, memory, view, resolved, party, intents, seats, proof);
     return {mismatch, error};
   }
   function permissionError(text:string) {
@@ -161,7 +173,7 @@ export function storyAdjudication(turn: Turn) {
     const {story}=bound;
     const {error}=assess(draft.text,story ?? {});
     if (error) return {ok:false as const,error};
-    const contradiction=medicalError(input.question);
+    const contradiction=medicalError(input.question) ?? siteError(input.question) ?? input.suggestions.map(siteError).find(Boolean);
     if(contradiction) return {ok:false as const,error:contradiction};
     const outcomes=story?.outcomes ?? draft.prior?.outcomes;
     const pending=actions.some((action,index)=>!alreadyDone(action) && action.plannedCheck &&
@@ -232,6 +244,7 @@ export function storyAdjudication(turn: Turn) {
     return {ok:true as const,input,story,addressed,redirect};
   }
   function operationCheck(action:SkillCheckRound["actions"][number] & {characterId?:string},check:{skill?:string;dc:number;reason:string}) {
+    if(graph?.state(action.text)==="blocked") return "The required local evidence is missing. Ask for another approach before rolling.";
     if (stale) return "The scene changed. Ask for a fresh choice before rolling.";
     if(plan?.length==="one-off") {
       const medic=party.find(h=>h.id===action.characterId && h.playerId===action.playerId);

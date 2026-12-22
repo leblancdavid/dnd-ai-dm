@@ -112,7 +112,7 @@ export function fixSentenceSpacing(text: string): string {
 // has only a few seconds to finish the next clip. Grow the first few clips
 // gradually, at natural pauses, until playback has built up a buffer.
 function continuationBreak(text: string, previous: number, earlier: number): number | undefined {
-  const target = Math.max(68, Math.ceil(previous * 1.35 + earlier * .5));
+  const target = Math.max(48, Math.ceil(previous * 1.2 + earlier * .15));
   if (text.length <= target || target >= 260) return;
   const limit = Math.min(280, Math.max(110, target + 24));
   for (const match of text.matchAll(/[.!?,;:][”"’']?\s+/gu)) {
@@ -125,6 +125,20 @@ function continuationBreak(text: string, previous: number, earlier: number): num
     if (/[.!?]/.test(match[0])) return end;
     if (end <= target && !/^[“"]/.test(text.slice(end))) return end;
   }
+  // A long sentence can otherwise jump from a two-second lead-in to a
+  // full 280-character render. Prefer a phrase boundary near the budget.
+  // Wait for the whole search window so a growing draft keeps the same cut.
+  if (text.length <= limit) return;
+  let best: number | undefined;
+  for (const match of text.matchAll(/\s+(?=(?:and|but|or|while|as|until|before|after|where|when|with|from|through|into|across|along|under|over|beside|beneath|behind|toward|towards|in|on|at|to|for)\s)/gu)) {
+    const end = match.index + match[0].length;
+    if (end > target + 16) break;
+    if (end < Math.max(32, target * .7)) continue;
+    const prefix = text.slice(0, end);
+    if ((prefix.match(/[“”"]/g)?.length ?? 0) % 2) continue;
+    if (best === undefined || Math.abs(end - target) < Math.abs(best - target)) best = end;
+  }
+  return best;
 }
 
 /** Extract spoken clips and retain their position in the displayed prose. */
