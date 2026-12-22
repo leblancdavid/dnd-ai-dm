@@ -359,7 +359,7 @@ import { combatEvents, combatFallback, combatFalls, combatScene, consistentComba
 import { playerCombat, playerMessage } from "./combat-view";
 import { prepareCombatTravel } from "./combat-travel";
 import { earlierBattles, unavailableStations } from "./story-route";
-import { agreedTravel, arrive, explorationMenu, firstArrival, guidedRetryMenu, inspectionSplit, reunionTravel, resumeSceneRecovery, sceneInvestigation, sceneRecovery } from "./story-journey";
+import { agreedTravel, arrive, explorationMenu, firstArrival, guidedRetryMenu, inspectionSplit, reunionTravel, resumeSceneRecovery, sceneInvestigation, sceneRecovery, sceneStudy } from "./story-journey";
 import { applyRoundEffects } from "./story-effects";
 import { clarificationNarration, stationaryOpening } from "./story-round";
 import { recoverOpening } from "./opening-recovery";
@@ -2046,12 +2046,14 @@ async function runTurnChain(
     const storyStages = play.plan ? campaignStoryStages(play.plan, progress) : undefined;
     const localSeats = !followers?.length || stationaryOpening(play.plan,view.areaId,skillRound);
     const splitPlan = !env.mock && !currentScene && !before?.active && !aftermath && !conclusion && !battleWon &&
-      !secretActions.length && skillRound && (answeredDecision ? !answeredDecision.targeted : skillRound.results.length===1)
+      !secretActions.length && skillRound && (answeredDecision ? !answeredDecision.targeted : skillRound.results.length>0)
       ? inspectionSplit(play,party,rosterIds(players),skillRound) : undefined;
     const split=splitPlan?.scenes ? splitPlan : undefined;
-    const investigation=!env.mock && currentScene && scene===currentScene.location && !before?.active && !aftermath &&
-      !conclusion && !battleWon && !secretActions.length && skillRound && answeredDecision && !answeredDecision.targeted
-      ? sceneInvestigation(play,party,skillRound) : undefined;
+    const sceneRound=!env.mock && currentScene && scene===currentScene.location && !before?.active && !aftermath &&
+      !conclusion && !battleWon && !secretActions.length && !answeredDecision?.targeted ? skillRound : undefined;
+    const study=sceneRound && sceneStudy(play,party,sceneRound);
+    const investigation=study?.input ? study : sceneRound && answeredDecision
+      ? sceneInvestigation(play,party,sceneRound) : undefined;
     const adjudication = storyAdjudication({
       plan: play.plan, progress, memory: play.narrative, view, party, round: skillRound, stages: storyStages ?? [],
       victory: !restricted && (!requiredBattle || battleWon),
@@ -2300,9 +2302,10 @@ async function runTurnChain(
     let stagedHandoff: string | undefined;
     let usedCover: string | undefined;
     const localSplit = () => {
-      if (splitPlan?.roll?.plannedCheck) {
-        const hero=party.find(h=>h.playerId===splitPlan.roll.playerId);
-        if (hero && !stageExplorationCheck(hero.id,splitPlan.roll.plannedCheck))
+      const roll=splitPlan?.roll ?? study?.roll;
+      if (roll?.plannedCheck) {
+        const hero=party.find(h=>h.playerId===roll.playerId);
+        if (hero && !stageExplorationCheck(hero.id,roll.plannedCheck))
           return {text:"",toolEvents:[],missingOutcome:false,promptRejected:false};
       }
       const local=split ?? investigation;
@@ -2858,9 +2861,11 @@ async function runTurnChain(
         const label = "tool" in check ? check.tool : SKILL_LABELS[check.skill];
         const name = characterNarrationName(hero, party);
         const intent = stagedSkillCheck.round.actions.find(a=>a.playerId===hero.playerId)?.text.trim();
-        const joint = !narration.length && !secretActions.length && !stagedScenes && "skill" in check &&
+        const joint = !secretActions.length && !stagedScenes && "skill" in check &&
+          (!narration.length || check.skill==="perception" || check.skill==="investigation") &&
           sharedCheck(stagedSkillCheck.round,party,hero.playerId,check,label);
         if (joint && joint.others.every(o => view.witnesses.includes(o.playerId) &&
+            !storyUpdate?.outcomes?.some(entry=>stagedSkillCheck!.round.actions[entry.action]?.playerId===o.playerId) &&
             !stagedSkillCheck!.round.actions.some(a=>a.playerId===o.playerId && alreadyDone(a)))) {
           stagedSkillCheck.others = joint.others;
           checkAnnouncement = joint.announcement;

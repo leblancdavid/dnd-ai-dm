@@ -3,7 +3,8 @@ import { lifeAtZero, stabilizeHero } from "@dnd/rules-engine";
 import { aidRequest, carefulAccess, command, directRequest, helpAndAsk, interpret, matchesAction, rescueCall } from "./story-intent";
 import type { StoryUpdate } from "./story-memory";
 import { groupInspection } from "./moving-items";
-import { discoveryCredit } from "./story-shared-actions";
+import { discoveryCredit, matchingObservations } from "./story-shared-actions";
+import { partyTravelCommand } from "./story-player-choice";
 
 type Challenge = NonNullable<CampaignPlan["mainStory"]["milestones"][number]["skillChallenges"]>[number];
 
@@ -260,7 +261,9 @@ export function preparedBenefits(plan:CampaignPlan, area:string, actions:SkillCh
     const miss=task?.sharedMiss;
     if(miss && task.commands?.includes(attempts[0].text) && /^(catch|study) the [\p{L} -]+$/iu.test(attempts[0].text) &&
         (attempts.length===actions.length || task.check.skill==="perception" &&
-          actions.every(a=>attempts.includes(a)||task.parallelObservations?.includes(a.text)))) {
+          actions.every(a=>attempts.includes(a) || task.parallelObservations?.includes(a.text) ||
+            !a.operation && !a.plannedCheck && plan.routes.some(r=>r.from===area && r.publicArrival &&
+              plan.areas.some(to=>to.id===r.to && partyTravelCommand(a.text,to.name)))))) {
       const saved=effects.some(e=>e.success);
       return effects.map(e=>({...e,sharedAttempt:true,consequence:saved && !e.success ? miss : e.consequence}));
     }
@@ -313,21 +316,31 @@ export function recordedOutcomes(plan:CampaignPlan,area:string,round:Pick<SkillC
     }
   }
   if (!effects.length || effects.length!==round.actions.length || effects.length!==round.results.length) return;
-  if ("sharedAttempt" in effects[0]) {
+  // Older and generated observation tasks may have no shared-miss text.
+  // A unanimous result still has a single, unambiguous consequence.
+  const check=action.plannedCheck;
+  const observation=(check?.skill==="perception" || check?.skill==="investigation") &&
+    /^(?:study|inspect|examine|investigate|search|check) the /i.test(action.text) &&
+    round.actions.every(a=>a.suggestionIndex!==undefined) &&
+    matchingObservations(round.actions).some(g=>g.length===effects.length) &&
+    effects.every(e=>e.id===effects[0].id && e.success===effects[0].success && !e.cover) &&
+    new Set(effects.map(e=>e.playerId)).size===effects.length &&
+    authoredCheck(plan,area,action.text)?.commands?.includes(action.text);
+  if ("sharedAttempt" in effects[0] || observation) {
     const request=round.actions[0].text;
     if (names.length!==effects.length || !names.every(Boolean) || new Set(names).size!==names.length ||
         interpret(request).clarify) return;
-    const study=/^study /i.test(request);
-    const target=request.slice(6);
-    // Speak one paragraph per result. Keep action indices even when rolls
-    // arrive out of order or several heroes share a paragraph.
+    const study=observation || /^study /i.test(request);
+    const target=request.slice(request.indexOf(" ")+1).replace(/[.!]$/,"");
+    // Keep individual evidence when rolls arrive out of order or disagree.
     for (const success of [false,true]) {
       const group=effects.filter(e=>e.success===success);
       if (!group.length) continue;
       const indices=round.actions.flatMap((a,i)=>group.some(e=>e.playerId===a.playerId) ? [i] : []);
       const actors=indices.map(i=>names[i]);
       const subject=actors.length===1 ? actors[0] : `${actors.slice(0,-1).join(", ")} and ${actors.at(-1)}`;
-      const verb=study ? (success ? actors.length===1 ? "studies" : "study" : "cannot study")
+      const miss=group.length<effects.length ? "cannot get a clear look at" : "cannot make out the finer details of";
+      const verb=study ? (success ? actors.length===1 ? "studies" : "study" : miss)
         : (success ? actors.length===1 ? "catches" : "catch" : "cannot catch");
       const credit=study && success ? discoveryCredit(indices,round,names) : "";
       const quote=`${subject} ${verb} ${target}. ${credit}${group[0].consequence}`;
@@ -378,6 +391,13 @@ export function recordedOutcomes(plan:CampaignPlan,area:string,round:Pick<SkillC
     outcomes.push({action,status:success ? "success" : "failure",quote,...(pair && {together:[0,1]})});
   }
   return {outcomes,effects};
+}
+
+export function recordedPassage(compiled:NonNullable<ReturnType<typeof recordedOutcomes>>,request:string) {
+  // Keep individual evidence for misses and successes in the same passage.
+  const jointStudy=compiled.effects.some(e=>"sharedAttempt" in e) && /^study /i.test(request);
+  return compiled.outcomes.filter(o=>!o.together || o.together[0]===o.action)
+    .map(o=>o.quote).join(jointStudy?" ":"\n\n");
 }
 
 export function benefitError(plan:CampaignPlan|null, area:string|null|undefined, round:SkillCheckRound, outcomes:StoryUpdate["outcomes"]) {

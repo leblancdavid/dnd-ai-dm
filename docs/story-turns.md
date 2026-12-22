@@ -291,8 +291,10 @@ test in `live-character.spec.ts`.
 
 ### Guided split investigations
 
-For a group inspection plus travel, `inspectionSplit` accepts one authored
-Perception task only when it explicitly permits the companion observation.
+For a group inspection plus travel, `inspectionSplit` waits for both rolls
+when two heroes choose the same guided Perception task. A different companion
+observation must be explicitly allowed by the task. After the split, `sceneStudy`
+rechecks the offer against the remaining group's witnessed leads.
 `sceneInvestigation` uses the same validated outcomes for simultaneous guided
 observations in a split scene. An inspection and an NPC reply can both yield
 discoveries. A required fact must already be witnessed by everyone in the
@@ -303,6 +305,11 @@ the same planned check. Each waiting seat gets its own modifier and Inspiration
 choice. `collectDecisionAnswer` saves each roll and removes that seat from the
 prompt without changing the decision ID. Only the final roll resumes narration.
 Keep individual outcomes even when a single paragraph cites several actions.
+`recordedPassage` prints a shared finding once. For mixed study rolls it
+keeps separate failure and success citations in the same paragraph. Use the
+authored `sharedMiss` when a companion succeeds; older tasks without it can
+combine unanimous observations but may require separate adjudication for
+incompatible consequences.
 Revalidate any rewritten paragraph before publication. Verified spoken facts
 and information-bearing results use `recordCharacterKnowledge` to include
 present followers and unsuccessful observers. Shared audio grants no knowledge.

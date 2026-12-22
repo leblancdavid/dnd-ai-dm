@@ -1,5 +1,5 @@
 import type { CampaignPlan, Character, NarrativeMemory, RequestDecisionInput, SkillCheckRound } from "@dnd/shared";
-import { accessChallenge, authoredCheck, compoundInspection, fasteningTarget, firstAidPatient, heroStatus, inspectedGroupResult, investigationChallenge, recordedOutcomes, rescueDecision } from "./story-benefits";
+import { accessChallenge, authoredCheck, compoundInspection, fasteningTarget, firstAidPatient, heroStatus, inspectedGroupResult, investigationChallenge, recordedOutcomes, recordedPassage, rescueDecision } from "./story-benefits";
 import { localContacts, preparedObservation, publicAccount } from "./story-director";
 import { aidRequest, command, fasteningPassage, interpret, matchesAction, witnessedResult, words } from "./story-intent";
 import { checkStoryUpdate, uncoveredActions, type StoryUpdate } from "./story-memory";
@@ -743,7 +743,7 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
   const compiled=recordedOutcomes(plan,area.id,round,names);
   if (!compiled || compiled.effects.some(e=>superseded(memory,e.consequence)) ||
       actions.some(a=>interpret(a.text).verb==="help" && (danger || localContacts(plan,memory,view,a.text).length!==1))) return;
-  const text=compiled.outcomes.filter(o=>!o.together || o.together[0]===o.action).map(o=>o.quote).join("\n\n");
+  const text=recordedPassage(compiled,actions[0].text);
   const cover=compiled.effects.some(e=>e.cover);
   const moving=area.movingItems;
   if(moving && area.id===plan.openingAreaId && !battleWon && !danger && !conflict &&

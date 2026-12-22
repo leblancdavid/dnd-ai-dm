@@ -1,5 +1,5 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
-import { accessChallenge, authoredCheck, challengeId, heroStatus, investigationChallenge, recordedOutcomes } from "./story-benefits";
+import { accessChallenge, authoredCheck, challengeId, heroStatus, investigationChallenge, recordedOutcomes, recordedPassage } from "./story-benefits";
 import { observationSubject, pairedObservations, preparedObservation, publicInspection, witnessedRequirement } from "./story-director";
 import { actorMention, approachedSpeaker, command, completedIntent, inspectionKey, interpret, matchesAction, nonEvent, objectiveCommand, situatedLook, subjectMatch, surveyRequest, words } from "./story-intent";
 import type { StoryUpdate } from "./story-memory";
@@ -146,7 +146,7 @@ export function inspectionProof(plan:CampaignPlan|null,view:{areaId?:string|null
   // "finds". Bind the full group receipt to every independently earned roll.
   if (round.party && round.results.length === round.actions.length && names.every(Boolean) &&
       round.actions.every(a => a.actionId && !a.operation && a.text === round.actions[0].text &&
-        a.plannedCheck?.skill === "perception" && view.witnesses.includes(a.playerId)) &&
+        (a.plannedCheck?.skill === "perception" || a.plannedCheck?.skill === "investigation") && view.witnesses.includes(a.playerId)) &&
       new Set(round.actions.map(a=>a.playerId)).size === round.actions.length) {
     const receipts = recordedOutcomes(plan,view.areaId,round,names)?.outcomes;
     if (receipts?.every(o=>!superseded(memory,o.quote))) return (entry,text,id,operation)=>{
@@ -508,6 +508,10 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
     const exit=suggestions.find(s=>s.startsWith("Travel to "));
     question=exit && suggestions.length===1 ? `Are you ready to leave for ${exit.slice(10)}?` : `What do you do next at ${area.name}?`;
   }
-  return {text:leads.map(d=>d.outcome.quote).join("\n\n"),
+  const passages=leads.flatMap(({outcome})=>{
+    if(!sharedRolls || !checked.includes(outcome.action)) return [outcome.quote];
+    return outcome.action===checked[0] ? [recordedPassage(sharedRolls,actions[checked[0]].text)] : [];
+  });
+  return {text:passages.join("\n\n"),
     prompt:{playerId:null,question,suggestions,suggestionChecks:suggestions.map(()=>null),story}};
 }

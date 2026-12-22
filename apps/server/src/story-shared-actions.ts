@@ -65,9 +65,11 @@ export function sharedCheck(round: SkillCheckRound, party: Character[], playerId
   if (new Set(names).size !== names.length) return;
   const target = actions[0].text.replace(/^(?:I )?(?:look (?:closely )?at|\w+) /i, "")
     .replace(/[.!]$/, "").replace(/^the (?:fine )?details of /i, "");
-  const intro = passage ? `${list.format(names)} ask ${target}.` : `${list.format(names)} take a closer look at ${target}.`;
   const others = rollers.filter(r=>r.playerId !== playerId).map(({playerId,characterId})=>({playerId,characterId}));
-  return {others, announcement:`${intro} ${others.length === 1 ? "Both of you" : "All of you"}, roll for ${label}.`};
+  const announcement=passage
+    ? `${list.format(names)} ask ${target}. ${others.length === 1 ? "Both of you" : "All of you"}, roll for ${label}.`
+    : `${list.format(names)}, roll for ${label} to examine ${target}.`;
+  return {others,announcement};
 }
 
 export function sharedFindings(actions: Actions, results: Results) {

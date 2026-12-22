@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { SkillCheckRound } from "@dnd/shared";
+import { CHRISTMAS_ADVENTURES, NewCampaignSchema, type SkillCheckRound } from "@dnd/shared";
 import { BENCHMARK_PARTY, benchmarkParty } from "../src/combat-benchmark-party";
 import { combineFindings, firstObservers, sharedCheck, shareDiscoveries } from "../src/story-shared-actions";
 import { storyAdjudication } from "../src/story-adjudication";
 import { emptyMemory } from "../src/story-state";
+import { recordedOutcomes, recordedPassage } from "../src/story-benefits";
+import { generateScenario } from "../src/scenario";
 
 const party = benchmarkParty(4,3,BENCHMARK_PARTY);
 ["Verity Blazemark","Thalanil Lunasil","Tobin Meadowbrook","Alex"].forEach((name,i)=>party[i].name=name);
@@ -26,7 +28,7 @@ const update = {outcomes:paragraphs.map((quote,action)=>({quote,action,status:ac
 
 test("matching inspectors use one request and one verified finding around another action",()=>{
   const request = sharedCheck({...round,results:[]},party,seats[0],check,"Perception");
-  assert.equal(request?.announcement,"Verity and Tobin take a closer look at the boot prints. Both of you, roll for Perception.");
+  assert.equal(request?.announcement,"Verity and Tobin, roll for Perception to examine the boot prints.");
   assert.deepEqual(request.others.map(r=>r.playerId),[seats[2]]);
   const combined = combineFindings(text,update,round,party);
   assert.ok(combined);
@@ -67,4 +69,43 @@ test("keep different rolls, clues, and personal choices separate",()=>{
   distinct.outcomes[2].quote="Tobin notices a seam in the ice.";
   assert.equal(combineFindings(text.replace(paragraphs[2],distinct.outcomes[2].quote),distinct,round,party),undefined);
   assert.equal(sharedCheck({...round,results:[]},party,seats[0],{...check,dc:17},"Perception"),undefined);
+});
+
+test("boot prints: two misses share a setback and a lone success earns the clue",async()=>{
+  const {plan}=await generateScenario(NewCampaignSchema.parse({preparedAdventure:CHRISTMAS_ADVENTURES[0].id,
+    oneOffHours:1,levelRange:{min:3,max:3},partyRange:{min:2,max:8},storyLanguage:"children"}));
+  const task=plan.mainStory.milestones[0].skillChallenges![0];
+  const text="Study the boot prints";
+  const actions=seats.slice(1,3).map((playerId,i)=>({playerId,text,actionId:`prints-${i}`,suggestionIndex:0,plannedCheck:task.check}));
+  const results=actions.map(({playerId},i)=>({playerId,skill:task.check.skill,total:i?5:9,success:false,summary:i?"4 + 1 = 5":"5 + 4 = 9"}));
+  const compile=()=>recordedOutcomes(plan,plan.openingAreaId,{actions,results},["Thalanil","Tobin"])!;
+  assert.equal(recordedPassage(compile(),text),
+    "Thalanil and Tobin cannot make out the finer details of the boot prints. Fresh snow softens the edges of the prints.");
+  Object.assign(results[1],{total:12,success:true,summary:"11 + 1 = 12"});
+  const mixed=compile();
+  assert.deepEqual(mixed.outcomes.map(o=>[o.action,o.status]),[[0,"failure"],[1,"success"]]);
+  assert.ok(recordedPassage(mixed,text).endsWith(`Tobin studies the boot prints. ${task.success}`));
+});
+
+test("an authored Investigation without shared miss text groups unanimous results only",async()=>{
+  const {plan}=await generateScenario(NewCampaignSchema.parse({preparedAdventure:"ready-midnight-sleigh-express",
+    oneOffHours:1,levelRange:{min:3,max:3},partyRange:{min:2,max:8},storyLanguage:"children"}));
+  const task=plan.mainStory.milestones[0].skillChallenges![0];
+  const plannedCheck={skill:"investigation" as const,dc:12,reason:"Trace the erased seal."};
+  const text="Inspect the wax seal";
+  Object.assign(task,{commands:[text],check:plannedCheck,success:"Two crests overlap.",setback:"The wax is too soft.",sharedMiss:undefined});
+  const actions=seats.slice(0,3).map((playerId,i)=>({playerId,text,actionId:`seal-${i}`,suggestionIndex:0,plannedCheck}));
+  const names=["Verity","Thalanil","Tobin"];
+  const request=sharedCheck({actions,results:[],party:true},party,seats[0],plannedCheck,"Investigation");
+  assert.equal(request?.announcement,"Verity, Thalanil, and Tobin, roll for Investigation to examine the wax seal.");
+  const results=actions.map(({playerId},i)=>({playerId,skill:plannedCheck.skill,total:6+i,success:false,summary:"Miss"}));
+  const compile=()=>recordedOutcomes(plan,plan.openingAreaId,{actions,results},names);
+  const miss=compile()!;
+  assert.equal(recordedPassage(miss,text),"Verity, Thalanil and Tobin cannot make out the finer details of the wax seal. The wax is too soft.");
+  assert.equal(miss.outcomes.length,3);
+  for(const result of results) Object.assign(result,{success:true,total:result.total+10});
+  const hit=compile()!;
+  assert.equal(recordedPassage(hit,text),"Verity, Thalanil and Tobin study the wax seal. Tobin spots it first. Two crests overlap.");
+  actions[1].plannedCheck={...plannedCheck,dc:15};
+  assert.equal(sharedCheck({actions,results:[],party:true},party,seats[1],actions[1].plannedCheck,"Investigation"),undefined);
 });
