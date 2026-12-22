@@ -21,6 +21,7 @@ export function resolveSkillCheck(
   glibness = false,
   enhanced = false,
   combat?: CombatState | null,
+  rng?: Rng,
 ) {
   const { skill, dc: baseDc, advantage, disadvantage } = input;
   const lore = ancestryHistory(character, skill, input.historySubject);
@@ -37,7 +38,7 @@ export function resolveSkillCheck(
   const roll = abilityCheck({ modifier, dc, mode, minimumTotal: indomitableMight(character, SKILL_ABILITY[skill], combatant),
     minimumFace: glibCheck ? 15 :
       reliableTalentMinimum(character, skill, input.historySubject),
-    lucky: hasHalflingLuck(character.lineage) });
+    lucky: hasHalflingLuck(character.lineage),rng });
   return finishSkillRoll(character, input, roll, dc, lore || character.skills.includes(skill), glibCheck);
 }
 

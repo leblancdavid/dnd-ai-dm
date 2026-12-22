@@ -4,6 +4,7 @@ import glass from "./adventures/remembered-glass";
 import star, { closeQuartersRosters } from "./adventures/christmas-star";
 import { CHRISTMAS_STORIES } from "@dnd/shared/campaign-templates";
 import { christmasTheme, stories } from "./adventures/christmas-stories";
+import {caches,nearbyRooms,winterExploration} from "./adventures/nearby";
 import { buildOneOff, savedArrangement, type AdventureStory, type AdventureTheme } from "./one-off-framework";
 
 type Brief=z.output<typeof NewCampaignSchema>;
@@ -120,6 +121,16 @@ function baseAdventure(input:Brief) {
   const entry=PREPARED_ADVENTURES.find(a=>a.id===id)!;
   const source=definition(entry,input);
   const scenario=instantiate(source,input,"storyId" in entry);
+  if(!("storyId" in entry)){
+    const b=scenario.blueprint;
+    b.nearby=nearbyRooms([b.openingAreaId,...b.areas.map(a=>a.id).filter(id=>id!==b.openingAreaId)],1,
+      entry.id==="christmas-star"?winterExploration:{caches,details:[
+        ["glass bead","A bubble inside the bead turns the whole quay upside down."],
+        ["boatman’s cap","A faded laundry mark has been crossed out and replaced with three generations of initials."],
+        ["shelf of rejects","Every crooked glass has been given a different pair of painted eyes."],
+        ["clay handprint","A small handprint in the clay holds a pool of blue glass, smooth as a pond."],
+      ]},entry.id==="christmas-star"?4:3);
+  }
   if (scenario.title!==entry.title) throw new Error("Prepared adventure title differs from its catalog entry.");
   return {scenario,settings:source.settings,moods:source.moods};
 }

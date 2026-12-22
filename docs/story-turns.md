@@ -194,6 +194,45 @@ outside the clickable hero name and out of saved text, clip data and speech
 timing. Settings → Character names controls this per browser, including Stream
 mode. Check the Story, History and Stream test in `live-character.spec.ts`.
 
+### Nearby exploration
+
+`nearby.ts` derives the same options for player snapshots, SSE and
+server validation. `campaign-play-view.ts` publishes action keys, labels,
+check names and the current warning to the scene. The trigger, tier, DC,
+unearned explanation and findings remain private. `sceneBlueprint` omits
+the collection. An exact custom label in open play can select a visible
+option; a paraphrase still needs adjudication. Use the buttons to guarantee
+the local path.
+
+The first substantive choice determines whether the group explores nearby
+or answers the main prompt. During exploration, the other leaders can join,
+wait or pass. A conflicting main answer gets a 409. A nearby round preserves
+the main question, seat order and followers and returns with a new ID.
+Checks use normal skill dialogs, modifiers and Bardic Inspiration. Identical
+checks run together; different checks run in groups before a single
+resolution. The pending `nearbyReturn` and skill round survive archive
+remapping. The host can withdraw a check to restore the prompt.
+
+A search can reveal danger. Investigation reveals the mechanism and
+unlocks a specific safe approach. A hero carrying thieves’ tools may
+attempt a disarm after detection. Each search method is available for one
+group attempt per site. A failed search gives no assurance. A new warning,
+including passive notice by an observer, stops a simultaneous risky action.
+In a later round a safe approach takes precedence, then a successful
+disarm. A failed disarm or an unprotected interaction can trigger a single
+save, with seat order breaking ties. A lone decision to leave the site
+retires it. Split groups get scene-scoped messages. A group entering later
+needs a witness to use a previous discovery, or it must investigate for
+itself. The archive remaps witnesses to the new seats. Spent hazards stay
+spent for everyone. Use the exact authored area name for a split scene.
+
+`progress.nearby` stores the first visit's tier and armed flag, observations,
+attempts and outcomes. `commitPlayUpdate` saves the result, roll and any
+HP or clock changes together. Shared speech holds the next turn. Verify
+with `nearby.integration.test.ts` (including a partial-roll backup and a
+split group) and `nearby.test.ts`. The [authoring guide](scenario-framework.md#optional-discoveries-and-traps)
+describes the family table rules.
+
 ### Playthrough diagnostics
 
 `apps/server/src/playthrough-log.ts` appends UTC daily files beside the

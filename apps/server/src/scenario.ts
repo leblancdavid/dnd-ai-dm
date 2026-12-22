@@ -416,7 +416,7 @@ export function missingCastLocations(cast:z.infer<typeof draftCast>,areas:{id:st
   }};
 }
 
-const campaignDraft = (compact:boolean) => ScenarioSchema.extend({ blueprint: blueprint.extend({
+const campaignDraft = (compact:boolean) => ScenarioSchema.extend({ blueprint: blueprint.omit({nearby:true}).extend({
   npcs:compact ? draftCast : blueprint.shape.npcs,
   areas:compact ? z.array(blueprint.shape.areas.element.extend({
     discovery:z.string().trim().min(1).max(4000).optional().describe("Private arrival and investigation notes. Keep under 850 characters."),

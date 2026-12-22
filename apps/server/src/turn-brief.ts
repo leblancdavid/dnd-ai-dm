@@ -839,6 +839,9 @@ export function sceneBlueprint(plan: CampaignPlan, progress: Progress, scene?: P
   const prep = plan.preparation;
   return {
     ...plan,
+    // Optional sites are resolved by nearby.ts. Never prompt the narrator
+    // with unused triggers, safe approaches or undiscovered contents.
+    nearby:undefined,
     areas: plan.areas.map(({ id, name, pronunciation, scene: _scene, observations: _observations, arrivals: _arrivals, movingItems: _movingItems, jointCleanup: _cleanup, geography, ...area }) => focus.has(id) ? { id, name, ...area, geography: id === local?.id ? geography : undefined } : { id, name }),
     npcs: plan.npcs.map(({ areaId, name, role, pronunciation, agenda, conversation, ...npc }) =>
       focus.has(areaId) || text.includes(name.toLowerCase()) ? { areaId, name, role, ...npc, conversation: areaId === local?.id ? conversation : undefined } : { areaId, name, role }),

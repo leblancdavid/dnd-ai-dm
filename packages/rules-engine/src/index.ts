@@ -51,3 +51,4 @@ export * from "./wild-shape";
 export * from "./sorcery";
 export * from "./breath-weapon";
 export * from "./difficulty";
+export * from "./exploration-trap";

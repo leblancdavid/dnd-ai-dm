@@ -1,4 +1,5 @@
 import { firstDeviceChoice } from "./story-options";
+import {nearbyMenu} from "./nearby";
 import {
   RULESET,
   campaignConclusion,
@@ -36,6 +37,7 @@ export function rosterIds(players: Player[]) {
 
 export function decisionAnswerText(decision: PlayerDecision, input: AnswerDecisionInput): string | undefined {
   switch (input.kind) {
+    case "explore": return "I explore nearby.";
     case "suggestion": return decision.suggestions[input.index];
     case "custom": return input.content;
     case "pass": return "I pass the spotlight.";
@@ -110,7 +112,11 @@ export function playView(play: CampaignPlay, viewerId: string, role: Player["rol
   const ownFollow = rotation?.choices.find(({ playerId }) => playerId === viewerId);
   const canSeeQuestion = role === "dm" || playerIds.includes(viewerId) || rotation?.followerIds.includes(viewerId);
   const groups=decision && canSeeQuestion ? decisionGroups(decision) : [];
-  const offered = decision && canSeeQuestion ? decision.suggestions.flatMap((text, index) =>
+  const viewer=decision && canSeeQuestion && play.plan?.nearby && role==="player" ?
+    (roster?.find(p=>p.id===viewerId)??getPlayerById(viewerId)) : undefined;
+  const nearby=decision && canSeeQuestion ? nearbyMenu(play,decision,
+    viewer?.characterId?getCharacterById(viewer.characterId)??undefined:undefined) : undefined;
+  const offered = decision && canSeeQuestion && !nearby?.active ? decision.suggestions.flatMap((text, index) =>
     role === "dm" || canChooseSuggestion(decision, index, viewerId) ? [{ text, index }] : []) : [];
   const skills=offered.map(({index})=>decision?.suggestionChecks?.[index]?.skill ?? null);
   const sharedCheck = canSeeQuestion ? decision?.skillCheck : undefined;
@@ -162,7 +168,8 @@ export function playView(play: CampaignPlay, viewerId: string, role: Player["rol
             return text && !("secret" in input && input.secret) ? [{ playerId, text }] : [];
           }) : [],
         },
-        question: canSeeQuestion ? decision.question : null,
+        nearby,
+        question: canSeeQuestion ? nearby?.active?"What would you like to explore nearby?":decision.question : null,
         suggestions: offered.map(({ text }) => text),
         ...(skills.some(Boolean) && {suggestionSkills:skills}),
         ...(offered.some(({ index }, position) => index !== position) && {

@@ -353,6 +353,7 @@ import {
 } from "./campaign-archive";
 import { decisionAnswerText, decisionGroups, explorationRollOptions, playView, rosterIds } from "./campaign-play-view";
 import { addQuestUpdate, applyProgressCommand } from "./campaign-progress";
+import {exploring,hasTools,nearbyMenu,nearbyRound,nextNearbyCheck,resolveNearby,resumeNearby} from "./nearby";
 import { combatEvents, combatFallback, combatFalls, combatScene, consistentCombatProse, narrateCombat } from "./combat-narration";
 import { playerCombat, playerMessage } from "./combat-view";
 import { prepareCombatTravel } from "./combat-travel";
@@ -3951,8 +3952,10 @@ app.delete("/api/table/decisions/:id", async (request, reply) => {
     return reply.code(409).send({ error: "Time ran out before the decision could be withdrawn." });
   }
   const subject = play.session.decision.skillCheck ? "skill check" : "decision";
+  const paused=play.session.decision;
   withdrawCheck(play);
-  play.session.decision = null;
+  play.session.decision = paused.nearbyReturn && paused.skillCheck ?
+    resumeNearby(paused.nearbyReturn,paused.skillCheck.round,paused.scene) : null;
   commitPlayUpdate(campaignId, play, dmMessage(campaignId, `The host withdrew the pending ${subject}.`));
   syncAutomaticDecision(campaignId);
   return playView(getCampaignPlay(campaignId), auth.player.id, auth.player.role);
@@ -4048,6 +4051,9 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
     }
     const toolCheck = "tool" in check ? check : undefined;
     const skillCheck = "skill" in check ? check : undefined;
+    if (toolCheck && decision.nearbyReturn && !hasTools(hero)) {
+      return reply.code(409).send({error:"This hero needs thieves’ tools. Ask the host to withdraw the check."});
+    }
     if (toolCheck && !pendingRoll && hero.supplies?.carriedWildShape) {
       return reply.code(409).send({ error: "Revert from Wild Shape before using tools." });
     }
@@ -4110,6 +4116,12 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
       return reply.code(202).send({...playView(play,auth.player.id,auth.player.role),
         rollMessage:{id:message.id,toolEvents:message.toolEvents}});
     }
+    if(decision.nearbyReturn){
+      finishNearby(campaignId,play,decision.nearbyReturn,continued,decision.scene,[message],updates);
+      broadcastPlayerRoll(message);
+      return reply.code(202).send({...playView(play,auth.player.id,auth.player.role),
+        rollMessage:{id:message.id,toolEvents:message.toolEvents}});
+    }
     play.session.decision = null;
     commitPlayUpdate(campaignId, play, message, updates, continued);
     broadcastPlayerRoll(message);
@@ -4129,6 +4141,21 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
     return reply.code(409).send({error:"Custom actions are disabled outside combat. Choose a suggested action, wait or pass."});
   if (decision.answers.some((answer) => answer.playerId === playerId)) {
     return reply.code(409).send({ error: "This player has already answered." });
+  }
+  const heroId=auth.player.characterId;
+  const hero=heroId && (input.kind==="explore" || input.kind==="custom") ? getCharacterById(heroId):undefined;
+  if(input.kind==="custom" && hero){
+    const text=input.content.trim().replace(/[.!]$/,"").toLowerCase();
+    const option=nearbyMenu(play,decision,hero)?.options.find(o=>o.text.toLowerCase()===text);
+    if(option) input={kind:"explore",action:option.action};
+  }
+  if(input.kind==="explore"){
+    const {action}=input;
+    if(!hero || hero.playerId!==playerId || heroStatus(hero)!=="standing" ||
+        !nearbyMenu(play,decision,hero)?.options.some(o=>o.action===action))
+      return reply.code(409).send({error:"That nearby action is unavailable. Check the current choices."});
+  } else if(exploring(decision) && input.kind!=="pass" && input.kind!=="nothing"){
+    return reply.code(409).send({error:"The group is exploring nearby. Join in or wait to return to the main choices."});
   }
   if (input.kind === "suggestion" && !canChooseSuggestion(decision, input.index, playerId)) {
     return reply.code(400).send({ error: "Choose an offered suggestion." });
@@ -4158,9 +4185,61 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
   return saveDecisionResponse(auth, reply, play, decision);
 }
 
+// Local turns bypass runTurnChain but still let shared speech finish.
+function commitNarratedTurn(campaignId:string,play:CampaignPlay,messages:ChatMessage[],updates?:Character|Character[]){
+  const playback=waitForNarration(messages.at(-1)!,play);
+  if(playback){
+    resolving.add(campaignId);
+    broadcastTurn(campaignId);
+    void playback.finally(()=>{
+      resolving.delete(campaignId);
+      broadcastTurn(campaignId);
+    }).catch(error=>app.log.error(error,"Could not release narration"));
+  }
+  try {
+    commitPlayUpdate(campaignId,play,messages,updates);
+  } catch(error){
+    if(playback) sharedNarration.get(campaignId)?.finish();
+    throw error;
+  }
+}
+
+function finishNearby(campaignId:string,play:CampaignPlay,resume:NonNullable<PlayerDecision["nearbyReturn"]>,
+    round:SkillCheckRound,scene?:string,messages:ChatMessage[]=[],updates:Character[]=[]){
+  const seats=[...round.actions,...round.followers??[]].map(a=>a.playerId);
+  const party=getCharacters(campaignId).filter(h=>h.playerId && seats.includes(h.playerId))
+    .map(h=>updates.find(u=>u.id===h.id)??h);
+  const check=nextNearbyCheck(play,resume,round,party,scene);
+  if(check) play.session.decision=check;
+  else {
+    const result=resolveNearby(play,resume,round,party,h=>{
+      const options=explorationRollOptions(play,h,"wis");
+      return !!(options.enhanced || options.foresight);
+    });
+    if(result.updated) updates=[...updates.filter(h=>h.id!==result.updated!.id),result.updated];
+    const message=dmMessage(campaignId,result.text,storyNarration(result.text));
+    message.toolEvents=result.events;
+    if(scene){
+      message.privateTo=seats;
+      if(play.session.shareSceneNarration && sharesNarration(play.session)) message.sharedScene=true;
+    }
+    messages.push(message);
+    play.session.decision=resumeNearby(resume,round,scene);
+    commitNarratedTurn(campaignId,play,messages,updates);
+    if(result.elapsed && !updates.length) broadcastState(campaignId);
+    return;
+  }
+  commitPlayUpdate(campaignId,play,messages,updates);
+}
+
 function finishDecision(campaignId: string, play: CampaignPlay, decision: PlayerDecision, timeExpired = false): void {
   const start=performance.now();
   logPlay(campaignId,decision.id,"decision",{run:play.session.storyRun ?? 1,answers:decision.answers.length,timeExpired,split:!!decision.scene});
+  if(exploring(decision)){
+    const party=getCharacters(campaignId).filter(h=>h.playerId && decisionAudience(decision).includes(h.playerId));
+    const {round,resume}=nearbyRound(play,decision,party);
+    return finishNearby(campaignId,play,resume,round,decision.scene);
+  }
   const players = new Map(getPlayers(campaignId).map((player) => [player.id, player]));
   const answers = new Map(decision.answers.map((answer) => [answer.playerId, answer]));
   const timedOutPlayerIds: string[] = [];
@@ -4310,23 +4389,7 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
         recap?.reminder,next?.question ?? recap?.question].filter(Boolean).join("\n\n");
       const arrival = dmMessage(campaignId,content,storyNarration(content));
       messages.push(arrival);
-      // Local travel bypasses runTurnChain. Hold the next turn until the
-      // shared narrator has finished, just as for the opening passage.
-      const playback = waitForNarration(arrival,play);
-      if (playback) {
-        resolving.add(campaignId);
-        broadcastTurn(campaignId);
-        void playback.then(() => {
-          resolving.delete(campaignId);
-          broadcastTurn(campaignId);
-        }).catch(error => app.log.error(error, "Could not release arrival narration"));
-      }
-      try {
-        commitPlayUpdate(campaignId,play,messages,travel.character);
-      } catch (error) {
-        if (playback) sharedNarration.get(campaignId)?.finish();
-        throw error;
-      }
+      commitNarratedTurn(campaignId,play,messages,travel.character);
       logPlay(campaignId,messages.at(-1)!.id,"travel",{elapsedMs:performance.now()-start,reunion:!!decision.scene});
       return;
     }

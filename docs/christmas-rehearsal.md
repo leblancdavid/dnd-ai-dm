@@ -6,12 +6,17 @@ From `apps/server` in PowerShell:
 
 ```powershell
 $env:GUIDED_MATRIX='all'
+$env:GUIDED_NEARBY='1'
 $env:GUIDED_REPORT=Join-Path $env:TEMP "routes-$(New-Guid).jsonl"
 node --import tsx --test test/suggestion-route.integration.test.ts
 Get-Content $env:GUIDED_REPORT | ConvertFrom-Json | Group-Object id,result | Format-Table Count,Name
-Remove-Item Env:GUIDED_MATRIX,Env:GUIDED_REPORT
+Remove-Item Env:GUIDED_MATRIX,Env:GUIDED_REPORT,Env:GUIDED_NEARBY
 ```
 
+`GUIDED_NEARBY` adds an optional detour on each related-choice route.
+At each site one hero acts immediately and two investigate. Check that
+the first hero waits for both rolls, then use the safe approach if armed.
+The diagnostic counts these sites separately from main decisions.
 `GUIDED_REPORT` is optional. It appends one JSON line per recorded stop.
 Use a fresh file in an existing directory. Rows identify the plan hash,
 duration, arrangement, seat count, pattern and decision count. Flexible
@@ -24,8 +29,8 @@ The full run covers nine stories, four durations and six patterns of
 choices at level 3. Without the variable it runs the first flexible story.
 Both modes also run the two classics at their minimum and maximum sizes,
 starting with an NPC, reading or direct travel. Those twelve checks end
-at the confrontation prompt. Every exploration action is an index from
-that player's visible menu. The test
+at the confrontation prompt. Every exploration action uses an index or
+nearby action key from the visible menu. The test
 knows the puzzle solutions so it can check they are reachable. It tests
 identical and related choices, separate and shared readings, and higher,
 tied, mixed and failed Perception rolls. Two routes per duration deliberately

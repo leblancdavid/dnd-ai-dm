@@ -3088,6 +3088,32 @@ test("shared split narration announces an inspection before the roll and reads i
   expect(other.messages.some(m=>clips.has(m.id))).toBe(false);
 });
 
+test("nearby exploration shows skill names and restores the main choices after a discovery",async({page,request,context})=>{
+  await context.addInitScript(()=>localStorage.setItem("lorekeeper.readAloud","off"));
+  const host=await json<SessionResponse>(await request.post("/api/campaigns",{data:{
+    preparedAdventure:"ready-gingerbread-uprising",oneOffHours:2,storyLanguage:"children",levelRange:{min:3,max:3}}}));
+  const players:SessionResponse[]=[];
+  for(const name of ["Sylvie","Alf"]){
+    const seat=await json<SessionResponse>(await request.post("/api/join",{data:{name,code:host.state.campaign.joinCode}}));
+    await json(await request.post("/api/table/characters",{headers:{authorization:`Bearer ${seat.token}`},
+      data:{name,className:"fighter",ancestry:"Human"}}));
+    players.push(seat);
+  }
+  await json(await request.patch("/api/table/session",{headers:{authorization:`Bearer ${host.token}`},data:{status:"active"}}));
+  const headers={authorization:`Bearer ${players[1].token}`};
+  const d=(await json<TableState>(await request.get("/api/table",{headers}))).play.session.decision!;
+  await openTable(page,players[0]);
+  const panel=page.locator(".decision-nearby");
+  await panel.locator("summary").click();
+  await expect(panel).toContainText("Investigation check required");
+  await expect(panel).not.toContainText("DC ");
+  await panel.getByRole("button",{name:/Look closely/}).first().click();
+  await expect.poll(async()=>(await json<TableState>(await request.get("/api/table",{headers}))).play.session.decision?.nearby?.active).toBe(true);
+  await json(await request.post(`/api/table/decisions/${d.id}/answer`,{headers,data:{kind:"pass"}}));
+  await expect(page.getByRole("button",{name:d.suggestions[0]})).toBeVisible();
+  await expect(page.locator(".decision-nearby")).not.toContainText(d.nearby!.options[0].text);
+});
+
 test("shared arrival narration holds the turn after a unanimous stair choice", async ({page, request}) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {data:{
     preparedAdventure:"ready-missing-christmas-star", oneOffHours:1, storyLanguage:"children", levelRange:{min:3,max:3}}}));

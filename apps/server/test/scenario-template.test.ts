@@ -10,6 +10,8 @@ test("preview an unpublished harbor story through production preparation without
     const {brief,scenario}=compileTemplate(harbor,hours,level,alternate);
     const {plan}=prepareAdventure(brief,scenario);
     assert.equal(plan.prepared,undefined);
+    assert.equal(plan.nearby?.flatMap(room=>room.details).length,4*hours);
+    assert.ok(plan.nearby!.filter(room=>room.cache?.trap).length>=hours+1);
     assert.doesNotMatch(JSON.stringify(plan),/snow sack|Christmas|Tin sentries|snow off the lintel/i);
     assert.ok(!scenario.openingScene.includes(harbor.story.truth));
     assert.equal(plan.areas.some(a=>a.name==="Customs House"),hours>=3);

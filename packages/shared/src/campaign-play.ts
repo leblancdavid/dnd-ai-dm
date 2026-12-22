@@ -236,6 +236,19 @@ const preparation = z.object({
 });
 
 export const CampaignBlueprintSchema = z.object({
+  nearby:z.array(z.object({
+    areaId:key,
+    details:z.array(z.object({subject:key,finding:detail})).max(6),
+    cache:z.object({
+      rank:z.number().int().min(1).max(16).optional(),
+      interaction:z.object({verb:z.enum(["Cross","Lift","Pull","Turn"]),part:key}).optional(),
+      subject:key,warning:detail,inside:detail,
+      trap:z.object({
+        sign:detail,mechanism:detail,bypass:key,release:detail,miss:detail,
+        effect:z.enum(["impact","tangle","alarm","powder"]),
+      }).optional(),
+    }).optional(),
+  })).max(16).optional(),
   environment: detail,
   openingAreaId: key,
   areas: z.array(z.object({
@@ -368,6 +381,8 @@ export const CampaignPlanSchema = CampaignBlueprintSchema.extend({
     issue("levelRange", "One-off campaigns require a single character level.");
   }
   if (areaIds.size !== plan.areas.length) issue("areas", "Area IDs must be unique.");
+  if(plan.nearby && (new Set(plan.nearby.map(n=>n.areaId)).size!==plan.nearby.length ||
+      plan.nearby.some(n=>!areaIds.has(n.areaId)))) issue("nearby","Use one nearby collection per existing area.");
   const events = plan.preparation?.developments ?? [];
   const prerequisite = plan.mainStory.climax?.requiredBattle?.afterPuzzle;
   if (prerequisite !== undefined && !plan.preparation?.puzzles[prerequisite])
@@ -549,7 +564,11 @@ export const OpeningDecisionSchema = RequestDecisionSchema.pick({ question: true
   .refine(({ suggestions, suggestionChecks }) => !suggestionChecks || suggestionChecks.length === suggestions.length,
     "Provide one suggestionChecks entry per suggestion.");
 
+const NearbyActionSchema=z.enum(["detail0","detail1","detail2","detail3","detail4","detail5",
+  "search","inspect","open","disarm","bypass","leave"]);
+export type NearbyAction=z.infer<typeof NearbyActionSchema>;
 export const AnswerDecisionSchema = z.discriminatedUnion("kind", [
+  z.object({kind:z.literal("explore"),action:NearbyActionSchema}),
   z.object({ kind: z.literal("roll") }),
   z.object({ kind: z.literal("finish-skill-roll"), spend: z.boolean() }),
   z.object({ kind: z.literal("suggestion"), index: z.number().int().min(0).max(3), secret: z.boolean().optional() }),
@@ -581,6 +600,7 @@ export type StoryOperation=z.infer<typeof storyOperation>;
 
 const SkillCheckRoundSchema = z.object({
   actions: z.array(z.object({
+    nearby:NearbyActionSchema.optional(),
     actionId: key.optional(),
     playerId: key,
     text: z.string().min(1).max(2000),
@@ -605,6 +625,10 @@ const pendingSkillRoll = z.object({
 });
 
 const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: true, timeLimitSeconds: true }).extend({
+  nearbyReturn:RequestDecisionSchema.pick({question:true,suggestions:true,suggestionChecks:true}).extend({
+    areaId:key,operations:z.array(storyOperation.nullable()).max(4).optional(),
+    automatic:z.literal(true).optional(),
+  }).optional(),
   operations:z.array(storyOperation.nullable()).max(4).optional(),
   purpose: key.optional(),
   focus: key.optional(),
@@ -638,13 +662,20 @@ const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: tru
   const rotation = decision.rotation;
   const followers = new Set(rotation?.followerIds);
   const check = decision.skillCheck;
+  if(decision.nearbyReturn && (!check || !check.round.party || check.round.actions.some(a=>a.actionId || a.operation) ||
+      !check.round.actions.some(a=>a.nearby) ||
+      new Set(check.round.actions.map(a=>a.playerId)).size!==check.round.actions.length)) return false;
+  if(decision.answers.some(a=>a.input.kind==="explore") && (decision.playerId!==null || decision.timer ||
+      decision.answers.some(a=>!["explore","nothing","pass"].includes(a.input.kind)))) return false;
   if (check?.others) {
     const first = check.round.actions.find(a => a.playerId === decision.playerId);
-    if (!check.round.party || !first?.plannedCheck || !("skill" in check.check) ||
-        JSON.stringify(check.check) !== JSON.stringify(first.plannedCheck) ||
+    const sharedDisarm=decision.nearbyReturn && first?.nearby==="disarm" &&
+      "tool" in check.check && check.check.tool==="Thieves’ tools" && check.check.ability==="dex";
+    if (!check.round.party || !first || !sharedDisarm && (!first.plannedCheck || !("skill" in check.check) ||
+        JSON.stringify(check.check) !== JSON.stringify(first.plannedCheck)) ||
         decision.answers.length || playerIds.some(id =>
           check.round.results.some(r => r.playerId === id) ||
-          !check.round.actions.some(a => a.playerId === id && a.suggestionIndex !== undefined &&
+          !check.round.actions.some(a => a.playerId === id && a.nearby===first.nearby && (sharedDisarm || a.suggestionIndex !== undefined) &&
             (!a.operation || a.operation.kind==="passage") && JSON.stringify(a.operation)===JSON.stringify(first.operation) && a.text === first.text &&
             JSON.stringify(a.plannedCheck) === JSON.stringify(first.plannedCheck)))) return false;
   }
@@ -713,6 +744,7 @@ export function canChooseSuggestion(
 }
 
 export type PlayerDecisionView = {
+  nearby?:{warning?:string;active:boolean;options:{action:NearbyAction;text:string;check?:string}[]};
   firstChoice?: boolean;
   id: string;
   playerId: string | null;
@@ -1447,6 +1479,16 @@ export const CampaignProgressSchema = z.object({
   spellCompanions: z.array(SpellCompanionSchema).max(100).optional(),
   ghostPossessionImmunities: z.array(GhostPossessionImmunitySchema).optional(),
   exploration: z.array(ExplorationEntrySchema).max(68).default([]),
+  nearby:z.array(z.object({
+    areaId:key,seen:z.array(z.number().int().min(0).max(5)).max(6),
+    knowledge:z.array(z.object({
+      fact:z.union([NearbyActionSchema,z.literal("noticed"),z.literal("understood")]),
+      witnesses:z.array(key),
+    })).max(10).optional(),
+    armed:z.boolean(),pressure:z.number().int().min(0).max(4),
+    status:z.enum(["untouched","noticed","understood","disarmed","bypassed","triggered","opened","left"]),
+    tried:z.array(NearbyActionSchema).max(16),
+  })).max(16).optional(),
   storyCheckpoints: z.array(StoryCheckpointSchema).max(12).optional(),
 });
 export type CampaignProgress = z.infer<typeof CampaignProgressSchema>;
@@ -1724,7 +1766,21 @@ export const CampaignPlaySchema = z.object({
     : pendingOpening !== undefined) {
     ctx.addIssue({ code: "custom", path: ["pendingOpening"], message: "Only a new campaign in the lobby may have a pending opening." });
   }
+  const pending=session.decision;
+  if(pending?.nearbyReturn || pending?.answers.some(a=>a.input.kind==="explore")){
+    const areaId=pending.scene?plan?.areas.find(a=>a.name===pending.scene)?.id:progress?.currentAreaId;
+    if(!areaId || !plan?.nearby?.some(r=>r.areaId===areaId) || pending.scene!==session.partyScenes?.[0]?.location ||
+        pending.nearbyReturn && (pending.nearbyReturn.areaId!==areaId || !progress?.nearby?.some(s=>s.areaId===areaId))){
+      ctx.addIssue({code:"custom",path:["session","decision"],message:"Nearby actions must belong to the active scene."});
+    }
+  }
   if (!progress) return;
+  const visits=progress.nearby??[];
+  if(new Set(visits.map(v=>v.areaId)).size!==visits.length || visits.some(v=>{
+    const room=plan?.nearby?.find(r=>r.areaId===v.areaId);
+    return !room || v.armed && !room.cache?.trap || v.seen.some(i=>!room.details[i]) ||
+      !v.armed && ["noticed","triggered","disarmed","bypassed"].includes(v.status);
+  })) ctx.addIssue({code:"custom",path:["progress","nearby"],message:"Invalid nearby exploration record."});
   const seen = new Set(progress.visitedAreaIds);
   const known = new Set(plan?.areas.map(({ id }) => id));
   const validCurrent = plan

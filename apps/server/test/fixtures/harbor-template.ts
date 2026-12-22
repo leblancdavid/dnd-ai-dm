@@ -1,9 +1,28 @@
 import type {AdventureTemplate} from "../../src/prepared-adventure";
+import {caches} from "../../src/adventures/nearby";
 
 // A complete, unpublished example. Keep solutions and the truth server-side.
 export const harbor:AdventureTemplate={
   title:"The Ferry on the Roof",setting:"A tide-powered harbor on a summer morning",tone:"A warm seaside mystery",
   theme:{
+    exploration:{caches,details:[
+      ["sailcloth doll","A tiny patch covers one knee. Its stitches are just as neat as the ones on the sails."],
+      ["brass telescope","At the far end of the bay a gull dives for a fish and comes up with a sock."],
+      ["bucket of shells","A small hermit crab is trying on a teacup."],
+      ["salt barrel","Two small footprints cross the crust of salt on the lid."],
+      ["model lighthouse","The lamp is a single firefly. It blinks twice and goes back to sleep."],
+      ["peach stone","Someone has carved a tiny face on either side, one happy and one cross."],
+      ["patched awning","A triangle cut from an old festival flag still bears a painted sun."],
+      ["ferry tickets","A faded ticket offers a free ride to anyone over a hundred years old."],
+      ["gull feather","The tip is stained purple with berry juice."],
+      ["striped cushion","A cat has left a warm hollow in the middle."],
+      ["anchor tattoo sketch","The artist tried six different ways of spelling ‘Mother’."],
+      ["brass whistle","Its owner has tied it to a cork so it will float."],
+      ["pie dish","The crust is gone, but a cinnamon star remains in the center."],
+      ["red buoy","The buoy has a pair of painted eyes and a very grand moustache."],
+      ["net needle","Its long wooden handle has been polished smooth by years of repairs."],
+      ["glass bottle","A letter inside reads, ‘Please send more bottles.’"],
+    ]},
     sentry:"Harbor",passage:"The old planks smell of tar.",token:"a brass ferry token",
     echoRelease:"The note sends a ripple across a puddle.",
     hazard:{name:"cargo net",title:"Loose cargo",warning:"A cargo net swings overhead.",trigger:"Brush the net.",

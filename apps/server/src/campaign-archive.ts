@@ -510,6 +510,12 @@ function hasValidLinks(archive: Archive): boolean {
     return !scene || playerIds.some((id) => !isPlayer(id) || !scene.playerIds.includes(id));
   })) return false;
   const check = decision?.skillCheck;
+  if(decision?.nearbyReturn && check){
+    const ids=[...check.round.actions,...check.round.followers??[]].map(a=>a.playerId);
+    const scene=archive.play?.session.partyScenes?.[0];
+    if(new Set(ids).size!==ids.length || ids.some(id=>!playersById.get(id)?.characterId ||
+        scene && !scene.playerIds.includes(id))) return false;
+  }
   if (check && (charactersById.get(check.characterId)?.playerId !== decision.playerId ||
     check.others?.some(o => charactersById.get(o.characterId)?.playerId !== o.playerId) ||
     check.others && archive.play?.session.partyScenes?.length &&
@@ -2429,6 +2435,7 @@ export function importCampaign(input: unknown) {
         ...archive.play,
         progress: archive.play.progress && {
            ...archive.play.progress,
+           nearby:archive.play.progress.nearby?.map(site=>({...site,knowledge:site.knowledge?.map(remapWitnesses)})),
            ghostPossessionImmunities: archive.play.progress.ghostPossessionImmunities?.map(entry => ({
              ...entry, heroId: characterIds.get(entry.heroId)!,
            })),
@@ -2610,6 +2617,10 @@ export function importCampaign(input: unknown) {
           remainingIds: rest.remainingIds.flatMap(id => characterIds.get(id) ?? []) } };
       }
       for (const event of message.toolEvents) {
+        if(event.name==="trap_save"){
+          const input=z.object({targetId:z.string()}).passthrough().safeParse(event.input);
+          if(input.success) event.input={...input.data,targetId:characterIds.get(input.data.targetId)??"missing"};
+        }
         if (event.name !== "encounter_loot") continue;
         const result = z.object({ assignment: z.object({ creditedTo: z.string() }).passthrough() }).passthrough().safeParse(event.result);
         if (result.success) {

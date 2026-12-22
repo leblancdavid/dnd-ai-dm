@@ -60,6 +60,7 @@ export default function DecisionPrompt({ decision, character, guided, hidden, se
     onClick={() => startDraft("")}>Choose my own action</button>;
   const showPass = shortMenu && choices.length <= 2;
   const showCustom = shortMenu && choices.length === 1;
+  const nearby=decision.nearby;
   return (
     <section className="panel decision-card" aria-labelledby="decision-question" hidden={hidden}>
       <div className="decision-question-row">
@@ -102,15 +103,29 @@ export default function DecisionPrompt({ decision, character, guided, hidden, se
         {showPass && pass}
         {!guided && showCustom && !draft && custom}
       </div>}
-      {!guided && !draft && !showCustom && (
+      {nearby && <details className="turn-guide decision-nearby" open={nearby.active || undefined}>
+        <summary>Explore nearby · {nearby.options.length} choices</summary>
+        <p>{nearby.active?"Join the search or wait. Everyone’s checks resolve before anyone takes a risk.":
+          "Optional. Choosing here starts a group search, then you return to the main choices."}</p>
+        {nearby.warning && <p><em>{nearby.warning}</em></p>}
+        <div className="decision-options">
+          {nearby.options.map(({action,text,check})=>
+            <button key={action} className="ghost-button" type="button" disabled={sending || !canAnswer}
+              onClick={()=>void submit({kind:"explore",action})}>
+              <span>{text}{check && <small className="decision-check">{check} check required</small>}</span>
+              <span className="decision-option-arrow" aria-hidden="true">→</span>
+            </button>)}
+        </div>
+      </details>}
+      {!nearby?.active && !guided && !draft && !showCustom && (
         <div className="decision-actions">
           {custom}
         </div>
       )}
-      {!guided && character && character.hp > 0 && (
+      {!nearby?.active && !guided && character && character.hp > 0 && (
         <CharacterActionMenu key={character.id} character={character} disabled={sending || !canAnswer} onChoose={startDraft} />
       )}
-      {!guided && draft && (
+      {!nearby?.active && !guided && draft && (
         <Composer
           key={draft.version}
           autoFocus

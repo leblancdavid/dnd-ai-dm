@@ -179,6 +179,70 @@ are independent: do not assume the rescue succeeded in either line.
   use only authorized reserves. `story-state.ts` checks the objective receipt
   and audience before the epilogue. Recall only witnessed costs and help.
 
+### Optional discoveries and traps
+
+For a first draft, aim for about 40% essential discoveries, 25% optional
+leads, 25% atmosphere and 10% potential hazards. Count distinct discoveries
+across the whole adventure, once each regardless of party size. Review
+4–6, 8–12, 12–18 or 16–24 atmospheric details for one to four hours.
+These are editing targets. The compiler supplies the lower bound for
+atmosphere; it does not enforce percentages.
+
+All eleven prepared adventures include **Explore nearby** on ordinary
+shared prompts. Existing runs keep their saved plans. A new table or a
+compatible library restart gets the current content. Keep optional sites
+out of mandatory routes and away from timed choices, active controls,
+patrol negotiations and victory choices. Players should be able to skip
+every site without losing a clue or fighting a harder finale.
+
+Copy `theme.exploration` from the [harbor draft](../apps/server/test/fixtures/harbor-template.ts).
+`nearbyRooms` in [the exploration collection](../apps/server/src/adventures/nearby.ts)
+distributes four short observations per hour across the available rooms.
+Provide sixteen unique `[subject, finding]` pairs for a four-hour template.
+Give each observation a payoff of its own: a worn spot on a toy, a repaired
+handle or a letter someone never sent. Avoid puzzle vocabulary and
+instructions to search again. An ordinary observation costs no roll.
+Longer Christmas routes include the story's two `sideDetails` among these
+observations. One-hour routes already offer those two in the trail room.
+
+Supply at least one more potential hazard than the duration in hours.
+Each entry needs a visible subject, a `warning` that also makes sense
+when harmless, and `inside` describing the discovery after interaction.
+Use `interaction.verb` and `part` for a bridge, winding key or curtain.
+For a trap write separate signs, an explanation of how it works, a
+specific safe approach, a release and a failed-save consequence. The
+cost belongs to the engine. A trap can be spent only once. Keep this
+collection separate from the host journal's manually adjudicated traps.
+`explorationOffset` rotates the hazards and their placement.
+
+`trapProfile` in `packages/rules-engine/src/exploration-trap.ts` uses the
+heroes present, including followers, on first exploration of each room.
+The tier is `round((seats - 2 + 2 × (mean level - 2)) / 3)`, clamped
+to 0–4. The number armed interpolates between `ceil(hours / 2)` and
+`hours + 1`. Each site's rank determines whether it is armed. For a stable
+party the following counts apply before players choose which sites to skip:
+
+| Heroes / level | Tier | 1 h | 2 h | 3 h | 4 h |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2 / 2 | 0 | 1 | 1 | 2 | 2 |
+| 4 / 3 | 1 | 1 | 2 | 3 | 3 |
+| 6 / 3 | 2 | 2 | 2 | 3 | 4 |
+| 8 / 3 | 3 | 2 | 3 | 4 | 4 |
+| 8 / 5 | 4 | 2 | 3 | 4 | 5 |
+
+Base DCs are 10 + tier for active searches, investigation and saves,
+11 + tier for thieves’ tools and 13 + tier for passive notice. Apply the
+table difficulty modifier once. Impact damage ranges from 1d4 to 1d8 on
+Standard and 1d6 to 1d10 on Challenging. A single hit costs at most a
+quarter of maximum HP rounded up and always leaves at least 1 HP.
+Story uses a one-minute delay on a miss. Alarms, sleep and tangles cost
+in-world minutes; Challenging tangles can also deal damage. Describe
+recovery during the delay. These temporary setbacks end before play
+resumes. They don't spawn enemies or apply ongoing combat conditions.
+
+See [the turn contract](story-turns.md#nearby-exploration) and
+[the offline comparison](one-off-evaluation.md#traps-before-combat).
+
 ### Combat review
 
 In flexible level-three templates, `reserveRosters[].preferredFor`

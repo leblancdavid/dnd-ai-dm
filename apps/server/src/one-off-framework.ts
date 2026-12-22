@@ -1,5 +1,6 @@
 import type { CampaignPlan, OneOffHours, Scenario } from "@dnd/shared";
 import { draftPacing } from "./one-off";
+import {nearbyRooms,type ExplorationSet} from "./adventures/nearby";
 import { compileKeyBank, keyBankDraft } from "./story-key-bank";
 import { battleHandoff, travelObstacle } from "./story-route";
 import { emptyMemory } from "./story-state";
@@ -43,6 +44,7 @@ export function routeProblem(plan:CampaignPlan) {
 type Choice = [lever:string, price:string, result:string, aftermath:string];
 type Speaker = [name:string, role:string, account:string];
 export type AdventureTheme = {
+  exploration?:ExplorationSet;
   sentry:string;
   passage:string;
   echoRelease:string;
@@ -60,6 +62,7 @@ export type AdventureStyle = {
   celebration:[reward:string,missed:string,coda:string];
 };
 export type AdventureStory = {
+  explorationOffset?:number;
   style:AdventureStyle;
   places:[opening:string,investigation:string,finale:string];
   witness:Speaker;
@@ -310,6 +313,8 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,theme,fi
     npcs:cast.map(({name,role})=>({name,role,description:`The ${role} on duty at ${name===guide ? start : end}.`})),
     hooks:[s.quest,s.scene,s.hook],
     blueprint:{environment:setting,openingAreaId:"start",areas,npcs:cast,oneOffRoute:route,
+      nearby:theme.exploration && nearbyRooms(areas.filter(a=>a.id!=="patrol").map(a=>a.id),hours,
+        theme.exploration,s.explorationOffset??0,hours===1?[]:s.sideDetails),
       routes:stations.map(({id},i)=>({from:areas[i].id,to:id,partyTravelMinutes:1,publicArrival:true,
          description:id==="final" ? s.journey[2] : id==="patrol" ? approach :
           i===0 ? s.journey[0] : i===stations.length-2 ? s.journey[1] : theme.passage})),

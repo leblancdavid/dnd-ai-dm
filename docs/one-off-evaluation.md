@@ -1418,6 +1418,45 @@ in the totals. The safety checks passed even
 though Standard and Challenging win rates exceeded the desired 80–90%
 and 65–80% ranges. Close fights and the march measure different goals.
 
+## Traps before combat
+
+From `apps/server` in PowerShell, compare the same seeds across policies:
+
+```powershell
+$env:DB_PATH=':memory:'
+foreach ($policy in 'cautious','mixed','reckless') {
+  node --import tsx src/route-combat-cli.ts 1 48400 3 6 ready-gingerbread-uprising --hours=4 --traps=$policy --review |
+    ConvertFrom-Json | Select-Object difficulty,fightPatrol,cover,outcome,traps
+}
+Remove-Item Env:DB_PATH
+```
+
+Omit `--traps` for the baseline. Cautious parties search and investigate,
+then bypass or walk away. Mixed parties interact while a teammate
+investigates and heed warnings. Reckless parties try again after warnings.
+The first hero takes the risk throughout. `nearby-simulation.ts` uses a
+separate random stream and passes remaining HP to the next encounter.
+Compare `sites`, `armed`, `detected`, `avoided`, `triggered`, `savesPassed`,
+`savesFailed`, `damage` and `minutes` alongside patrol stops and finale
+starting HP. Delays measure fictional time. The simulation doesn't model
+player discussion, spell preparation or a host changing the route.
+
+In a four-hour Standard Gingerbread rehearsal (balanced party, cover,
+no patrol or roster review, seeds 48400–48439), the totals for 40 runs
+per policy were:
+
+| Heroes / level | Armed per run | Triggers: cautious / mixed / reckless | HP lost: mixed / reckless |
+| --- | ---: | ---: | ---: |
+| 2 / 2 | 2 | 0 / 42 / 80 | 30 / 50 |
+| 4 / 3 | 3 | 0 / 64 / 120 | 54 / 102 |
+| 6 / 3 | 4 | 0 / 93 / 160 | 87 / 132 |
+| 8 / 3 | 4 | 0 / 99 / 160 | 95 / 142 |
+| 8 / 5 | 5 | 0 / 134 / 200 | 193 / 216 |
+
+Each policy won 199 of 200 finales. The sample shows a cost for taking
+risks, with little effect on victory rates. Keep the combat safety review
+and measure mission outcomes and human experience separately.
+
 ## Difficulty and close victories
 
 `metrics.verifiedGameEndings` checks game receipts independently of the

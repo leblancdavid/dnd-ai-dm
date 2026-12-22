@@ -51,6 +51,8 @@ test("prepared tables follow only published suggestions",async t=>{
   let completed=0,turns=0,endings=0,refusals=0,classics=0;
   const count=(key:string)=>stops.set(key,(stops.get(key)??0)+1);
   const full=process.env.GUIDED_MATRIX==="all";
+  const nearby=process.env.GUIDED_NEARBY==="1";
+  let sites=0;
   const stories=full?CHRISTMAS_ADVENTURES:CHRISTMAS_ADVENTURES.slice(0,1);
   // Standalone adventures have different opening menus. Try the public
   // conversation, reading and direct travel at both ends of their seat range.
@@ -93,6 +95,7 @@ test("prepared tables follow only published suggestions",async t=>{
     const calls=network.mock.callCount();
     const path:string[]=[];
     const attempted=new Set<string>();
+    const searched=new Set<string>();
     for(let turn=0;turn<32;turn++){
       await new Promise(resolve=>setImmediate(resolve));
       const state=await api<TableState>("/api/table",host.token);
@@ -109,6 +112,31 @@ test("prepared tables follow only published suggestions",async t=>{
       if(state.combat?.active){stop("combat");break;}
       if(!d||!d.waitingPlayerIds.length){stop("no prompt");break;}
       const options=d.suggestions;
+      if(nearby && mode==="related" && state.plan!.nearby?.some(r=>r.areaId===area.id) && !searched.has(area.id)){
+        const menu=d.nearby;
+        assert.ok(menu?.warning,`${entry.id} ${hours} ${area.id}: missing nearby choices`);
+        assert.ok(menu.options.some(o=>o.action==="inspect"));
+        const [first,...readers]=d.waitingPlayerIds;
+        await api(`/api/table/decisions/${d.id}/answer`,tokens.get(first),{kind:"explore",action:"open"});
+        for(const id of readers) await api(`/api/table/decisions/${d.id}/answer`,tokens.get(id),{kind:"explore",action:"inspect"});
+        const check=(await api<TableState>("/api/table",host.token)).play.session.decision!;
+        assert.deepEqual(check.waitingPlayerIds,readers);
+        die=.99;
+        for(const id of readers) await api(`/api/table/decisions/${check.id}/answer`,tokens.get(id),{kind:"roll"});
+        const restored=(await api<TableState>("/api/table",host.token)).play.session.decision!;
+        assert.deepEqual(restored.suggestions,options);
+        const visit=getCampaignPlay(host.state.campaign.id).progress!.nearby!.find(r=>r.areaId===area.id)!;
+        assert.equal(visit.status,visit.armed?"understood":"opened");
+        if(visit.armed){
+          for(const id of restored.waitingPlayerIds) await api(`/api/table/decisions/${restored.id}/answer`,tokens.get(id),
+            id===first?{kind:"explore",action:"bypass"}:{kind:"pass"});
+          assert.equal(getCampaignPlay(host.state.campaign.id).progress!.nearby!.find(r=>r.areaId===area.id)?.status,"bypassed");
+        }
+        searched.add(area.id);
+        sites++;
+        turn--;
+        continue;
+      }
       if(mode==="refusal" && options.includes("Confront the opposition") && !d.skillCheck && path.at(-1)==="roll"){
         assert.ok(options.includes("Step back for now"));
         assert.ok(!saved.narrative?.passages?.some(p=>p.grant));
@@ -121,6 +149,7 @@ test("prepared tables follow only published suggestions",async t=>{
         assert.equal(d.waitingPlayerIds.length,d.skillCheck.skill==="perception"?2:Math.min(tokens.size,3));
       }
       if(options.includes(state.plan!.mainStory.climax?.requiredBattle?.warning?.confront??"")){
+        if(nearby && mode==="related") assert.equal(searched.size,state.plan!.nearby!.length);
         const stations=state.plan!.preparation!.puzzles.length;
         if(mode==="mistake"||mode==="compare") assert.equal(attempted.size,stations);
         const bypass=mode==="mistake";
@@ -236,7 +265,7 @@ test("prepared tables follow only published suggestions",async t=>{
       if(turn===31) stop("turn limit");
     }
   }
-  t.diagnostic(JSON.stringify({classics,completed,refusals,turns,endings,...Object.fromEntries(stops)}));
+  t.diagnostic(JSON.stringify({classics,completed,refusals,turns,endings,sites,...Object.fromEntries(stops)}));
   assert.equal(completed,stories.reduce((n,s)=>n+(modes.length-1)*s.supportedHours.length,0));
   assert.equal(refusals,stories.reduce((n,s)=>n+s.supportedHours.filter(h=>h>=3).length,0));
   assert.equal(network.mock.callCount(),0);
