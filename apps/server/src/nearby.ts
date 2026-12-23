@@ -1,4 +1,4 @@
-import {DEFAULT_CAMPAIGN_DIFFICULTY,THIEVES_TOOLS,TRACKED_ITEMS,characterSupplies,type CampaignPlay,type CampaignProgress,type Character,
+import {DEFAULT_CAMPAIGN_DIFFICULTY,THIEVES_TOOLS,TRACKED_ITEMS,characterSupplies,type CampaignPlan,type CampaignPlay,type CampaignProgress,type Character,
   type NearbyAction,type PlayerDecision,type PlayerDecisionView,type SkillCheckRound,type ToolEvent} from "@dnd/shared";
 import {damageHero,explorationTrap,passiveTrapNotice,trapProfile,type Rng} from "@dnd/rules-engine";
 import {applyProgressCommand,changeInventory} from "./campaign-progress";
@@ -11,7 +11,7 @@ import {viewpoint} from "./story-memory";
 import {characterNarrationName} from "./story-narration";
 import {inspectionDetail,sceneSite} from "./adventures/scene-sites";
 import {winterExploration} from "./adventures/nearby";
-import {available,checkFor,hasMirror,introduced,nextDetail,siteEdges,siteOutcome} from "./site-graph";
+import {available,checkFor,hasMirror,introduced,linkedGlimpse,nextDetail,siteEdges,siteOutcome} from "./site-graph";
 
 type State=NonNullable<CampaignProgress["nearby"]>[number];
 type Menu=NonNullable<PlayerDecisionView["nearby"]>;
@@ -19,6 +19,12 @@ type Resume=NonNullable<PlayerDecision["nearbyReturn"]>;
 const startState=(areaId:string,pressure=0,armed=false):State=>({areaId,pressure,armed,status:"untouched",seen:[],tried:[]});
 type Fact=NonNullable<State["knowledge"]>[number]["fact"];
 export const exploring=(d:PlayerDecision)=>d.answers.some(a=>a.input.kind==="explore");
+// The final lock leads straight into the climax. Don't introduce a second
+// investigation there. Saved parties can still finish an exposed cache.
+export function finalLock(plan:CampaignPlan,areaId:string){
+  const index=plan.mainStory.climax?.requiredBattle?.afterPuzzle;
+  return index!==undefined && plan.preparation?.puzzles[index]?.areaId===areaId;
+}
 export function hasTools(h:Character){
   return !h.supplies?.carriedWildShape && !!characterSupplies(h).inventory?.some(i=>i.item===THIEVES_TOOLS && i.quantity>0);
 }
@@ -58,25 +64,23 @@ function remember(state:State,fact:Fact,seats:string[]){
 }
 
 
-export function inspectedScenery(play:CampaignPlay,view:ReturnType<typeof viewpoint>,intent:string){
-  const {plan,narrative}=play;
-  if(!plan?.nearby || narrative?.finale) return false;
-  const area=plan.areas.find(a=>a.id===view.areaId);
-  if(!area?.observations || narrative?.mechanisms?.some(m=>m.outcome &&
-    plan.preparation?.puzzles[m.index]?.areaId===view.areaId)) return false;
-  const subject=observationSubject(plan,narrative,view,intent);
-  return !!subject && area.observations.some(obs=>obs.kind==="inspect" && obs.subjects.some(s=>s.toLowerCase()===subject));
-}
-
 // Call only when committing the returned line to this audience's narration.
-export function introduceSite(play:CampaignPlay,areaId:string|null,seats:string[],party:Character[]){
+export function introduceSite(play:CampaignPlay,areaId:string|null,seats:string[],party:Character[],intent:string,finding:string){
+  const {plan,narrative}=play;
   const room=current(play);
-  if(!room?.cache || !play.progress || room.areaId!==areaId || !seats.length) return;
+  if(!plan || !room?.cache?.glimpse || !play.progress || room.areaId!==areaId || !seats.length ||
+      narrative?.finale || finalLock(plan,areaId) || narrative?.mechanisms?.some(m=>m.outcome &&
+        plan.preparation?.puzzles[m.index]?.areaId===areaId)) return;
+  const area=plan.areas.find(a=>a.id===areaId);
+  if(!area) return;
+  const subject=observationSubject(plan,narrative,{areaId,location:area.name,witnesses:seats},intent);
+  const line=subject && linkedGlimpse(area,room,subject,finding);
+  if(!line) return;
   const state=visit(play,room,party.filter(h=>h.playerId && seats.includes(h.playerId)));
   if(!available(state) || introduced(state)) return;
   remember(state,"look",seats);
   play.progress.revision++;
-  return room.cache.warning;
+  return line;
 }
 
 // Derive choices from the active scene for both projections and submissions.
@@ -89,7 +93,8 @@ export function nearbyMenu(play:CampaignPlay,d:PlayerDecision,hero?:Character):M
   const room=current(play);
   if(!room || play.narrative?.mechanisms?.some(m=>m.outcome && play.plan?.preparation?.puzzles[m.index]?.areaId===room.areaId)) return;
   const state=play.progress.nearby?.find(s=>s.areaId===room.areaId)??startState(room.areaId);
-  const options=siteEdges(room,state,!!hero && hasTools(hero),exploring(d),!!hero && hasMirror(hero));
+  const edges=siteEdges(room,state,!!hero && hasTools(hero),exploring(d),!!hero && hasMirror(hero));
+  const options=finalLock(play.plan,room.areaId) && !exploring(d) ? edges.filter(o=>o.action!=="look") : edges;
   if(options.length || exploring(d)) return {options,active:exploring(d)};
 }
 
@@ -183,13 +188,14 @@ export function resolveNearby(play:CampaignPlay,resume:Resume,round:SkillCheckRo
       if(hint) lines.push(hint.lead);
     }
   }
-  room.details.forEach(({subject,finding},i)=>{
+  room.details.forEach(({subject,finding,reaction},i)=>{
     const action=`detail${i}` as NearbyAction;
     const readers=i===detail?looking:actors(action);
     if(!readers.length || state.seen.includes(i)) return;
     state.seen.push(i);
     record(action);
-    lines.push(`${names(readers)} ${readers.length===1?"studies":"study"} the ${subject}. ${finding}`);
+    const color=play.session.storyDetail!=="concise" && reaction ? ` ${reaction}` : "";
+    lines.push(`${names(readers)} ${readers.length===1?"studies":"study"} the ${subject}. ${finding}${color}`);
   });
   const cache=room.cache;
   if(looking.length && cache && available(state) && !introduced(state)){

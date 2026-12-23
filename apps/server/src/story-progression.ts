@@ -41,6 +41,29 @@ export type Progression =
   | Target & { phase: "route-battle" | "final-battle" }
   | Target & { phase: "preparation"; choice: NonNullable<ReturnType<typeof beforeBattle>> };
 
+export function contained(plan:CampaignPlan|null|undefined,memory:NarrativeMemory|undefined) {
+  const climax=plan?.mainStory.climax;
+  const battle=climax?.requiredBattle;
+  return !!climax && !!battle?.warning?.containment && memory?.containedEncounter===climax.encounterIndex &&
+    (battle.afterPuzzle===undefined || !!memory.mechanisms?.some(m=>m.index===battle.afterPuzzle && m.outcome));
+}
+
+export function containmentOption(plan:CampaignPlan,memory:NarrativeMemory,progress:Pick<CampaignProgress,"currentAreaId"|"exploration">,
+  audience:string[],suggestions:string[],request:string) {
+  const battle=plan.mainStory.climax?.requiredBattle,warning=battle?.warning;
+  const option=warning?.containment;
+  if(!option || !warning || !battle || !audience.length || option.command!==request ||
+      [warning.confront,warning.inspect].includes(request) ||
+      !suggestions.includes(request) || !suggestions.includes(warning.confront)) return;
+  const step=storyProgression(plan,memory,settledPuzzles(memory,progress),progress.currentAreaId);
+  if(step.phase!=="final-battle" || step.areaId!==progress.currentAreaId) return;
+  if(battle.afterPuzzle!==undefined) {
+    const opening=memory.mechanisms?.find(m=>m.index===battle.afterPuzzle && m.outcome);
+    if(!opening || !audience.every(id=>opening.witnesses?.includes(id))) return;
+  }
+  return {encounter:step.encounter,result:option.result};
+}
+
 // The next required step, not an instruction to take it. areaId is the site
 // of the step, which can differ from both the current and encounter areas.
 // Recompute after travel, a validated move, passage, preparation or victory.
@@ -48,7 +71,7 @@ export function storyProgression(plan:CampaignPlan, memory:NarrativeMemory|undef
   settled:Set<number>, areaId:string|null|undefined, won=false):Progression {
   const climax=plan.mainStory.climax;
   if (plan.length!=="one-off" || !climax?.requiredBattle) return {phase:"exploration"};
-  if (won) return {phase:"aftermath"};
+  if (won || contained(plan,memory)) return {phase:"aftermath"};
   const earlier=battleHandoff(plan,memory,settled,areaId ?? undefined);
   const encounter=earlier?.index ?? climax.encounterIndex;
   const waiting=earlier ? earlier.waiting : pendingBattlePuzzle(plan,settled);
@@ -98,6 +121,7 @@ export function progressionTrace(step:Progression, here:string|null|undefined) {
 
 export function climaxBlock(step:Progression) {
   switch (step.phase) {
+    case "aftermath": return "The final opposition has already been resolved.";
     case "route-puzzle":
     case "route-battle": return "Resolve the earlier route encounter before staging the final battle.";
     case "final-puzzle": return "Finish the prerequisite puzzle or its accepted bypass before staging the final battle.";

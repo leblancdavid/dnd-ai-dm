@@ -134,6 +134,8 @@ test("prepared tables follow only published suggestions",async t=>{
           i && steps.includes(pick)?{kind:"pass"}:{kind:"suggestion",index});
         if(d.firstChoice) break;
       }
+      if(pick.startsWith("Travel to ")) for(const id of d.rotation?.followerIds??[])
+        await api(`/api/table/decisions/${d.id}/follow`,tokens.get(id),{leaderId:d.waitingPlayerIds[0]});
     }
   }
   const modes=["related","same","split","mixed","mistake","compare","refusal"];
@@ -145,7 +147,9 @@ test("prepared tables follow only published suggestions",async t=>{
     const path:string[]=[];
     const attempted=new Set<string>();
     const searched=new Set<string>();
-    for(let turn=0;turn<32;turn++){
+    // A party can take each optional conversation one question at a time.
+    const turnLimit=32+(getCampaignPlay(host.state.campaign.id).plan!.areas.at(-1)?.observations?.filter(o=>o.kind==="ask" && o.requires).length??0);
+    for(let turn=0;turn<turnLimit;turn++){
       await new Promise(resolve=>setImmediate(resolve));
       const state=await api<TableState>("/api/table",host.token);
       audit(state);
@@ -162,12 +166,22 @@ test("prepared tables follow only published suggestions",async t=>{
       if(state.combat?.active){stop("combat");break;}
       if(!d||!d.waitingPlayerIds.length){stop("no prompt");break;}
       const options=d.suggestions;
-      if(nearby && mode==="related" && state.plan!.nearby?.some(r=>r.areaId===area.id) && !searched.has(area.id)){
+      const gate=state.plan!.mainStory.climax?.requiredBattle?.afterPuzzle;
+      const lockArea=gate===undefined ? undefined : state.plan!.preparation?.puzzles[gate]?.areaId;
+      if(nearby && mode==="related" && area.id===lockArea) assert.equal(d.nearby,undefined);
+      const site=state.plan!.nearby?.find(r=>r.areaId===area.id);
+      if(nearby && mode==="related" && area.id!==lockArea && site && !searched.has(area.id)){
         const menu=d.nearby;
         assert.ok(menu,`${entry.id} ${hours} ${area.id}: missing nearby choices`);
         if(!menu.options.some(o=>o.action==="open")){
           assert.ok(menu.options.some(o=>o.action==="look"));
           for(const id of d.waitingPlayerIds) await api(`/api/table/decisions/${d.id}/answer`,tokens.get(id),{kind:"explore",action:"look"});
+          if(!site.cache) {
+            const visit=getCampaignPlay(host.state.campaign.id).progress!.nearby!.find(r=>r.areaId===area.id)!;
+            assert.ok(visit.seen.length>0 && !visit.armed);
+            searched.add(area.id);
+            sites++;
+          }
           turn--;
           continue;
         }
@@ -207,7 +221,7 @@ test("prepared tables follow only published suggestions",async t=>{
         assert.equal(d.waitingPlayerIds.length,d.skillCheck.skill==="perception"?2:Math.min(tokens.size,3));
       }
       if(options.includes(state.plan!.mainStory.climax?.requiredBattle?.warning?.confront??"")){
-        if(nearby && mode==="related") assert.equal(searched.size,state.plan!.nearby!.length);
+        if(nearby && mode==="related") assert.equal(searched.size,state.plan!.nearby!.filter(r=>r.areaId!==lockArea).length);
         const stations=state.plan!.preparation!.puzzles.length;
         if(mode==="mistake"||mode==="compare") assert.equal(attempted.size,stations);
         const bypass=mode==="mistake";
@@ -317,6 +331,8 @@ test("prepared tables follow only published suggestions",async t=>{
         if(!d.skillCheck) assert.ok(index>=0);
         await api(`/api/table/decisions/${d.id}/answer`,tokens.get(id),d.skillCheck?{kind:"roll"}:{kind:"suggestion",index});
       }
+      if(travel>=0 && picks.every(i=>i===travel)) for(const id of d.rotation?.followerIds??[])
+        await api(`/api/table/decisions/${d.id}/follow`,tokens.get(id),{leaderId:d.waitingPlayerIds[0]});
       if(d.skillCheck?.skill==="perception"){
         await new Promise(resolve=>setImmediate(resolve));
         const finished=await api<TableState>("/api/table",host.token);
@@ -345,7 +361,7 @@ test("prepared tables follow only published suggestions",async t=>{
           headers:{authorization:`Bearer ${tokens.get(d.waitingPlayerIds[0])}`},payload:{kind:"suggestion",index:(picks[0]+1)%options.length}});
         assert.equal(stale.statusCode,409);
       }
-      if(turn===31) stop("turn limit");
+      if(turn===turnLimit-1) stop("turn limit");
     }
   }
   t.diagnostic(JSON.stringify(score.report()));

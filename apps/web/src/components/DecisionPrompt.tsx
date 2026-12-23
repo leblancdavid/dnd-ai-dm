@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { AnswerDecisionInput, Character, PlayerDecisionView } from "@dnd/shared";
 import CharacterActionMenu from "./CharacterActionMenu";
 import Composer from "./Composer";
@@ -12,6 +12,23 @@ export function DepartureIcon() {
     <circle cx="10" cy="3.5" r="1.9" fill="currentColor" stroke="none" />
     <path d="m3 12 2-4 4-1 3 4h3M9 7l-2 7 5 3 1 5M7 14l-2 5-3 2M15 6h7m-3-3 3 3-3 3" />
   </svg>;
+}
+
+// Group only the rendered buttons. Submissions keep their original server
+// indices, including audience-filtered choices and prepared actions.
+export function DecisionOptions({choices,extras=[],children,compact=true}:{
+  choices:ReactNode[];extras?:ReactNode[];children?:ReactNode;compact?:boolean;
+}) {
+  const count=compact ? Math.min(3,choices.length) : choices.length;
+  const more=[...choices.slice(count),...extras];
+  return <div className="decision-options">
+    {choices.slice(0,count)}
+    {more.length>0 && <details className="decision-more">
+      <summary>More actions ({more.length})</summary>
+      <div>{more}</div>
+    </details>}
+    {children}
+  </div>;
 }
 
 interface Props {
@@ -40,10 +57,11 @@ export default function DecisionPrompt({ decision, character, guided, hidden, se
     input: { kind: "suggestion", index: decision.suggestionIndices?.[index] ?? index } as AnswerDecisionInput,
     key: `suggestion:${index}`, leaving: !!decisionDestination(suggestion, "suggestion"),
   }));
-  const departure = options.findIndex(option => option.leaving);
-  options.splice(departure < 0 ? options.length : departure, 0, ...(nearby?.options ?? []).map(({ action, text, check }) => ({
+  const extras = (nearby?.options ?? []).map(({ action, text, check }) => ({
     text, check, input: { kind: "explore" as const, action }, key: action, leaving: false, travelHint:undefined,
-  })));
+  }));
+  const compact=!nearby?.active && !decision.timer && !decision.firstChoice && decision.playerId===null;
+  if(!compact || !options.length) options.push(...extras.splice(0));
   const shortMenu = !nearby?.active && decision.playerId === null && options.length > 0 && options.length < 4;
   const startDraft = (text: string) => {
     setDraft((previous) => ({ text, version: (previous?.version ?? 0) + 1 }));
@@ -71,6 +89,19 @@ export default function DecisionPrompt({ decision, character, guided, hidden, se
     onClick={() => startDraft("")}>Choose my own action</button>;
   const showPass = shortMenu && options.length <= 2;
   const showCustom = shortMenu && options.length === 1;
+  const button=({ key, text, input, check, leaving, travelHint }:typeof options[number])=>(
+    <button key={key} type="button" className="ghost-button" disabled={sending || !canAnswer}
+      onClick={() => void submit(input)}>
+      <span>{text}
+        {input.kind==="explore" && !nearby?.active && input.action!=="look" &&
+          <small className="decision-check">Optional exploration</small>}
+        {travelHint && <small className="decision-check">{travelHint}</small>}
+        {leaving && <small className="decision-departure"><DepartureIcon />May leave this area</small>}
+        {check && <small className="decision-check">{check} check required{character?.skills.some(skill=>SKILL_LABELS[skill]===check) && " · Proficient"}</small>}
+      </span>
+      <span className="decision-option-arrow" aria-hidden="true">→</span>
+    </button>
+  );
   return (
     <section className="panel decision-card" aria-labelledby="decision-question" hidden={hidden}>
       <div className="decision-question-row">
@@ -96,23 +127,12 @@ export default function DecisionPrompt({ decision, character, guided, hidden, se
           setStep((step + 1) % 3);
         }}>{step === 2 ? "Got it" : "Next tip"}</button>
       </details>}
-      {nearby?.active && <p>Join the search or wait for the others.</p>}
-      {options.length > 0 && <div className="decision-options">
-        {options.map(({ key, text, input, check, leaving, travelHint }) => (
-          <button key={key} type="button" className="ghost-button" disabled={sending || !canAnswer}
-            onClick={() => void submit(input)}>
-            <span>{text}
-              {travelHint && <small className="decision-check">{travelHint}</small>}
-              {leaving && <small className="decision-departure"><DepartureIcon />May leave this area</small>}
-              {check && <small className="decision-check">{check} check required{character?.skills.some(skill=>SKILL_LABELS[skill]===check) && " · Proficient"}</small>}
-            </span>
-            <span className="decision-option-arrow" aria-hidden="true">→</span>
-          </button>
-        ))}
+      {nearby?.active && <p>This search is optional. Join in or wait for the others.</p>}
+      {options.length > 0 && <DecisionOptions choices={options.map(button)} extras={extras.map(button)} compact={compact}>
         {shortMenu && wait}
         {showPass && pass}
         {!guided && showCustom && !draft && custom}
-      </div>}
+      </DecisionOptions>}
       {!nearby?.active && !guided && !draft && !showCustom && (
         <div className="decision-actions">
           {custom}

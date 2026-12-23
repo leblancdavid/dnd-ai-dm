@@ -53,6 +53,7 @@ import {
   dancingLightsBlocker,
   destroyUndeadThreshold,
   encounterDestinations,
+  meleeApproach,
   encounterEffectDistance,
   weaponDistanceLimit,
   submerged, underwaterDisadvantage,
@@ -598,6 +599,8 @@ export default function CombatActionsPanel({
   const spellOrigin = familiar ?? actor;
   const range = stabilize || shove || grapple || help ? 5 : spell ? spellRangeFeet(spell)
     : actor ? weaponDistanceLimit(combat, actor, weapon) : weapon.longRange ?? weapon.range ?? weapon.reach ?? 5;
+  const allowApproach=!planning && choice==="attack" && !weapon.range && !thrown && !monkStrike &&
+    !frenzy && !offhand && !whirlwind && !volleyZoneId && naturalAttack===undefined;
   const targetOptions = useMemo(() => {
     const targets = areaSpell && groupSpell && actor ? areaTargets.filter((candidate) => !combatTargetBlocker(combat, actor, candidate, groupSpell))
       : stabilize ? allies : (shove || grapple) && actor ? maneuverTargets(combat, actor, character, shove ? "shove" : "grapple")
@@ -606,10 +609,12 @@ export default function CombatActionsPanel({
       volleyZoneId ? spendVolleyShot(combat, character, candidate, volleyZoneId).ok :
       spell?.key !== "produce_flame" || combat.layout || candidate.id !== actor?.id).map((candidate) => {
        const distance = spellOrigin ? encounterEffectDistance(combat, spellOrigin, candidate) : null;
-      return { candidate, distance, inRange: Boolean(areaSpell) || distance === null || (range !== null && distance <= range) };
+      const inRange=Boolean(areaSpell) || distance===null || (range!==null && distance<=range);
+      const approach=!inRange && allowApproach ? meleeApproach(combat,character,candidate.id) : undefined;
+      return { candidate, distance, approach, inRange: inRange || !!approach };
     });
    }, [actor, allies, areaSpell, areaTargets, character, combat, grapple, groupSpell, heldTarget, help, naturalAttack,
-     range, shove, spell, spellOrigin, stabilize, volleyZoneId, whirlwind, whirlwindTargets]);
+     range, shove, spell, spellOrigin, stabilize, volleyZoneId, whirlwind, whirlwindTargets,allowApproach]);
   const blockedTargets = usesTargetForm && actor && !areaSpell && !selfSpell && !stabilize && !help && !shove && !grapple
     ? combat.combatants.flatMap((candidate) => {
       if (candidate.id === actor.id || (!spell && partySide(candidate) === partySide(actor)) || !isCombatTarget(candidate)) return [];
@@ -631,6 +636,7 @@ export default function CombatActionsPanel({
     : undefined;
    const defaultTarget = eligibleTarget(selectionId) ?? (planning || (hasPlan && selectionId) ? undefined : nearestEnemy);
   const target = selfSpell ? eligibleTarget(actor?.id) : defaultTarget;
+  const approach=targetOptions.find(o=>o.candidate.id===target?.id)?.approach;
   const budget = whirlwind ? target ? spendWhirlwindStrike(combat, character, target)
     : { ok: false as const, error: "No eligible Whirlwind target remains within 5 feet." }
     : volleyZoneId ? target ? spendVolleyShot(combat, character, target, volleyZoneId)
@@ -882,7 +888,7 @@ export default function CombatActionsPanel({
           greaterRestoration, ...((greaterRestoration || spell.key === "true_seeing" || defensiveConfirmation) &&
             restorationComponents && { componentsConfirmed: true }),
           ...(spell.key === "enlarge_reduce" && { sizeChange }), control: controlCast?.kind === spell.key ? controlCast : undefined }
-       : { kind: "attack", turnId: turn.id, targetId: target.id, monkStrike, thrown, volleyZoneId, whirlwind, naturalAttack,
+       : { kind: "attack", turnId: turn.id, targetId: target.id, monkStrike, thrown, volleyZoneId, whirlwind, naturalAttack, approach,
          frenzy: frenzy ? true : undefined, offhand: offhand ? true : undefined,
          reckless: reckless && canBeReckless && !turn.weaponAttacks && !turn.frenzyAttacked });
   };
@@ -1759,7 +1765,12 @@ export default function CombatActionsPanel({
         {category === "Defense & movement" && (zone || prone) && (
          <div className="combat-movement">
            <h3>Movement</h3>
-           <p className="muted small">{zone && `${zone.name} · `}{movement} ft left</p>
+           <p className="muted small">{zone && `You’re at ${zone.name}. `}{movement} ft left</p>
+           {zone && !moveBlockedBy && <p className="small" role="status">
+             {path ? `${path.name} costs ${path.moveCost} ft. You’ll have ${movement-path.moveCost} ft left.` :
+               destinations.some(d=>d.moveCost<=movement) ? "Moving is optional. Choose a destination here or on the map. Moving leaves your action free." :
+               "No destination is within your remaining movement."}
+           </p>}
             {showAdvanced && !planning && zone && <details className="combat-action-fields">
              <summary>Ready movement</summary>
              {actor?.readiedMove && <p className="small">Waiting for: {actor.readiedMove.trigger}</p>}
@@ -1805,7 +1816,7 @@ export default function CombatActionsPanel({
               onClick={() => onAction({ kind: "haste-action", turnId: turn.id, action: "dash" })}>Dash (Haste)</button>}
             {hasteAction && <button className="ghost-button" type="button" disabled={disabled}
               onClick={() => onAction({ kind: "haste-action", turnId: turn.id, action: "disengage" })}>Disengage (Haste)</button>}
-            <button className="ghost-button" type="button" disabled={disabled || !actionAvailable} onClick={() => onAction({ kind: "dash", turnId: turn.id })}>
+             <button className="ghost-button" type="button" disabled={disabled || !actionAvailable} onClick={() => onAction({ kind: "dash", turnId: turn.id })}>
               Dash (action)
             </button>
             <button
@@ -1816,6 +1827,7 @@ export default function CombatActionsPanel({
             >
               Disengage (action)
             </button>
+            {!showAdvanced && zone && <p className="small muted">Dash gives you extra movement. Disengage lets you move without provoking opportunity attacks. Each uses your action.</p>}
             {atExit && (
               <button
                 className="ghost-button"
@@ -2196,12 +2208,12 @@ export default function CombatActionsPanel({
                  <option value="" disabled={Boolean(selfSpell || (!planning && nearestEnemy && !planIssue))}>
                   {hasTargetInRange ? "Choose a target" : targetOptions.length ? "No targets in range" : "No eligible targets"}
                </option>
-               {targetOptions.map(({ candidate, distance, inRange }) => (
+               {targetOptions.map(({ candidate, distance, inRange, approach }) => (
                 <option key={candidate.id} value={candidate.id} disabled={!inRange}>
                      {spell?.key === "produce_flame" && candidate.id === character.id ? "Hold flame (self)"
                         : `${targetName(candidate)} (${allegiance(candidate)}) · ${targetHealth(candidate)}`}
                   {distance !== null && Number.isFinite(distance) ? ` · ${distance} ft` : ""}
-                  {!inRange ? " (out of range)" : ""}
+                  {approach ? ` (move ${approach.feet} ft)` : !inRange ? " (out of range)" : ""}
                 </option>
                ))}
                {blockedTargets.map(({ candidate, reason }) => (
@@ -2368,7 +2380,12 @@ export default function CombatActionsPanel({
              <button type="button" className="ghost-button" disabled={setupDisabled} onClick={openMovement}>Open movement</button>
           </div>
         )}
-        {rosterAttack && <p className="small muted">{planning ? "Select an enemy to plan your attack."
+        {approach && <div className="combat-range-notice">
+          <p className="small" role="status">Move {approach.feet} ft to {approach.destination}, then attack.
+            {" "}You’ll have {movement-approach.cost} ft of movement left.</p>
+          <button type="button" className="ghost-button" disabled={setupDisabled} onClick={openMovement}>Open movement</button>
+        </div>}
+        {rosterAttack && !approach && <p className="small muted">{planning ? "Select an enemy to plan your attack."
           : !budget.ok ? "Choose another action or end your turn."
           : "Check your target, then roll to see if you hit."}</p>}
         {dice && <p className="roll-preview small" id={dicePreviewId}>
@@ -2408,7 +2425,7 @@ export default function CombatActionsPanel({
             {(dice?.includes("d20") || shove || grapple) && <DieIcon sides={20} className="roll-die-icon" />}
             {stabilize ? "Roll Medicine check" : shove ? "Roll shove" : grapple ? "Roll grapple" : help ? "Help"
               : darts ? `Cast & roll ${groupCount} darts`
-              : spell ? spell.resolution === "attack" && !spell.group && !holdingFlame ? "Roll spell attack" : "Cast spell" : "Roll attack"}
+              : spell ? spell.resolution === "attack" && !spell.group && !holdingFlame ? "Roll spell attack" : "Cast spell" : approach ? "Move and attack" : "Roll attack"}
           </button>
         )}
          {!planning && category === "Defense & movement" && zone && (

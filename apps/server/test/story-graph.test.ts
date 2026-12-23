@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {CampaignPlanSchema,NewCampaignSchema,PREPARED_ADVENTURES,type NarrativeMemory} from "@dnd/shared";
+import {CampaignPlanSchema,MAX_DECISION_CHOICES,NewCampaignSchema,PREPARED_ADVENTURES,type NarrativeMemory} from "@dnd/shared";
 import {generateScenario} from "../src/scenario";
 import {reviewGraph} from "../src/story-graph-review";
 import {blockedRequest,observationGraph,graphChoices,graphSnapshot,journalGraph,replayGraph} from "../src/story-graph";
 import {applyProgressCommand} from "../src/campaign-progress";
 import {benchmarkParty} from "../src/combat-benchmark-party";
-import {arrive,explorationMenu,inspectionChoices} from "../src/story-journey";
+import {arrive,explorationMenu,inspectionChoices,restoreExplorationMenu} from "../src/story-journey";
 import {emptyMemory} from "../src/story-state";
 import {narrativeScore} from "./narrative-score";
 import {campaignLobby} from "../src/campaign-lobby";
@@ -14,6 +14,9 @@ import {consistencyError,rememberScene} from "../src/story-memory";
 import {travelObstacle} from "../src/story-route";
 import {siteRequest} from "../src/site-graph";
 import {preparedObservation} from "../src/story-director";
+import {inspectionProof} from "../src/story-round";
+import {characterNarrationName} from "../src/story-narration";
+import {writtenClue} from "../src/story-puzzles";
 
 test("either narrated lead permits another hero to inspect the ladder, never an offstage or distant lead",async()=>{
   const entry=PREPARED_ADVENTURES.find(e=>e.id==="ready-missing-christmas-star")!;
@@ -34,6 +37,91 @@ test("either narrated lead permits another hero to inspect the ladder, never an 
   }
 });
 
+test("a solo follow-up only proves the exact unlocked finding for its acting hero",async()=>{
+  const party=benchmarkParty(2,3,["fighter","rogue"]);
+  const witnesses=party.map(h=>h.playerId!);
+  for(const id of ["ready-missing-christmas-star","ready-gingerbread-uprising"]) {
+    const {plan}=await generateScenario(inputFor(PREPARED_ADVENTURES.find(e=>e.id===id)!,1));
+    const area=plan.areas[0],view={areaId:area.id,location:area.name,witnesses};
+    const source=area.observations!.find(o=>o.factId==="curiosity")!;
+    const look=area.observations!.find(o=>o.factId==="closer-look")!;
+    const text=look.commands![0],playerId=witnesses[1];
+    const round={party:true,actions:[{playerId,text,actionId:"inspect"}],results:[]};
+    assert.equal(inspectionProof(plan,view,emptyMemory(),round,party),undefined);
+    const memory=rememberScene(emptyMemory(),view,source.finding,{fact:source.finding},[],plan);
+    const proof=inspectionProof(plan,view,memory,round,party)!;
+    const quote=preparedObservation(plan,area.id,memory,text,characterNarrationName(party[1],party),"inspect",witnesses)!.text;
+    const entry={action:0,status:"resolved" as const,quote};
+    assert.ok(proof(entry,text,playerId));
+    assert.ok(!proof({...entry,quote:quote.replace(look.finding,source.finding)},text,playerId));
+    assert.ok(!proof(entry,text,witnesses[0]));
+    assert.ok(!proof(entry,`${text} and take it`,playerId));
+  }
+});
+
+test("a narrated inspection retires the party button without granting the unwritten part of the clue",async()=>{
+  for(const id of ["ready-missing-christmas-star","ready-gingerbread-uprising"]) {
+    const input=inputFor(PREPARED_ADVENTURES.find(e=>e.id===id)!,1);
+    const {play}=campaignLobby(input,await generateScenario(input));
+    const plan=play.plan!,area=plan.areas[0],obs=area.observations!;
+    const source=obs.find(o=>o.factId==="curiosity")!,look=obs.find(o=>o.factId==="closer-look")!;
+    const ask=obs.find(o=>o.factId==="follow-up")!;
+    const label=look.commands![0],view={areaId:area.id,location:area.name,witnesses:["a"]};
+    const memory=play.narrative=rememberScene(emptyMemory(),view,source.finding,{fact:source.finding},[],plan);
+    const menu=(suggestions=source.suggestions)=>{
+      const saved=structuredClone(play);
+      return explorationMenu(saved,["b"],graphChoices(saved,["b"],{playerId:null,question:"What next?",suggestions})).suggestions;
+    };
+    const action={actionId:"attempt",playerId:"a",location:area.name,witnesses:["a"],status:"resolved" as const,
+      intent:label,evidence:`Ada finds a silver mark on the ${look.subjects[0]}.`};
+    for(const change of [{intent:ask.commands![0]},{status:"interrupted" as const},{witnesses:[]},
+        {location:"Elsewhere"},{intent:`${label} and take it`}]) {
+      memory.actions=[{...action,...change}];
+      assert.ok(menu().includes(label),JSON.stringify(change));
+    }
+    for(const intent of [label,`Inspect the ${look.subjects[0].split(" ").at(-1)}`]) {
+      memory.actions=[{...action,intent}];
+      assert.ok(!menu().includes(label),intent);
+      assert.ok(!menu([label]).includes(label));
+      assert.ok(!menu([intent]).includes(intent));
+      assert.ok(menu().includes(ask.commands![0]));
+      assert.equal(observationGraph(area,memory,["b"]).hasFact("closer-look"),false);
+    }
+  }
+});
+
+test("another hero cannot rediscover the same group by dropping 'other' from the inspection",async()=>{
+  const input=inputFor(PREPARED_ADVENTURES.find(e=>e.id==="ready-missing-christmas-star")!,1);
+  const {play}=campaignLobby(input,await generateScenario(input));
+  const plan=play.plan!,area=plan.areas.find(a=>a.id==="trail")!;
+  play.progress!.currentAreaId=area.id;
+  const memory=emptyMemory();
+  play.narrative=memory;
+  const pots=area.observations!.find(o=>o.subjects.includes("chimney pots"))!;
+  for(const subject of ["chimney pots","signal flags"]) {
+    const label=`Inspect the ${subject}`,other=`Inspect the other ${subject}`;
+    pots.commands=[label];
+    pots.subjects=[subject];
+    const done={actionId:"first",intent:other,location:area.name,playerId:"a",witnesses:["a"],
+      status:"resolved" as const,evidence:`Ada inspects the other ${subject} and notices chalk markings.`};
+    const menu=()=>graphChoices(play,["b"],{playerId:null,question:"Next?",suggestions:[label,other,"Look around"]});
+    memory.actions=[done];
+    assert.deepEqual(menu().suggestions,["Look around"]);
+    assert.equal(observationGraph(area,memory,["b"]).heard(pots),false);
+    assert.match(preparedObservation(plan,area.id,memory,label,"Ben",undefined,["b"])!.text,/nothing new/);
+    memory.actions=[{...done,intent:label}];
+    assert.deepEqual(menu().suggestions,["Look around"]);
+    for(const intent of [`${other} and move them`,`Inspect the painted ${subject}`]) {
+      memory.actions=[{...done,intent}];
+      assert.ok(menu().suggestions.includes(label));
+    }
+    memory.actions=[done];
+    area.observations!.push({...pots,subjects:[`other ${subject}`],commands:[other]});
+    assert.ok(menu().suggestions.includes(label));
+    area.observations!.pop();
+  }
+});
+
 test("custom exploration binds one visible request and preserves conditions and risky choices",()=>{
   const options=[{action:"inspect" as const,text:"Inspect the brass hatch"},
     {action:"open" as const,text:"Open the brass hatch despite the trap"}];
@@ -48,6 +136,78 @@ function inputFor(entry:typeof PREPARED_ADVENTURES[number],hours:number,alternat
   return NewCampaignSchema.parse({preparedAdventure:entry.id,oneOffHours:hours,alternatePuzzles:alternate||undefined,
     levelRange:{min:3,max:3},partyRange:{min:entry.minPlayers,max:entry.maxPlayers},storyLanguage:entry.language});
 }
+
+test("unfinished opening choices survive a full menu, a different hero and a reload",async()=>{
+  for(const id of ["ready-missing-christmas-star","ready-gingerbread-uprising"]) {
+    const input=inputFor(PREPARED_ADVENTURES.find(e=>e.id===id)!,1);
+    const {play}=campaignLobby(input,await generateScenario(input));
+    const plan=play.plan!,area=plan.areas[0],obs=area.observations!;
+    const source=obs.find(o=>o.factId==="first-inspection")!;
+    const view={areaId:area.id,location:area.name,witnesses:["a"]};
+    play.narrative=rememberScene(emptyMemory(),view,source.finding,{fact:source.finding},[],plan);
+    const exit=source.suggestions.find(s=>s.startsWith("Travel to "))!;
+    const prompt={playerId:null,question:"What now?",suggestions:[exit]};
+    const menu=explorationMenu(play,["b"],prompt);
+    assert.ok(menu.suggestions.length>4,JSON.stringify(menu.suggestions));
+    assert.equal(menu.suggestions.length,menu.suggestionChecks?.length);
+    for(const o of obs.slice(0,4)) assert.equal(menu.suggestions.includes(o.commands![0]),o!==source);
+    const hook=obs.find(o=>o.factId==="curiosity")!;
+    play.narrative=rememberScene(play.narrative,view,hook.finding,{fact:hook.finding},[],plan);
+    const next=explorationMenu(JSON.parse(JSON.stringify(play)),["b"],{...prompt,suggestions:hook.suggestions});
+    for(const label of menu.suggestions) assert.equal(next.suggestions.includes(label),label!==hook.commands![0],label);
+    assert.deepEqual(explorationMenu(play,["b"],next).suggestions,next.suggestions);
+    assert.deepEqual(explorationMenu(play,["b"],{...prompt,timed:true}).suggestions,[exit]);
+  }
+});
+
+test("a conversation retains the opening skill check and its roll; a completed check stays spent",async()=>{
+  for(const id of ["christmas-star","remembered-glass"]) {
+    const input=inputFor(PREPARED_ADVENTURES.find(e=>e.id===id)!,1);
+    const {play}=campaignLobby(input,await generateScenario(input));
+    const area=play.plan!.areas[0],intro=area.observations!.find(o=>o.publicIntroduction)!;
+    const label=play.openingDecision!.suggestions[1];
+    const view={areaId:area.id,location:area.name,witnesses:["a"]};
+    play.narrative=rememberScene(emptyMemory(),view,intro.finding,{fact:intro.finding},[],play.plan);
+    const menu=()=>explorationMenu(play,["b"],{playerId:null,question:"What next?",suggestions:intro.suggestions});
+    const options=menu();
+    const i=options.suggestions.indexOf(label);
+    assert.ok(i>=0,JSON.stringify(options.suggestions));
+    assert.equal(options.suggestionChecks?.[i]?.skill,play.openingDecision!.suggestionChecks![1]?.skill);
+    const full=[...intro.suggestions.filter(s=>s!==label),label];
+    while(full.length<MAX_DECISION_CHOICES) full.push(`Listen at window ${full.length}`);
+    const checked=explorationMenu(play,["b"],{playerId:null,question:"What next?",suggestions:full});
+    assert.deepEqual(checked.suggestions,full);
+    assert.deepEqual(checked.suggestionChecks?.[full.indexOf(label)],options.suggestionChecks![i]);
+    const saved=structuredClone(play);
+    saved.session.status="active";
+    saved.session.decision={id:"restored",partyPlayerIds:["b"],answers:[],playerId:null,question:"What next?",suggestions:full};
+    restoreExplorationMenu(saved,["b"]);
+    assert.deepEqual(saved.session.decision.suggestions,full);
+    assert.deepEqual(saved.session.decision.suggestionChecks,checked.suggestionChecks);
+    play.narrative.actions=[{actionId:"attempt",playerId:"a",intent:label,location:area.name,status:"failure"}];
+    assert.ok(!menu().suggestions.includes(label));
+  }
+});
+
+test("unread sources stay available to the next hero until read or the device is settled",async()=>{
+  const input=inputFor(PREPARED_ADVENTURES.find(e=>e.id==="ready-missing-christmas-star")!,1);
+  const {play}=campaignLobby(input,await generateScenario(input));
+  const plan=play.plan!,puzzle=plan.preparation!.puzzles[0];
+  const area=plan.areas.find(a=>a.id===puzzle.areaId)!;
+  play.progress!.currentAreaId=area.id;
+  const [first,second]=puzzle.writtenSources!.map(s=>`Read the ${s}`);
+  const menu=()=>explorationMenu(play,["b"],{playerId:null,question:"What next?",suggestions:["Inspect the controls"]}).suggestions;
+  assert.ok(!menu().includes(first) && !menu().includes(second));
+  play.narrative=rememberScene(emptyMemory(),{location:area.name,areaId:area.id,witnesses:["a"]},
+    puzzle.context!,{fact:puzzle.context!},[],plan);
+  assert.ok(menu().includes(first) && menu().includes(second));
+  const quote=writtenClue(puzzle,first,"Ada")!.finding;
+  play.narrative=rememberScene(emptyMemory(),{location:area.name,areaId:area.id,witnesses:["a"]},quote,
+    {puzzle:{kind:"clue",index:0,quote}},[],plan);
+  assert.ok(!menu().includes(first) && menu().includes(second));
+  play.narrative.mechanisms=[{index:0,outcome:"solved",progress:"The way opens."}];
+  assert.ok(!menu().includes(second));
+});
 
 test("backtracking preserves knowledge, rejects stale travel and never advances a skipped objective",async t=>{
   const party=benchmarkParty(2,3,["fighter","rogue"]);

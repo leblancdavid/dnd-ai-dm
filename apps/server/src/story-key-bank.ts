@@ -13,8 +13,21 @@ function distinct({target,other,third}:z.infer<typeof labels>,ctx:z.RefinementCt
     ctx.addIssue({code:"custom",message:"Give the three circuits distinct non-positional names."});
 }
 export const circuitLabels=labels.superRefine(distinct);
+// Functions travel with the names, never with their hidden physical positions.
+const use=z.string().trim().min(5).max(40).regex(/^[a-z][a-z ’'-]+$/)
+  .describe("Short verb phrase for this label, e.g. opens the mill sluice");
+const controlUses=z.object({target:use,other:use,third:use,
+  problem:z.string().trim().min(10).max(90).describe("Public sentence explaining why the labels can no longer be matched to positions.")})
+  .superRefine((value,ctx)=>{
+    if(new Set([value.target,value.other,value.third]).size!==3)
+      ctx.addIssue({code:"custom",message:"Give each control a different ordinary job."});
+    if(Object.values(value).some(text=>/\b(left|middle|right|first|second|third|last|centre|center)\b/i.test(text)))
+      ctx.addIssue({code:"custom",message:"Keep positions out of the public explanation."});
+  });
+export type ControlUses=z.infer<typeof controlUses>;
 export const keyBankDraft = z.object({
   device:z.enum(["keys","sockets","echoes","crossing"]).optional(),
+  controlUses:controlUses.optional(),
   crossingSurface:z.enum(["shale","tiles"]).optional().describe("Only for crossing: loose shale outdoors or tiled paths with shutters indoors."),
   sources:z.enum(["workshop","testimony","survey","correspondence"]).optional(),
   reasoning:z.enum(["adjacency","elimination","testimony","sequence","matching","experiment","allocation","traces"]).optional(),
@@ -39,6 +52,20 @@ export function validatedBank(proposal:z.infer<typeof proposedBank>,edit?:z.infe
     seen.add(value);
   }
   return keyBankDraft.parse(seed);
+}
+
+export function liveBank(proposal:z.infer<typeof proposedBank>,edit?:z.infer<typeof circuitLabels>) {
+  const seed=validatedBank(proposal,edit);
+  if((!seed.device || seed.device==="keys" || seed.device==="sockets") && !seed.controlUses)
+    throw new SyntaxError(`Explain ${seed.title} with controlUses: give target, other and third different everyday jobs and problem the reason the labels are unreadable.`);
+  return seed;
+}
+
+export function explainControls(seed:Pick<z.infer<typeof keyBankDraft>,"target"|"other"|"third"|"controlUses">) {
+  const uses=seed.controlUses;
+  if(!uses) return;
+  return (["target","other","third"] as const).slice().sort((a,b)=>seed[a].localeCompare(seed[b]))
+    .map(key=>`${seed[key][0].toUpperCase()}${seed[key].slice(1)} ${uses[key]}.`).join(" ");
 }
 
 const positions = ["left","middle","right"];
@@ -104,6 +131,8 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>, practice=false
   }[sources];
   const writtenSources=[one,two];
   const pair=`A ${one==="plaque" ? "brass plaque" : one} and a ${two}`;
+  const jobs=explainControls(seed);
+  const context=jobs && `${seed.controlUses!.problem} ${jobs} The ${one} and ${two} may help.`;
   const evidence=(a:string,b:string)=>`The ${one} says ${a}. The ${two} says ${b}. Both clues are available without a roll.`;
   const [a,b,c] = permutations[hash[0]%6];
   if (seed.device==="echoes") return echoPuzzle(seed,[a,b,c],!!(hash[1]%2));
@@ -211,12 +240,12 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>, practice=false
     const select = `Place the peg in the ${answer} socket`;
     const previews = ["blue","amber","green"] as const;
     const backup = (at:number)=>({at,action:bypass,effect:"bypass" as const,response:cost});
-    return {areaId,title,clues,writtenSources,fallback:`${bypass}. ${cost}`,
-      setup:`${pair} flank a loose peg and a handle. Three sockets run left to right. The peg selects a socket. Pulling the handle activates it. Backup: ${bypass}. The price: ${cost}`,
+    return {areaId,title,clues,writtenSources,...(context && {context}),fallback:`${bypass}. ${cost}`,
+      setup:`${pair} flank a loose peg and a handle. Three sockets run left to right. One peg fits all three. It connects the handle to one mechanism at a time. Backup: ${bypass}. The price: ${cost}`,
       solution:`${sockets(deduction)} ${select}, then pull the handle.`,
       hints:{notice:`Read both the ${one} and the ${two}.`,compare:sockets(compare)},
       mechanics:{socketBoard:{reset:"free",commit:"handle",previews:[...previews],...(!practice && {wrongCommit:"lock" as const})},
-        orientation:`To ${purpose.replace(/[.!]$/,"")}, find the ${target} socket. ${positionsBrief} Place the peg to preview a light on the glass strip. Lift to reset. Read both clues before pulling the handle. ${practice ? "Wrong pulls allow retries." : "Wrong pulls lock until bypass."}`,
+        orientation:`To ${purpose.replace(/[.!]$/,"")}, find the ${target} socket. ${positionsBrief} One peg fits all three. Place the peg to preview a light on the glass strip. Lift to reset. Pull the handle to commit. ${practice ? "Retries are free." : "Wrong pulls jam it."}`,
         rule:practice ? "Resting the peg previews its channel’s color. A wrong commitment opens the demonstration for that channel and can be reset freely." :
           "The light identifies only the position. Lift the peg freely before pulling. A wrong pull locks the peg and handle until bypass.",
         misconception:"The colors distinguish positions, not their functions.",partialFeedback:"Lift the peg to clear the selection.",
@@ -234,7 +263,7 @@ export function compileKeyBank(seed:z.infer<typeof keyBankDraft>, practice=false
   const orientation = `To ${purpose.replace(/[.!]$/,"")}, press the ${target} key. ${positionsBrief} Test a key safely to feel its spring. A wrong press locks all keys and pins until bypass. Read the ${one} and ${two}.`;
   const clues = evidence(plaque,book);
   const step = `Press the ${answer} key`;
-  return {areaId,title,setup,clues,writtenSources,
+  return {areaId,title,setup,clues,writtenSources,...(context && {context}),
     solution:`${deduction} ${step}.`,
     fallback:`${bypass}. ${cost}`,
     hints:{notice:`Check both the ${one} and the ${two}.`,compare},
@@ -267,7 +296,9 @@ export function alternateEvidence(seed:z.infer<typeof keyBankDraft>, current:Ret
   if(seed.device==="echoes") return {...seed,reasoning:seed.reasoning==="sequence" ? "testimony" as const : "sequence" as const};
   for (const reasoning of ["adjacency","testimony","sequence","traces","elimination"] as const) {
     for (const [other,third] of [[seed.other,seed.third],[seed.third,seed.other]]) {
-      const next={...seed,reasoning,other,third};
+      const uses=seed.controlUses;
+      const next={...seed,reasoning,other,third,...(uses && other!==seed.other &&
+        {controlUses:{...uses,other:uses.third,third:uses.other}})};
       const candidate=compileKeyBank(next);
       if (layout(current)===layout(candidate) && current.clues!==candidate.clues &&
           current.hints?.compare!==candidate.hints?.compare) return next;

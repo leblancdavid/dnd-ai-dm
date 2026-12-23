@@ -509,6 +509,8 @@ function hasValidLinks(archive: Archive): boolean {
     return false;
   }
   const companions=decision?.rotation?.travelDestination ? decision.rotation.followerIds : decision?.travelFollowers;
+  if(decision?.rotation?.battle && decision.rotation.followerIds.some(id=>!playersById.get(id)?.characterId ||
+      decision.scene && !archive.play?.session.partyScenes?.some(s=>s.location===decision.scene && s.playerIds.includes(id)))) return false;
   if (decision && companions?.length && (archive.play?.session.decisionLeaderLimit!=="individual" ||
       companions.some(id=>!playersById.get(id)?.characterId || decision.scene &&
         !archive.play?.session.partyScenes?.some(s=>s.location===decision.scene && s.playerIds.includes(id))))) return false;
@@ -2575,6 +2577,7 @@ export function importCampaign(input: unknown) {
                 answers: decision.answers.map((answer) => ({ ...answer, playerId: playerIds.get(answer.playerId)! })),
                 rotation: decision.rotation && {
                   travelDestination:decision.rotation.travelDestination,
+                  battle:decision.rotation.battle,
                   followerIds: decision.rotation.followerIds.map((id) => playerIds.get(id)!),
                   choices: decision.rotation.choices.map(remapFollower),
                 },

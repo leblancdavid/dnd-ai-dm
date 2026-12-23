@@ -62,6 +62,10 @@ export function controlVocabulary(puzzle:Puzzle) {
     if (move.effect === "bypass") continue;
     const label = command(move.action);
     const aliases = new Set([label]);
+    if(/^press (left|middle|right) tab$/.test(label)) {
+      for(const verb of ["push","press"]) for(const noun of ["tab","brass tab"])
+        aliases.add(`${verb} ${label.split(" ")[1]} ${noun}`);
+    }
     if(pegSelector && /^select (left|middle|right) socket$/.test(label) && !move.at) {
       for(const verb of ["put peg in","place peg in","insert peg into"])
         aliases.add(label.replace("select",verb));
@@ -201,7 +205,7 @@ export function socketDecision(puzzle:Puzzle,setting?:string,repeated=false) {
       !m.moves.some(move=>move.at===1 && command(move.action)==="lift peg" && move.effect==="test" && !move.locksUntilBypass) ||
       !sides.every(side=>m.moves!.some(move=>!move.locksUntilBypass && socketPreview(puzzle,move.action)?.position===side))) return;
   if (!setting) return {
-    question:`Which socket fits the clues for ${target}: left, middle or right? You can place the peg and pull the handle in one turn, or just preview the light.`,
+    question:`Which socket do you think is ${target}? Placing the peg is safe. The handle locks in your choice.`,
     suggestions:sides.map(side=>`Place the peg in the ${side} socket`),
   };
   const current=socketPreview(puzzle,setting);
@@ -216,7 +220,12 @@ export function socketDecision(puzzle:Puzzle,setting?:string,repeated=false) {
 // instructions when the offered inspection can actually recover them.
 export function readingInspection(puzzle:Puzzle,multiple=false) {
   const m=puzzle.mechanics;
-  if(!puzzle.writtenSources || !m?.orientation || !(m.socketBoard || m.keyBank)) return;
+  if(!puzzle.writtenSources || !m?.orientation) return;
+  if(!m.socketBoard && !m.keyBank) {
+    if(tabChoices(puzzle) && puzzle.context) return {suggestion:"Examine the tabs",question:"How does the lid open?"};
+    if(multiple || !puzzle.context || !inspectControls(puzzle,"Examine the controls","Reader")?.includes(m.orientation)) return;
+    return {suggestion:"Examine the controls",question:"How does the lock work?"};
+  }
   const subject=m.socketBoard ? "sockets and handle" : "spring keys";
   const suggestion=multiple ? `Inspect the ${subject}` : "Examine the controls";
   if(!inspectControls(puzzle,suggestion,"Reader")?.includes(m.orientation)) return;
@@ -225,6 +234,7 @@ export function readingInspection(puzzle:Puzzle,multiple=false) {
 
 export function puzzleQuestion(puzzle:Puzzle,step=0) {
   const m=puzzle.mechanics;
+  if(!step && tabChoices(puzzle)) return "Which tab releases the lid?";
   if (m?.keyBank && !step)
     return "Which key do you choose: left, middle or right? Say “test” for a light touch or “press” to commit.";
   if (m?.socketBoard?.reset==="free")
@@ -429,6 +439,11 @@ export function crossingDecision(puzzle:Puzzle) {
   return {question:"You can test the footing safely. Following a path is your one chance. A wrong turn blocks all three. Which path leads to your goal?",suggestions};
 }
 
+function tabChoices(puzzle:Puzzle) {
+  const actions=sides.map(side=>`Press the ${side} tab`);
+  return lockingChoices(puzzle,actions,0) ? actions : undefined;
+}
+
 function lockingChoices(puzzle:Puzzle,actions:string[],step:number) {
   const moves=puzzle.mechanics?.moves?.filter(m=>m.at===step && actions.includes(m.action)) ?? [];
   return moves.length===3 && new Set(moves.map(m=>m.action)).size===3 &&
@@ -440,6 +455,8 @@ function lockingChoices(puzzle:Puzzle,actions:string[],step:number) {
 // Use physical order throughout, independent of the solution and move order.
 export function clueDecision(puzzle:Puzzle,step=0) {
   if (puzzle.writtenSources?.length!==2 || step<0 || step>1) return;
+  const tabs=!step && tabChoices(puzzle);
+  if(tabs) return {question:"Which tab releases the lid? Leave the two holding the glass alone.",suggestions:[...tabs,"Compare the clues"]};
   const choice=!step && (socketDecision(puzzle) ?? crossingDecision(puzzle));
   if (choice) return {...choice,suggestions:[...choice.suggestions,"Compare the clues"]};
   const keys=puzzle.mechanics?.keyBank && !step;
@@ -1158,6 +1175,15 @@ export function inspectControls(puzzle:Puzzle,intent:string,actor:string,setting
   const request = command(intent);
   const {orientation,rule,moves} = puzzle.mechanics ?? {};
   if (!orientation || !rule || !moves) return;
+  if(!setting && tabChoices(puzzle) && /^(inspect|examine|study|check) (?:brass )?(tabs|controls)$/.test(request)) {
+    const line=`${actor} examines the tabs. ${orientation}`;
+    if(line.length<=400) return line;
+  }
+  if(!setting && puzzle.context && !puzzle.mechanics?.keyBank && !puzzle.mechanics?.socketBoard &&
+      /^(inspect|examine) controls$/.test(request) && clueDecision(puzzle)) {
+    const line=`${actor} examines the controls. ${orientation}`;
+    if(line.length<=400) return line;
+  }
   if (bankSide(puzzle) && /^(inspect|examine|study|check) (?:controls|keys|spring keys|backup|manual bypass)$/.test(request)) {
     const locked = lockedKeys(puzzle,setting);
     const line = locked || /(?:backup|bypass)$/.test(request) ?
@@ -1884,7 +1910,8 @@ export function preparedPassage(puzzle:Puzzle,event:Event,actor:string):string|u
       if(line.length<=400 && puzzleActionEvidence(puzzle,event,actor,line)) return line;
     }
     if (tap?.effect==="test" && tap.attempt && tap.response===event.quote &&
-        (/^test (?:(low|middle|high) (bell|gong)|(left|middle|right) (path|key))$/.test(command(tap.action)) && !tap.locksUntilBypass ||
+        (/^(test|press) (left|middle|right) tab$/.test(command(tap.action)) && tabChoices(puzzle) ||
+         /^test (?:(low|middle|high) (bell|gong)|(left|middle|right) (path|key))$/.test(command(tap.action)) && !tap.locksUntilBypass ||
          tap.locksUntilBypass && /^(?:ring (low|middle|high) bell|strike (low|middle|high) gong|follow (left|middle|right) path)$/.test(command(tap.action)))) {
       const line=`${actor} ${tap.attempt} ${event.quote}`;
       if (line.length<=400 && puzzleActionEvidence(puzzle,event,actor,line)) return line;
@@ -2044,7 +2071,7 @@ export function puzzleActionEvidence(puzzle:Puzzle,event:Event,actor:string,quot
       return command(action.replace(/^(follow|test)s /,"$1 "))===command(operation.action);
     if (operation && /^(?:ring|strike|test) (?:low|middle|high) (?:bell|gong)$/.test(command(operation.action)))
       return selected(operation.action,action.replace(/^(ring|strike|test)s /,"$1 "),puzzle);
-    if (operation && /^(?:press|test) (?:left|middle|right) key$/.test(command(operation.action)))
+    if (operation && /^(?:press|test) (?:left|middle|right) (?:key|tab)$/.test(command(operation.action)))
       return selected(operation.action,action.replace(/^presses /,"press ").replace(/^tests /,"test "),puzzle);
     if (target) return selected(operation!.action,action.replace(/^pull(?:s|ed) /,"pull "),puzzle);
     if (operation && terms(operation.action).length === 1)

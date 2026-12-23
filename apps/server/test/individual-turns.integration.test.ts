@@ -34,6 +34,7 @@ test("individual exploration keeps one rotation, consent and private preparation
   const [from,to]=first.plan!.areas;
   assert.deepEqual(first.play.session.decision?.playerIds,[a]);
   const travel=`Travel to ${to.name}`;
+  await api("PATCH","/api/table/story-detail",host.token,{storyDetail:"rich"});
   await api("POST","/api/table/decisions",host.token,{playerId:null,question:"Which way?",suggestions:[travel,"Listen"]});
   const prompt=async()=> (await read()).play.session.decision!;
   const answer=async(id:string,input:object,status=202)=>api("POST",`/api/table/decisions/${(await prompt()).id}/answer`,tokens.get(id),input,status);
@@ -72,12 +73,22 @@ test("individual exploration keeps one rotation, consent and private preparation
   copied.suggestions[0]="Look outside";
   assert.equal(preparedAnswer(preview,saved,actor),undefined,"a new option at the same index cannot replace a queued choice");
   copied.suggestions[0]="Listen";
+  copied.suggestionChecks=[{skill:"perception",dc:12,reason:"Distinguish the bells"},null];
+  assert.equal(preparedAnswer(preview,saved,actor),undefined,"a new check requires confirmation");
+  const checked=previewTurn("checked",saved,actor,copied,[travel]);
+  assert.deepEqual(checked.options.map(o=>o.check?.skill),["perception"]);
+  checked.input={kind:"suggestion",index:0};
+  copied.suggestionChecks[0]!.dc++;
+  assert.equal(preparedAnswer(checked,saved,actor),undefined,"a changed check invalidates the preview");
+  delete copied.suggestionChecks;
   preview.location="A different room";
   assert.equal(preparedAnswer(preview,saved,actor),undefined);
   await follow(turn.id,b,null);
   assert.deepEqual((await prompt()).rotation?.waitingFollowerIds,[d]);
   await api("POST",`/api/table/decisions/${turn.id}/pass`,host.token,{playerId:d});
   await follow(turn.id,d,a,409);
+  const atmosphere=saved.plan!.areas.find(area=>area.id===to.id)!.atmosphere!;
+  assert.ok(atmosphere && (await read()).messages.some(m=>m.content.includes(atmosphere.split(/(?<=[.!?])\s+/)[0])));
   assert.deepEqual((await prompt()).playerIds,[b]);
   assert.equal((await read(tokens.get(a))).play.progress.currentAreaId,to.id);
   assert.equal((await read(tokens.get(b))).play.progress.currentAreaId,from.id);
@@ -143,4 +154,94 @@ test("individual exploration keeps one rotation, consent and private preparation
   await new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual((await prompt()).playerIds,[c]);
   stream.abort();
+
+  await t.test("a confrontation waits for local heroes to join or run away",async()=>{
+    const {saveCampaignPlay}=await import("../src/db");
+    const {emptyMemory}=await import("../src/story-state");
+    const play=getCampaignPlay(host.state.campaign.id);
+    const plan=play.plan!;
+    const label=plan.mainStory.climax!.requiredBattle!.warning!.confront;
+    play.session.manualInitiative=true;
+    play.progress!.currentAreaId=plan.encounters[plan.mainStory.climax!.encounterIndex].areaId;
+    play.progress!.visitedAreaIds=plan.areas.map(a=>a.id);
+    play.narrative??=emptyMemory();
+    play.narrative.mechanisms=plan.preparation!.puzzles.map((p,index)=>({index,outcome:"solved",progress:p.mechanics!.proof!.result}));
+    saveCampaignPlay(host.state.campaign.id,play);
+    await api("POST","/api/table/decisions",host.token,{playerId:null,question:"Stand together?",suggestions:[label,"Step back"]});
+    const d=await prompt();
+    const leader=d.playerIds[0];
+    await answer(leader,{kind:"suggestion",index:0});
+    const pending=(await prompt()).rotation!;
+    assert.equal(pending.battle,true);
+    const [join,run,...rest]=pending.waitingFollowerIds;
+    assert.ok(join && run);
+    assert.equal((await read(tokens.get(join))).play.session.decision?.rotation?.battle,true);
+    await follow(d.id,leader,leader,403);
+    await follow(d.id,join,leader);
+    await follow(d.id,join,null,409);
+    const archive=await api<object>("GET","/api/table/export",host.token);
+    const restored=await api<SessionResponse>("POST","/api/campaigns/import",undefined,archive);
+    const invitation=restored.state.play.session.decision!.rotation!;
+    assert.equal(invitation.battle,true);
+    assert.equal(invitation.groups?.[0].memberIds.length,1);
+    for(const id of rest) await follow(d.id,id,leader);
+    assert.deepEqual((await prompt()).rotation?.waitingFollowerIds,[run]);
+    assert.ok(!(await read()).combat?.active);
+    await follow(d.id,run,null);
+    let after=await read();
+    for(let n=0;n<100 && after.turn.mode==="resolving";n++){
+      await new Promise(resolve=>setTimeout(resolve,20));
+      after=await read();
+    }
+    assert.ok(after.messages.some(m=>m.content.includes("joins the fight")));
+    assert.ok(after.messages.some(m=>m.content.includes("runs to safety")));
+    assert.ok(after.combat?.storyClimax,after.messages.at(-1)?.content);
+    assert.deepEqual(new Set(after.combat.combatants.filter(c=>c.kind==="pc").map(c=>c.id)),
+      new Set(after.characters.filter(h=>h.playerId!==run).map(h=>h.id)));
+  });
+
+  await t.test("individual travel publishes the puzzle introduction with the source choices",async()=>{
+    const table=await api<SessionResponse>("POST","/api/campaigns",undefined,{preparedAdventure:CHRISTMAS_ADVENTURES[0].id,
+      oneOffHours:2,levelRange:{min:3,max:3},storyLanguage:"children",decisionLeaderLimit:"individual"});
+    const hero=await api<SessionResponse>("POST","/api/join",undefined,{name:"Fay",code:table.state.campaign.joinCode});
+    await api("POST","/api/table/characters",hero.token,{name:"Fay",ancestry:"Human",className:"fighter"});
+    await api("PATCH","/api/table/session",table.token,{status:"active"});
+    const {plan,narrative}=getCampaignPlay(table.state.campaign.id);
+    const area=plan!.areas[1];
+    const {arrivalBrief}=await import("../src/turn-brief");
+    const {emptyMemory}=await import("../src/story-state");
+    const intro=arrivalBrief(plan!,narrative??emptyMemory(),area.id,[hero.state.me.id],true,new Set(),[]);
+    assert.ok(intro?.reminder);
+    await api("POST","/api/table/decisions",table.token,{playerId:null,question:"Which way?",suggestions:[`Travel to ${area.name}`]});
+    const id=(await read(hero.token)).play.session.decision!.id;
+    await api("POST",`/api/table/decisions/${id}/answer`,hero.token,{kind:"suggestion",index:0});
+    const arrived=await read(hero.token);
+    assert.ok(arrived.messages.some(m=>m.role==="assistant" && m.content.includes(intro.reminder)));
+    assert.ok(arrived.play.session.decision?.suggestions.some(label=>label.startsWith("Read the ")));
+  });
+
+  await t.test("a previous answer in a shared prompt does not enroll that hero in combat",async()=>{
+    const table=await api<SessionResponse>("POST","/api/campaigns",undefined,{setting:"A harbour",tone:"heroic"});
+    const seats:SessionResponse[]=[];
+    for(const name of ["Wren","Finn","Sol"]){
+      const seat=await api<SessionResponse>("POST","/api/join",undefined,{name,code:table.state.campaign.joinCode});
+      await api("POST","/api/table/characters",seat.token,{name,ancestry:"Human",className:"fighter"});
+      seats.push(seat);
+    }
+    await api("PATCH","/api/table/session",table.token,{status:"active"});
+    await api("POST","/api/table/decisions",table.token,{playerId:null,question:"At the pier?",
+      suggestions:["Confront the opposition","Look for cover"]});
+    const current=async()=> (await read(table.token)).play.session.decision!;
+    const id=(await current()).id;
+    const url=`/api/table/decisions/${id}`;
+    const [first,second,third]=seats;
+    await api("POST",`${url}/answer`,first.token,{kind:"suggestion",index:1});
+    await api("POST",`${url}/answer`,second.token,{kind:"suggestion",index:0});
+    const pending=await current();
+    assert.deepEqual(pending.rotation?.groups?.[0].leaderIds,[second.state.me.id]);
+    assert.deepEqual(new Set(pending.rotation?.waitingFollowerIds),new Set([first.state.me.id,third.state.me.id]));
+    await api("POST",`${url}/follow`,third.token,{leaderId:first.state.me.id},400);
+    await api("POST",`${url}/follow`,first.token,{leaderId:null},202);
+    assert.deepEqual((await current()).rotation?.waitingFollowerIds,[third.state.me.id]);
+  });
 });

@@ -1,7 +1,7 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { advanceDevelopments } from "./story-state";
 import { journalGraph } from "./story-graph";
-import {includeOpeningLeads} from "./adventures/opening-leads";
+import {includePreparedDetails} from "./adventures/opening-leads";
 import {restoreExplorationMenu} from "./story-journey";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
@@ -421,7 +421,7 @@ export function getCampaignPlay(id: string): CampaignPlay {
     play.session = CampaignSessionSchema.parse(play.session);
   }
   if(play.plan?.prepared) {
-    includeOpeningLeads(play.plan.prepared.id,play.plan);
+    includePreparedDetails(play.plan.prepared.id,play.plan);
     const d=play.session.decision;
     if(d?.suggestions.length)
       restoreExplorationMenu(play,[...d.partyPlayerIds,...d.rotation?.followerIds??[]]);

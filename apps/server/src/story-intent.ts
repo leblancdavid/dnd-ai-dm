@@ -717,7 +717,8 @@ export function inspectionResult(intent: string, quote: string): boolean {
       if(look.kind==="search" && new RegExp(`^${look.first} (?:lies?|rests?|glitters?|sparkles?|is scattered) (?:near|by|beside|under) ${look.place}$`,"u").test(detail)) return true;
     }
   }
-  const target = command(intent).replace(/ (?:more )?(?:closely|carefully)$/,"").replace(/^look for (?:marks|traces|stains|scratches|clues|signs of wear) on /,"inspect ")
+  const target = command(intent).replace(/^look (?:more )?(?:closely|carefully) at /,"look at ")
+    .replace(/ (?:more )?(?:closely|carefully)$/,"").replace(/^look for (?:marks|traces|stains|scratches|clues|signs of wear) on /,"inspect ")
     .replace(/^\w+ (?:at |under |inside |over |around )?/,"").split(/ (?:for|with|and|to|before|beside|next to) /)[0];
   const subject = words(target).at(-1);
   const evidence = command(quote);

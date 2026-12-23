@@ -12,7 +12,8 @@ test("preview an unpublished harbor story through production preparation without
     assert.equal(plan.prepared,undefined);
     const context=puzzleContext(plan,plan.preparation!.puzzles.length-1)!;
     assert.ok(context.includes(harbor.story.screen));
-    assert.ok(plan.areas.at(-1)!.description.includes(context));
+    assert.ok(!plan.areas.at(-1)!.description.includes(context));
+    assert.ok(plan.areas.at(-1)!.observations?.some(o=>o.finding===context));
     assert.ok(!context.includes(harbor.story.truth));
     assert.equal(plan.nearby?.flatMap(room=>room.details).length,4*hours);
     assert.ok(plan.nearby!.filter(room=>room.cache?.trap).length>=hours+1);

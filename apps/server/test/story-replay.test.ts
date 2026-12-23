@@ -787,7 +787,8 @@ test("mixed information turns use only pre-turn knowledge and preserve each disc
   const read="Read the landing sign";
   for (const texts of [[inspect,ask],[ask,inspect],[ask,read]]) {
     assert.equal(attempt(texts),undefined);
-    assert.equal(attempt(texts,[view.witnesses[0]]),undefined);
+    if(texts.includes(read)) assert.equal(attempt(texts,[view.witnesses[0]])?.callbacks[0].quote,reply.finding);
+    else assert.equal(attempt(texts,[view.witnesses[0]]),undefined);
   }
   for (const texts of [[ask,read],[read,ask]]) {
     const result=attempt(texts,view.witnesses)!;
@@ -926,7 +927,7 @@ test("counterfactuals cannot invert checks, force conflicting actions or claim t
   }
 });
 
-test("save boundaries preserve private discoveries, irreversible costs, and individual withdrawal rights",()=>{
+test("save boundaries preserve discovery attribution, irreversible costs, and individual withdrawal rights",()=>{
   const restore=(title:string)=>{
     const t=snapshot(title).before;
     return CampaignPlaySchema.shape.narrative.parse(JSON.parse(JSON.stringify(commitTurn(t,assessTurn(t).accepted))))!;

@@ -127,8 +127,9 @@ test("roof choices follow the current area, including unvisited rooms from older
   const party=benchmarkParty(2,3,["fighter"]);
   d.partyPlayerIds=party.map(h=>h.playerId!);
   assert.deepEqual(nearbyMenu(play,d)!.options.map(o=>o.action),["look"]);
-  assert.match(introduceSite(play,"start",d.partyPlayerIds,party)!,/biscuit/);
-  assert.equal(introduceSite(play,"start",d.partyPlayerIds,party),undefined);
+  const hook=play.plan!.areas[0].observations!.find(o=>o.factId==="curiosity")!;
+  assert.equal(introduceSite(play,"start",d.partyPlayerIds,party,"Examine the iron hook",hook.finding),undefined);
+  assert.ok(!play.progress!.nearby?.length);
   play.progress!.currentAreaId="trail";
   play.progress!.visitedAreaIds.push("trail");
   assert.deepEqual(nearbyMenu(play,d)!.options.map(o=>o.action),["look"]);
@@ -136,11 +137,68 @@ test("roof choices follow the current area, including unvisited rooms from older
   room.cache={...caches[1],rank:1};
   room.details=[{subject:"paper village",finding:"A paper house."}];
   const {round,resume}=nearbyRound(play,{...d,answers:[{playerId:d.partyPlayerIds[0],input:{kind:"explore",action:"look"}}]},party);
-  assert.match(resolveNearby(play,resume,round,party).text,/chimney cover/);
-  const roof=nearbyMenu(play,d)!;
-  assert.equal(roof.options.find(o=>o.action==="search")?.text,"Follow the soot trail along the roof");
-  assert.doesNotMatch(JSON.stringify(roof),/hamper|village|biscuit|trap|Leave the/);
+  const description=resolveNearby(play,resume,round,party).text;
+  assert.match(description,/soot on the roof tiles/);
+  assert.doesNotMatch(description,/mirror|chimney cover|hamper|paper village/);
+  const roof=nearbyMenu(play,d);
+  assert.ok(!roof?.options.some(o=>o.action==="search"));
   assert.deepEqual(nearbyMenu(CampaignPlaySchema.parse(play),d),roof);
+});
+
+test("only a linked local finding introduces a single object, without spending Look around",async()=>{
+  for(const preparedAdventure of ["ready-reindeer-on-strike","ready-snow-globe-heist"]){
+    const input=NewCampaignSchema.parse({preparedAdventure,oneOffHours:1,levelRange:{min:3,max:3},storyLanguage:"children"});
+    const {play}=campaignLobby(input,await generateScenario(input));
+    play.session.status="active";
+    delete play.pendingOpening;
+    const party=benchmarkParty(2,3,["fighter"]),seats=party.map(h=>h.playerId!);
+    const area=play.plan!.areas[0],cache=play.plan!.nearby![0].cache!;
+    const link=cache.glimpse!;
+    const source=area.observations!.find(o=>o.factId===link.afterFact)!;
+    const inspect=(intent=source.commands![0],fact=source.finding)=>introduceSite(play,area.id,seats,party,intent,fact);
+    assert.equal(inspect("Inspect the door"),undefined);
+    assert.equal(inspect(undefined,"The light is poor."),undefined);
+    assert.ok(!play.progress!.nearby?.length);
+    assert.equal(inspect(),link.line);
+    assert.equal(inspect(),undefined);
+    const saved=CampaignPlaySchema.parse(play);
+    const recall=siteRecall(saved,area.id);
+    assert.ok(recall && "object" in recall && recall.object===cache.subject);
+    assert.deepEqual(saved.progress!.nearby![0].seen,[]);
+    const d:PlayerDecision={playerId:null,id:"main",partyPlayerIds:seats,question:"What now?",answers:[],suggestions:[]};
+    const options=nearbyMenu(saved,d)!.options.map(o=>o.action);
+    assert.ok(options.includes("open") && options.includes("look"));
+    const {round,resume}=nearbyRound(saved,{...d,answers:[{playerId:seats[0],input:{kind:"explore",action:"look"}}]},party);
+    const {text}=resolveNearby(saved,resume,round,party);
+    assert.ok(!text.includes(link.line) && !text.includes(cache.warning));
+  }
+});
+
+test("a final lock keeps unrelated searches out of the scene but preserves an unfinished discovery",async()=>{
+  for(const preparedAdventure of ["ready-missing-christmas-star","ready-midnight-sleigh-express"]){
+    const input=NewCampaignSchema.parse({preparedAdventure,oneOffHours:1,levelRange:{min:3,max:3},storyLanguage:"children"});
+    const {play}=campaignLobby(input,await generateScenario(input));
+    play.session.status="active";
+    delete play.pendingOpening;
+    const party=benchmarkParty(2,3,["fighter"]);
+    const seats=party.map(h=>h.playerId!);
+    const d:PlayerDecision={playerId:null,id:"main",partyPlayerIds:seats,question:"What now?",answers:[],suggestions:[]};
+    const areaId=play.progress!.currentAreaId=play.plan!.preparation!.puzzles.at(-1)!.areaId;
+    play.progress!.visitedAreaIds.push(areaId);
+    assert.equal(nearbyMenu(play,d),undefined);
+    assert.equal(introduceSite(play,areaId,seats,party,"Inspect the controls","A screen."),undefined);
+    assert.ok(!play.progress!.nearby?.length);
+    // A player already submitted a survey before the save was upgraded.
+    const room=play.plan!.nearby!.find(r=>r.areaId===areaId)!;
+    if(!room.cache) room.cache={subject:"old case",warning:"A case stands open a crack.",inside:"Spare springs."};
+    const {resume,round}=nearbyRound(play,{...d,answers:[{playerId:seats[0],input:{kind:"explore",action:"look"}}]},party);
+    resolveNearby(play,resume,round,party);
+    const restored=CampaignPlaySchema.parse(play);
+    const actions=nearbyMenu(restored,d)!.options.map(o=>o.action);
+    assert.ok(actions.includes("open") && actions.includes("inspect") && !actions.includes("look"));
+    restored.progress!.nearby![0].status="opened";
+    assert.equal(nearbyMenu(restored,d),undefined);
+  }
 });
 
 test("a survey points to local puzzle evidence and reveals one observation per visit",async()=>{
@@ -166,7 +224,12 @@ test("a survey points to local puzzle evidence and reveals one observation per v
   assert.ok(!first.includes(puzzle.solution));
   const second=survey();
   assert.ok(second.includes(room.details[1].finding));
+  assert.ok(room.details[1].reaction && second.includes(room.details[1].reaction));
   assert.ok(!second.includes(room.cache!.warning));
+  play.session.storyDetail="concise";
+  const third=survey();
+  assert.ok(third.includes(room.details[2].finding));
+  assert.ok(!third.includes(room.details[2].reaction!));
 });
 
 test("a failed inspection describes the visible obstacle and only offers a remaining lead",async()=>{
@@ -309,8 +372,8 @@ test("optional hazard policies carry damage into the real finale and preserve th
   const risky=Array.from({length:10},(_,i)=>run("reckless",i));
   assert.ok(risky.some(r=>r.traps!.damage>0));
   for(const r of risky){
-    assert.equal(r.traps?.triggered,4);
-    assert.equal(r.traps!.savesPassed+r.traps!.savesFailed,4);
+    assert.equal(r.traps?.triggered,3);
+    assert.equal(r.traps!.savesPassed+r.traps!.savesFailed,3);
     assert.equal(party[0].maxHp-r.finale!.startingHp[0],r.traps!.damage);
   }
   assert.ok(party.every(h=>h.hp===h.maxHp));

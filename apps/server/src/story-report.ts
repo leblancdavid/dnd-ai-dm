@@ -305,7 +305,8 @@ function verifiedTrace(data:z.infer<typeof trace>|undefined,run:z.infer<typeof s
           o.quote!==missionReceipt(m.goal,m.result) : !!o) return;
       } else if(r.objective || r.rescues) return;
       if(!same(r.exchanges,expectedBattle)) return;
-      if(brief) expectedBattle.unshift(brief);
+      // Older journals spoke the combat panel instructions before the fight.
+      if(brief && data[i+1]?.speech?.content===brief) expectedBattle.unshift(brief);
       if(r.objective) expectedBattle.push(r.objective.quote);
       if (battle || start.encounters?.[encounter]!==r.encounterIndex ||
           !r.rounds || !r.seatId || !r.fight || data[i-1]?.player?.kind!=="fight" ||

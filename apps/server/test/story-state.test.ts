@@ -1440,7 +1440,7 @@ test("returning to a puzzle recaps only public evidence shared by the current li
   assert.equal(puzzleReturn(plan,dialogue,view,new Set(),lines),undefined);
   assert.equal(puzzleReturn(plan,dialogue,view,new Set(),[lines[0],{...publicReply,privateTo:["a"]}]),undefined);
   assert.equal(puzzleReturn(plan,both,view,new Set([0]),lines),undefined);
-  assert.equal(puzzleReturn(plan,both,{...view,witnesses:["a","c"]},new Set(),lines),undefined);
+  assert.deepEqual(puzzleReturn(plan,both,{...view,witnesses:["a","c"]},new Set(),lines),recap);
   assert.equal(puzzleReturn(plan,both,view,new Set(),[lines[0],{...lines[1],privateTo:["a","b"]}]),undefined);
   assert.equal(puzzleReturn(plan,both,view,new Set(),[lines[0],{...lines[1],narration:[`In a dream, ${witness}`]}]),undefined);
   both.puzzles[0].clues.push(witness);
@@ -1466,6 +1466,11 @@ test("obstacle guidance requires public evidence and a reachable prerequisite", 
   const heard = (witnesses:string[]) => rememberScene(memory,{areaId:p.areaId,location:place.name,witnesses},
     "The controls are here.",{puzzle:{index:0,kind:"clue",quote:"The controls are here."}},[],plan);
   assert.equal(ask(heard(["a"])),undefined);
+  const reunited=heard(["a"]);
+  reunited.scenes[0].witnesses=["a","b"];
+  assert.equal(ask(reunited)?.suggestions[0],`Return to ${place.name}`);
+  reunited.puzzles[0].witnesses=[];
+  assert.equal(ask(reunited),undefined);
   assert.equal(ask(heard(view.witnesses))?.suggestions[0],`Return to ${place.name}`);
   battle.opposition = "Dren will not let anyone touch the shutter.";
   plan.npcs[0] = {...plan.npcs[0],name:"Dren Smith",role:"Keeper",areaId:"bell"};
@@ -1509,7 +1514,7 @@ test("the next clue depends on what the whole audience heard", () => {
   assert.equal(writtenClue(p,"Look under the ledger and pocket the note.","Ada"),undefined);
   assert.doesNotMatch(result.quote,/first/);
   const prior = rememberScene(memory,{...view,witnesses:["a"]},result.quote,{puzzle:{index:0,kind:"clue",quote:ledger}},[],plan);
-  assert.equal(puzzleLead(plan,0,prior,view)?.suggestion,"Read the ledger");
+  assert.equal(puzzleLead(plan,0,prior,view)?.suggestion,"Read the note");
   assert.equal(puzzleLead(plan,0,prior,view,ledger)?.suggestion,"Read the note");
   assert.equal(puzzleLead(plan,0,prior,{...view,witnesses:["a"]},note),undefined);
   p.clues = `The ledger says the three sockets serve the village, garden, and waste channels, one each, but does not assign individual sockets. ${note} Both sources are freely accessible.`;
@@ -2862,14 +2867,14 @@ test("a prepared observation is local, single use and invalidated by a change to
   assert.equal(repeat.prompt.suggestions[0],"Read the landing sign");
   assert.ok(!("fact" in repeat.prompt.story));
   assert.equal(checkStoryUpdate(repeat.prompt.story,repeat.text,plan,seen,view,[],[],[inspect]),null);
-  assert.equal(preparedObservation(plan,"inn",seen,inspect,"Ada",undefined,["a","b"]),undefined);
+  assert.deepEqual(preparedObservation(plan,"inn",seen,inspect,"Ada",undefined,["a","b"]),repeat);
   const ask = "Ask Mara who changes the panes";
-  assert.equal(preparedObservation(plan,"inn",seen,ask,"Ada",undefined,["a","b"]),undefined);
+  assert.match(preparedObservation(plan,"inn",seen,ask,"Ada",undefined,["a","b"])!.text,/I change the panes/);
   const answer = preparedObservation(plan,"inn",seen,ask,"Ada",undefined,["a"])!;
   assert.match(answer.text,/I change the panes/);
   assert.equal(checkStoryUpdate(answer.prompt.story,answer.text,plan,seen,view,[],[],[ask]),null);
   assert.match(preparedObservation(plan, "inn", seen, "Recall the lamp", "Ada", undefined, ["a"])!.text,/grooves/);
-  assert.equal(preparedObservation(plan, "inn", seen, "Recall the lamp", "Ada", undefined, ["a","b"]), undefined);
+  assert.match(preparedObservation(plan, "inn", seen, "Recall the lamp", "Ada", undefined, ["b"])!.text,/grooves/);
   assert.ok(preparedObservation(plan, "inn", memory, "Read the landing sign", "Ada"));
   assert.equal(preparedObservation(plan, "inn", seen, "Study the lamp", "Ada"), undefined);
   assert.equal(preparedObservation(plan, "marsh", memory, inspect, "Ada"), undefined);
@@ -3156,10 +3161,12 @@ test("long campaigns retain superseded facts and outstanding promises without ex
   const saved = CampaignPlaySchema.parse(JSON.parse(JSON.stringify(play)));
   assert.ok(superseded(saved.narrative, "Level 0."));
   assert.ok(!superseded(saved.narrative, "Level 299."));
-  assert.doesNotMatch(storyReminder(saved, "host", true, ["a","b"]).join(" "), /Secret vault|Level|token/);
+  const reminder=storyReminder(saved, "host", true, ["a","b"]).join(" ");
+  assert.doesNotMatch(reminder, /Secret vault|Level 0\./);
+  assert.match(reminder,/Found token 299/);
   const packet = directorBrief(plan, saved.narrative, { location: "Inn", witnesses: ["b"] }, [], false);
   assert.equal(packet.currentFacts?.length, 10);
-  assert.doesNotMatch(JSON.stringify(packet), /Level 299/);
+  assert.match(JSON.stringify(packet), /Level 299/);
   const recall = directorBrief(plan, saved.narrative, { location: "Inn", witnesses: ["b"] }, [], false, "Inspect item3");
   assert.equal(recall.currentFacts?.[0].quote, "Found token 3.");
 });
@@ -3176,7 +3183,7 @@ test("branch consequences persist once; personal opportunities and hypotheses re
   const seen = rememberScene(memory, { ...view, areaId: "bell", location: "Bell" }, effect);
   assert.deepEqual(seen.world?.find(f => f.quote === effect)?.witnesses, ["b"]);
   assert.deepEqual(seen.ledger?.find(e => e.quote === effect)?.witnesses, ["b"]);
-  assert.doesNotMatch(JSON.stringify(directorBrief(plan, seen, { ...view, areaId: "bell", witnesses: ["a"] }, [], true)), /warns the workers/);
+  assert.match(JSON.stringify(directorBrief(plan, seen, { ...view, areaId: "bell", witnesses: ["a"] }, [], true)), /warns the workers/);
   const next = rememberScene(memory, view, "Ben suspects the priest.", { deduction: "Ben suspects the priest." });
   const party = [{ playerId:"b", name:"Ben", hp:1, profile:{ background:"Sailor" } }] as Character[];
   assert.equal(directorBrief(plan, next, view, party, false).invitation?.background, "Sailor");
@@ -3569,6 +3576,24 @@ test("a move requires a local mechanism, matching player selection and prepared 
   assert.match(puzzlePlanError(prepared)!, /evidence/);
 });
 
+test("a returning player hears the last valid public clue after a change",()=>{
+  const {play,plan,progress}=fixture();
+  const areaId=plan.preparation!.puzzles[0].areaId;
+  progress.currentAreaId=areaId;
+  const view={areaId,location:plan.areas.find(a=>a.id===areaId)!.name,witnesses:["a"]};
+  const first="The chart shows two channels.",old="The tide is high.";
+  for(const quote of [first,old]) play.narrative=rememberScene(play.narrative,view,quote,
+    {puzzle:{index:0,kind:"clue",quote}},[],plan);
+  const state=play.narrative!;
+  currentFact(state,"tide",old,["a"]);
+  currentFact(state,"tide","The tide recedes.",[]);
+  const reminder=()=>storyReminder(play,"b",false);
+  assert.ok(reminder().includes(first));
+  assert.ok(!reminder().includes(old));
+  state.puzzles[0].witnesses=[];
+  assert.ok(!reminder().includes(first));
+});
+
 test("a reminder reads a fact once when the latest passage extends it", () => {
   const { play, plan } = fixture();
   const view = { location: plan.areas[0].name, witnesses: ["a"] };
@@ -3892,14 +3917,15 @@ test("a released companion follows only on the witnessed, agreed leg after reloa
   assert.equal(returning.status,"resolved");
 });
 
-test("earlier answers and terms respect the audience at reunion",()=>{
+test("the party shares narrated answers without transferring a hero's personal commitments",()=>{
   const {memory}=fixture();
   memory.actions=[{actionId:"ask",playerId:"a",location:"Harbor",intent:"Ask about missing cargo",
     evidence:"The captain reports missing cargo.",status:"resolved",witnesses:["a"]},
     {actionId:"promise",playerId:"a",location:"Harbor",intent:"Promise to return the map",
       evidence:"Ada promises to return the map.",status:"resolved",witnesses:["a"]}];
   assert.equal(recalledAnswers(memory,"Inn",["a"],"Tell Ben about missing cargo").length,1);
-  assert.deepEqual(recalledAnswers(memory,"Inn",["a","b"],"Tell Ben about missing cargo"),[]);
+  assert.deepEqual(recalledAnswers(memory,"Inn",["a","b"],"Tell Ben about missing cargo"),
+    [{location:"Harbor",topic:"",answer:"The captain reports missing cargo."}]);
   assert.equal(witnessedTerms(memory,["a"])?.exchanges.length,1);
   assert.equal(witnessedTerms(memory,["a","b"]),undefined);
 });
@@ -4028,7 +4054,7 @@ test("a station's witnessed source is distinct from an unconfirmed entry in it",
   const denial="Ada finds no confirmed journal among the station materials.";
   assert.match(check(denial)!,/already read/);
   assert.equal(check("Ada finds no confirmed journal entry about flooding."),null);
-  assert.equal(check(denial,["a","b"]),null);
+  assert.match(check(denial,["a","b"])!,/already read/);
   assert.equal(check(denial.replace("journal","plaque")),null);
 });
 

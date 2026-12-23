@@ -3,6 +3,29 @@
 See [How the server resolves a story turn](story-turns.md) for the runtime
 boundaries and how to turn a live failure into a regression test.
 
+## Offline narrative benchmark
+
+From `apps/server`, run:
+
+```powershell
+node --import tsx --test --test-reporter=spec test/narrative.test.ts
+$env:GUIDED_NEARBY='1'
+node --import tsx --test --test-reporter=spec test/suggestion-route.integration.test.ts
+Remove-Item Env:GUIDED_NEARBY
+```
+
+The first command compares Hollybrook with an unpublished harbor fixture
+across four durations and two arrangements. It counts accepted opening
+actions from independent fresh starts, graph states, stranded states and
+distinct ending results. Any stranded state or ending result copied into
+an earlier passage fails the check. The second command follows published
+multiplayer suggestions, including optional exploration. A site with only
+scenery can run out of details without ever offering a container.
+
+These tests measure fixed plans and scripted provider responses. Assess
+originality, comprehension and generation reliability separately on unseen
+briefs with human readers and the live evaluation below.
+
 ## Prepared graph checks
 
 From `apps/server` in PowerShell, with no persistent game server needed:
@@ -18,10 +41,19 @@ node --import tsx --test --test-reporter=spec test/suggestion-route.integration.
 locks, resets, solves and bypasses. Reverse traversal from confrontation
 states tests whether each reachable state has a way forward. The review
 covered 74 plans (both arrangements for 36 flexible variants and two
-standalone stories), 8,404 states, 16,080 transitions and 773 reachable
+standalone stories), 8,404 states, 16,080 transitions and 781 reachable
 observation instances. No modeled state was stranded. This abstraction
 assumes a winnable fight and treats reversible tests as self-loops. It does
 not enumerate combinations of character resources or free-form actions.
+
+The party discovery and expanded menu run covered 246 rows, including
+12 standalone routes, 216 flexible victories and 18 expected refusals.
+It checked 13,397 choices with zero blocked or spent authored observations,
+1,145/1,145 cited discoveries and 3,946/3,946 consistent checkpoints.
+`nearby.integration.test.ts` also submits an inspection beyond the first
+four buttons on an older save. `story-graph.test.ts` checks that the next
+hero keeps the other available leads. These checks cover authored choices;
+free-form suggestions still need live playtesting.
 
 The guided API run before and after the graph changes gave identical
 results on 246 rows excluding plan hashes. All 12 standalone routes and
@@ -1626,7 +1658,9 @@ not whether the adjudication was fair. The full matrix test in
 Compare `metrics.byDifficulty[].fullSuccessRate` with `victoryTarget` for
 adventures with rescue missions over representative parties and fresh seeds.
 The targets are Story 95–100%, Standard 80–90% and Challenging 65–80%.
-`rescueStarts` includes unfinished attempts with an announced mission.
+`rescueStarts` includes unfinished attempts with a recorded mission.
+Simulation transcripts put the deadline in `combatPanel`. Judge the spoken
+warning by whether players can tell what is in danger and why.
 `fullAdventureSuccesses` requires a verified completed ending and a won
 finale with a matching full rescue receipt. No recorded mission starts
 means a null rate. Evaluation version 22 uses roster-specific deadlines

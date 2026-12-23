@@ -12,8 +12,8 @@ import { fallbackChoices, informationRound, inspectionProof, proofFor } from "./
 import { blockedStations, moveCargo, travelObstacle } from "./story-route";
 import { emptyMemory, guidedRecovery, openAction, publicReadingMemory, settledPuzzles, superseded, waitingRequest, witnessTravel } from "./story-state";
 import { arrivalBrief } from "./turn-brief";
-import { writtenClue } from "./story-puzzles";
-import { guardedMenu } from "./story-options";
+import { clueDecision, readingInspection, socketDecision, writtenClue } from "./story-puzzles";
+import { compileOptions, guardedMenu } from "./story-options";
 import {observationGraph} from "./story-graph";
 
 type Intent={playerId:string;text:string;plannedCheck?:unknown;operation?:unknown};
@@ -206,31 +206,44 @@ export function sceneRecovery(play:CampaignPlay,party:Character[]):RequestDecisi
   return {playerId:null,scene:here.location,question:`What do you do next at ${here.location}?`,...options};
 }
 
-function investigationLeads(play:CampaignPlay,seats:string[]) {
+function investigationLeads(play:CampaignPlay,seats:string[],areaId=play.progress?.currentAreaId) {
   const {plan,narrative:memory}=play;
-  const area=plan?.areas.find(a=>a.id===play.progress?.currentAreaId);
+  const area=plan?.areas.find(a=>a.id===areaId);
   if (!plan || !area || !memory || !seats.length) return;
   const graph=observationGraph(area,memory,seats);
   const options=new Map<string,NonNullable<RequestDecisionInput["suggestionChecks"]>[number]>();
   const observations=area.observations ?? [];
+  const opening=area.id===plan.openingAreaId ? play.openingDecision : undefined;
+  const published=new Set([...opening?.suggestions??[],...observations.flatMap(o=>graph.heard(o)?o.suggestions:[])]);
+  for(const {closeStudy} of observations) {
+    if(!closeStudy) continue;
+    const label=`Investigate the ${closeStudy.subject}`;
+    if(typeof graph.target(label)==="string" && graph.state(label)==="available" && !authoredCheck(plan,area.id,label))
+      options.set(label,{skill:"investigation",dc:12,reason:`Look for finer details on the ${closeStudy.subject}.`});
+  }
   for(const o of observations) {
     const label=o.commands?.[0];
-    if (!label || !o.requires || !graph.unlocked(o) || graph.heard(o) ||
+    if (!label || !o.requires || !graph.unlocked(o) || graph.spent(o) ||
         !["inspect","ask","read"].includes(o.kind ?? "inspect") || authoredCheck(plan,area.id,label)) continue;
     if (preparedObservation(plan,area.id,memory,label,"Scout",undefined,seats)) options.set(label,null);
   }
   for(const milestone of plan.mainStory.milestones) for(const task of milestone.skillChallenges ?? []) {
     const label=task.commands?.[0];
-    if (!label || task.check.skill!=="perception" || authoredCheck(plan,area.id,label)!==task ||
-        !(task.requiresFact ? graph.hasFact(task.requiresFact) :
-          observations.some(o=>task.trigger.startsWith(o.finding) && graph.heard(o))) ||
-        memory.actions?.some(a=>a.location===area.name && a.intent===label)) continue;
+    if (!label || authoredCheck(plan,area.id,label)!==task) continue;
+    const offered=published.has(label) || task.check.skill==="perception" &&
+      (task.requiresFact ? graph.hasFact(task.requiresFact) :
+        observations.some(o=>task.trigger.startsWith(o.finding) && graph.heard(o)));
+    if(!offered || task.requiresFact && !graph.hasFact(task.requiresFact) ||
+        memory.actions?.some(a=>a.location===area.name && ["success","failure","resolved"].includes(a.status) &&
+          (a.intent===label || authoredCheck(plan,area.id,a.intent)===task)) ||
+        memory.ledger?.some(e=>e.areaId===area.id && e.kind==="branch" &&
+          plan.preparation?.branches?.some(b=>b.areaId===area.id && b.subject===e.subject && b.commands.includes(label)))) continue;
     options.set(label,task.check);
   }
   for(const o of observations) {
     const label=o.commands?.[0];
-    if (!label || o.requires || graph.heard(o) || !(o.onArrival ||
-        area.id===plan.openingAreaId && (play.openingDecision?.suggestions.includes(label) || o.publicIntroduction)) ||
+    if (!label || o.requires || graph.spent(o) || !(o.onArrival || published.has(label) ||
+        area.id===plan.openingAreaId && o.publicIntroduction) ||
         authoredCheck(plan,area.id,label)) continue;
     if (preparedObservation(plan,area.id,memory,label,"Scout",undefined,seats)) options.set(label,null);
   }
@@ -250,10 +263,11 @@ export function guidedRetryMenu(play:CampaignPlay,seats:string[],input:RequestDe
   return {...input,question:retry.question,suggestions:retry.suggestions,suggestionChecks:retry.suggestionChecks};
 }
 
-export function explorationMenu(play:CampaignPlay,seats:string[],input:RequestDecisionInput):RequestDecisionInput {
+export function explorationMenu(play:CampaignPlay,seats:string[],input:RequestDecisionInput,
+  onExploration?:()=>void):RequestDecisionInput {
   if (input.playerId) return guidedRetryMenu(play,seats,input);
   const {plan,narrative,progress}=play;
-  if (!plan?.prepared || !progress || input.playerId!==null ||
+  if (!plan || !progress || input.playerId!==null ||
       input.responders || input.suggestionAudiences || input.timed || input.timeLimitSeconds ||
       !input.suggestions.length || narrative?.actions?.some(openAction)) return input;
   const groups=play.session.partyScenes;
@@ -263,41 +277,93 @@ export function explorationMenu(play:CampaignPlay,seats:string[],input:RequestDe
   if (!area || narrative?.finale || narrative?.scenes.some(s=>s.location===area.name && s.danger)) return input;
   const local=scene?.playerIds??seats;
   const memory=narrative??emptyMemory();
+  const graph=observationGraph(area,memory,local);
   const settled=settledPuzzles(memory,progress);
   const blocked=blockedStations(plan,memory,settled);
   const stations=plan.preparation?.puzzles.flatMap((p,index)=>p.areaId===area.id && !settled.has(index) &&
     !blocked.has(index) ? [{p,index}] : [])??[];
   const station=stations.length===1 ? stations[0] : undefined;
+  const overview=station?.p.context && area.observations?.find(o=>o.onArrival && o.kind==="inspect" && o.finding===station.p.context);
+  if(!plan.prepared && !overview) return input;
   const sources=station?.p.writtenSources??[];
   const exit=(label:string)=>plan.routes.some(r=>r.from===area.id && r.partyTravelMinutes && r.publicArrival &&
     plan.areas.some(to=>to.id===r.to && partyTravelCommand(label,to.name)) && !travelObstacle(plan,area.id,r.to,memory,settled));
   // Only expand free exploration. A commitment, an exclusive device move
   // or a timed response must not be transformed into an ordinary group turn.
-  if(!(input.suggestions.length===1 && exit(input.suggestions[0])) &&
-      !input.suggestions.some(label=>area.observations?.some(o=>o.commands?.includes(label)) ||
-        sources.some(s=>label===`Read the ${s}`))) return input;
-  const options=investigationLeads({...play,narrative:memory,progress:{...progress,currentAreaId:area.id}},local);
+  const freeChoice=input.suggestions.every(label=>exit(label) ||
+    ["Look around","Listen carefully","Review our goal","Discuss the next step","Examine the result",
+      "Compare the clues","Inspect the controls","Examine the controls","Examine the tabs","Ask for a hint"].includes(label));
+  if(!freeChoice &&
+      !input.suggestions.some(label=>graph.target(label) ||
+        sources.some(s=>label===`Read the ${s}`) || authoredCheck(plan,area.id,label)?.requiresFact)) return input;
+  const options=investigationLeads({...play,narrative:memory},local,area.id);
   if(!options) return input;
-  if(station) for(const source of sources) {
+  onExploration?.();
+  const clues=memory.puzzles.flatMap(p=>p.index===station?.index && p.witnesses.length ?
+    p.clues.filter(line=>!superseded(memory,line)) : []);
+  const device=memory.mechanisms?.find(m=>m.index===station?.index);
+  const introduced=!overview || graph.heard(overview) || clues.length>0 || !!device;
+  const read=new Set<string>();
+  if(station && introduced && !device?.locked) for(const source of sources) {
     const label=`Read the ${source}`;
     const reading=writtenClue(station.p,label,"Reader");
     if(!reading || authoredCheck(plan,area.id,label) || superseded(memory,reading.finding)) continue;
-    const read=memory.puzzles.some(p=>p.index===station.index && p.witnesses.length &&
-      p.clues.some(line=>line.includes(reading.finding) && !superseded(memory,line)));
-    if(!read) options.set(label,null);
+    if(clues.some(line=>line.includes(reading.finding))) read.add(label);
+    else options.set(label,null);
   }
   // A route remains available once a published discovery has offered it.
   // A split group may only rejoin via the route validated by its own turn.
-  const graph=observationGraph(area,memory,local);
-  if(!scene) for(const o of area.observations??[]) if(graph.heard(o))
-    for(const label of o.suggestions) if(exit(label) && !input.suggestions.some(exit)) options.set(label,null);
-  if (!options?.size) return input;
+  if(!scene) {
+    const routes=[...area.id===plan.openingAreaId ? play.openingDecision?.suggestions??[] : [],
+      ...area.observations?.flatMap(o=>graph.heard(o)?o.suggestions:[])??[]];
+    for(const label of routes) if(exit(label) && !plan.areas.some(to=>partyTravelCommand(label,to.name) &&
+        input.suggestions.some(s=>partyTravelCommand(s,to.name)))) options.set(label,null);
+  }
+  // Derive the next physical actions from witnessed controls and the
+  // current setting, even after a detour to a conversation or a note.
+  if(station && sources.length===2 && !device?.locked && !device?.outcome &&
+      !input.suggestionChecks?.some(Boolean) && !input.suggestions.some(exit)) {
+    const {p}=station;
+    const inspect=readingInspection(p);
+    const orientation=p.mechanics?.orientation;
+    const oriented=orientation && clues.some(line=>line.includes(orientation));
+    const readings=sources.map(s=>`Read the ${s}`);
+    const unread=readings.filter(label=>options.has(label));
+    const choice=device?.setting && p.mechanics?.socketBoard ? socketDecision(p,device.setting) :
+      clueDecision(p,device?.completedSteps);
+    const familiar=input.suggestions.every(label=>readings.includes(label) || graph.target(label) ||
+      ["Discuss the next step","Compare the clues","Ask for a hint","Inspect the controls","Examine the controls","Examine the tabs",
+        `Read the ${sources.join(" and the ")}`].includes(label));
+    if(choice && (freeChoice || familiar) && ![...options.values()].some(Boolean) &&
+        (!device || device.witnesses?.length && !superseded(memory,device.progress))) {
+      const ready=oriented || device || !inspect && read.size===2;
+      const moves=ready ? choice.suggestions.filter(s=>s!=="Compare the clues") : [];
+      const controls=introduced && !ready && inspect && orientation && !superseded(memory,orientation) ? [inspect.suggestion] : [];
+      const extra=[...options.keys()].filter(s=>!readings.includes(s) && !(overview && graph.spent(overview) && overview.commands?.includes(s)));
+      const labels=[...new Set([...moves,...controls,...unread,...(read.size===2?["Compare the clues"]:[]),...extra])];
+      if("id" in input) {
+        for(const label of labels) options.set(label,null);
+      } else if(labels.length) {
+        const suggestions=labels.slice(0,MAX_DECISION_CHOICES);
+        const question=ready ? choice.question : !introduced ? input.question :
+          unread.length ? "What do you examine next?" : "How does the lock work?";
+        return {...input,question,suggestions,suggestionChecks:suggestions.map(()=>null)};
+      }
+    }
+  }
+  if (!options.size) return input;
   const suggestions=[...input.suggestions],checks=[...input.suggestionChecks ?? suggestions.map(()=>null)];
+  const targets=suggestions.map(graph.target);
   for(const [label,check] of options) {
-    if (suggestions.length>=MAX_DECISION_CHOICES) break;
-    if (suggestions.includes(label) || area.observations?.some(o=>o.commands?.includes(label) &&
-        o.commands.some(c=>suggestions.includes(c)))) continue;
+    const target=graph.target(label);
+    const existing=target ? targets.indexOf(target) : suggestions.indexOf(label);
+    if(existing>=0) {
+      if(check && !checks[existing]) checks[existing]=check;
+      continue;
+    }
+    if (suggestions.length>=MAX_DECISION_CHOICES) continue;
     suggestions.push(label);
+    targets.push(target);
     checks.push(check);
   }
   return {...input,suggestions,suggestionChecks:checks};
@@ -307,13 +373,23 @@ export function explorationMenu(play:CampaignPlay,seats:string[],input:RequestDe
 // suggestions. Append only: older clients still submit the same index.
 export function restoreExplorationMenu(play:CampaignPlay,seats:string[]) {
   const d=play.session.decision;
-  if(!play.plan?.prepared || !d || d.playerId!==null || d.answers.length || d.skillCheck ||
+  if(!play.plan?.prepared || !play.progress || !d || d.playerId!==null || d.answers.length || d.skillCheck ||
       d.timer || d.targeted || d.operations || d.nearbyReturn || d.suggestionAudiences ||
       d.rotation?.choices.length || play.session.status!=="active") return;
   const menu=explorationMenu(play,seats,d);
-  if(menu.suggestions.length>d.suggestions.length) {
+  if(menu.suggestions.length>d.suggestions.length ||
+      menu.suggestionChecks?.some((check,i)=>check && !d.suggestionChecks?.[i])) {
+    const previousLength=d.suggestions.length;
     d.suggestions=menu.suggestions;
     d.suggestionChecks=menu.suggestionChecks;
+    const here=play.progress.currentAreaId;
+    if(here && previousLength<d.suggestions.length && !play.session.partyScenes?.length &&
+        (!d.rotation || play.session.disruptiveActions==="guided")) {
+      const operations=compileOptions({plan:play.plan,here,memory:play.narrative,party:[],
+        settled:settledPuzzles(play.narrative??emptyMemory(),play.progress)},d)
+        ?.map((o,i)=>i>=previousLength && o?.kind==="device" ? o : null);
+      if(operations?.some(Boolean)) d.operations=operations;
+    }
   }
 }
 
@@ -394,7 +470,7 @@ export function arrivalLeads(play:CampaignPlay,areaId:string,seats:string[]) {
   const graph=observationGraph(area,memory,seats);
   return (area.observations??[]).flatMap(o=>{
     const label=o.commands?.[0];
-    if (!label || !o.onArrival || o.requires || graph.heard(o) || !(o.publicReply || ["inspect","read"].includes(o.kind??"inspect"))) return [];
+    if (!label || !o.onArrival || o.requires || graph.spent(o) || !(o.publicReply || ["inspect","read"].includes(o.kind??"inspect"))) return [];
     return preparedObservation(plan,areaId,memory,label,"Reader",undefined,seats) ? [label] : [];
   });
 }
@@ -408,6 +484,8 @@ export function firstArrival(play:CampaignPlay,seats:string[],recap:ReturnType<t
       play.session.partyScenes?.length) return;
   const memory=play.narrative ?? emptyMemory();
   if (memory.scenes.some(s=>s.location===area.name && s.danger)) return;
+  if(recap && "confrontation" in recap && recap.confrontation)
+    return {playerId:null,question:recap.question,suggestions:recap.confrontation,suggestionChecks:recap.confrontation.map(()=>null)};
   const settled=settledPuzzles(memory,progress),blocked=blockedStations(plan,memory,settled);
   const stations=plan.preparation?.puzzles.filter((p,i)=>p.areaId===area.id && !settled.has(i) && !blocked.has(i)) ?? [];
   // A generated device can have public sources even when the author hasn't
@@ -422,9 +500,12 @@ export function firstArrival(play:CampaignPlay,seats:string[],recap:ReturnType<t
   // Keep single readings for groups who split the investigation. Never
   // crowd an authored arrival action off the menu to add a shortcut.
   const pair=`Read the ${published.join(" and the ")}`;
-  const together=sources.length===2 && published.length===2 && leads.length<2 &&
+  const screen=recap && "publicSources" in recap && recap.publicSources && "screen" in recap.publicSources && recap.publicSources.screen;
+  const together=!plan.prepared && sources.length===2 && published.length===2 && (leads.length<2 || screen) &&
     !authoredCheck(plan,area.id,pair) && writtenClue(stations[0],pair,"Reader")?.second;
-  const suggestions=[...new Set([...(together ? [pair] : []),...sources,...leads])].slice(0,MAX_DECISION_CHOICES);
+  const inspect=screen && together && readingInspection(stations[0]);
+  const speakers=screen ? leads.filter(label=>area.observations?.some(o=>o.kind==="ask" && o.commands?.includes(label))) : [];
+  const suggestions=[...new Set([...speakers,...(together ? [pair] : []),...(inspect ? [inspect.suggestion] : []),...sources,...leads])].slice(0,MAX_DECISION_CHOICES);
   if (!suggestions.length) return guardedMenu({plan,here:area.id,memory,settled});
   return {playerId:null,question:recap?.question ?? `What do you investigate first at ${area.name}?`,
     suggestions,suggestionChecks:suggestions.map(()=>null)};

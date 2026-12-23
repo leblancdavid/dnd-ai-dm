@@ -4,8 +4,9 @@ import glass from "./adventures/remembered-glass";
 import star, { closeQuartersRosters } from "./adventures/christmas-star";
 import { CHRISTMAS_STORIES } from "@dnd/shared/campaign-templates";
 import { christmasTheme, stories } from "./adventures/christmas-stories";
+import { closingScenes, shortClosings } from "./adventures/closing-scenes";
 import {sceneSite} from "./adventures/scene-sites";
-import {includeOpeningLeads} from "./adventures/opening-leads";
+import {includePreparedDetails} from "./adventures/opening-leads";
 import { buildOneOff, savedArrangement, type AdventureStory, type AdventureTheme } from "./one-off-framework";
 
 type Brief=z.output<typeof NewCampaignSchema>;
@@ -105,6 +106,39 @@ export function preparedSource(plan:CampaignPlan) {
   }
 }
 
+// Keep longer dialogue on the server. A catalog ID alone cannot establish
+// that an imported plan still has the same choice and consequences.
+export function preparedClosingScene(plan:CampaignPlan,route:number,concise=false) {
+  const entry=preparedSource(plan)?.entry;
+  const objective=plan.mainStory.climax?.routes?.[route]?.objective;
+  if(!entry || !objective) return;
+  if("storyId" in entry) {
+    const story=stories[entry.storyId];
+    if(route===2 && story.handoffChoice && story.keepsake && !concise) {
+      const {choice:[id,price,result,after],command,scene}=story.handoffChoice;
+      const chosen=plan.mainStory.climax?.routes?.[route];
+      if(chosen?.requiresHandoff===story.keepsake.item && chosen.consequence===price &&
+          objective.condition===`lever-${id}` && objective.commands[0]===command &&
+          objective.result===result && objective.aftermath===after && plan.mainStory.conflict===story.truth &&
+          plan.npcs[0]?.name===story.witness[0] && plan.npcs[1]?.name===story.keeper[0]) return scene;
+    }
+    if(route!==0 && route!==1) return;
+    const [lever,price,result,aftermath]=story.choices[route];
+    if(plan.mainStory.climax?.routes?.[route]?.consequence===price &&
+        objective.condition===`lever-${lever}` && objective.result===result && objective.aftermath===aftermath &&
+        plan.mainStory.conflict===story.truth && plan.npcs[0]?.name===story.witness[0] && plan.npcs[1]?.name===story.keeper[0])
+      return (concise ? shortClosings : closingScenes)[entry.storyId]?.[route];
+  } else {
+    if(concise || (route!==0 && route!==1)) return;
+    const source=library[entry.id].scenario.blueprint;
+    const {objective:expected,consequence}=source.mainStory.climax.routes[route];
+    if(plan.mainStory.climax?.routes?.[route]?.consequence===consequence &&
+        objective.condition===expected.condition && objective.result===expected.result &&
+        objective.aftermath===expected.aftermath && plan.mainStory.conflict===source.mainStory.conflict &&
+        source.npcs.every((n,i)=>plan.npcs[i]?.name===n.name)) return closingScenes[entry.id][route];
+  }
+}
+
 // Saved editions may predate the public description of the screen.
 export function puzzleContext(plan:CampaignPlan,index:number) {
   const puzzle=plan.preparation?.puzzles[index];
@@ -135,7 +169,6 @@ function baseAdventure(input:Brief) {
   const source=definition(entry,input);
   const scenario=instantiate(source,input,"storyId" in entry);
   const b=scenario.blueprint;
-  includeOpeningLeads(id,b);
   const areas=b.areas.filter(a=>a.id!=="patrol");
   const offset="storyId" in entry ? stories[entry.storyId].explorationOffset??0 : entry.id==="christmas-star"?4:3;
   b.nearby=areas.map(({id,name},i)=>{
@@ -147,6 +180,7 @@ function baseAdventure(input:Brief) {
     }
     return room;
   });
+  includePreparedDetails(id,b);
   if (scenario.title!==entry.title) throw new Error("Prepared adventure title differs from its catalog entry.");
   return {scenario,settings:source.settings,moods:source.moods};
 }

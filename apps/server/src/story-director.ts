@@ -4,7 +4,7 @@ import {observationGraph} from "./story-graph";
 import { npcNames, npcPresence } from "./story-presence";
 import { characterNarrationName } from "./story-narration";
 import { actorMention, causalResult, command, completed, confirmsVerb, directRequest, inspectionKey, interpret, matchesAction as matches, objectiveCommand, surveyRequest, thwarted, witnessedResult, words } from "./story-intent";
-import { currentFact, decisionKey, openAction, superseded, unverifiedEnding } from "./story-state";
+import { currentFact, decisionKey, deliveredKeepsake, openAction, superseded, unverifiedEnding } from "./story-state";
 import { freeEvidence, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 import { gatheredShares, servingQuote, sharedServing } from "./story-operations";
 import { groupInspection, helpCommand } from "./moving-items";
@@ -147,7 +147,7 @@ export function readingFollowUps(plan:CampaignPlan,memory:NarrativeMemory|undefi
     if(!match || !o.subjects.some(s=>command(s)===match[2])) return [];
     const [,source,topic]=match;
     const reading=memory.actions?.find(a=>a.location===area.name && a.status==="resolved" &&
-      view.witnesses.every(id=>a.witnesses?.includes(id)) && a.evidence && !superseded(memory,a.evidence) &&
+      a.witnesses?.includes(a.playerId) && a.evidence && !superseded(memory,a.evidence) &&
       `${command(a.intent)} `.startsWith(`read ${source} `) &&
       ["read","reads"].some(verb=>` ${command(a.evidence!)} `.includes(` ${verb} ${source} `)) &&
       ` ${command(a.evidence)} `.includes(` ${source.split(" ").at(-1)} says ${topic} `));
@@ -194,10 +194,10 @@ export function publicAnswers(plan:CampaignPlan,memory:NarrativeMemory|undefined
 
 // An unmatched inspection label shouldn't discard a roster-correct warning.
 // A replacement must be playable here without a roll or a state change.
-export function confrontationMenu(plan:CampaignPlan,areaId:string,station:number,size:number,
-  memory:NarrativeMemory|undefined,audience:string[],actionId?:string,clock?:Parameters<typeof battleWarning>[5]) {
+export function confrontationMenu(plan:CampaignPlan,areaId:string,station:number|undefined,size:number,
+  memory:NarrativeMemory|undefined,audience:string[],actionId?:string) {
   return battleWarning(plan,areaId,station,size,text=>!!audience.length &&
-    !!preparedObservation(plan,areaId,memory,text,"Hero",actionId,audience),clock);
+    !!preparedObservation(plan,areaId,memory,text,"Hero",actionId,audience));
 }
 
 /** Prepared first observations and witnessed recalls. Changes and danger need adjudication. */
@@ -283,7 +283,7 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
       !memory?.ledger?.some(e=>e.areaId===areaId && ["branch","combat"].includes(e.kind))) {
     const visible=` ${command(area.description)} `;
     const options=area.observations?.flatMap(o=>{
-      if (o.requires || o.kind && !["inspect","read"].includes(o.kind)) return [];
+      if (o.requires || graph.spent(o) || o.kind && !["inspect","read"].includes(o.kind)) return [];
       const label=o.subjects.map(command).filter(s=>s && visible.includes(` ${s} `) &&
         !memory?.world?.some(f=>words(s).some(w=>words(f.subject).includes(w))) &&
         !memory?.custody?.some(c=>words(s).some(w=>words(c.item).includes(w)))).sort((a,b)=>b.length-a.length)[0];
@@ -354,7 +354,7 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
   // Rechecking a public, stable finding is not a fresh discovery or a new
   // chance to roll. Prefer a visible, unexamined lead over the old question.
   if (plan.length==="one-off" && !recall && ["inspect","read"].includes(kind) &&
-      graph.heard(choices[0]) && !memory?.finale &&
+      graph.spent(choices[0]) && !memory?.finale &&
       !memory?.ledger?.some(e=>e.areaId===areaId && ["branch","combat"].includes(e.kind)) &&
       !plan.preparation?.puzzles.some(p=>p.areaId===areaId) &&
       !plan.mainStory.milestones.some(m=>m.skillChallenges?.some(c=>matches(intent,[c.trigger,...c.commands ?? []]))) &&
@@ -364,7 +364,7 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
     const visible=` ${command(area.description)} `;
     const lead=area.observations?.flatMap(o=>{
       if (o.requires || !["inspect","read"].includes(o.kind ?? "inspect") || superseded(memory,o.finding) ||
-          graph.heard(o)) return [];
+          graph.spent(o)) return [];
       const name=o.subjects.find(s=>visible.includes(` ${command(s)} `) &&
         !memory?.world?.some(f=>words(f.subject).some(w=>words(s).includes(w))) &&
         !memory?.custody?.some(c=>words(c.item).some(w=>words(s).includes(w))));
@@ -405,7 +405,7 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
   if (text.length > 400) return;
   // Keep explicit re-inspections available, but stop prompting the whole
   // table to rediscover a lead every listener has already heard.
-  const spent=new Set(area.observations?.flatMap(o=>graph.heard(o)
+  const spent=new Set(area.observations?.flatMap(o=>graph.spent(o)
     ? o.commands?.map(command) ?? [] : []));
   const fresh=suggestions.filter(s=>!spent.has(command(s)));
   const options=fresh.length ? fresh : suggestions;
@@ -555,10 +555,10 @@ export function linkEffects(plan:CampaignPlan,memory:NarrativeMemory,round:Skill
 
 /** Only exact player commands with confirmed outcomes or explicit host directions can set a terminal condition. */
 export function achieved(plan: CampaignPlan | null, view: View, round: SkillCheckRound | undefined,
-  outcomes: StoryUpdate["outcomes"], host: string | undefined, battleReady: boolean, actors?: string[],revision?:number) {
+  outcomes: StoryUpdate["outcomes"], host: string | undefined, battleReady: boolean, actors?: string[],revision?:number,memory?:NarrativeMemory) {
   if (!plan || !battleReady || view.areaId !== climaxArea(plan)) return;
-  const choices = plan.mainStory.climax?.routes?.flatMap(({ objective }, route) => {
-    if (!objective) return [];
+  const choices = plan.mainStory.climax?.routes?.flatMap(({ objective,requiresHandoff }, route) => {
+    if (!objective || requiresHandoff && (!memory || !deliveredKeepsake(plan,memory,view.witnesses,requiresHandoff))) return [];
     const sources = round && outcomes?.filter(o => round.actions[o.action] &&
       completed(round, o.action, o.status) && (!actors || !!actors[o.action]) &&
       causalResult(round.actions[o.action].text, o.quote, objective,actors?.[o.action]));
@@ -569,7 +569,7 @@ export function achieved(plan: CampaignPlan | null, view: View, round: SkillChec
     const proof = action?.actionId && source && actor && revision !== undefined ?
       {actionId:action.actionId,playerId:action.playerId,actor,revision,intent:action.text,quote:source.quote,
         areaId:view.areaId ?? undefined,witnesses:[...view.witnesses]} : undefined;
-    if (proof && !proof.witnesses.includes(proof.playerId)) return [];
+    if (requiresHandoff && !proof || proof && !proof.witnesses.includes(proof.playerId)) return [];
     return [{ route, condition: objective.condition, ...(proof && {proof}) }];
   });
   if (choices?.length === 1) return choices[0];
@@ -655,9 +655,10 @@ export function direct(memory: NarrativeMemory, view: View, update: StoryUpdate,
   const moved = !!view.areaId && trail[0] !== view.areaId;
   const visible = (e:{witnesses:string[]}) => view.witnesses.every(id => e.witnesses.includes(id));
   const event = update.puzzle;
-  const known=(quote:string)=>before?.ledger?.some(e=>visible(e) && command(e.quote)===command(quote));
+  const known=(quote:string)=>before?.ledger?.some(e=>(e.kind==="discovery" ? e.witnesses.length : visible(e)) &&
+    command(e.quote)===command(quote));
   const gained = arrived && !trail.includes(view.areaId ?? "") || event && (["progress","solved","bypassed"].includes(event.kind) ||
-    event.kind === "clue" && !before?.puzzles.some(p => p.index === event.index && visible(p) && p.clues.includes(event.quote))) ||
+    event.kind === "clue" && !before?.puzzles.some(p => p.index === event.index && p.witnesses.length && p.clues.includes(event.quote))) ||
     update.callback && !before?.callbacks.some(c => visible(c) && c.npc === update.callback!.npc && command(c.quote)===command(update.callback!.quote)) ||
     update.fact && !known(update.fact) && !before?.scenes.some(s => visible(s) && s.facts.includes(update.fact!)) ||
     update.npcs?.some(n=>!before?.relationships?.some(r=>visible(r) && r.npc===n.npc && r.hero===n.hero &&
@@ -964,13 +965,14 @@ export function recalledAnswers(memory:NarrativeMemory|undefined,location:string
   const topic=terms(request);
   return (memory?.actions ?? []).flatMap(a=>{
     if (!a.evidence || !["resolved","success","denied"].includes(a.status) ||
-        !a.witnesses?.includes(a.playerId) || !seats.every(id=>a.witnesses!.includes(id)) ||
+        !a.witnesses?.includes(a.playerId) ||
         superseded(memory,a.evidence) || !/^(?:ask|talk|speak|tell|negotiate|discuss|offer|persuade)$/.test(interpret(a.intent).verb)) return [];
-    const subject=terms(a.intent);
-    const matches=[...terms(`${a.intent} ${a.evidence}`)].filter(w=>topic.has(w));
+    const prompt=seats.every(id=>a.witnesses!.includes(id)) ? a.intent : "";
+    const subject=terms(prompt);
+    const matches=[...terms(`${prompt} ${a.evidence}`)].filter(w=>topic.has(w));
     if (a.location!==location && matches.length<2) return [];
     const score=matches.reduce((n,w)=>n+(subject.has(w) ? 2 : 1),Number(a.location===location));
-    return [{score,location:a.location,topic:a.intent.slice(0,100),answer:a.evidence}];
+    return [{score,location:a.location,topic:prompt.slice(0,100),answer:a.evidence}];
   }).sort((a,b)=>b.score-a.score).filter((a,i,all)=>all.findIndex(b=>a.answer===b.answer)===i)
     .slice(0,3).map(({location,topic,answer})=>({location,topic,answer}));
 }
@@ -1003,16 +1005,16 @@ export function directorBrief(plan: CampaignPlan, memory: NarrativeMemory | unde
   const localSubjects = new Set(memory?.ledger?.filter(e => e.areaId === view.areaId && (shared(e) || !e.witnesses.length)).map(e => e.subject));
   const relevant = new Set(words(`${view.location} ${area?.description} ${area?.scene?.goal}`).filter(w => w.length > 4));
   const mentioned = new Set(words(submissions).filter(w => w.length > 2 && !/^(the|and|with|from|for|our|that|this)$/.test(w)));
-  const ranked = memory?.world?.filter(e => shared(e) || (!e.witnesses.length && localSubjects.has(e.subject))).map(e => ({
+  const ranked = memory?.world?.filter(e => e.witnesses.length || localSubjects.has(e.subject)).map(e => ({
     e, score: words(`${e.subject} ${e.quote}`).filter(w => relevant.has(w)).length +
       (words(e.subject).some(w => mentioned.has(w)) ? 10 : 0) +
       (localSubjects.has(e.subject) ? 5 : 0),
-  })).sort((a,b) => b.score - a.score).slice(0, 10).map(({ e }) => ({ subject: e.subject, quote: e.quote, known: shared(e) }));
+  })).sort((a,b) => b.score - a.score).slice(0, 10).map(({ e }) => ({ subject: e.subject, quote: e.quote, known: !!e.witnesses.length }));
   // Stop checking old quotes once the packet has enough current examples.
   const excerpts = (kind: Entry["kind"], max: number) => {
     const lines: string[] = [];
     for (const e of memory?.ledger ?? []) {
-      if (e.kind !== kind || !shared(e) || superseded(memory, e.quote)) continue;
+      if (e.kind !== kind || !(kind==="discovery" ? e.witnesses.length : shared(e)) || superseded(memory, e.quote)) continue;
       lines.push(e.quote);
       if (lines.length === max) break;
     }

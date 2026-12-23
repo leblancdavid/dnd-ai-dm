@@ -26,12 +26,22 @@ defines the exploration choices and resolves simultaneous attempts. Keep
 the canonical records in progress, narrative memory and character inventories.
 Changing an option label or narrating a guess cannot award an item.
 
-`observationGraph` reads the local, current discovery receipts visible to
-every seat in its audience. Check prerequisites against the state **before**
+`observationGraph` separates completed actions (`spent`) from established
+facts (`heard`). A resolved local inspection with narrated evidence can
+retire a button even when the narrator paraphrases the finding. Only the
+actual discovery receipt unlocks a dependent fact. For example, spotting
+a mark does not establish where it leads. See the narrated inspection
+regression in `story-graph.test.ts`.
+
+`observationGraph` reads the party's current discovery receipts for the area.
+A narrated discovery with at least one witness is known to every hero,
+including heroes elsewhere and players who join later. This also applies to
+older saves. Empty witness lists can represent unseen developments. Never
+turn those into clues. Check prerequisites against the state **before**
 the round, then build the next menu from the committed results. Two simultaneous
 requests cannot satisfy one another's prerequisites. `rememberScene` binds
 unique authored findings to IDs after validation. Older quote-only records
-still work. A private receipt, a deduction and an obsolete fact each have a
+still work. An offstage event, a deduction and an obsolete fact each have a
 regression in `test/story-graph.test.ts`. A site can be known throughout the
 party while the tools, roll and resulting gear belong to a single hero.
 
@@ -47,9 +57,14 @@ another hero's inspection cannot cancel a failed disarm. See `test/nearby.test.t
 
 An opening menu can shrink to a single exit when earlier suggestions are
 spent. `explorationMenu` in `story-journey.ts` also checks public exits for
-unfinished local leads. On load, `restoreOpeningMenu` can append choices to
-an unanswered travel-only prompt without changing its ID or travel index.
-The menu still holds four suggestions. A route's public `travelHint` explains
+unfinished local leads. On load, `restoreExplorationMenu` can append choices to
+an unanswered exploration prompt without changing its ID or existing indices.
+Rebuild from the opening, current observations, earned follow-ups, available
+checks, readable sources and published routes. Never restore a stale raw
+command just because it was offered before. `MAX_DECISION_CHOICES` allows
+24 story choices, with matching check, operation and answer indices. Nearby
+objects have their own options. Targeted responses, urgent decisions and
+exclusive device moves retain their own rules. A route's public `travelHint` explains
 the destination without changing the command. For example, inspecting the
 bakery ladder leaves the hero in the bakery. Either local `requiresFact` or
 `alternativeFact` must be witnessed before offering that inspection. See
@@ -88,10 +103,113 @@ by the whole audience. These are instructions to the narrator, with no
 authority to change the recipient, roll, inventory or turn order.
 
 In `story-state.ts`, a prepared conversation epilogue requires the linked
-local conversation receipt, current evidence and a shared audience. An
+local conversation receipt and current evidence. An
 unavailable or contradicted speaker suppresses the callback. Optional gear
 credit records who recovered an item, without assuming current custody.
 Neither callback settles a quest or replaces the chosen objective.
+
+For Balanced and Rich, `preparedClosingScene` in `prepared-adventure.ts`
+checks the library identity, cast, conflict and chosen route against the
+saved plan. Keep the longer scenes in `adventures/closing-scenes.ts` on the
+server. `preparedEnding` still needs victory, witnessed proof and compatible
+world state. Place earned callbacks between the immediate response and the
+last scene so the story closes on the consequences of the choice. Return to
+the opening problem on both routes: show where the missing object ends up
+and what happens to anyone depending on it. Concise uses `shortClosings`
+when available, otherwise the validated aftermath. Unmatched routes keep
+their original aftermath. Cover both
+routes, rescue grades and an edited save in `one-off-framework.test.ts`
+and `prepared-adventure.test.ts`.
+
+### Connecting clues across turns
+
+Check the shortest route first. A player who skips optional checks should
+still understand what went wrong, why the obstacle matters and what is at
+risk when combat starts. Keep the public explanation in the relevant
+conversation. `publicAccount` rejects words that can signal a transfer or
+promise, even in everyday speech. For example, “Give them time” can remove
+a speaker from the arrival menu. Check the locked screen regression in
+`one-off-framework.test.ts` after changing dialogue.
+
+Use `adventures/clue-connections.ts` for extra recognition earned by
+exploring. Reference the two authored findings, including the successful
+check result if applicable. Write a line that works in either order, or
+provide `onReturn` so a distant speaker never talks during a return visit.
+Keep these lines out of the saved plan and avoid new objectives, possession
+claims and puzzle answers. The actor who saw an object may never have
+picked it up.
+
+`discoveryConnection` compares the previous and accepted ledgers in live
+play and simulation. One finding must be new in the current area, the other
+already witnessed by every listener. Skip simultaneous discoveries, stale
+facts and repeats. The extra paragraph does not become mechanical evidence
+or change available actions. The helper in `test/story-connection-checks.ts`
+checks both orders and missing evidence across the catalog. The multiplayer
+test in `nearby.integration.test.ts` follows the feather from first sight
+to the shared introduction and checks the puzzle options survive.
+
+Generated stories use the same writing guidance in `scenario.ts` and
+`prompt.ts`. Only matching prepared plans have authored connections.
+
+Give ordinary scenery an everyday explanation. Inspecting the pans in
+Hollybrook used to point back to a hook the party could already have
+searched. `adventures/scene-sites.ts` now closes that observation with
+undisturbed flour. Optional containers can still have traps or usable gear;
+keep those discoveries separate from the main clue. A basic observation
+can earn recognition even when the closer check fails. When both qualify,
+prefer the specific finding and mention the object once.
+
+A solo inspection can name the object in one sentence and describe it in
+the next. For example, the silver thread in Hollybrook’s red wool used to
+trigger a retry because the description did not repeat the colour.
+`inspectionProof` in `story-round.ts` replays the local observation and
+checks the full quote, action and actor. Keep the ordinary prose checks
+for unmatched text. `story-graph.test.ts` covers substituted findings and
+`nearby.integration.test.ts` retries an already deferred inspection.
+
+Review the shortest route first, including a broken lock and skipped
+conversations. A player must know why a choice is exclusive before making
+it. Put that constraint at the scene or controls, and leave history and
+personal details for later questions. Trace who made the device, why its
+keeper needs help, where each warning comes from and what prevents an
+obvious alternative. Follow each important object through its handovers,
+damage and repairs. Check both ending lengths against the opening promise
+and each possible rescue result. For example, Pip must have his wing fixed
+before he flies, and restarting his heart cannot depend on a successful
+coal rescue. See the arrival and ending cases in `one-off-framework.test.ts`.
+
+For public confrontation choices, `finishDecision` holds the action before
+rotating the turn. `rotation.battle` uses the follow endpoint: the first
+seat initiates, each other standing hero here chooses to join or run away.
+An earlier answer in a simultaneous round is not consent. A timeout or
+host pass leaves the companion out. Running away means taking shelter for
+this encounter; it does not spend movement, change the party's location,
+or abandon the quest. Distant scenes retain their usual travel rules.
+`runTurnChain` filters the combat roster, and `dm.ts` submits a prepared
+encounter only when progression and location match. Check the partial
+invitation archive and actual initiative in `individual-turns.integration.test.ts`.
+Host-started combat and surprise encounters do not use this invitation.
+
+`meleeApproach` in the rules engine previews the cheapest ordinary path
+into weapon reach. Opportunity attacks, jumps, mounts, dragging and active
+spell areas require manual movement. The server rechecks the path, cost and
+movement spent, then stages each move before resolving the normal attack.
+The stale-path regression in `table.integration.test.ts` uses 20 feet of
+travel costing 30 feet of movement. A rejected route must leave the hero
+where they started.
+
+After a climactic win, `index.ts` checks `victoryDecision` before saving
+the next public prompt. Preserve rescue, private and unfinished requests.
+In individual mode only one seat receives the choice; the aftermath panel
+identifies that seat to the other players without copying its question.
+Winning a fight alone never chooses a route.
+
+`storyOpponents` assigns ordinals to shared species labels before initiative
+sorting. Count across stat blocks, including when the narrator supplied the
+species as the name. Never renumber surviving enemies. `combatFallback`
+varies attack descriptions from the recorded turn and roll, keeping falls,
+conditions and spell targets grounded in visible combat state. See
+`combat-narration.test.ts` and `spell-tools.test.ts`.
 
 `saveCampaignPlay` records changed graph values in private `storyEvents` in
 the SQLite transaction that writes the play. Array order matters: several
@@ -154,9 +272,23 @@ seat's location. A player sees their own area and group. The common map,
 clock and cargo advance when the last travellers join the others. This
 supports two adjacent areas; regroup before advancing to a third.
 Unmapped or ambiguous journeys still require clarification or host handling.
+`individualMenu` reserves space for a validated return journey before
+limiting the menu to `MAX_DECISION_CHOICES`. A full menu must still match
+existing choices to their authored checks. In `explorationMenu`, apply
+the limit only when appending. `restoreExplorationMenu` also fills missing
+checks when no new labels fit, preserving existing checks and indices.
+Individual arrivals use the host's story detail setting just like group
+travel. On a shared crossing, publish `arrivalBrief.reminder` with the
+arrival and derive the first menu from that same brief. During a split,
+the next hero may still be at the origin. Wait for the common crossing
+before offering a party puzzle menu. Regrouping does not replay the
+first description.
 
 While the DM resolves an answer, only the next seat receives a provisional
-menu. `livePlayView` sends it on both reconnect and live updates. A queued
+menu. `livePlayView` sends it on both reconnect and live updates. Project
+skill names from the filtered preview options, since removing a spent or
+private action changes the remaining indices. Keep the DC and reason
+server-side. A queued
 answer stays in server memory until release; a restart discards it. No roll,
 device operation or private suggestion can be queued. `preparedAnswer`
 checks the owner, character, location, input mode and actual prompt. It
@@ -171,17 +303,68 @@ campaign settings cases in `live-character.spec.ts` exercise the browser.
 
 ## Generic story behavior
 
+An inspection can declare a `keepsake`: a unique loose object, the index
+of a recipient and a short response. `story-keepsakes.ts` derives pickup
+from a public discovery at the source. A closer Investigation is optional.
+The hero spends a separate turn taking it. After the recipient's local
+account, only the carrier gets the handoff. `story-memory.ts` checks custom
+transfers against the same evidence. Standard custody records persist and
+remap on import. `playView` projects only the viewer's own carried clues
+into Inventory. These objects do not grant equipment or spell effects.
+
+`keepsakeCoda` in `story-state.ts` checks current custody and the resolved
+handoff at the recipient's location. Every listener must have witnessed it.
+In Hollybrook, noticing the feather, carrying it and returning it are three
+separate events. Only the last can earn the extra closing moment.
+
+At a device, a follow-up question can share an information round only when
+its prerequisite was already witnessed. `story-round.ts` checks that
+snapshot before combining replies. `firstDeviceChoice` in `story-options.ts`
+keeps a single operator once the controls are ready, even when an optional
+question remains. Test both orders in `suggestion-route.integration.test.ts`.
+The private scene notes about repairs and spells guide adjudication; they
+cannot grant an item, cast a spell or settle a device on their own.
+
+Keep the handoff optional: a missed clue must leave a coherent ending.
+The automatic suggestions currently cover individual exploration turns
+with the party together. See `test/narrative.test.ts` for a different
+object and wrong-holder checks, and `test/nearby.integration.test.ts`
+for the full Hollybrook exchange. See [campaign generation](campaign-generation.md)
+for why the private story cannot establish a discovery.
+
+An authored containment action is available on the public confrontation
+menu before initiative. `containmentOption` in `story-progression.ts`
+checks the exact command, location, phase and witnesses to the opening.
+`index.ts` checks the acting seat and commits the action, `containedEncounter`
+and the next decision together. This clears the threat without a combat
+victory event, loot or rescue credit. The ending still needs its own
+action and evidence. See the net example in `story-key-bank.test.ts`
+and the multiplayer route in `nearby.integration.test.ts`. Freshly
+invented diversions still need adjudication; a narration alone cannot
+grant containment.
+
+Keep the group’s location separate from its knowledge. A clue one hero
+heard can point the others back to a familiar location. `obstacleDecision`
+still checks that the audience knows the site and that it is adjacent.
+`storyReminder` looks back through public clues for the latest one that
+still applies at this location. A changed fact should retire its old
+description without erasing earlier evidence. See the obstacle guidance
+and returning player cases in `story-state.test.ts`.
+
 Reading a source and examining its controls are separate actions. For
 example, reading a reply about a socket can establish one clue before
 anyone has learned how the lock works. `readingInspection` in
 `story-puzzles.ts` defers instructions only when the server can resolve
 the suggested inspection. Other puzzles keep their existing introduction.
 Keep the exact reading in the witness record. On inspection, use
-`heardPuzzleFacts` to reconnect only evidence witnessed by the audience.
+`heardPuzzleFacts` to reconnect evidence already narrated to the party.
 Keep the inspection receipt separate from the surrounding narration.
-When a shared round completes both readings at a visible device,
-`sharedReadings` connects the documents to its controls before offering
-the group a move. One reading alone still leaves the second source open.
+Players can divide the readings in one round. At a staged device,
+`sharedReadings` offers a separate inspection of the controls. One reading
+alone leaves the other source available. `explorationMenu` uses witnessed
+instructions and the current setting to recover moves after a conversation
+or note. On reload, append missing options and bind new operations without
+changing published indices. See the workshop in `nearby.integration.test.ts`.
 
 `puzzle.context` holds public scenery. `prepared-adventure.ts` supplies
 the authored purpose for older matching catalog finales. Never substitute
@@ -237,10 +420,14 @@ State the cost of each choice even if the party skipped the investigation.
 and concurrent leads. `opening-round.integration.test.ts` blocks network
 requests and plays through the first two locations with four heroes.
 
-Aim for four distinct actions in open exploration. The investigation can
+Keep each turn focused on one situation. Give it depth through a local
+habit, the way a sound changes along a journey or an NPC reacting in their
+own words. Avoid introducing another object just to add detail. The investigation can
 include harmless local details with no check or plot reward. `explorationMenu`
 can append unspent prepared leads without changing existing suggestion indices.
-Keep timed, targeted and witness-restricted options intact. `DecisionPrompt`
+Keep timed, targeted and witness-restricted options intact. `DecisionOptions`
+shows up to three primary choices on compact menus, retaining the original
+indices under **More actions**. `DecisionPrompt`
 uses Wait here, Pass and, when enabled, custom input to fill short group menus after filtering;
 these remain separate answer types so they cannot grant travel consent.
 
@@ -265,6 +452,41 @@ reaction. Room atmosphere belongs at the opening or on arrival. Never prepend
 unused room details to an investigation or puzzle reading: they interrupt
 the exchange and can sound like new evidence. `one-off-framework.test.ts`
 checks the first spoken action across the nine stories and all detail settings.
+`includePreparedDetails` adds reactions to matching records and nearby
+details in new and saved editions. `closeStudy` is separate evidence: only
+a successful, unbound solo Investigation of an already discovered local
+subject can earn it through `localProposal`. Never include it as atmosphere
+or grant it from a failed check. The two heroes in `one-off-framework.test.ts`
+exercise this distinction across all nine adventures.
+
+`story-graph.ts` matches an inspection to a unique local subject, including
+“the other” before a plural group unless the plan names a separate target.
+The completed action retires equivalent buttons even when the narrator
+paraphrases the result. It cannot establish a missing fact. See the chimney
+pots and signal flags cases in `story-graph.test.ts`.
+
+`story-journey.ts` offers **Investigate** for an available `closeStudy`
+subject on subsequent free exploration turns at that location. This is
+distinct from the initial inspection, which may have the same subject.
+The optional DC 12 Investigation uses the acting hero's roll. A public
+success or failure spends the attempt; an interrupted action does not.
+`nearby.integration.test.ts` follows two players through discovery, two
+unrelated turns and the second player's roll without a provider call.
+
+For free-form investigations, `recentInvestigations` supplies the last five
+distinct, current results from this location to the narrator. The adjudicator
+requests a rewrite when a new search copies an earlier closing clause of
+four or more words. An explicit recap, a puzzle response or a required check
+result can repeat. This guard detects copied wording; paraphrases still
+depend on the narrator following the guidance.
+
+Describe marks on a letter as writing on the page. For instance, a writer
+can cross out several lines while trying to finish a letter. Calling them
+“endings” can sound like a report on missed choices. `story-language.ts`
+keeps narration in character, and `story-adjudication.ts` rejects explicit
+announcements that the players missed or unlocked an ending. Previously
+narrated text and saved discovery quotes stay intact.
+
 Keep clues out of optional text. The server saves the unabridged
 opening in `originalOpening` before rendering it; otherwise replaying after
 a Concise run permanently loses the longer opening. Older saves fall back to
@@ -378,19 +600,27 @@ For example, a bakery may have a biscuit tin in the plan. The first menu
 can offer “Look around”; an attempted `explore/open` at this point gets a
 409. There are two ways to introduce the tin:
 
-1. `index.ts` checks for a resolved inspection of an authored observation
-   in the same area. `inspectedScenery` uses the shared observation parser.
-   On a completed turn `introduceSite` adds the public line to the written
-   and spoken result. The story journal commits that message and its
-   witnesses together. Skip interrupted actions, private submissions,
-   changing scenes and combat. Never infer a reveal from partial speech.
-2. `resolveNearby` runs a voluntary **Look around** without a roll. The
+1. `resolveNearby` runs a voluntary **Look around** without a roll. The
    group gets one unseen observation, the public introduction if still
    needed, and a chance to spot danger with passive Perception. The first
    observation can also point to an available source via `puzzleLead`.
    Additional observations take another look. Once exhausted the survey
    disappears. `nearby-simulation.ts` surveys before testing interaction
    policies, using the same resolution path.
+2. Optionally author one `cache.glimpse` with `afterFact` and a short
+   `line` in the room plan. For example, following a ladder down to a
+   window brings the tin on the sill into view. Examining the iron hook
+   has no such connection. Prefer leaving the link absent to inventing
+   a reason. `adventures/scene-sites.ts` supplies library links.
+   `index.ts` requires one completed public inspection, its finding in
+   the action result and spoken passage, and no roll, puzzle move, combat
+   or scene change. `linkedGlimpse` in `site-graph.ts` requires a unique
+   local fact ID, matching subject and exact finding. `introduceSite`
+   records the sighting with its message. A sighting never spends a
+   survey detail, opens a container or reveals its contents. Both paths
+   use the same `look` record so the introduction happens once.
+   See `nearby.integration.test.ts` for the bakery and `nearby.test.ts`
+   for the radio hut, market, wrong subject and mismatched finding.
 
 `knowledge` fact `look` records the introduction. Once any hero has heard
 it, `nearbyMenu` can name the object for anyone at the site. Observations,
@@ -509,11 +739,11 @@ test in `live-character.spec.ts`.
 For a group inspection plus travel, `inspectionSplit` waits for both rolls
 when two heroes choose the same guided Perception task. A different companion
 observation must be explicitly allowed by the task. After the split, `sceneStudy`
-rechecks the offer against the remaining group's witnessed leads.
+rechecks the offer against the party's discoveries in that location.
 `sceneInvestigation` uses the same validated outcomes for simultaneous guided
 observations in a split scene. An inspection and an NPC reply can both yield
-discoveries. A required fact must already be witnessed by everyone in the
-scene before the turn; the other group's discoveries cannot unlock it.
+discoveries. Either group can establish a prerequisite before the turn.
+Only a hero in the correct scene can perform the follow-up.
 
 `story-shared-actions.ts` groups identical public observation choices with
 the same planned check. Each waiting seat gets its own modifier and Inspiration
@@ -527,7 +757,7 @@ combine unanimous observations but may require separate adjudication for
 incompatible consequences.
 Revalidate any rewritten paragraph before publication. Verified spoken facts
 and information-bearing results use `recordCharacterKnowledge` to include
-present followers and unsuccessful observers. Shared audio grants no knowledge.
+every player character. Playback settings have no effect on knowledge.
 Keep the final modified total with the roll. Among successful observers
 the highest total earns first credit; ties share it. When an old save lacks
 totals, keep collective credit. Identical prepared appeals for passage can
@@ -538,8 +768,9 @@ For guided device menus `firstDeviceChoice` in `story-options.ts` marks
 one shared move. The first eligible player to select a suggestion closes
 that decision immediately. Wait and pass leave the choice to the others.
 Revalidate the saved operation before accepting it. A late click with the
-old decision ID cannot operate the next control. Reading clues, rolling
-checks and choosing travel destinations retain separate responses.
+old decision ID cannot operate the next control. A device menu can still
+include a note or conversation. Initial readings, checks and travel retain
+separate responses before the party starts operating the device.
 
 When three investigations leave only an exit, `informationRound` asks
 about that destination. Repeating the previous question verbatim can cause
@@ -661,7 +892,11 @@ See the secondary combat objective test in `story-state.test.ts`.
 An optional `prep.mission` on a prepared finale supplies a public goal,
 three possible Use Object actions and three private ending passages.
 Keep the last three out of the encounter layout, tool announcements and
-player state. `battleWarning` uses the same `rescueDeadline` as initiative.
+player state. `battleWarning` gives the actual opponent count and the
+visible danger. Explain what needs saving in the scene. Leave deadlines,
+task counts and scoring rules to `EncounterLayoutPanel` at initiative.
+Never append `missionBrief` to the DM's warning or combat opening.
+`story-report.ts` also accepts older journals that spoke the brief.
 For new flexible plans, `mission.rosterLevel` selects the prepared
 opposition's level table. Party size, difficulty and the actual starting
 position determine the saved clock within that table. Older missions
@@ -1128,6 +1363,12 @@ See `progression distinguishes` in `story-key-bank.test.ts` and the
    combat interruption or incomplete turn can retain receipts. Only a complete
    round can grant passage or advance a branch. Passage uses the obstacles
    settled before the action; preparation uses the resulting mechanism state.
+   When initiative begins, `confrontationActions` in `story-effects.ts`
+   matches the exact confrontation command to the actual climactic battle,
+   location and participating hero. Resolve that submission before recording
+   interruptions. Otherwise a victorious hero can be asked to withdraw the
+   request to face a defeated foe. Preserve unrelated and compound requests.
+   See “starting the requested fight” in `one-off-framework.test.ts`.
 5. `recoverAfterRound` reads the resulting ledger. It can return an unfinished
    task to its owner, preserving targeted, timed and checked questions.
    A puzzle setting in the task uses an opaque withdrawal reference so the
@@ -1269,7 +1510,7 @@ adjudication and an unrelated gate remains in the warning.
 
 `readingFollowUps` supplies private narrator context for a named local
 speaker asked about the text of a sign or label. A resolved reading and
-its words must be witnessed by the full audience. The narrator still
+its words must already have been narrated. The narrator still
 checks the authored prerequisite; this grants no dialogue or progress.
 See the harbor pilot case in `story-endurance.test.ts`.
 
@@ -1584,6 +1825,43 @@ their shared reading is available. `firstArrival` may offer those readings
 even without other `onArrival` actions. A generic reminder, blocked device
 or superseded source grants no such permission. Verify all four device
 types in the arrival test in `story-key-bank.test.ts`.
+
+For a prepared screen, introduce the keeper and the immediate obstacle.
+Inspecting the screen reveals the device and its written sources. Keep
+the keeper's account independent of the inspection, even when two heroes
+choose them together. Leave the backup and its price for the bypass decision. In
+`screen-locks.ts`, keep the socket names and target in `vocabulary` when
+changing the spoken instructions. The order of the labels must never
+encode the solution. `one-off-framework.test.ts` checks the opening pair
+of choices and the transition from two unread sources to one.
+
+Give every main puzzle a job. In `christmas-stories.ts`, each `locks`
+entry supplies the visible reason, the change on success and a verb
+phrase for the controls. `one-off-framework.ts` selects these by route
+position, so changing the device keeps the same story problem. A raised
+bridge, for example, must block a real crossing. Lowering it reveals the
+exit; it never moves the party. Keep the named opening last in both
+results. `revealedExit` treats phrases like “bridge into place” as a
+possible second destination, so verify **both** results in the arrangement
+tests in `one-off-framework.test.ts`.
+
+For newly generated one-offs `routeProblem` checks reachability before
+and after each required puzzle. An open shortcut to the next beat makes
+an earlier puzzle redundant. The final puzzle must release the required
+confrontation. Older editions retain their saved route and move receipts.
+
+`DecisionOptions` in the web client puts additional exploration and
+nearby actions under **More actions**. It groups rendered buttons, leaving
+the original submission indices and checks intact. Timed prompts, active
+searches and first-response controls stay expanded. Verify the nearby
+exploration case in `live-character.spec.ts`.
+
+At the puzzle identified by `requiredBattle.afterPuzzle`, `nearby.ts`
+suppresses fresh room surveys and automatic cache introductions. Otherwise
+the final lock can send players off to investigate an unrelated container.
+An accepted survey can finish, and exposed containers retain their remaining
+actions across reload. `nearby-simulation.ts` skips this site for new parties.
+See the final lock regression in `nearby.test.ts`.
 
 Keep both individual readings available. Add a combined reading when
 both are freely available and it fits without displacing another lead.

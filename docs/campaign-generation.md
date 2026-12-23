@@ -2,6 +2,81 @@
 
 **Status:** Prepared adventures, editable scenario templates and custom prompts are available. The structured creative seed below is proposed.
 
+## From fiction to a playable campaign
+
+`apps/server/src/narrative/authoring.ts` starts live generation with a private
+short story, people, places, objects, rules and a chronological timeline.
+Work backwards from the hook: why now, what changed, who could act, what did
+they know, and what trace did that leave? Each event cites earlier causes.
+The editor checks motives, custody, costs, obvious repairs and spells before
+the author plans how the party can learn the story.
+
+New live drafts must supply an initial owner, place and condition for each
+important object. Changes cite events in order, including the new holder or
+the place where the object was left. A firsthand account requires the
+witness's presence in the event. Record ordinary solutions, magic and what
+happens if nobody intervenes. The editor still needs to judge whether someone
+could actually see or hear what happened.
+
+Discoveries have a separate order. A party can see a broken wing before
+learning what frightened the bird. An essential discovery cannot depend on
+an optional one. The story and the discovery plan each get an initial draft
+and up to three revisions. Unresolved defects stop creation before saving.
+`scenario.ts` compiles approved material and retains the existing mechanical
+checks and bounded repairs.
+
+For generated one-offs, `draftPacing` keeps at most one physical deduction
+per hour. Each unused slot becomes an investigation of the same duration.
+With no devices the final arrival supplies the warning, a local inspection
+and the confrontation choice. One-offs still require a final battle.
+Prepared adventures retain their authored arrangements.
+
+`narrative/playback.ts` records the first impression before revealing more.
+It follows up to three eligible opening choices through the same observation
+and memory code as play. A roll, travel or unsupported request stops this
+sample. Separate readings cover a direct route using bypasses and a curious
+route with observations and written evidence. Each sees the journey before
+the decision, and each ending gets a separate reading. Only the alignment
+review sees the private story alongside these impressions. It must cite
+a passage per beat and assess voice, emotion, curiosity, pacing, agency,
+payoff and originality. The later scenes are grouped excerpts.
+
+Each puzzle also gets an isolated `device_reading` alongside the opening
+review. The reader receives only the local arrival, public context and
+control explanation. A missing goal, unclear operation or quotation absent
+from those passages stops playback before the solution is shown. The
+server checks that quotations exist; interpreting them still depends on the
+reviewer. This adds one provider request per puzzle to live preparation.
+This samples comprehension; it cannot prove every route, failed check or
+custom spell works. Keep the separate play simulations and multiplayer tests.
+
+### What changes because of the choice?
+
+Two happy endings can give a town different traditions. Establish why the
+difference matters before commitment and show it afterward. In new live
+drafts, `narrative/authoring.ts` requires each resolution to list `unresolved`
+central goals. Use `[]` for a future that protects them all. If any route
+leaves a loss, at least one playable route must protect all those goals
+together. It can take ingenuity, preparation or effort. Avoid erasing a loss
+at dawn or spending the same resource twice.
+
+Compile routes in resolution order. `narrative/playback.ts` compares each
+reviewed outcome with the approved goals and checks a distinct quotation
+from its aftermath. The reviewer judges meaning and reachability; the server
+checks the references. `narrative.test.ts` covers equally happy futures and
+competing losses. Older saved reports can omit `unresolved`.
+
+`CampaignPlay.authoring` stores the accepted material, revision findings,
+bindings and reader summaries in saves and host backups. Never use these as
+evidence a player heard something. Mock fixtures and prepared adventures
+skip live writing. Hollybrook has a versioned offline story and checked
+bindings in `adventures/hollybrook.ts`; it has no synthetic reader ratings.
+Older plans and other catalog entries can omit the report.
+
+From `apps/server`, run `node --import tsx --test test/narrative.test.ts
+test/nearby.integration.test.ts test/chatgpt.integration.test.ts` for the
+offline editorial, persistence, custody and provider contract tests.
+
 ## Ready to play
 
 For the authoring contract, runtime behavior, compatibility and release
@@ -15,7 +90,7 @@ to a one-hour template resets a longer duration to one hour.
 Nine Christmas templates support **1–4 hours** and levels 2–5 for 2–8 players.
 Level 3 is the default. For a
 returning group, **Use alternate puzzles** changes the mechanisms and clues
-while keeping the story and both endings. The original *The Christmas Star
+while keeping the story and its endings. The original *The Christmas Star
 That Sneezed* supports one hour only. Click **Load adventure** to start. For a new story, choose
 **Generate a campaign → Scenario template → Christmas** or **Custom scenario**.
 The two modes keep separate duration, level and party settings. Only the
@@ -176,7 +251,7 @@ Use `-- --autonomous` for a separate player model (`STORY_PLAYER_MODEL`) choosin
 - `--seats` adds a separate blind review per participating seat and puzzle, cut before a solve or bypass. Each sees only shared and addressed narration, questions and eligible suggestions. This tests the simulated audiences, not browser rendering.
 - `decisionsByKind` counts player decisions including travel and combat outside narrated submissions. `blockedFights` records premature battle requests. Two consecutive requests blocked by the same outstanding prerequisite end the run with `blocked-fight-loop`. An evaluator exception sets `gradingError` and fails the run while preserving the gameplay summary.
 
-Run `npm run test:e2e -- --grep "story timing"` against the built web app. Set `STORY_AUDIO_TEST=1` for local speech synthesis and playback. `STORY_LIVE_TEST=1` uses a synthetic opening and the configured live narrator for the player's answer; otherwise the DM is mocked. `story:submission` measures submission to resolving, `story:decision` submission to the next decision frame, and `story:audio-ready` the audio request. `story:first-render` measures from click to the first frame containing new rendered DM prose. On personal devices the first validated clip is visible while audio prepares; **Sync first line to speech** restores paced reveal. The scripted 100-action test follows an evacuation, a courier and a final choice through repeated reloads. The 300-turn SQLite test reports save p95, maximum brief characters and serialized save bytes.
+Run `npm run test:e2e -- --grep "story timing"` against the built web app. Set `STORY_AUDIO_TEST=1` for local speech synthesis and playback. `STORY_LIVE_TEST=1` uses a synthetic opening and the configured live narrator for the player's answer; otherwise the DM is mocked. `story:submission` measures submission to resolving, `story:decision` submission to the next decision frame, and `story:audio-ready` the audio request. `story:first-render` measures from click to the first frame containing new rendered DM prose. **Sync first line to speech** defaults to on. Set `STORY_SYNC_TEST=0` with audio enabled to test the optional first-clip preview. The scripted 100-action test follows an evacuation, a courier and a final choice through repeated reloads. The 300-turn SQLite test reports save p95, maximum brief characters and serialized save bytes.
 
 Compare `requests`, reported token counts, `firstProviderTextMs`, `validatedMs` and `durationMs`. Each live beat lists rejected tools and reasons. The summary separates local, single-request and multi-request turns. `medianValidatedMs` includes successful local turns; `medianProviderTurnMs` excludes them. Neither includes failed validation. Provider text can arrive well before release. For real table timing, inspect `performance.getEntriesByType("measure")` in the playing browser: `story:first-text` measures receipt of released prose, `story:first-audio` the first playback start during resolution, and `story:turn` the resolving interval. These do not measure device speaker latency. Set `STORY_SYNC_TEST=1` alongside `STORY_AUDIO_TEST=1` to test synchronized reveal.
 

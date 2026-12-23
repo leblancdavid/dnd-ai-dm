@@ -2303,6 +2303,40 @@ async function reclaimRestoredHero(copy: SessionResponse, name: string) {
 }
 
 describe("structured combat", () => {
+  it("moves into melee and attacks once, rejecting stale paths without spending movement",async()=>{
+    const host=(await api("POST","/api/campaigns",{body:{setting:"A flooded crossing",tone:"heroic"}})).body as SessionResponse;
+    await startSession(host.token);
+    const {token}=(await api("POST","/api/join",{body:{code:host.state.campaign.joinCode,name:"Ash"}})).body as SessionResponse;
+    const hero=(await api("POST","/api/table/characters",{token,body:{name:"Ash",className:"fighter",ancestry:"Human"}})).body as Character;
+    const {saveCombat,getCombat}=await import("../src/db");
+    const {meleeApproach}=await import("@dnd/rules-engine");
+    const rolls=[0.99,0];
+    const fight=startCombat({characters:[hero],monsters:[{kind:"ogre",count:1}],rng:()=>rolls.shift()??0,
+      layout:{partyStart:"bank",enemyStart:"ford",zones:[{id:"bank",name:"Bank",exit:true},{id:"bar",name:"Sandbar"},{id:"ford",name:"Ford"}],
+        paths:[{from:"bank",to:"bar",feet:10,difficult:true},{from:"bar",to:"ford",feet:10}]}});
+    const targetId=fight.combatants[1].id;
+    const approach=meleeApproach(fight,hero,targetId);
+    assert.deepEqual(approach?.path,["bar","ford"]);
+    assert.equal(approach?.cost,30);
+    assert.equal(meleeApproach({...fight,turn:{...combatTurn(fight),movementSpent:5}},hero,targetId),undefined);
+    const guarded=structuredClone(fight);
+    guarded.combatants.push({...guarded.combatants[1],id:"guard",zoneId:"bank"});
+    assert.equal(meleeApproach(guarded,hero,targetId),undefined,"leaving melee risks an opportunity attack");
+    assert.equal(meleeApproach(guarded,hero,"guard"),undefined,"already in reach");
+    const id=host.state.campaign.id;
+    saveCombat(id,fight);
+    const act=(route:object)=>api("POST","/api/table/combat/actions",{token,body:{
+      kind:"attack",turnId:combatTurn(fight).id,targetId,approach:route}});
+    assert.equal((await act({...approach,path:["ford"]})).status,409);
+    assert.equal(getCombat(id)!.combatants[0].zoneId,"bank");
+    const result=await act(approach!);
+    assert.equal(result.status,200,JSON.stringify(result.body));
+    const after=getCombat(id)!;
+    assert.equal(after.combatants[0].zoneId,"ford");
+    assert.equal(after.turn?.movementSpent,30);
+    assert.equal((await act(approach!)).status,409);
+    assert.ok((await table(token)).messages.some(m=>m.narration?.join(" ").includes("moves 20 ft to Ford to attack")));
+  });
   it("restores a sustained cast with its target and turn lock, then reuses it without spending another slot", async (t) => {
     const host = (await api("POST", "/api/campaigns", { body: { setting: "A vaulted hall", tone: "heroic" } })).body as SessionResponse;
     await startSession(host.token);

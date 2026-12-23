@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Combatant, CombatState } from "@dnd/shared";
 import { combatFallback, combatFalls, consistentCombatProse } from "../src/combat-narration";
+import { storyOpponents } from "../src/story-roster";
 
 const hero: Combatant = {
   id: "hero", name: "Aster", kind: "pc", hp: 8, maxHp: 8, ac: 12, initiative: 10, conditions: [],
@@ -14,9 +15,23 @@ const state = (...combatants: Combatant[]): CombatState => ({ active: true, roun
 test("fallback reports visible consequences without rolls, hidden opponents or invented deaths", () => {
   const prose = combatFallback(state(hero, foe), state({ ...hero, hp: 0 }, foe),
     [{ name: "attack", input: { attackerId: foe.id, targetId: hero.id }, result: { attack: { hit: true } } }]);
-  assert.equal(prose, "Goblin hits Aster. Aster falls and needs help.");
+  assert.equal(prose, "Goblin strikes Aster squarely. Aster falls and needs help.");
   const hidden = { ...foe, hiding: { from: [hero.id], stealth: 20 } };
   assert.doesNotMatch(combatFallback(state(hero, hidden), state(hero, { ...hidden, hp: 0 }), []), /Goblin/);
+});
+
+test("species labels survive separate groups, initiative order and casualties",()=>{
+  const groups=storyOpponents([{kind:"goblin",count:1,name:"Soot sprite"},{kind:"wolf",count:1},
+    {kind:"goblin",count:1,name:"Ash"}],"Soot sprite");
+  assert.deepEqual(groups.map(g=>g.name),["The first soot sprite","The second soot sprite","Ash"]);
+  const enemy={...foe,name:groups[1].name!};
+  const battle=state(hero,enemy,{...foe,id:"first",name:groups[0].name!,hp:0});
+  const attacks=[1,2,3,4].map(round=>combatFallback({...battle,round},state(hero,{...enemy,hp:3},battle.combatants[2]),
+    [{name:"attack_damage",input:{attackerId:hero.id,targetId:enemy.id},result:{hit:true}}]));
+  assert.equal(new Set(attacks).size,4);
+  for(const line of attacks) assert.match(line,/^Aster .*the second soot sprite[^.]*\.$/);
+  const single=state(hero,{...foe,monsterKind:"goblin"});
+  assert.equal(combatFallback(single,single,[{name:"attack",input:{attackerId:foe.id,targetId:hero.id},result:{hit:false}}]),"The goblin misses Aster.");
 });
 
 test("reject reversed attacks, incorrect hits, false deaths and hidden names", () => {

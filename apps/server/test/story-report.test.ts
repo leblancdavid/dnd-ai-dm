@@ -330,6 +330,8 @@ test("a complete matrix passes but inflated fulfillment and malformed evidence c
   rescue.slice(0,-1).forEach((r,i)=>r.ordinal=i);
   const rescued=()=>storyReport([rescue.map(r=>JSON.stringify(r)).join("\n")]).metrics.verifiedGameEndings;
   assert.equal(rescued(),1);
+  const panelOnly=rescue.filter((_,i)=>i!==index+1).map((r,ordinal)=>JSON.stringify({...r,ordinal})).join("\n");
+  assert.equal(storyReport([panelOnly]).metrics.verifiedGameEndings,1);
   const success=()=>storyReport([rescue.map(r=>JSON.stringify(r)).join("\n"),JSON.stringify(rescue[0])])
     .metrics.byDifficulty.find(g=>g.rescueStarts)!;
   assert.equal(success().fullSuccessRate,.5);

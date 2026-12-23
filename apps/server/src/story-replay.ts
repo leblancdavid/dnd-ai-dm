@@ -5,6 +5,7 @@ import { actingNamesFor, storyAdjudication } from "./story-adjudication";
 import { achieved, linkEffects } from "./story-director";
 import { rememberScene, type StoryUpdate, type viewpoint } from "./story-memory";
 import { settledPuzzles } from "./story-state";
+import { contained } from "./story-progression";
 
 // Snapshot at the adjudication boundary: checks have already been rolled,
 // but no proposed change from the narration has been applied.
@@ -16,7 +17,8 @@ export type ReplayTurn = {
 };
 
 export function assessTurn(t:ReplayTurn) {
-  const adjudication=storyAdjudication({...t,allowInspection:!t.privateTurn && !t.victory});
+  const victory=t.victory || contained(t.plan,t.memory);
+  const adjudication=storyAdjudication({...t,victory,allowInspection:!t.privateTurn && !victory});
   const {mismatch,error}=adjudication.assess(t.text,t.update);
   const missing=adjudication.missing(t.text,t.update);
   return {mismatch,missing,error,accepted:!error && !missing.length && !!t.question};
@@ -24,17 +26,18 @@ export function assessTurn(t:ReplayTurn) {
 
 export function commitTurn(t:ReplayTurn,accepted:boolean) {
   const {plan,party,view,round,update}=t;
+  const resolved=t.victory || contained(plan,t.memory);
   const actors=actingNamesFor(round,party);
   const settledBefore=settledPuzzles(t.memory,t.progress);
   const prior=structuredClone(t.memory);
   const memory=accepted ? rememberScene(prior,view,t.text,update,[],plan,round.actions) : prior;
   applyRoundEffects(memory,{
     plan,progress:t.progress,view,party,actors,round,outcomes:accepted ? update.outcomes : undefined,
-    settledBefore,sharedArea:!t.privateTurn,allowPreparation:!t.privateTurn,battleWon:t.victory,
+    settledBefore,sharedArea:!t.privateTurn,allowPreparation:!t.privateTurn,battleWon:resolved,
     phase:accepted ? "complete" : "interrupted",castResults:t.castResults,
   });
   if (accepted) {
-    if (!t.privateTurn) memory.finale ??= achieved(plan,view,round,update.outcomes,undefined,t.victory,actors,t.progress.revision);
+    if (!t.privateTurn) memory.finale ??= achieved(plan,view,round,update.outcomes,undefined,resolved,actors,t.progress.revision,t.memory);
     linkEffects(plan,memory,round,update);
   }
   return memory;

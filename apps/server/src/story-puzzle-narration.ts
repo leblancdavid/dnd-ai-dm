@@ -19,9 +19,14 @@ export function inspectionPassage(plan:CampaignPlan,index:number,inspection:stri
   if(!puzzle || puzzle.areaId!==view.areaId || !instructions || !inspection.includes(instructions) ||
       memory?.mechanisms?.some(m=>m.index===index)) return inspection;
   const context=puzzleContext(plan,index);
+  // A staged inspection has its own turn. Leave previously read clues
+  // to the explicit comparison action, even if another hero read them.
+  if(context && plan.areas.find(a=>a.id===view.areaId)?.observations?.some(o=>o.finding===context))
+    return inspection;
   const scene=context && !publiclySpoken(history,context) && !superseded(memory,context) && context;
   const facts=!publiclySpoken(history,instructions) && readingInspection(puzzle)
     ? heardPuzzleFacts(plan,index,memory,view,history) : [];
-  return [scene,inspection,facts.length>0 && `The writing fits these controls. ${facts.join(" ")}`]
+  const recap=facts.filter(f=>!context || !history.filter(m=>m.role==="assistant" && !m.privateTo).at(-1)?.content.includes(f));
+  return [scene,inspection,recap.length>0 && `The writing fits these controls. ${recap.join(" ")}`]
     .filter(Boolean).join("\n\n");
 }

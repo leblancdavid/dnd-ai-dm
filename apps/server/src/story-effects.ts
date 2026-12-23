@@ -1,4 +1,4 @@
-import type { CampaignPlan, CampaignProgress, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
+import type { CampaignPlan, CampaignProgress, Character, CombatState, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import { saveBenefits } from "./story-benefits";
 import { branchEffects } from "./story-director";
 import type { StoryUpdate, viewpoint } from "./story-memory";
@@ -29,6 +29,26 @@ type RoundEffects = {
   mock?: boolean;
   castResults?: unknown[];
 };
+
+// Only public menu commands can initiate the group invitation. Never
+// infer intent from a mention of combat in a longer player request.
+export function confrontationCommand(plan:CampaignPlan|null|undefined,text:string) {
+  return text===plan?.mainStory.climax?.requiredBattle?.warning?.confront ||
+    /^Confront the opposition(?: at the (?:gate|shutter|bridge|door|passage))?$/.test(text);
+}
+
+// Initiative fulfills the request to confront the defenders. It says
+// nothing about victory or anything else a hero wanted to accomplish.
+export function confrontationActions(plan:CampaignPlan|null,view:RoundEffects["view"],
+  round:SkillCheckRound,combat:Pick<CombatState,"storyClimax"|"storyEncounter"|"combatants">,party:Character[]) {
+  const climax=plan?.mainStory.climax;
+  const index=combat.storyClimax ? climax?.encounterIndex : combat.storyEncounter;
+  if(index===undefined || !view.areaId || plan?.encounters[index]?.areaId!==view.areaId) return [];
+  return round.actions.flatMap((a,action)=>a.actionId && confrontationCommand(combat.storyClimax ? plan : null,a.text) &&
+    !a.plannedCheck && !a.operation &&
+    view.witnesses.includes(a.playerId) && !round.results.some(r=>r.playerId===a.playerId) &&
+    combat.combatants.some(c=>c.kind==="pc" && party.some(h=>h.id===c.id && h.playerId===a.playerId)) ? [action] : []);
+}
 
 export function healingRequest(party:Character[],action:SkillCheckRound["actions"][number],witnesses:string[]) {
   const match=/^(?:cast|use) (cure wounds|healing word|spare the dying) on ([\p{L} ’'-]+)[.!]?$/iu.exec(action.text.trim());

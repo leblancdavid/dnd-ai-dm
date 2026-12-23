@@ -1,6 +1,6 @@
 import type {CampaignPlan,CampaignPlay,Character,NearbyAction,PlayerDecision,CampaignDifficulty} from "@dnd/shared";
 import {simulationRng} from "./combat-simulation";
-import {nearbyMenu,nearbyRound,resolveNearby} from "./nearby";
+import {finalLock,nearbyMenu,nearbyRound,resolveNearby} from "./nearby";
 import {resolveSkillCheck} from "./exploration-checks";
 
 export type TrapPolicy="cautious"|"mixed"|"reckless";
@@ -14,7 +14,7 @@ export function simulateExploration(plan:CampaignPlan,difficulty:CampaignDifficu
   function visit(heroes:readonly Character[],beforePatrol:boolean){
     const party=[...heroes];
     for(const [i,area] of plan.areas.entries()){
-      if((i<split)!==beforePatrol || !plan.nearby?.some(r=>r.areaId===area.id && r.cache)) continue;
+      if((i<split)!==beforePatrol || finalLock(plan,area.id) || !plan.nearby?.some(r=>r.areaId===area.id && r.cache)) continue;
       play.progress!.currentAreaId=area.id;
       stats.sites++;
       const playerIds=party.map(h=>h.playerId!);

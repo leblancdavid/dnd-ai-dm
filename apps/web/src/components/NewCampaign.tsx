@@ -57,11 +57,15 @@ function randomTemplate(excludeId?: string) {
 
 const CREATION_PROGRESS = {
   starting: { percent: 5, message: "Sending your campaign brief…" },
-  drafting: { percent: 15, message: "Writing the opening scene and full campaign plan…" },
+  story: { percent: 8, message: "Writing the story and tracing what caused each event…" },
+  editing: { percent: 15, message: "Checking motives, timelines and possible solutions…" },
+  discoveries: { percent: 22, message: "Planning what the party can discover and how…" },
+  drafting: { percent: 28, message: "Building scenes, actions and consequences…" },
   retrying: { percent: 85, message: "Rewriting the draft so it meets the campaign requirements…" },
   checking: { percent: 85, message: "Checking the campaign plan and encounter rosters…" },
   endings: { percent: 87, message: "Preparing consequences and endings…" },
   rehearsing: { percent: 90, message: "Testing the spoken clues and checking each route to the finale…" },
+  reading: { percent: 93, message: "Checking what players can understand without the DM’s notes…" },
   saving: { percent: 95, message: "Saving your campaign and setting up the host seat…" },
 } satisfies Record<CampaignCreationStage | "starting", { percent: number; message: string }>;
 

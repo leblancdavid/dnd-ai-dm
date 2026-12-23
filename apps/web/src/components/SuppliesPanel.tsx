@@ -20,6 +20,7 @@ import { canChooseEvocationSchool, isOpenHand, METAMAGIC, metamagicLimit, recove
 import type { ShortRestWindow } from "@dnd/shared";
 
 interface Props {
+  carriedClues?: string[];
   character: Character;
   party: Character[];
   marketOpen: boolean;
@@ -29,7 +30,7 @@ interface Props {
   onUse: (input: UseSuppliesInput) => void;
 }
 
-export default function SuppliesPanel({ character, party, marketOpen, rest, progressRevision, disabled, onUse }: Props) {
+export default function SuppliesPanel({ character, party, marketOpen, rest, progressRevision, disabled, onUse, carriedClues }: Props) {
   const [dice, setDice] = useState(1);
   const [perform, setPerform] = useState(false);
   const [skipSong, setSkipSong] = useState(false);
@@ -68,6 +69,7 @@ export default function SuppliesPanel({ character, party, marketOpen, rest, prog
   return (
     <details className="sheet-supplies">
       <summary>Inventory, supplies and short rest</summary>
+      {carriedClues?.length ? <p><strong>Story items:</strong> {carriedClues.join(", ")}</p> : null}
       {healing.length>0 && patients.length>0 && <fieldset className="combat-action-fields"
         disabled={disabled || !character.hp || !remainingSlots(character,1) || !!character.supplies?.carriedWildShape}>
         <legend>Heal the party · {remainingSlots(character,1)} level 1 slots left</legend>

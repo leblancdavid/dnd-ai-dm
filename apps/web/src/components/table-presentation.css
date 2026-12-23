@@ -70,6 +70,26 @@
 .table-page-stream .turn-banner .turn-kicker { color: var(--gold-bright); font-size: .85rem; }
 .table-page-stream .turn-text { font-size: 1.1rem; font-weight: 600; color: var(--text); }
 .table-page-stream[data-tv] .turn-text { font-size: clamp(1rem, 1.5vw, 1.5rem); }
+.turn-banner:has(.turn-actor) {
+  border-inline-start-color: var(--gold-bright);
+  background: var(--material-grain), linear-gradient(100deg, var(--gold-dim), var(--panel) 75%);
+}
+.turn-status .turn-text { min-width: 0; overflow-wrap: anywhere; }
+.turn-actor {
+  color: var(--gold-bright);
+  font-size: 1.15rem;
+  font-weight: 750;
+  line-height: 1.18;
+}
+.turn-your .turn-status .turn-kicker { font-size: .85rem; letter-spacing: .09em; }
+.table-page-stream .turn-status:has(.turn-actor) {
+  flex: 1 1 16rem;
+  align-items: center;
+  gap: .25rem 1.2rem;
+}
+.table-page-stream .turn-actor { font-size: clamp(1.45rem, 2.2vw, 2.5rem); }
+.table-page-stream[data-tv] .turn-actor { font-size: clamp(1.75rem, 3.2vw, 4rem); }
+.table-page-stream[data-tv] .turn-banner .turn-kicker { font-size: clamp(.95rem, 1.3vw, 1.6rem); }
 .spoken-before { color: var(--text-soft); }
 .spoken-now [data-spoken] {
   color: var(--gold-bright);
@@ -323,7 +343,9 @@
 }
 @media (max-width: 760px) and (max-height: 650px) {
   .table-page-player-story .player-story-layout.table-layout:has(.combat-turn-panel) {
-    grid-template-rows: max(100%, 28rem);
+    /* The header and fixed tab bar can leave only 250px for the turn.
+       Scroll the action fields inside that space, keeping Map in reach. */
+    grid-template-rows: max(100%, 15rem);
   }
 }
 @keyframes rise-hp { from { transform: translateY(10px); } to { transform: translateY(-20px); opacity: 0; } }

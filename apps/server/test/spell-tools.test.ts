@@ -335,7 +335,7 @@ it("keeps the announced count after a patrol and never silently replaces a named
   assert.ok(result.ok,result.error);
   assert.deepEqual(state!.combatants.flatMap(c=>c.monsterKind?[c.monsterKind]:[]),Array(3).fill("flying_sword"));
   assert.deepEqual(state!.combatants.filter(c=>c.monsterKind).map(c=>c.name).sort(),
-    ["Wind-up guard 1","Wind-up guard 2","Wind-up guard 3"]);
+    ["The first wind-up guard","The second wind-up guard","The third wind-up guard"]);
   assert.equal(state!.layout?.mission?.goal,finale.prep?.mission?.goal);
   assert.equal(state!.layout?.mission?.byRound,3);
   const prompt=buildSystemPrompt({campaign,players:[],party:injured,combat:state});

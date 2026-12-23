@@ -144,7 +144,7 @@ export function spokenNames(text: string, plan: CampaignPlan | null, learned: { 
 export function legacyNarration(content: string, events: ToolEvent[] = []): string[] {
   const firstLine = content.trim().split(/\r?\n/, 1)[0].replace(/^[#*_>\s]+/, "");
   if (isNarrationStatusHeading(firstLine)) return [];
-  if (/^\*\*(?:combat begins|combat ends|initiative|victory|defeat|retreat|level up|travel|new quest|quest updated)\b/i.test(content.trim())) return [];
+  if (/^\*\*(?:combat begins|combat ends|initiative|victory|battle won|defeat|retreat|level up|travel|new quest|quest updated)\b/i.test(content.trim())) return [];
   const label = content.trim().match(/^\*\*([^*]+)\.\*\*/)?.[1];
   if (label && legacyJournalHeadings.has(label)) return [];
   if (!content.trim().includes("\n") && legacyRulesLog.test(content)) return [];

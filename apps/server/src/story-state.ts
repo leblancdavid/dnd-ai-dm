@@ -6,18 +6,19 @@ import type { StoryUpdate } from "./story-memory";
 import { npcPresence } from "./story-presence";
 import { readyGroups, groupInvitation } from "./story-transport";
 import { publicAftermath } from "./one-off";
+import { preparedClosingScene } from "./prepared-adventure";
 import { missionReceipt, teamBonus } from "./story-roster";
 import { recordDetour, travelObstacle, travelParty } from "./story-route";
 import { preparations,readyRoute } from "./story-readiness";
 import { preparedSequence, command, completed, completedIntent, directRequest, interpret, matchesAction, objectiveCommand, subjectMatch, checkSetback, witnessedResult, confirmsVerb, causalResult, followThrough, helpAndAsk, nonEvent, thwarted } from "./story-intent";
 import { clauses, contestedActions, deliveryTarget, gatheredShares, permissionRequest, reciprocal, recordTransfer, servingQuote, sharedServing, stepEvidence, transfer, transferEvidence } from "./story-operations";
-import { applyFollowUps, branchEffects, climaxArea, oppositionAt, witnessedTerms } from "./story-director";
+import { applyFollowUps, branchEffects, climaxArea, localContacts, oppositionAt, witnessedTerms } from "./story-director";
 import { commitsChoice, preparedMove, requestsControl } from "./story-puzzles";
 import { heroStatus } from "./story-benefits";
 import { characterNarrationName } from "./story-narration";
 import { caughtBeforeDeadline } from "./moving-items";
 import { keyOf } from "./story-intent";
-import { settledPuzzles } from "./story-progression";
+import { contained, settledPuzzles } from "./story-progression";
 export { keyOf, settledPuzzles };
 export { pendingBattlePuzzle } from "./story-progression";
 
@@ -164,7 +165,7 @@ function remoteHandoff(plan:CampaignPlan,memory:NarrativeMemory|undefined,label:
 }
 
 export function availableRoutes(plan: CampaignPlan, memory: NarrativeMemory | undefined, stages: (StoryStage | null)[],
-  progress: Pick<CampaignProgress, "exploration">) {
+  progress: Pick<CampaignProgress, "exploration">,witnesses:string[]=[]) {
   const puzzles = settledPuzzles(memory, progress);
   const routes = plan.mainStory.climax?.routes;
   // A saved, witnessed first step can make another route physically impossible.
@@ -178,7 +179,8 @@ export function availableRoutes(plan: CampaignPlan, memory: NarrativeMemory | un
         command(a.evidence!).endsWith(` ${result}`))));
   const required=preparations(plan);
   const ready=readyRoute(plan,memory);
-  return routes?.filter(({ discovery, puzzle, blockedByEvent, objective },index) =>
+  return routes?.filter(({ discovery, puzzle, blockedByEvent, objective, requiresHandoff },index) =>
+    (!requiresHandoff || memory && deliveredKeepsake(plan,memory,witnesses,requiresHandoff)) &&
     (!required.some(p=>p.route===index) || ready===index) &&
     !objective?.commands.some(label=>remoteHandoff(plan,memory,label)) &&
     !objective?.commands.some(label=>memory?.world?.some(f=>{
@@ -204,7 +206,7 @@ export function victoryDecision(plan:CampaignPlan, memory:NarrativeMemory|undefi
   if (!won || !plan.mainStory.climax?.requiredBattle || progress.currentAreaId !== climaxArea(plan) ||
       memory?.finale || stages.length !== plan.mainStory.milestones.length || stages.at(-1) !== "climax" ||
       stages.slice(0,-1).some(s => s !== "resolved")) return;
-  const routes = availableRoutes(plan,memory,stages,progress);
+  const routes = availableRoutes(plan,memory,stages,progress,witnesses);
   const remote=plan.mainStory.climax.routes?.flatMap(r=>r.objective?.commands.map(label=>remoteHandoff(plan,memory,label)) ?? []).find(Boolean);
   if (routes?.length===1 && routes[0].objective?.explanation &&
       routes[0].discovery===undefined && routes[0].puzzle===undefined && !superseded(memory,routes[0].objective.explanation) &&
@@ -222,18 +224,20 @@ export function victoryDecision(plan:CampaignPlan, memory:NarrativeMemory|undefi
     return {playerId:null,question:`${objective.explanation} Do you commit to the prepared approach or hold back?`,
       suggestions:[objective.commands[0],"Hold back for now"],suggestionChecks:[null,null]};
   }
-  if (routes?.length !== 2 || routes.some(r => r.discovery !== undefined || r.puzzle !== undefined ||
+  if (!routes || routes.length<2 ||
+      routes.some(r => r.discovery !== undefined || r.puzzle !== undefined ||
       !r.objective?.explanation || superseded(memory,r.objective.explanation))) return;
   const suggestions = routes.map(r => r.objective!.commands[0]);
   if (suggestions.some(s => !s || s.length > 160 || routes.filter(r => matchesAction(s,r.objective!.commands)).length !== 1)) return;
   const explanations = routes.map(r => r.objective!.explanation!.trim()
     .replace(/^After defeating the (?:opposition|defenders), ([a-z])/,(_,letter:string) => letter.toUpperCase()));
-  const question = `One option: ${explanations[0]} The other: ${explanations[1]} Which approach do you take?`;
+  const lead=contained(plan,memory) ? "The danger has passed." : "The battle is won.";
+  const question = `${lead} One decision remains. ${explanations.join(" ")} Which do you choose?`;
   if (question.length > 500 || unverifiedEnding(question)) return;
   // A public proposal interrupted by battle is not a commitment. Give its
   // author first say before a different seat spends the last shared use.
   const resource=routes[0].objective?.resource;
-  if(party.length && resource && resource===routes[1].objective?.resource) {
+  if(party.length && resource && routes.every(r=>resource===r.objective?.resource)) {
     const location=plan.areas.find(a=>a.id===progress.currentAreaId)?.name;
     const owners=new Set(memory?.actions?.flatMap(a=>{
       if(a.status!=="partial" || a.conflict || a.location!==location || !sameAudience(a,witnesses) ||
@@ -246,18 +250,18 @@ export function victoryDecision(plan:CampaignPlan, memory:NarrativeMemory|undefi
     if(hero && hero.playerId) {
       const reminder=`${characterNarrationName(hero,party)}, your earlier plan is still open. `;
       return {playerId:hero.playerId,question:reminder.length+question.length<=500 ? reminder+question : question,
-        suggestions,suggestionChecks:[null,null]};
+        suggestions,suggestionChecks:suggestions.map(()=>null)};
     }
   }
-  return {playerId:null,question,suggestions,suggestionChecks:[null,null]};
+  return {playerId:null,question,suggestions,suggestionChecks:suggestions.map(()=>null)};
 }
 
 /** Gate the result when spoken, before it can become a fact or be banked for a later checkpoint. */
 export function objectiveError(play: Pick<CampaignPlay,"plan"|"progress"|"narrative">, areaId: string | null | undefined, stages: (StoryStage | null)[],
-  won: boolean, round: SkillCheckRound | undefined, outcomes: StoryUpdate["outcomes"], actors?:string[]) {
+  won: boolean, round: SkillCheckRound | undefined, outcomes: StoryUpdate["outcomes"], actors?:string[],witnesses:string[]=[]) {
   const { plan, narrative, progress } = play;
   if (!plan || !round || !progress) return null;
-  const eligible = availableRoutes(plan,narrative,stages,progress);
+  const eligible = availableRoutes(plan,narrative,stages,progress,witnesses);
   const selected = plan.mainStory.climax?.routes?.filter(({objective}) => objective && outcomes?.some(o =>
     round.actions[o.action] && completed(round,o.action,o.status) && objectiveCommand(round.actions[o.action].text,objective))) ?? [];
   if (!selected.length) return null;
@@ -499,6 +503,29 @@ export function conversationCoda(plan:CampaignPlan,memory:NarrativeMemory,witnes
       !superseded(memory,e.quote) && e.witnesses.length)) return coda.text;
 }
 
+export function deliveredKeepsake(plan:CampaignPlan,memory:NarrativeMemory,witnesses:string[],required?:string) {
+  if(!witnesses.length) return;
+  for(const area of plan.areas) for(const {keepsake} of area.observations??[]) {
+    if(!keepsake || (required ? keepsake.item!==required : !keepsake.coda)) continue;
+    const npc=plan.npcs[keepsake.recipient];
+    const items=memory.custody?.filter(c=>c.item===command(keepsake.item));
+    const location=plan.areas.find(r=>r.id===npc?.areaId)?.name;
+    if(!npc || !location || items?.length!==1 ||
+        !localContacts(plan,memory,{areaId:npc.areaId,location,witnesses},npc.name).some(n=>n.index===keepsake.recipient)) continue;
+    const [item]=items;
+    if(item.mode==="handoff" && item.areaId===npc.areaId && !item.holderId && item.holder===command(npc.name) &&
+        witnesses.every(id=>item.witnesses.includes(id)) && !superseded(memory,item.quote) &&
+        memory.actions?.some(a=>a.status==="resolved" && a.evidence===item.quote &&
+          a.location===location && witnesses.every(id=>a.witnesses?.includes(id))))
+      return keepsake;
+  }
+}
+
+export function keepsakeCoda(plan:CampaignPlan,memory:NarrativeMemory,witnesses:string[]) {
+  const coda=deliveredKeepsake(plan,memory,witnesses)?.coda;
+  if(coda && !superseded(memory,coda)) return coda;
+}
+
 export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, stages:(StoryStage|null)[],
   won:boolean, witnesses:string[],party:Character[]=[]) {
   const {plan,narrative} = play;
@@ -537,11 +564,15 @@ export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, sta
       e.areaId===battle.areaId && mission.actions.includes(e.subject) && e.quote===`${h.name} helped with the rescue.` &&
       witnesses.every(id=>e.witnesses.includes(id)))).map(h=>characterNarrationName(h,party)) : [];
   const credit=helpers.length ? `Three cheers for ${new Intl.ListFormat("en").format(helpers)} for helping with the rescue!` : "";
-  const callback=ending?.later && [help,losses,branchCoda(plan,narrative,witnesses,party),outcome,credit,celebration].filter(Boolean).join(" ");
+  const contributions=[help,losses,branchCoda(plan,narrative,witnesses,party)].filter(Boolean).join(" ");
+  const rescue=[outcome,credit,celebration].filter(Boolean).join(" ");
+  const callback=ending?.later && [contributions,rescue].filter(Boolean).join(" ");
   const routeText=callback && ending?.later ? ending.text.replace(ending.later,`${callback} ${ending.later}`) : ending?.text;
-  // Keep a new speaker out of the middle of a route's two-sentence scene.
-  const epilogue=routeText && [routeText,conversationCoda(plan,narrative,witnesses),
-    explorationCoda(plan,progress,witnesses,party)].filter(Boolean).join("\n\n");
+  const echoes=[conversationCoda(plan,narrative,witnesses),explorationCoda(plan,progress,witnesses,party),
+    plan.mainStory.climax.routes?.[finale.route]?.requiresHandoff ? undefined : keepsakeCoda(plan,narrative,witnesses)];
+  const scene=ending?.later && preparedClosingScene(plan,finale.route,play.session.storyDetail==="concise");
+  const epilogue=routeText && (scene ? [scene[0],contributions,rescue,...echoes,scene[1]] : [routeText,...echoes])
+    .filter(Boolean).join("\n\n");
   if (!objective || !epilogue || !source?.witnesses?.includes(source.playerId) ||
       source.location !== plan.areas.find(a => a.id === progress.currentAreaId)?.name ||
       !witnesses.every(id => source.witnesses!.includes(id)) ||
@@ -592,7 +623,7 @@ export function endingError(play: CampaignPlay, progress: CampaignProgress, stag
   if (play.plan.length === "one-off" && climax?.requiredBattle && !won) return "The required final battle has not been won.";
   if (climax?.routes) {
     const selected = route === undefined ? undefined : climax.routes[route];
-    if (!selected || !availableRoutes(play.plan, play.narrative, stages, progress)?.includes(selected))
+    if (!selected || !availableRoutes(play.plan, play.narrative, stages, progress,play.narrative?.finale?.proof?.witnesses)?.includes(selected))
       return "Choose an eligible route by original index. Resolve its requirements first.";
     if (!evidence || !meaningfulOutcome(evidence) || /\b(?:fails?|failed|trapped|not|never|cannot|unable|remains? (?:closed|shut|locked))\b/i.test(evidence)) return "Quote the observable result of the chosen route.";
     if (selected.objective) {
@@ -1535,18 +1566,18 @@ export function storyReminder(play: CampaignPlay, seat: string, host: boolean, r
   const quest = progress.quests.find(({ status, id }) => status === "active" && id === progress.pinnedQuestId) ??
     progress.quests.find(({ status }) => status === "active");
   const settled = settledPuzzles(play.narrative, progress);
-  const puzzle = play.narrative?.puzzles.find((entry) => entry.witnesses.length && !settled.has(entry.index) &&
-    play.plan?.areas.find(({ id }) => id === play.plan?.preparation?.puzzles[entry.index]?.areaId)?.name === location);
-  const superseded = new Set(play.narrative?.world?.flatMap(({ history }) => history));
+  const valid=(line:string)=>!superseded(play.narrative,line);
+  const clues=play.narrative?.puzzles.filter(entry=>entry.witnesses.length && !settled.has(entry.index) &&
+    location && play.plan?.areas.find(({id})=>id===play.plan?.preparation?.puzzles[entry.index]?.areaId)?.name===location);
+  const clue=clues?.flatMap(entry=>entry.clues.slice().reverse()).find(valid);
   const current = play.narrative?.world?.find(entry=>entry.witnesses.length);
   // Share published facts across locations, never a remote scene's pending
   // actions, unrevealed developments or private preparation.
-  const discovery=play.narrative?.ledger?.find(e=>e.kind==="discovery" && e.witnesses.length &&
-    ![...superseded].some(old=>e.quote.includes(old)));
+  const discovery=play.narrative?.ledger?.find(e=>e.kind==="discovery" && e.witnesses.length && valid(e.quote));
   const reminder=host ? undefined : unfinishedReminder(play.narrative,seat,location,roster);
   const lines = [...new Set([location, scene?.goal ?? quest?.title, scene?.danger, current?.quote, scene?.facts.at(-1),reminder,
-    discovery?.quote,puzzle?.clues.at(-1), scene?.recent.at(-1) ?? quest?.updates?.at(-1)?.text]
-    .filter((line): line is string => !!line && (line === current?.quote || ![...superseded].some((old) => line.includes(old))))
+    discovery?.quote,clue, scene?.recent.at(-1) ?? quest?.updates?.at(-1)?.text]
+    .filter((line): line is string => !!line && (line === current?.quote || valid(line)))
     .map((line) => line.length > 280 ? `${line.slice(0, 276).replace(/\s+\S*$/, "")}…` : line))];
   // The latest passage often repeats a witnessed fact before adding a reaction.
   return lines.filter(line => line === location || !lines.some(other => other.startsWith(`${line} `) || other.startsWith(`${line}\n`)));

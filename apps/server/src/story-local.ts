@@ -4,6 +4,8 @@ import { localContacts, preparedObservation, publicAccount } from "./story-direc
 import { aidRequest, command, fasteningPassage, interpret, matchesAction, witnessedResult, words } from "./story-intent";
 import { checkStoryUpdate, uncoveredActions, type StoryUpdate } from "./story-memory";
 import { characterNarrationName } from "./story-narration";
+import { observationGraph, studyTarget } from "./story-graph";
+import {keepsakeAction} from "./story-keepsakes";
 import { caughtItemQuote, groupInspection, helpCommand, movingRequest, openingQuestionsOnly } from "./moving-items";
 import { clauses, equipmentOffer, namedTool, openingHandoff, permissionFor } from "./story-operations";
 import { clueDecision, puzzleQuestion, readingInspection, socketDecision, writtenClue } from "./story-puzzles";
@@ -331,11 +333,10 @@ function sharedReadings({plan,area,actions,memory,settled}:LocalRound,names:stri
   const story:StoryUpdate={outcomes:outcomes.sort((a,b)=>a.action-b.action),fact,puzzle:{index,kind:"clue",quote}};
   if(isolated && other && !priorClues.length) return {text:clues.join(" "),prompt:{playerId:null,
     question:`What does the ${other.target} say?`,suggestions:[`Read the ${other.target}`],suggestionChecks:[null],story}};
-  // With both sources in hand, connect them to the visible device before
-  // offering the group a choice. A lone reading above stays unexplained.
-  const orientation=p.mechanics?.orientation;
-  if(p.context && orientation && readingInspection(p) && !superseded(memory,p.context) && !superseded(memory,orientation))
-    clues.push(`The writing describes the controls in front of you. ${orientation}`);
+  const inspect=p.context && readingInspection(p);
+  if(inspect && !superseded(memory,p.mechanics!.orientation!))
+    return {text:[...paragraphs,...clues].join("\n\n"),prompt:{playerId:null,question:inspect.question,
+      suggestions:[inspect.suggestion],suggestionChecks:[null],story}};
   const choice=clueDecision(p);
   const suggestions=choice?.suggestions ?? ["Compare the clues","Examine the controls"];
   return {text:[...paragraphs,...clues].join("\n\n"),prompt:{playerId:null,question:choice?.question ?? question,story,
@@ -457,6 +458,20 @@ function failedApproach({actions,results,memory}:LocalRound,names:string[]) {
     quote:`${name} cannot approach ${approach[1]} unseen.`}));
 }
 
+// A roll may explain an already visible object. It cannot establish that
+// object, pay for another operation, or replace an authored challenge.
+function closeStudy({area,plan,memory,results}:LocalRound,action:Action,witnesses:string[]) {
+  const [roll]=results;
+  if(!memory || results.length>1 || action.operation ||
+      (roll ? roll.skill!=="investigation" || roll.playerId!==action.playerId || roll.challengeId :
+        action.plannedCheck?.skill!=="investigation") ||
+      authoredCheck(plan,area.id,action.text) || memory.finale ||
+      memory.actions?.some(a=>a.actionId===action.actionId && !openAction(a))) return;
+  const subject=studyTarget(action.text);
+  if(!subject || observationGraph(area,memory,witnesses).studyState(subject)!=="available") return;
+  return area.observations?.find(o=>o.closeStudy && command(o.closeStudy.subject)===subject)?.closeStudy;
+}
+
 // Read-only planning for an eligible shared round. No provider, roll, text
 // stream or save writes. Execution still goes through the table's tools.
 export function localProposal(turn:LocalRound):Proposal|undefined {
@@ -480,6 +495,32 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
     !uncoveredActions(actions,party,text,story,memory,proof).length;
   const shared=(text:string,question:string,suggestions:string[],outcomes:StoryUpdate["outcomes"]):Proposal=>
     ({kind:"decision",text,prompt:{playerId:null,question,suggestions,suggestionChecks:suggestions.map(()=>null),story:{outcomes}}});
+
+  if(solo && !danger && !conflict && !battleWon) {
+    const prop=memory && !results.length && !solo.plannedCheck && !solo.operation &&
+      keepsakeAction(plan,memory,area.id,witnesses,solo.characterId,solo.text);
+    if(prop) {
+      const quote=`${names[0]} ${prop.result}`;
+      const text=prop.reply?`${quote} ${prop.reply}`:quote;
+      const outcomes=[{action:0,status:"resolved" as const,quote}];
+      if(valid(text,{outcomes})) return shared(text,`What do you do next at ${area.name}?`,["Discuss the next step"],outcomes);
+    }
+    const study=closeStudy(turn,solo,witnesses);
+    if(study && !results.length && solo.plannedCheck)
+      return {kind:"check",check:{...solo.plannedCheck,characterId:solo.characterId}};
+    if(study && results[0]?.success) {
+      const text=`${names[0]} looks closely at the ${study.subject}. ${study.finding}`;
+      const story:StoryUpdate={fact:study.finding,outcomes:[{action:0,status:"success",quote:text}]};
+      if(text.length<=400 && !checkDisposition(round,story.outcomes,names) && valid(text,story))
+        return {kind:"decision",text,prompt:{playerId:null,question:`What do you make of the ${study.subject}?`,
+          suggestions:["Discuss the next step"],suggestionChecks:[null],story}};
+    } else if(study && results.length && solo.plannedCheck) {
+      const text=`${names[0]} examines the ${study.subject} but finds nothing new.`;
+      const outcomes=[{action:0,status:"failure" as const,quote:text}];
+      if(!checkDisposition(round,outcomes,names) && valid(text,{outcomes}))
+        return shared(text,"What do you do next?",["Discuss the next step"],outcomes);
+    }
+  }
 
   // A solved fork is no longer an active puzzle. Only describe closed
   // branches when the group actually witnessed that physical change.
@@ -761,7 +802,7 @@ export function localProposal(turn:LocalRound):Proposal|undefined {
     const leads=task?.parallelObservations?.filter(label=>!authoredCheck(plan,area.id,label) &&
       area.observations?.some(o=>!o.requires && (o.kind==="read" || o.kind==="inspect" || o.kind==="ask" && o.publicIntroduction) &&
         o.commands?.includes(label)) && preparedObservation(plan,area.id,snapshot,label,names[0],undefined,witnesses));
-    if(leads?.length) return shared(text,`What do you want to find out next at ${area.name}?`,leads.slice(0,4),compiled.outcomes);
+    if(leads?.length) return shared(text,`What do you want to find out next at ${area.name}?`,leads,compiled.outcomes);
   }
   const target=solo && !compiled.effects.length && fasteningTarget(solo.text);
   return shared(text,cover ? "Do you use the sheltered approach or keep exploring here?" :

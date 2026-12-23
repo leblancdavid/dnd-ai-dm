@@ -5,12 +5,12 @@ import { applyProgressCommand } from "../src/campaign-progress";
 import { battleHandoff, blockedStations, clearedGuard, earlierVictoryNotice, guardedExit, missingStationInput, nextBattle, passageGate, preparedPassageGrant, recordPassage, recordDetour, travelObstacle } from "../src/story-route";
 import { mockScenario } from "../src/mock-scenario";
 import { dependencyPassages, missingCastLocations, rehearsalPuzzles } from "../src/scenario";
-import { alternateEvidence, compileKeyBank, keyBankDraft, proposedBank, validatedBank } from "../src/story-key-bank";
+import { alternateEvidence, compileKeyBank, keyBankDraft, proposedBank, validatedBank, liveBank } from "../src/story-key-bank";
 import { checkStoryUpdate, puzzlePromptError, rememberScene, uncoveredActions } from "../src/story-memory";
 import { bypassDecision, footingTests, isControlRequest, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, resumeOperation, socketPreview, stationRequest, unnamedControl, writtenClue } from "../src/story-puzzles";
 import { blockAfterDeath, checkDisposition, controlSnapshot, emptyMemory, recoveryDecision, trackActions, withdrawIntent } from "../src/story-state";
 import { applyRoundEffects } from "../src/story-effects";
-import { climaxBlock, earlierEncounterHere, finaleHere, progressionQuestion, progressionTrace, remainingControls, storyProgression } from "../src/story-progression";
+import { climaxBlock, containmentOption, earlierEncounterHere, finaleHere, progressionQuestion, progressionTrace, remainingControls, storyProgression } from "../src/story-progression";
 import { actionCheckId, storyAdjudication } from "../src/story-adjudication";
 import { compileOptions, currentOption, guardedMenu, prepareMenu, selectedMove, selectedTerms } from "../src/story-options";
 import { boundedAttempt } from "../src/story-ruling";
@@ -178,7 +178,7 @@ test("a remote backup supply can be placed locally without rewriting payment or 
   assert.equal(dependencyPassages(scenario,["puzzles[8].fallback: Delivery missing."]),undefined);
 });
 
-test("an early reading connects to the controls only for witnesses, without revealing the other source",()=>{
+test("a recent reading stays shared without repeating it immediately or revealing the other source",()=>{
   const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
   const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
   const puzzle=compileKeyBank({...seed,device:"sockets",sources:"correspondence"});
@@ -193,10 +193,36 @@ test("an early reading connects to the controls only for witnesses, without reve
   const inspect=inspectControls(puzzle,"Examine the controls","Ada")!;
   const passage=inspectionPassage(plan,0,inspect,memory,view,history);
   assert.ok(passage.startsWith(puzzle.context));
-  assert.ok(passage.includes(inspect) && passage.endsWith(reply.finding));
+  assert.ok(passage.includes(inspect) && !passage.includes(reply.finding));
   assert.doesNotMatch(passage,/The letter says/);
-  assert.ok(!inspectionPassage(plan,0,inspect,memory,{...view,witnesses:["a","b"]},history).includes(reply.finding));
+  const later=[...history,{role:"assistant" as const,content:"Rain begins.",narration:["Rain begins."]}];
+  assert.ok(inspectionPassage(plan,0,inspect,memory,{...view,witnesses:["a","b"]},later).includes(reply.finding));
   assert.ok(!inspectionPassage(plan,0,inspect,memory,view,[]).includes(reply.finding));
+});
+
+test("a generated pump explains all three jobs before asking for a position",()=>{
+  const controlUses={target:"admits river water",other:"lets trapped air escape",third:"empties the tank",
+    problem:"The flood stripped the paint from the controls."};
+  for(const device of ["keys","sockets"] as const) {
+    const proposal={...seed,device,controlUses};
+    assert.throws(()=>liveBank({...seed,device}),/controlUses/);
+    assert.throws(()=>liveBank({...proposal,controlUses:{...controlUses,other:controlUses.third}}));
+    assert.throws(()=>liveBank({...proposal,controlUses:{...controlUses,target:"opens the left valve"}}));
+    const p=compileKeyBank(liveBank(proposal));
+    assert.match(p.context!,/flood.*Drain empties the tank.*Intake admits river water.*Vent lets trapped air escape/);
+    assert.doesNotMatch(p.context!,/\b(left|middle|right)\b/);
+    const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+    const plan=CampaignPlanSchema.parse({...mockScenario(brief).blueprint,...brief,ruleset:RULESET});
+    plan.preparation!.puzzles=[p];
+    const recap=arrivalBrief(plan,emptyMemory(),seed.areaId,["a","b"],true,new Set(),[]);
+    assert.equal(recap?.reminder,p.context);
+    const physical=compileKeyBank({...seed,device});
+    assert.deepEqual(p.mechanics.moves,physical.mechanics.moves);
+    assert.equal(p.clues,physical.clues);
+    if(device==="sockets") assert.match(p.mechanics.orientation!,/One peg fits all three/);
+    const revised=alternateEvidence(proposal,p);
+    if(revised) assert.equal(compileKeyBank(revised).context,p.context);
+  }
 });
 
 test("arrival offers only the source names announced at this specific device",()=>{
@@ -1099,6 +1125,30 @@ test("progression distinguishes the party, prerequisite and encounter locations 
   assert.equal(climaxBlock(current()),undefined);
   assert.deepEqual(storyProgression(plan,memory,done,to,true),{phase:"aftermath"});
   assert.equal(blocked.phase,"route-puzzle");
+});
+
+test("a witnessed release permits one local diversion without recording combat victory",()=>{
+  const {plan,index,final,from,to}=guardedRoute();
+  const memory=emptyMemory();
+  memory.defeatedEncounters=[index];
+  const climax=plan.mainStory.climax!;
+  climax.routes=[];
+  const command="Drop the net over the swarm";
+  const warning={confront:"Fight the swarm",inspect:"Inspect the winch",question:"How do you stop them?",
+    text:"{count} wasps fly under the net.",containment:{command,result:"drops the net and traps the wasps."}};
+  Object.assign(climax.requiredBattle!,{afterPuzzle:1,warning});
+  const menu=[warning.confront,command,warning.inspect];
+  const tryNet=(here=to,ids=["a"],options=menu)=>containmentOption(plan,memory,{currentAreaId:here,exploration:[]},ids,options,command);
+  assert.equal(tryNet(),undefined);
+  memory.mechanisms=[{index:1,progress:"The gate opens.",outcome:"bypassed",witnesses:["a"]}];
+  assert.equal(tryNet(from),undefined);
+  assert.equal(tryNet(to,["a","b"]),undefined);
+  assert.equal(tryNet(to,["a"],[command]),undefined);
+  assert.equal(tryNet()?.encounter,final);
+  memory.containedEncounter=final;
+  assert.equal(tryNet(),undefined);
+  assert.deepEqual(memory.defeatedEncounters,[index]);
+  assert.equal(storyProgression(plan,memory,new Set([1]),to).phase,"aftermath");
 });
 
 test("a solved local device can lead to a single remaining prerequisite without revealing its setting",()=>{
@@ -2613,9 +2663,12 @@ test("reversible tests, near miss, paid bypass and final press use the normal sa
   assert.deepEqual(heardPuzzleFacts(plan,0,joined,view,[{role:"assistant",privateTo:["a"],narration:[line]}]),[]);
   joined.puzzles[0].clues=[line.replace("; the ","; perhaps the ")];
   assert.deepEqual(heard(line),[]);
-  assert.deepEqual(heardPuzzleFacts(plan,0,memory,{...view,witnesses:["a","b"]},history),[]);
   const written=structuredClone(memory);
   const facts=heardPuzzleFacts(plan,0,memory,view,history);
+  assert.deepEqual(heardPuzzleFacts(plan,0,memory,{...view,witnesses:["a","b"]},history),facts);
+  const offstage=structuredClone(memory);
+  offstage.puzzles[0].witnesses=[];
+  assert.deepEqual(heardPuzzleFacts(plan,0,offstage,view,history),[]);
   const survey=`At the first, ${facts.map(f=>f.replace(/^The /,"a ").slice(0,-1)).join(", ")}, and instructions say the release breaks the seal.`;
   joined.puzzles[0].clues=[survey];
   assert.deepEqual(heard(survey),facts);

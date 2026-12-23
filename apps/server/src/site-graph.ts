@@ -34,6 +34,18 @@ export const introduced=(state:State)=>!!state.knowledge?.some(k=>k.fact==="look
 export const available=(state:State)=>["untouched","noticed","understood"].includes(state.status);
 export const nextDetail=(site:Site,state:State)=>site.details.findIndex((_,i)=>!state.seen.includes(i));
 
+// Only a unique, published inspection can open this edge. The ordinary
+// survey remains available even when the plan has no links.
+export function linkedGlimpse(area:CampaignPlan["areas"][number],site:Site,subject:string,finding:string) {
+  const link=site.cache?.glimpse;
+  if(!link || site.areaId!==area.id) return;
+  const matches=area.observations?.filter(o=>o.factId===link.afterFact);
+  if(matches?.length!==1) return;
+  const [source]=matches;
+  if(source.kind==="inspect" && source.finding===finding && source.subjects.some(s=>s.toLowerCase()===subject))
+    return link.line;
+}
+
 // A return is a reminder, never another interaction or inventory award.
 export function siteReturn(plan:CampaignPlan|undefined|null,progress:CampaignProgress|undefined,areaId:string) {
   const state=progress?.nearby?.find(s=>s.areaId===areaId);
@@ -86,6 +98,7 @@ export function siteKnowledge(room:Site,state?:State) {
     ...(understood && state.armed && {mechanism:cache.trap?.mechanism}),
     ...(understood && !state.armed && {safe:true})} : observations.length ? {observations} : undefined;
   const hidden=[...room.details.filter((_,i)=>!state?.seen.includes(i)).map(d=>d.finding),
+    !visible && cache?.warning,!visible && cache?.glimpse?.line,
     ...Object.values(cache?.trap?.aftermath??{}),
     !spent && cache?.inside,!(understood && state?.armed) && cache?.trap?.mechanism,
     state?.status!=="triggered" && cache?.trap?.release].filter((s):s is string=>!!s);

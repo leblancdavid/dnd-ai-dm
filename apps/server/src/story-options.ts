@@ -2,7 +2,7 @@ import type { CampaignPlan, CampaignPlay, Character, NarrativeMemory, PlayerDeci
 import { canChooseSuggestion } from "@dnd/shared";
 import { authoredCheck } from "./story-benefits";
 import { preparedRequest, passageTarget, passageTerms } from "./story-passage";
-import { preparedMove } from "./story-puzzles";
+import { preparedMove, readingInspection } from "./story-puzzles";
 import { nextBattle, travelObstacle, unavailableStations } from "./story-route";
 import { controlSnapshot, emptyMemory, journeyOptions } from "./story-state";
 
@@ -11,15 +11,27 @@ type Menu=Pick<RequestDecisionInput,"suggestions"|"suggestionAudiences"|"suggest
 };
 type Action=SkillCheckRound["actions"][number];
 
-// A device accepts one operation at a time. Keep checks, movement and
-// independent observations out of the first-response rule.
+// Once the party is working a single device, one hero handles the
+// controls at a time. The initial readings can still be divided up.
 export function firstDeviceChoice(play:CampaignPlay,d:PlayerDecision) {
-  return !!play.plan?.prepared && play.session.disruptiveActions==="guided" && !d.scene &&
-    d.playerId===null && !d.targeted && !d.suggestionAudiences && !d.suggestionChecks?.some(Boolean) &&
-    !!d.operations?.some(o=>o?.kind==="device") &&
+  if(!play.plan?.prepared || play.session.disruptiveActions!=="guided" || d.scene ||
+    d.playerId!==null || d.targeted || d.suggestionAudiences || d.suggestionChecks?.some(Boolean) ||
+    d.answers.some(a=>a.input.kind==="suggestion" || a.input.kind==="custom")) return false;
+  const here=play.progress?.currentAreaId;
+  const stations=play.plan.preparation?.puzzles.filter(p=>p.areaId===here);
+  const puzzle=stations?.length===1 ? stations[0] : undefined;
+  const area=play.plan.areas.find(a=>a.id===here);
+  const move=d.operations?.some(o=>o?.kind==="device");
+  const inspection=puzzle?.context && readingInspection(puzzle);
+  const inspecting=inspection && d.suggestions.includes(inspection.suggestion) &&
+    !puzzle?.writtenSources?.some(s=>d.suggestions.includes(`Read the ${s}`));
+  return !!(move || inspecting) &&
     d.suggestions.every((s,i)=>d.operations?.[i]?.kind==="device" || s==="Compare the clues" || s==="Ask for a hint" ||
-      s==="Step away" && d.suggestions.length===2 && !d.operations?.[i]) &&
-    !d.answers.some(a=>a.input.kind==="suggestion" || a.input.kind==="custom");
+      inspecting && s===inspection.suggestion ||
+      puzzle?.context && (puzzle.writtenSources?.some(source=>s===`Read the ${source}`) ||
+        area?.observations?.some(o=>(o.publicReply || o.kind==="read" || o.onArrival ||
+          o.kind==="ask" && o.requires) && o.commands?.includes(s))) ||
+      s==="Step away" && d.suggestions.length===2 && !d.operations?.[i]);
 }
 type Scene={plan:CampaignPlan; here:string; memory?:NarrativeMemory; party:Character[]; settled:Set<number>};
 

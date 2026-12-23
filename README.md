@@ -31,6 +31,10 @@ invent a roll or quietly heal a character.
   the same area see the destination and choose **Follow** or **Stay here**.
   Neither choice uses their turn.
   [Location and preparation rules](docs/story-turns.md#individual-exploration).
+- **Exploring together** — discoveries narrated to the table are shared,
+  even when heroes split up. Look under **More actions** for additional
+  leads. A skill label tells you which check an action requires, including
+  while you prepare your turn. The acting hero still makes the roll.
 - **Shared decisions** — each split-party scene has its own queue. Shared
   prompts take the next three seats by default, starting in join order. The
   host can set a different limit or let everyone answer. The DM and stream
@@ -167,8 +171,10 @@ invent a roll or quietly heal a character.
   their own plan. Export a backup first to keep the old run.
 - **Story detail** — choose Concise, Balanced or Rich in Settings. Balanced
   tells the full opening and adds sensory details and reactions to discoveries.
-  Rich gives those moments more room; Concise keeps the clues and trims the
-  description. Changing the setting affects upcoming passages.
+  Balanced and Rich give prepared adventures a closing scene showing how
+  the heroes' choice changes daily life. Concise keeps the clues and shortens
+  the descriptions and ending. Changing the setting affects upcoming passages.
+  During exploration, **More actions** holds extra choices beyond the first three.
 - **Settings → Player actions outside combat** — new ready-to-play Christmas
   adventures use **Suggested actions only**. Players can choose a suggestion,
   wait, pass, follow a group or roll when prompted. To allow typed, dictated

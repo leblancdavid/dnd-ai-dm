@@ -5,13 +5,17 @@ import { CampaignPlaySchema, CHRISTMAS_ADVENTURES, NewCampaignSchema, ONE_OFF_PA
 import { campaignLobby } from "../src/campaign-lobby";
 import { benchmarkParty, BENCHMARK_PARTY } from "../src/combat-benchmark-party";
 import { localProposal } from "../src/story-local";
+import { applyRoundEffects, confrontationActions } from "../src/story-effects";
+import { closingScenes } from "../src/adventures/closing-scenes";
+import { storyAdjudication } from "../src/story-adjudication";
+import { arrivalBrief, recentInvestigations, revealedExit } from "../src/turn-brief";
 import { emptyMemory, preparedEnding, trackActions, victoryDecision } from "../src/story-state";
 import { achieved, preparedObservation, record, witnessedReplies } from "../src/story-director";
 import { guardedMenu } from "../src/story-options";
 import { reviewCampaignEncounters, type RosterCache } from "../src/campaign-encounter-review";
 import { checkProseIssues, generateScenario } from "../src/scenario";
 import { battleWarning, missionReceipt } from "../src/story-roster";
-import { checkStoryUpdate } from "../src/story-memory";
+import { checkStoryUpdate, rememberScene } from "../src/story-memory";
 import { bypassDecision, preparedMove, writtenClue } from "../src/story-puzzles";
 import { passageTerms } from "../src/story-passage";
 import { travelObstacle } from "../src/story-route";
@@ -19,10 +23,12 @@ import { objectivePassage } from "../src/story-intent";
 import { stories } from "../src/adventures/christmas-stories";
 import { routeProblem } from "../src/one-off-framework";
 import { puzzleContext } from "../src/prepared-adventure";
+import { storyConnections } from "../src/adventures/clue-connections";
+import { verifyConnections } from "./story-connection-checks";
 import { arrivalForDetail, investigationForDetail, openingBackdrop, openingWithParty, storyNarration } from "../src/story-narration";
 import { recoverOpening } from "../src/opening-recovery";
 import { clarificationNarration, deferredOutcomes, stationaryOpening } from "../src/story-round";
-import { inspectionChoices, inspectionSplit, reunionTravel, sceneRecovery } from "../src/story-journey";
+import { explorationMenu, firstArrival, inspectionChoices, inspectionSplit, reunionTravel, sceneRecovery } from "../src/story-journey";
 
 test("each one-hour Christmas finale has a distinct solution within its arrangement",async()=>{
   for(const alternatePuzzles of [undefined,true] as const){
@@ -106,19 +112,20 @@ test("local follow-ups need witnessed discoveries and never offer the same inspe
     const study=plan.mainStory.milestones[0].skillChallenges![0].commands![0];
     const choices=()=>inspectionChoices(play,seats,travel);
     const follow=[detail,reply].map(o=>o.commands![0]);
-    record(memory,{...view,witnesses:["first"]},"discovery",area.name,landmark.finding);
+    record(memory,{...view,witnesses:[]},"discovery",area.name,landmark.finding);
     for(const label of follow) {
       assert.ok(!choices()?.suggestions.includes(label));
       assert.equal(preparedObservation(plan,area.id,memory,label,"Ada",undefined,seats),undefined);
     }
-    record(memory,view,"discovery",area.name,landmark.finding);
+    record(memory,{...view,witnesses:["first"]},"discovery",area.name,landmark.finding);
     const repeat=preparedObservation(plan,area.id,memory,landmark.commands![0],"Ada",undefined,seats);
     assert.ok(repeat && repeat.text.includes("nothing new"),entry.title);
     assert.ok(!repeat.text.includes(landmark.finding));
     assert.ok(!choices()?.suggestions.includes(study));
     record(memory,view,"discovery",area.name,lead.finding);
-    assert.deepEqual(choices()?.suggestions,[...follow,study,travel],entry.title);
-    assert.deepEqual(choices()?.suggestionChecks?.map(c=>c?.skill),[undefined,undefined,"perception",undefined]);
+    const menu=choices()!;
+    for(const label of [...follow,study,travel]) assert.ok(menu.suggestions.includes(label),entry.title);
+    assert.deepEqual(menu.suggestionChecks?.map(c=>c?.skill),menu.suggestions.map(label=>label===study?"perception":undefined));
     for(const label of follow) assert.ok(preparedObservation(plan,area.id,memory,label,"Ada",undefined,seats),label);
     record(memory,view,"discovery",area.name,detail.finding);
     assert.ok(!choices()?.suggestions.includes(follow[0]));
@@ -151,6 +158,217 @@ test("alternate arrangements only apply to flexible prepared adventures",()=>{
     assert.equal(NewCampaignSchema.safeParse({...family,oneOffHours:1,preparedAdventure,
       scenarioPrompt:preparedAdventure ? undefined : "Find the fox.",alternatePuzzles:true}).success,false);
   assert.equal(CHRISTMAS_ADVENTURES.length,9);
+});
+
+test("starting the requested fight fulfills that choice alone, without requiring withdrawal",async()=>{
+  for(const {id} of CHRISTMAS_ADVENTURES) {
+    const input=NewCampaignSchema.parse({...family,preparedAdventure:id,oneOffHours:1});
+    const {play}=campaignLobby(input,await generateScenario(input));
+    const plan=play.plan!,progress=play.progress!,climax=plan.mainStory.climax!;
+    const area=plan.areas.find(a=>a.id===plan.encounters[climax.encounterIndex].areaId)!;
+    progress.currentAreaId=area.id;
+    const view={areaId:area.id,location:area.name,witnesses:["a","b","c"]};
+    const party=benchmarkParty(3,3,BENCHMARK_PARTY).map((h,i)=>({...h,playerId:view.witnesses[i]}));
+    const label=climax.requiredBattle!.warning!.confront;
+    const actions=[label,"Read the note",`${label} and rescue the keeper`].map((text,i)=>({
+      text,playerId:view.witnesses[i],actionId:`act-${i}`}));
+    const round={actions,party:true,results:[]};
+    const combatants=party.map(h=>({id:h.id,kind:"pc"})) as import("@dnd/shared").CombatState["combatants"];
+    const battle={storyClimax:true as const,combatants};
+    assert.deepEqual(confrontationActions(plan,view,round,{combatants},party),[]);
+    assert.deepEqual(confrontationActions(plan,view,round,{...battle,combatants:combatants.slice(1)},party),[]);
+    assert.deepEqual(confrontationActions(plan,{...view,areaId:plan.openingAreaId},round,battle,party),[]);
+    const matching=confrontationActions(plan,view,round,battle,party);
+    assert.deepEqual(matching,[0]);
+    const memory=emptyMemory();
+    applyRoundEffects(memory,{plan,progress,view,party,round,actors:party.map(h=>h.name),phase:"combat",
+      outcomes:matching.map(action=>({action,status:"resolved",quote:"The defenders close in."})),
+      sharedArea:true,allowPreparation:false,battleWon:false,settledBefore:new Set()});
+    assert.deepEqual(actions.map(a=>memory.actions?.find(r=>r.actionId===a.actionId)?.status),
+      ["resolved","interrupted","interrupted"]);
+    assert.equal(memory.finale,undefined);
+  }
+});
+
+test("a locked screen reveals one layer per action and keeps all physical choices after a conversation",async()=>{
+  for(const {id} of CHRISTMAS_ADVENTURES) {
+    const input=NewCampaignSchema.parse({...family,preparedAdventure:id,oneOffHours:1});
+    const {play}=campaignLobby(input,await generateScenario(input));
+    const plan=play.plan!,area=plan.areas.find(a=>a.id==="final")!;
+    const puzzle=plan.preparation!.puzzles.at(-1)!;
+    const seats=["a","b"],memory=play.narrative=emptyMemory();
+    play.progress!.currentAreaId=area.id;
+    const recap=arrivalBrief(plan,memory,area.id,seats,true,new Set(),[]);
+    const menu=firstArrival(play,seats,recap)!;
+    if(id==="ready-missing-christmas-star") {
+      assert.doesNotMatch(area.description,/sleigh|screen|guard rail|Pip|coal|lever|sunfire/i);
+      assert.match(area.description,/lantern.*missing star.*catch froze shut/s);
+      assert.match(area.description,/tracks appear in the ash.*towards the light/s);
+      assert.doesNotMatch(area.description,/soot sprites/i);
+      assert.match(puzzle.context!,/Three brass tabs.*One opens it.*Two hold the glass/s);
+      assert.match(puzzle.mechanics!.orientation!,/opens the lid.*glass will slip/s);
+      const attempt=(text:string)=>preparedMove(plan,area.id,text,new Set());
+      assert.match(attempt("Test the left tab")?.quote??"",/glass trembles/);
+      assert.match(attempt("Test the right tab")?.quote??"",/lid lifts/);
+      assert.equal(attempt("Test the right tab")?.kind,"test");
+      assert.equal(attempt("Push the right brass tab")?.kind,"solved");
+      assert.equal(attempt("Press a tab"),undefined);
+      assert.equal(attempt("What if I press the right tab?"),undefined);
+      assert.doesNotMatch(JSON.stringify(puzzle),/\b(peg|sockets?|rods?|cradle)\b/i);
+      assert.match(area.description,/scratches.*fire went out.*through the glass/s);
+      assert.doesNotMatch(puzzle.mechanics!.orientation!,/\b(left|middle|right)\b/);
+      assert.doesNotMatch([area.description,puzzle.context,puzzle.mechanics!.orientation,puzzle.fallback].join(" "),/\bcradle\b/i);
+      const exits=puzzle.mechanics!.moves!.filter(m=>m.effect==="bypass" || m.effect==="advance");
+      assert.ok(exits.length>=2);
+      for(const exit of exits) assert.match(exit.response,/lantern.*light.*hearth/i);
+      assert.match(plan.mainStory.climax!.requiredBattle!.warning!.text,/sprites.*ash.*tracks.*open lantern/);
+      assert.match(plan.mainStory.climax!.requiredBattle!.warning!.text,/second bell.*after the star/s);
+      assert.match(puzzle.context!,/brass casing/);
+      assert.match(puzzle.fallback,/Break the brass casing/);
+      assert.match(plan.mainStory.climax!.decision,/daylight to recharge/);
+    } else if(id==="ready-midnight-sleigh-express") {
+      assert.match(area.description,/locked screen/);
+      assert.match(area.description,/guard rail lies folded/);
+      assert.match(puzzle.context!,/points lock until the whole train is clear/);
+    }
+    assert.doesNotMatch(area.description,/folded note|spare |glass strip|ABC order|wrong pull/i);
+    assert.ok(!recap?.reminder);
+    const [first,second]=puzzle.writtenSources!.map(s=>`Read the ${s}`);
+    const pair=`${first} and the ${puzzle.writtenSources![1]}`;
+    const keeper=area.observations!.find(o=>o.kind==="ask")!;
+    const options=explorationMenu(play,seats,menu).suggestions;
+    const overview=area.observations!.find(o=>o.finding===puzzle.context)!;
+    assert.deepEqual(options,[keeper.commands![0],overview.commands![0]]);
+    assert.ok(!area.description.includes(overview.finding));
+    assert.ok(!area.description.includes(writtenClue(puzzle,first,"Ada")!.finding));
+    if(puzzle.mechanics!.socketBoard) {
+      assert.doesNotMatch(area.description,/socket/);
+      assert.match(puzzle.mechanics!.orientation!,/wrong pull jams/i);
+    }
+    const view={areaId:area.id,location:area.name,witnesses:seats};
+    record(memory,view,"discovery",area.name,keeper.finding);
+    const afterTalk=()=>explorationMenu(play,seats,{playerId:null,question:keeper.question,suggestions:keeper.suggestions}).suggestions;
+    assert.deepEqual(afterTalk(),id==="ready-missing-christmas-star"
+      ? ["Ask Dotti about sunfire","Ask Dotti why she didn’t ask for help",overview.commands![0]] : [overview.commands![0]]);
+    record(memory,view,"discovery",area.name,overview.finding);
+    assert.deepEqual(afterTalk().slice(0,3),[id==="ready-missing-christmas-star"?"Examine the tabs":"Examine the controls",first,second]);
+    assert.ok(afterTalk().includes("Read the note"));
+    memory.puzzles=[{index:0,witnesses:["a"],attempts:[],clues:[writtenClue(puzzle,first,"Ada")!.finding]}];
+    assert.ok(afterTalk().includes(second));
+    assert.ok(!afterTalk().includes(pair) && !afterTalk().includes(first));
+    memory.puzzles[0].clues.push(writtenClue(puzzle,second,"Ben")!.finding);
+    assert.equal(afterTalk()[0],id==="ready-missing-christmas-star"?"Examine the tabs":"Examine the controls");
+    memory.puzzles[0].clues.push(`Ada examines the controls. ${puzzle.mechanics!.orientation}`);
+    const moves=afterTalk().slice(0,3);
+    assert.equal(moves.length,3);
+    for(const move of moves) assert.ok(preparedMove(plan,area.id,move,new Set()),`${id}: ${move}`);
+    assert.ok(afterTalk().includes("Compare the clues"));
+    assert.ok(!afterTalk().includes(second));
+    memory.mechanisms=[{index:0,locked:true,progress:"The lock jams.",witnesses:seats}];
+    assert.ok(!afterTalk().some(s=>moves.includes(s)));
+  }
+});
+
+test("reading a record and inspecting trail details add fresh spoken detail without changing the clue",async()=>{
+  for(const entry of CHRISTMAS_ADVENTURES) {
+    const {plan}=await generateScenario(NewCampaignSchema.parse({...family,preparedAdventure:entry.id,oneOffHours:1}));
+    const area=plan.areas.find(a=>a.id==="trail")!;
+    for(const finding of [stories[entry.storyId].record,...stories[entry.storyId].sideDetails.map(d=>d[1])]) {
+      const o=area.observations!.find(o=>o.finding===finding)!;
+      const action=preparedObservation(plan,area.id,emptyMemory(),o.commands![0],"Ada",undefined,["a"])!;
+      const render=(detail:"balanced"|"rich"|"concise")=>investigationForDetail(action.text,area,detail,[],action.prompt.story.outcomes);
+      assert.ok(o.reaction,entry.id);
+      assert.equal(render("concise"),action.text);
+      assert.equal(render("balanced"),`${action.text} ${o.reaction}`);
+      assert.ok(!render("rich").includes(stories[entry.storyId].discovery));
+    }
+  }
+});
+
+test("a second hero earns distinct evidence from a successful Investigation of a discovered object",async()=>{
+  const party=benchmarkParty(2,3,BENCHMARK_PARTY);
+  for(const {id} of CHRISTMAS_ADVENTURES) {
+    const input=NewCampaignSchema.parse({...family,preparedAdventure:id,oneOffHours:1});
+    const {play}=campaignLobby(input,await generateScenario(input));
+    const plan=play.plan!;
+    const area=plan.areas.find(a=>a.id==="trail")!;
+    play.progress!.currentAreaId=area.id;
+    const source=area.observations!.find(o=>o.closeStudy)!;
+    const {subject,finding}=source.closeStudy!;
+    const view={areaId:area.id,location:area.name,witnesses:[party[0].playerId!]};
+    const memory=rememberScene(emptyMemory(),view,source.finding,{fact:source.finding},[],plan);
+    const playerId=party[1].playerId!,text=`Look more closely at the ${subject}`;
+    const label=`Investigate the ${subject}`;
+    const menu=(narrative=memory)=>explorationMenu({...play,narrative},[playerId],{
+      playerId:null,question:"Next?",suggestions:["Discuss the next step"]});
+    assert.ok(!menu(emptyMemory()).suggestions.includes(label));
+    const choices=menu(),suggestionIndex=choices.suggestions.indexOf(label);
+    const plannedCheck=choices.suggestionChecks?.[suggestionIndex];
+    assert.equal(plannedCheck?.skill,"investigation",id);
+    const attempt=(success?:boolean)=>localProposal({plan,area,memory,party,
+      actions:[{actionId:"study",playerId,characterId:party[1].id,text:label,suggestionIndex,plannedCheck}],
+      results:success===undefined?[]:[{playerId,skill:"investigation",success,summary:"Investigation",challengeId:null}],
+      settled:new Set(),battleWon:false,puzzleScene:false});
+    assert.equal(attempt()?.kind,"check");
+    const failed=attempt(false);
+    assert.ok(failed?.kind==="decision",id);
+    assert.equal(failed.prompt.story.outcomes?.[0].status,"failure");
+    assert.ok(!failed.text.includes(finding));
+    assert.equal(attempt(true)?.kind,"decision");
+    assert.ok(!menu({...memory,actions:[{actionId:"study",playerId,intent:label,location:area.name,
+      witnesses:[playerId],evidence:failed.text,status:"failure"}]}).suggestions.includes(label));
+    const resolve=(prior=memory,success=true,request=text)=>localProposal({plan,area,memory:prior,party,
+      actions:[{actionId:"study",playerId,characterId:party[1].id,text:request}],
+      results:[{playerId,skill:"investigation",success,summary:"Investigation",challengeId:null}],
+      settled:new Set(),battleWon:false,puzzleScene:false});
+    assert.equal(resolve(emptyMemory()),undefined);
+    assert.equal(resolve(memory,false),undefined);
+    assert.equal(resolve(memory,true,`${text} and take it`),undefined);
+    const result=resolve();
+    assert.ok(result?.kind==="decision",id);
+    assert.equal(result.prompt.story.outcomes?.[0].status,"success");
+    assert.equal(result.prompt.story.fact,finding);
+    assert.ok(result.text.includes(finding) && !result.text.includes(source.finding));
+    const after=rememberScene(memory,{...view,witnesses:[playerId]},result.text,result.prompt.story,[],plan);
+    assert.ok(!menu(after).suggestions.includes(label));
+    assert.equal(resolve(after),undefined);
+    const prior=emptyMemory();
+    prior.actions=[{actionId:"first",location:area.name,playerId:view.witnesses[0],witnesses:view.witnesses,
+      intent:`Examine the ${subject}`,evidence:`Ada finds the ${subject} in the dust.`,status:"resolved"}];
+    assert.equal(resolve(prior,true,`Investigate the ${subject}`)?.kind,"decision",id);
+    prior.actions[0].evidence=`Ada finds no sign of the ${subject}.`;
+    assert.equal(resolve(prior),undefined);
+    prior.actions[0].evidence=`Ada finds the ${subject} in the dust.`;
+    prior.actions[0].witnesses=[];
+    assert.equal(resolve(prior),undefined);
+  }
+});
+
+test("another search must not end on the same image, even for a different hero",async()=>{
+  const input=NewCampaignSchema.parse({...family,preparedAdventure:"ready-missing-christmas-star",oneOffHours:1});
+  const {play}=campaignLobby(input,await generateScenario(input));
+  const plan=play.plan!,area=plan.areas.find(a=>a.id==="trail")!;
+  const note=plan.areas.find(a=>a.id==="final")!.observations!.find(o=>o.subjects.includes("note"))!;
+  assert.match(note.finding,/crossed out the last line/);
+  assert.doesNotMatch(note.finding,/\bendings?\b/);
+  play.progress!.currentAreaId=area.id;
+  const party=benchmarkParty(2,3,BENCHMARK_PARTY);
+  const memory=emptyMemory(),view={areaId:area.id,location:area.name,witnesses:party.map(h=>h.playerId!)};
+  const image="its tip catching the moonlight.";
+  const evidence=`A feather sticks out of the soot, ${image}`;
+  memory.actions=[{actionId:"earlier",location:area.name,playerId:view.witnesses[0],witnesses:[view.witnesses[0]],
+    intent:"Inspect the soot",evidence,status:"resolved"}];
+  const round={party:true,actions:[{actionId:"next",playerId:view.witnesses[1],text:"Examine the chimney cover"}],results:[]};
+  const review=storyAdjudication({plan,party,progress:play.progress!,memory,view,round,stages:[],victory:false,allowInspection:true});
+  assert.match(review.assess("You missed three endings.",{}).error!,/private/);
+  const assess=(quote:string)=>review.assess(quote,{outcomes:[{action:0,status:"resolved",quote}]}).error;
+  const repeated=`Hero 2 examines the chimney cover and sees the feather, ${image}`;
+  assert.match(assess(repeated)!,/repeats an earlier search/);
+  assert.equal(assess("Hero 2 finds a clean patch on the chimney cover where the snow slid off."),null);
+  assert.deepEqual(recentInvestigations(memory,area.name),[evidence]);
+  assert.deepEqual(recentInvestigations(memory,"Elsewhere"),[]);
+  memory.actions[0].witnesses=[];
+  assert.equal(assess(repeated),null);
 });
 
 test("three simultaneous opening leads work with a fourth hero staying behind or following",async()=>{
@@ -223,6 +441,19 @@ test("interrupted public investigations recover the original failed check only w
   }
 });
 
+test("new main-route puzzles must actually change access or release the confrontation",async()=>{
+  const {plan}=await generateScenario(NewCampaignSchema.parse({...family,preparedAdventure:"ready-midnight-sleigh-express",oneOffHours:2}));
+  assert.equal(routeProblem(plan,true),undefined);
+  const shortcut=structuredClone(plan);
+  const [first,last]=plan.preparation!.puzzles;
+  shortcut.routes.push({from:plan.openingAreaId,to:last.areaId,partyTravelMinutes:1,description:"A public path runs up the mountain."});
+  assert.match(routeProblem(shortcut,true)!,/already reachable/);
+  assert.equal(routeProblem(shortcut),undefined);
+  assert.equal(travelObstacle(shortcut,first.areaId,last.areaId,undefined,new Set())?.kind,"puzzle");
+  delete plan.mainStory.climax!.requiredBattle!.afterPuzzle;
+  assert.match(routeProblem(plan,true)!,/final confrontation/);
+});
+
 test("a connected map can still put its opening puzzle behind its own gate",async()=>{
   const {plan}=await generateScenario(NewCampaignSchema.parse({...family,preparedAdventure:"remembered-glass",
     oneOffHours:1,storyLanguage:"adult",partyRange:{min:2,max:4}}));
@@ -270,9 +501,10 @@ test(`${entry.title}, ${hours}h: both arrangements survive storage and enforce t
     const settled=new Set<number>();
     const puzzles=plan.preparation!.puzzles;
     const last=puzzles.length-1;
+    assert.equal(routeProblem(plan,true),undefined);
     const context=puzzleContext(plan,last)!;
     assert.ok(context?.includes(story.screen));
-    assert.ok(plan.areas.at(-1)!.description.includes(context));
+    assert.ok(plan.areas.at(-1)!.observations?.some(o=>o.finding===context));
     for(const source of puzzles[last].writtenSources!) {
       assert.ok(context.includes(source));
       assert.ok(!context.includes(writtenClue(puzzles[last],`Read the ${source}`,"Ada")!.finding));
@@ -281,17 +513,25 @@ test(`${entry.title}, ${hours}h: both arrangements survive storage and enforce t
     const old=structuredClone(plan);
     delete old.preparation!.puzzles[last].context;
     assert.equal(puzzleContext(old,last),story.screen);
-    if(last>0) assert.equal(puzzleContext(plan,0),undefined);
+    if(last>0) assert.ok(puzzles[0].writtenSources!.every(source=>puzzleContext(plan,0)?.includes(source)));
     arrangements.push(puzzles.map(p=>p.mechanics!.steps));
     for(const [index,puzzle] of puzzles.entries()){
       const {areaId,mechanics}=puzzle;
       const {moves,steps,proof}=mechanics!;
+      const [reason,change,goal]=index===last ? story.locks!.screen : story.locks!.approach[index];
+      const room=plan.areas.find(a=>a.id===areaId)!;
+      assert.ok(room.description.includes(reason) && room.scene?.goal.includes(reason));
+      assert.ok(mechanics!.orientation?.includes(goal),mechanics!.orientation);
+      assert.ok(!publicScenes.includes(change) && proof!.result.includes(change));
+      assert.ok(moves!.filter(m=>m.effect!=="advance" || m.at!==steps!.length-1).every(m=>!m.response.includes(change)));
       assert.equal(puzzle.writtenSources!.length,2);
       for(const name of puzzle.writtenSources!) assert.ok(writtenClue(puzzle,`Read the ${name}`,"Ada"));
       const forward=plan.routes.find(r=>r.from===areaId);
       if(forward) {
         assert.equal(travelObstacle(plan,areaId,forward.to,undefined,settled)?.kind,"puzzle");
         assert.equal(travelObstacle(plan,forward.to,areaId,undefined,settled),undefined);
+        for(const result of [proof!.result,mechanics!.bypassCost])
+          assert.equal(revealedExit(plan,areaId,index,result,settled)?.id,forward.to,result);
       }
       const backup=moves!.find(m=>m.effect==="bypass")!;
       assert.equal(preparedMove(plan,areaId,backup.action,settled),undefined);
@@ -318,21 +558,33 @@ test(`${entry.title}, ${hours}h: both arrangements survive storage and enforce t
     const climax=plan.mainStory.climax!;
     const area=plan.encounters[climax.encounterIndex].areaId;
     for(let size=2;size<=8;size++){
-      const menu=battleWarning(plan,area,puzzles.length-1,size,undefined,{difficulty:"standard",cover:true});
+      const menu=battleWarning(plan,area,puzzles.length-1,size);
       assert.ok(menu);
       const field=encounterLayout("close-quarters");
       field.zones.find(z=>z.id===field.partyStart)!.halfCover=true;
       const mission=plan.encounters[climax.encounterIndex].prep!.mission!;
       const deadline=missionLayout(field,mission,size,"standard",false).mission!.byRound;
-      assert.ok(menu.warning.includes(`Win by the end of round ${deadline}`));
-      assert.match(menu.warning,/One round late still saves part/);
+      assert.equal(deadline,missionLayout(encounterLayout("close-quarters"),mission,size,"standard",false).mission!.byRound+1);
+      assert.ok(menu.warning.includes(story.alarm));
+      assert.doesNotMatch(menu.warning,/round \d|round late|team bonus|partial rescue|by the end of round/i);
       // The warning shares the final move's narration. It must not
       // introduce a second action, such as an unattributed transfer.
       const view={areaId:area,location:plan.areas.find(a=>a.id===area)!.name,witnesses:["a"]};
       assert.equal(checkStoryUpdate({},menu.warning,plan,emptyMemory(),view,[],[],["Look around"]),null);
     }
-    const routes=climax.routes!;
+    const routes=climax.routes!.filter(r=>!r.requiresHandoff);
+    assert.equal(climax.routes!.length,story.handoffChoice?3:2);
     assert.equal(routes.length,2);
+    const links=storyConnections(entry.storyId,plan);
+    assert.ok(links.some(l=>l.b===puzzles.at(-1)?.context));
+    assert.ok(links.some(l=>l.a===story.closeStudy?.finding));
+    assert.ok(links.some(l=>l.success===story.lead[3]));
+    // The explanation must still be reachable on a route that skipped
+    // every optional clue, in every duration and puzzle arrangement.
+    const speaker=plan.areas.find(a=>a.id===area)!.observations!.find(o=>o.publicReply)!;
+    const answer=preparedObservation(plan,area,emptyMemory(),speaker.commands![0],"Ada",undefined,["a","b"]);
+    assert.ok(answer?.text.includes(story.keeper[2]));
+    verifyConnections(plan,links);
     const progress={...play.progress!,currentAreaId:area};
     for(const outcome of ["solved","bypassed"] as const){
       const memory=emptyMemory();
@@ -360,6 +612,27 @@ test(`${entry.title}, ${hours}h: both arrangements survive storage and enforce t
       const close=()=>preparedEnding({...play,narrative:memory},progress,["climax"],true,view.witnesses);
       const ending=close();
       assert.equal(ending?.evidence,objective.result);
+      const [reaction,last]=closingScenes[entry.storyId][i];
+      assert.ok(ending!.epilogue.startsWith(reaction),entry.title);
+      assert.ok(ending!.epilogue.endsWith(last));
+      if(entry.storyId==="missing-christmas-star") {
+        assert.match(reaction,/third (sleigh )?bell/);
+        const delivery=`${reaction} ${last}`;
+        assert.match(delivery,/giant biscuit/);
+        assert.match(delivery,/carry (it|the giant biscuit) out to the landing field/);
+        assert.doesNotMatch(reaction,/wingbeat|flies into/);
+        assert.doesNotMatch(objective.aftermath!,/oven/);
+        assert.match(last,/feather from a scrap of brass/);
+        assert.match(last,/village star back to the bakery/);
+        assert.match(last,/empty iron hook/);
+        assert.match(`${reaction} ${last}`,i===0 ? /Grandad’s songs never come back/ : /whole year for another midnight ride/);
+      }
+      assert.ok(!ending!.epilogue.includes(closingScenes[entry.storyId][1-i][1]));
+      assert.ok(!publicScenes.includes(last));
+      const short=preparedEnding({...play,narrative:memory,session:{...play.session,storyDetail:"concise"}},
+        progress,["climax"],true,view.witnesses);
+      assert.ok(short && !short.epilogue.includes(last));
+      if(entry.storyId==="missing-christmas-star") assert.match(short.epilogue,/new brass feather.*empty iron hook/);
       for(const p of puzzles) assert.ok(ending!.epilogue.includes(p.mechanics!.brokenSpare!));
       const mission=plan.encounters[climax.encounterIndex].prep!.mission!;
       const party=benchmarkParty(2,3,BENCHMARK_PARTY).map((h,i)=>({...h,name:i?"Bo":"Ada",playerId:view.witnesses[i]}));

@@ -18,7 +18,7 @@ import { characterNarrationName } from "./story-narration";
 import { unansweredQuote } from "./story-round";
 import { openingQuestionsOnly } from "./moving-items";
 import { blockedStations, clearedGuard, encounterPassage, guardedApproach, nextBattle, openedDestination, travelObstacle } from "./story-route";
-import { arrivalDescription, rosterView } from "./story-roster";
+import { arrivalDescription, battleWarning, rosterView } from "./story-roster";
 import { clauses, interactions, transfer } from "./story-operations";
 import { audiencePace, oneOffDirection } from "./one-off";
 
@@ -47,8 +47,8 @@ export function arrivalBrief(plan:CampaignPlan, memory:NarrativeMemory, areaId:s
     // Reaching a previously suggested witness is a chance to ask, not
     // permission to answer. Only suggest a lead for a shared investigation.
     const leads = plan.preparation?.puzzles.flatMap((p,index) => {
-      if (settled.has(index) || p.areaId === areaId || !memory.puzzles.some(r => r.index === index &&
-          witnesses.every(id => r.witnesses.includes(id)))) return [];
+      if (settled.has(index) || p.areaId === areaId ||
+          !memory.puzzles.some(r => r.index === index && r.witnesses.length)) return [];
       const site = plan.areas.find(a => a.id === p.areaId);
       if (!site) return [];
       const lead = puzzleLead(plan,index,memory,{areaId:site.id,location:site.name,witnesses});
@@ -60,12 +60,20 @@ export function arrivalBrief(plan:CampaignPlan, memory:NarrativeMemory, areaId:s
     return;
   }
   if (plan.length !== "one-off" || memory.scenes.some(s => s.location === area.name && s.danger)) return;
+  if(plan.preparation?.puzzles.length===0 && !memory.finale) {
+    const step=storyProgression(plan,memory,settled,areaId);
+    const warning=step.phase==="final-battle" && step.areaId===areaId &&
+      battleWarning(plan,areaId,undefined,witnesses.length);
+    if(warning) return {reminder:warning.warning,question:warning.question,confrontation:warning.suggestions};
+  }
   const blocked=blockedStations(plan,memory,settled);
   const puzzles = plan.preparation?.puzzles.filter((p,i) => p.areaId === areaId && !settled.has(i) && !blocked.has(i) &&
     !memory.mechanisms?.some(m => m.index === i));
   const orientation = puzzles?.length === 1 && puzzles[0].mechanics?.orientation;
   if (orientation && !unverifiedEnding(orientation) && !superseded(memory,orientation)) {
     const puzzle=puzzles[0];
+    if(puzzle.context && area.observations?.some(o=>o.onArrival && o.kind==="inspect" && o.finding===puzzle.context))
+      return {reminder:"",question:`What draws your attention at ${area.name}?`};
     const sources=puzzle.writtenSources;
     if (sources?.length===2 && !superseded(memory,puzzle.setup) &&
         sources.every(s=>/^[\p{L} ]{2,40}$/u.test(s) && !memory.world?.some(f=>
@@ -73,6 +81,9 @@ export function arrivalBrief(plan:CampaignPlan, memory:NarrativeMemory, areaId:s
         writtenClue(puzzle,`Read the ${sources.join(" and the ")}`,"Listener")?.second) {
       const labels=`the ${sources.join(" and the ")}`;
       const context=puzzleContext(plan,plan.preparation!.puzzles.indexOf(puzzle));
+      if(context && plan.prepared && area.description.includes(context) && !superseded(memory,context) &&
+          plan.mainStory.climax?.requiredBattle?.afterPuzzle===plan.preparation!.puzzles.indexOf(puzzle) && readingInspection(puzzle))
+        return {reminder:"",question:"How will you open the screen to reach the levers?",publicSources:{areaId,labels:[...sources],screen:true}};
       if(context && readingInspection(puzzle) && !superseded(memory,context))
         return {reminder:area.description.includes(context) ? `You can read ${labels} here.` : context,
           question:"What do you want to examine first?",publicSources:{areaId,labels:[...sources]}};
@@ -272,7 +283,7 @@ export function obstacleDecision(plan:CampaignPlan, memory:NarrativeMemory|undef
     const place = plan.areas.find(a => a.id === pending.areaId);
     if (!place || !adjacentExits(plan,view.areaId).some(e => e.name === place.name) ||
         !memory?.scenes.some(s => s.location === place.name && visible(s)) ||
-        !memory.puzzles.some(p => p.index === plan.preparation!.puzzles.indexOf(pending) && visible(p))) return;
+        !memory.puzzles.some(p => p.index === plan.preparation!.puzzles.indexOf(pending) && p.witnesses.length)) return;
     const travel = `Return to ${place.name}`;
     if (travel.length > 160) return;
     const reminder = obligation && /\b(?:repair|repairs|pledge|money|fund)\b/i.test(outcome.quote)
@@ -368,6 +379,22 @@ function revisitedTask(plan:CampaignPlan,area:string,text:string,prior:NonNullab
         contains(command(a.evidence ?? ""),object);
     });
   });
+}
+
+// Recent public results are context, never suggested prose. Include nearby
+// subjects: a trail, its destination and the object there may have different
+// names even when the narrator keeps returning to the same detail.
+export function recentInvestigations(memory:NarrativeMemory|undefined,location:string) {
+  const results=new Set<string>();
+  for(const a of memory?.actions??[]) {
+    if(a.location!==location || !a.witnesses?.length || !a.evidence ||
+        !["resolved","success"].includes(a.status) ||
+        !/^(inspect|examine|investigate|search|study|look|follow|trace|read|check)$/.test(interpret(a.intent).verb) ||
+        superseded(memory,a.evidence)) continue;
+    results.add(a.evidence);
+    if(results.size===5) break;
+  }
+  return [...results];
 }
 
 export function revisitedChecks(plan:CampaignPlan,area:CampaignPlan["areas"][number],memory:NarrativeMemory|undefined,
@@ -546,7 +573,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   const step=storyProgression(plan,memory,settled,area?.id,battleWon);
   const waiting=battleWon===false && ("puzzle" in step || step.phase==="route-battle");
   const routes = battleWon === false || storyStages?.slice(0, -1).some(stage => stage !== "resolved")
-    ? [] : availableRoutes(plan, memory, storyStages ?? [], progress) ?? [];
+    ? [] : availableRoutes(plan, memory, storyStages ?? [], progress,view.witnesses) ?? [];
   const atClimax = !!area && area.id === climaxArea(plan);
   const choiceDue = atClimax && !memory?.finale &&
     routes.length > 1 && !routes.some(r => r.objective && objectiveCommand(submissions,r.objective));
@@ -813,7 +840,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
         .map(({controlSnapshot,...action})=>action),
       achieved: memory?.finale && {route:memory.finale.route,condition:memory.finale.condition},
       remainingTask:restrained && `The ${restrained} still needs release. If requested and successful, show the actor freeing the named subject in a direct sentence. Do not infer travel or arrival.`,
-      choiceDue: choiceDue ? "Before handing back play, show BOTH paths through visible evidence. Explain how each works, who it protects and what it risks. Suggestions MUST use the exact objective.commands strings without elaboration. If a submission resembles an objective but has no requiredResult, ask for confirmation with the exact command; do not narrate success." : undefined,
+      choiceDue: choiceDue ? "Before handing back play, show every eligible path through visible evidence. Explain how each works and what changes for whom. Suggestions MUST use the exact objective.commands strings without elaboration. If a submission resembles an objective but has no requiredResult, ask for confirmation with the exact command; do not narrate success." : undefined,
       requiredResult: active?.objective && `Show the acting hero performing the command with its verb and object, then this exact sentence in the same paragraph: ${active.objective.result} Otherwise use blocked or denied.`,
       humanConsequence: liveAftermath ? undefined :
         (active?.objective ?? (memory?.finale && plan.mainStory.climax?.routes?.[memory.finale.route]?.objective))?.aftermath,
@@ -835,7 +862,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
 
 /** Keep array positions stable for tools and journals. Distant locations retain a routing index. */
 export function sceneBlueprint(plan: CampaignPlan, progress: Progress, scene?: PartyScenes[number], recent = "",
-  encounters: unknown[] = plan.encounters, memory?: NarrativeMemory, battleWon=false) {
+  encounters: unknown[] = plan.encounters, memory?: NarrativeMemory, battleWon=false,audience:string[]=[]) {
   const local = plan.areas.find(({ id, name }) => scene
     ? name.toLowerCase() === scene.location.trim().toLowerCase() : id === progress.currentAreaId);
   const act = progress.storyStages?.findIndex((stage) => stage !== "resolved") ?? -1;
@@ -846,6 +873,9 @@ export function sceneBlueprint(plan: CampaignPlan, progress: Progress, scene?: P
   const step=storyProgression(plan,memory,settled,local?.id,battleWon);
   const waiting=waitingFor(plan,step)?.title ?? (step.phase==="route-battle" ? "earlier encounter" : undefined);
   const blocked=blockedStations(plan,memory,settled);
+  const liveAftermath=needsLiveAftermath(plan,memory);
+  const routes=battleWon && plan.mainStory.climax?.routes?.some(r=>r.requiresHandoff)
+    ? availableRoutes(plan,memory,progress.storyStages??[],progress,audience) : undefined;
   const prep = plan.preparation;
   return {
     ...plan,
@@ -857,8 +887,9 @@ export function sceneBlueprint(plan: CampaignPlan, progress: Progress, scene?: P
       focus.has(areaId) || text.includes(name.toLowerCase()) ? { areaId, name, role, ...npc, conversation: areaId === local?.id ? conversation : undefined } : { areaId, name, role }),
     mainStory: {
       ...plan.mainStory,
-      ...(waiting ? {climax:undefined} : needsLiveAftermath(plan,memory) && plan.mainStory.climax &&
-        {climax:{...plan.mainStory.climax,routes:plan.mainStory.climax.routes?.map(withoutAftermath)}}),
+      ...(waiting ? {climax:undefined} : plan.mainStory.climax &&
+        {climax:{...plan.mainStory.climax,routes:plan.mainStory.climax.routes?.map(r=>
+          r.requiresHandoff && !routes?.includes(r) ? {objective:undefined} : liveAftermath ? withoutAftermath(r) : r)}}),
       milestones: plan.mainStory.milestones.map((item, i) =>
         i === act || focus.has(item.areaId) ? item : { areaId: item.areaId, objective: item.objective }),
     },

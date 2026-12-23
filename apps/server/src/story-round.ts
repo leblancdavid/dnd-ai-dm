@@ -138,11 +138,24 @@ export type InspectionProof=(entry:Outcome,text:string,playerId?:string,operatio
 
 export function inspectionProof(plan:CampaignPlan|null,view:{areaId?:string|null;witnesses:string[]},
   memory:NarrativeMemory|undefined,round:SkillCheckRound|undefined,party:Character[]):InspectionProof|undefined {
-  if (!plan || !view.areaId || !memory || !round || round.actions.length<2) return;
+  if (!plan || !view.areaId || !memory || !round?.actions.length) return;
   const names=round.actions.map(a=>{
     const hero=party.find(h=>h.playerId===a.playerId && heroStatus(h)==="standing");
     return hero ? characterNarrationName(hero,party) : "";
   });
+  // An authored description may name the object only in its opening
+  // sentence. Verify the complete local observation instead of guessing
+  // which object a later sentence describes.
+  if(round.actions.length===1) {
+    const [a]=round.actions;
+    if(!names[0] || !view.witnesses.includes(a.playerId) || a.plannedCheck || a.operation || round.results.length) return;
+    const area=plan.areas.find(o=>o.id===view.areaId);
+    if(!area?.observations?.some(o=>["inspect","read"].includes(o.kind??"inspect") && o.commands?.includes(a.text))) return;
+    const expected=preparedObservation(plan,area.id,memory,a.text,names[0],a.actionId,view.witnesses);
+    if(!expected || !("fact" in expected.prompt.story)) return;
+    return (entry,text,id,operation)=>!operation && entry.action===0 && !entry.together && id===a.playerId &&
+      text===a.text && entry.status==="resolved" && entry.quote===expected.text;
+  }
   // An authored observation can state the clue in its own sentence, without
   // "finds". Bind the full group receipt to every independently earned roll.
   if (round.party && round.results.length === round.actions.length && names.every(Boolean) &&
@@ -360,9 +373,17 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
   round:SkillCheckRound,names:string[],audience:string[]) {
   const {actions,results}=round;
   const area=plan.areas.find(a=>a.id===areaId);
+  const stations=plan.preparation?.puzzles.filter(p=>p.areaId===areaId)??[];
+  // A witness can speak while another hero examines the outside of a
+  // device. Never combine this with an operation or an unearned reading.
+  const arrival=stations.length===1 && stations[0].context && !results.length &&
+    actions.every(a=>a.suggestionIndex!==undefined && !a.operation && !a.plannedCheck &&
+      area?.observations?.some(o=>o.commands?.includes(a.text) &&
+        (o.onArrival && !o.requires && (o.publicReply || o.kind==="inspect" && o.finding===stations[0].context) ||
+          o.kind==="ask" && o.requires && observationGraph(area,memory,audience).unlocked(o))));
   if (!area || !actions.length || actions.length===1 && !/^(lift|raise) /i.test(actions[0].text) ||
       plan.length!=="one-off" || memory.finale ||
-      plan.preparation?.puzzles.some(p=>p.areaId===areaId) || checkDisposition(round,[],names) ||
+      stations.length && !arrival || checkDisposition(round,[],names) ||
       new Set(names.map(command)).size!==actions.length ||
       new Set(actions.map(a=>a.playerId)).size!==actions.length ||
       new Set(actions.map(a=>a.actionId)).size!==actions.length ||
@@ -462,7 +483,7 @@ export function informationRound(plan:CampaignPlan,areaId:string,memory:Narrativ
   for(const d of decisions) {
     if(d.outcome.together && d.outcome.together[0]!==d.outcome.action) continue;
     const group=d.fact ? decisions.filter(other=>other.fact===d.fact) : [d];
-    if(group.length>1 && (actions.length>2 || d.callback)) {
+    if(group.length>1 && (actions.length>2 || d.callback || arrival)) {
       if(group[0]!==d) continue;
       const together=group.map(g=>g.outcome.action);
       const first=together[0],request=normalize(actions[first].text);

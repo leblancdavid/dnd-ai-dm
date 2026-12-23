@@ -148,6 +148,32 @@ test("a prepared inspection and eligible post-battle command open validated deci
   let memory = emptyMemory();
   const stagedActors:string[]=[];
   {
+    const {NewCampaignSchema}=await import("@dnd/shared");
+    const {generateScenario}=await import("../src/scenario");
+    const {plan}=await generateScenario(NewCampaignSchema.parse({preparedAdventure:"ready-missing-christmas-star",
+      oneOffHours:1,storyLanguage:"children",levelRange:{min:3,max:3}}));
+    const area=plan.areas.find(a=>a.id==="trail")!;
+    const memory=emptyMemory();
+    memory.actions=[{actionId:"earlier",playerId:players[1].id,location:area.name,witnesses:[players[1].id],
+      intent:"Examine the brass feather",status:"resolved",evidence:"The brass feather feels cold as ice."}];
+    const actions=[{playerId:players[0].id,characterId:hero.id,actionId:"follow-up",text:"Look more closely at the brass feather",
+      plannedCheck:{skill:"investigation" as const,dc:12,reason:"Find out how the feather was made."}}];
+    let spoken="",decisions=0;
+    const tools=buildTools(context,(_,__,update)=>{
+      decisions++;
+      assert.equal(update?.outcomes?.[0].status,"success");
+      assert.match(update?.fact??"",/hinge/);
+      assert.ok(spoken.includes(update!.fact!));
+      return null;
+    },true,{storyMemory:true,outgoingProse:()=>spoken});
+    await runDmTurn({context,history:[],plan,tools,memory,localCheck:true,skillActions:actions,
+      recordedChecks:[{playerId:players[0].id,skill:"investigation",summary:"Investigation 17",success:true,challengeId:null}],
+      progress:{currentAreaId:area.id,quests:[],revision:1,areas:[],paths:[],elapsedMinutes:0,exploration:[]},
+      onRequest:()=>assert.fail("The successful follow-up has a prepared finding"),onEvent:e=>{if(e.type==="text") spoken+=e.value;}});
+    assert.equal(decisions,1);
+    assert.doesNotMatch(spoken,/moonlight|cold as ice/);
+  }
+  {
     const single={...brief,oneOffHours:1 as const};
     const shared=CampaignPlanSchema.parse({...mockScenario(single).blueprint,...single,ruleset:RULESET});
     const task=shared.mainStory.milestones[0].skillChallenges![0];
@@ -600,7 +626,7 @@ test("the turn brief respects puzzle progress and the current group's location",
   assert.ok(!JSON.stringify(later).includes(puzzle.title));
 });
 
-test("puzzle investigations, failed approaches and alternate solutions survive a split without leaking clues", () => {
+test("a split shares puzzle investigations and progress while preserving personal promises", () => {
   const plan = CampaignPlanSchema.parse({ ...mockScenario(brief).blueprint, ruleset: RULESET, length: brief.length,
     partyRange: brief.partyRange, oneOffHours: brief.oneOffHours });
   const view = { location: "Sluice", witnesses: ["a"] };
@@ -626,7 +652,7 @@ test("puzzle investigations, failed approaches and alternate solutions survive a
   assert.deepEqual(notes.puzzles[0].attempts, [failed]);
   assert.equal(notes.puzzles[0].progress, progress);
   assert.equal(recallScene(memory, { ...view, location: "Inn" }).callbacks[0].quote, promise);
-  assert.deepEqual(recallScene(memory, { ...view, witnesses: ["a", "b"] }), { scene: undefined, callbacks: [], puzzles: [] });
+  assert.deepEqual(recallScene(memory, { ...view, witnesses: ["a", "b"] }), { scene: undefined, callbacks: [], puzzles: notes.puzzles });
   const bypass = "The boat carries you around the gate.";
   memory = rememberScene(memory, view, bypass, { puzzle: { index: 0, kind: "bypassed", quote: bypass } });
   assert.match(checkStoryUpdate(update, `${clue} ${promise}`, plan, memory, view, [])!, /already settled/);
@@ -854,6 +880,25 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             delta: JSON.stringify({ beats: dodge < 0 ? [] : [{ action: dodge, prose: "Lookout shifts her weight, ready to duck aside." }] }),
           }, { type: "response.completed", response: { output: [] } });
         }
+        const deductions=discoveries.beats.slice(0,"scenarioPrompt" in expectedBrief?1:3).map(b=>({
+          beat:b.id,purpose:b.opportunity,whyNow:b.reveal,bypass:b.alternative}));
+        if(body.text?.format.name==="device_reading") {
+          const {passages}=JSON.parse(body.input[0].content);
+          assert.deepEqual(Object.keys(passages).sort(),Object.keys(passages).filter(k=>["arrival","context","controls"].includes(k)).sort());
+          return events({type:"response.output_text.delta",delta:JSON.stringify({clear:true,issues:[],
+            understanding:"The party can operate the local device.",nextAction:"Read the instructions.",
+            goalQuote:passages.arrival.slice(0,40),operationQuote:passages.controls.slice(0,40)})},
+            {type:"response.completed",response:{output:[]}});
+        }
+        const stages:Record<string,unknown>={story_bible:bible,discovery_plan:{...discoveries,deductions},review_story:{issues:[]},
+          review_discoveries:{issues:[]},first_reading:{understanding:"The road is flooded.",nextAction:"Look for the crossing.",issues:[]},
+          narrative_alignment:body.text?.format.name==="narrative_alignment" ?
+            {...alignment,outcomes:reviewedOutcomes(bible,JSON.parse(body.input[0].content).endings)} : undefined};
+        if(body.text && Object.hasOwn(stages,body.text.format.name)) {
+          if(body.text.format.name==="first_reading") assert.doesNotMatch(body.input[0].content,/"(?:bible|solution|withoutHeroes|timeline)":/);
+          return events({type:"response.output_text.delta",delta:JSON.stringify(stages[body.text.format.name])},
+            {type:"response.completed",response:{output:[]}});
+        }
         if (body.text?.format.name === "party_guidance") {
           assert.ok(body.input[0].content.length>1000);
           return events({type:"response.output_text.delta",delta:JSON.stringify({partyGuidance:"Rotate the first reader each scene."})},
@@ -1063,8 +1108,21 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             assert.match(body.input[0].content, new RegExp(`Target table time: ${duration * 60} minutes`));
             const draft = mockScenario({ ...brief, oneOffHours: duration });
             if(duration===1) draft.blueprint.mainStory.endings[0]+=" The tide turns.".repeat(68);
-            if(duration===3) Object.assign(draft.blueprint.encounters[3],{areaId:"inn",
-              setup:"Scouts guard the exit to the marsh.",alternatives:"The scouts can grant passage on Persuasion alone."});
+            // The provider fixture must supply the same progression as a
+            // fresh draft: the lanterns reveal the road to the scouts, then
+            // the spillway clears the stair to the final mechanism.
+            draft.blueprint.mainStory.climax.requiredBattle!.afterPuzzle=duration===3 ? 2 : 0;
+            if(duration===3) {
+              draft.blueprint.areas.push({...structuredClone(draft.blueprint.areas[1]),id:"post",name:"Willow Post",
+                description:"Scouts stand at the split willow beside the raised road."});
+              draft.blueprint.routes=[
+                {from:"inn",to:"post",afterPuzzle:0,description:"The lanterns mark the road to the split willow."},
+                {from:"post",to:"marsh",description:"The scouts guard the raised crossing."},
+                {from:"marsh",to:"bell",afterPuzzle:1,description:"The spillway drains the stair."},
+              ];
+              Object.assign(draft.blueprint.encounters[3],{areaId:"post",
+                setup:"Scouts guard the exit to the marsh.",alternatives:"The scouts can grant passage on Persuasion alone."});
+            }
             draft.blueprint.encounters[0]!.monsterKeys = ["zombie"];
            if (++draftRequests === 1) {
              draft.blueprint.mainStory.climax.encounterIndex = 1;
@@ -1173,14 +1231,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
          }
          if (body.instructions.includes("Bring the two groups back together.")) {
            assert.match(body.instructions, /All heroes hear public narration/);
-           const knowledge = body.instructions.split("## Discoveries and who learned them\n")[1].split("\n")[1];
-            const discoveries = JSON.parse(knowledge);
-             assert.equal(discoveries[0].fact,scarfDiscovery);
-             assert.deepEqual(new Set(discoveries[0].knownBy.map(({ playerId }: { playerId: string }) => playerId)),
-               new Set(splitScenes.flatMap(({ playerIds }) => playerIds)));
-            assert.equal(discoveries[1].fact, ropeDiscovery);
-            assert.deepEqual(new Set(discoveries[1].knownBy.map(({ playerId }: { playerId: string }) => playerId)),
-              new Set(splitScenes.flatMap(({ playerIds }) => playerIds)));
+           const knowledge = body.instructions.split("## Party discoveries\n")[1].split("\n")[1];
+           assert.deepEqual(JSON.parse(knowledge).slice(0,2),[scarfDiscovery,ropeDiscovery]);
            return events({ type: "response.output_text.delta", delta: "Scout and Lookout meet by the mooring post." }, {
              type: "response.completed", response: { output: [{
                type: "function_call", name: "set_party_scenes", call_id: "regroup",
@@ -1310,7 +1362,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
            assert.deepEqual(blueprint.mainStory.milestones[0].skillChallenges,expectedChecks);
            assert.deepEqual(blueprint.oneOffRoute, mockScenario(brief).blueprint.oneOffRoute);
            assert.equal(blueprint.mainStory.climax,undefined);
-           assert.equal(blueprint.encounters[0].waitingFor,"earlier encounter");
+           assert.equal(blueprint.encounters[0].waitingFor,mockScenario(brief).blueprint.preparation.puzzles[0].title);
            assert.equal(blueprint.encounters[0].monsterKeys,undefined);
            assert.match(body.instructions,/Do not stage the final confrontation yet/);
            assert.match(body.instructions, /Aim for about 3 hour/);
@@ -1695,6 +1747,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     {type:"progress",stage:"endings"},{type:"progress",stage:"rehearsing"},
   ]).flat());
   assert.deepEqual(progressEvents.filter(e=>!reviewSteps.includes(e)), [
+    ...["story","editing","discoveries","editing"].map(stage=>({type:"progress",stage})),
     { type: "progress", stage: "drafting" },
     { type: "progress", stage: "checking" },
     { type: "progress", stage: "retrying" },
@@ -1712,6 +1765,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     { type: "progress", stage: "checking" },
     { type: "progress", stage: "retrying" },
     { type: "progress", stage: "checking" },
+    { type: "progress", stage: "reading" },
     { type: "progress", stage: "saving" },
   ]);
   const complete = creationEvents.at(-1);
@@ -1932,7 +1986,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(outcome.play.session.partyScenes?.[0].location, "the ferry");
    const beats = ["You reach for the loose rope.", "Lookout warns the ferryman. Together he and Scout secure the rope."];
    assert.equal(outcome.messages.at(-1)?.content, beats.join("\n\n"));
-   assert.deepEqual(outcome.messages.at(-1)?.narration, beats);
+   assert.deepEqual(outcome.messages.at(-1)?.narration, storyNarration(beats.join("\n\n")));
    assert.equal(outcome.messages.at(-1)?.toolEvents.filter(({ name }) => name === "roll_dice").length, 1);
   assert.equal((await app.inject({
      method: "PATCH", url: "/api/table/story-detail", headers: hostHeaders, payload: { storyDetail: "rich" },
@@ -2235,3 +2289,4 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(revoked, true);
   assert.equal((await app.inject({ url: "/api/chatgpt", headers: local })).json().connected, false);
 });
+import {bible,discoveries,alignment,reviewedOutcomes} from "./fixtures/narrative";

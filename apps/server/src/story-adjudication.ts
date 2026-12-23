@@ -13,7 +13,7 @@ import { inspectionOffer, inspectionProof } from "./story-round";
 import { unavailableCover } from "./story-roster";
 import { passageReceipt, preparedPassageGrant, travelObstacle, unavailableStations } from "./story-route";
 import { checkDisposition, decisionKey, journeyOptions, objectiveError, openAction, recoveryDecision, resumeInvitation, settledPuzzles, trackActions } from "./story-state";
-import { obstacleDecision, stalledDecision } from "./turn-brief";
+import { obstacleDecision, recentInvestigations, stalledDecision } from "./turn-brief";
 
 type Turn = {
   plan: CampaignPlan | null;
@@ -121,15 +121,32 @@ export function storyAdjudication(turn: Turn) {
       return "Omit already resolved actions.";
     return checkDisposition(round, update.outcomes, actors) ??
       benefitError(plan, view.areaId, round, update.outcomes) ??
-      objectiveError({plan, progress, narrative:memory}, view.areaId, stages, victory, round, update.outcomes, actors);
+      objectiveError({plan, progress, narrative:memory}, view.areaId, stages, victory, round, update.outcomes, actors,view.witnesses);
   }
 
   // Keep validation independent of preparation. In particular, a replay
   // must expose missing physical receipts rather than silently adding them.
   function assess(text: string, update: StoryUpdate) {
+    if(/\b(?:you|the party|the heroes) (?:have |just |already )?(?:missed|unlocked|triggered|earned|skipped) (?:\d+|one|two|three|four|five|an?|the) (?:(?:possible|alternate|alternative|secret|hidden|good|bad|true) )?endings?\b/i.test(text))
+      return {mismatch:null,error:"Keep alternate outcomes private. Describe only the consequences the heroes experience."};
     const mismatch = disposition(update);
-    const error = mismatch ?? siteError(text) ?? permissionError(text) ?? medicalError(text) ?? checkStoryUpdate(update, text, plan, memory, view, resolved, party, intents, seats, proof);
+    const error = mismatch ?? siteError(text) ?? permissionError(text) ?? medicalError(text) ?? checkStoryUpdate(update, text, plan, memory, view, resolved, party, intents, seats, proof) ?? repeatedDescription(text,update);
     return {mismatch, error};
+  }
+  // A familiar object is fine; copying the previous descriptive clause
+  // into another search is not. Exempt required quotes and deliberate recaps.
+  function repeatedDescription(text:string,update:StoryUpdate) {
+    if(!here || !memory || actions.length!==1 || actions[0].operation || update.puzzle || update.world?.length ||
+        round?.results.some(r=>r.challengeId) || !["success","resolved"].includes(update.outcomes?.[0]?.status??"") ||
+        !/^(?:look|inspect|examine|investigate|search|study|trace|follow|check)\b/i.test(intents[0]) ||
+        /\b(?:again|repeat|remember|recall|recheck|confirm)\b/i.test(intents[0]) ||
+        here.observations?.some(o=>text.includes(o.finding) || o.closeStudy && text.includes(o.closeStudy.finding))) return null;
+    const lastClause=(line:string)=>command(line.trim().replace(/[.!?]+$/,"").split(/[.!?;,]/).at(-1)??"");
+    const ending=lastClause(text);
+    if(ending.split(" ").length<4) return null;
+    if(recentInvestigations(memory,here.name).some(line=>lastClause(line)===ending))
+      return "This ending repeats an earlier search. Rewrite the passage around the current approach. Preserve the roll and give its distinct grounded result. If nothing more is visible, explain the limit briefly and offer a different lead.";
+    return null;
   }
   function permissionError(text:string) {
     if (!plan || !view.areaId || !round?.results.some(r=>r.skill==="persuasion" && r.success) ||

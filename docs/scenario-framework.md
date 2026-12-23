@@ -155,10 +155,50 @@ or landmarks and recompile both clues together. `one-off-framework.test.ts`
 checks nine distinct one-hour solutions in each Christmas arrangement.
 Longer games can reuse individual moves.
 
+Before giving positional clues, establish what a device normally does.
+`liveBank` in `story-key-bank.ts` requires `controlUses` for generated
+key and socket boards: a verb phrase per label and a public explanation
+for why their positions are uncertain. These jobs stay with their labels
+when evidence changes. The compiler lists them alphabetically. Check the
+actual arrival text in `story-key-bank.test.ts` with the pump fixture.
+
+For a staged repair, `screen-locks.ts` separates the obstacle from the
+control inspection. Hollybrook’s standard lantern has a bent catch. The
+glassmaker’s correspondence identifies two tabs that hold the glass.
+The remaining tab opens the lid in one press. A light touch is safe;
+releasing a glass clip wedges the lid. Both opening the lantern and
+breaking its casing expose the light to the same threat. The arrival must
+show an earlier sign even if the party skipped every optional clue.
+`one-off-framework.test.ts` checks that sequence. Keep the same object
+names across arrival, repair, bypass and warning.
+
+`requiredBattle.warning.containment` can offer a specific physical action
+before initiative. Establish its tools and the behavior it exploits even
+on the shortest route. In Hollybrook the sprites follow light, so the
+shiny scoop can draw them into the ash bucket. Keep the final choice
+separate. This option is suitable for a certain, immediate action without
+a roll, spell, inventory cost or optional preparation.
+
 `post` provides a unique room name, approach and sensory detail.
 `celebration` provides a lowercase reward clause, a missed opportunity and
 one complete public sentence for the ending. The rescue and the celebration
 are independent: do not assume the rescue succeeded in either line.
+
+### Earned endings
+
+Keep the basic choice meaningful even when the party goes straight to the
+finale. A prepared `handoffChoice` adds a route to the two ordinary choices.
+Its `requiresHandoff` names the exact keepsake. Keep its explanation out of
+the ordinary decision and encounter text. `story-state.ts` checks current
+custody, the local recipient, the resolved transfer and the audience. The
+same evidence is needed for a typed action, replay and closure. Discovering
+or carrying a clue alone cannot perform the handoff. Players still choose
+the final action after victory.
+
+In Hollybrook the returned reed can carry a signal while the star powers
+Pip. `nearby.integration.test.ts` exercises the actual transfer and checks
+the final choice with and without its evidence. `one-off-framework.test.ts`
+checks both ordinary endings across puzzle arrangements.
 
 ### Resolving a turn
 

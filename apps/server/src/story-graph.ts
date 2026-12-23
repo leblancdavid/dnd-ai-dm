@@ -2,7 +2,7 @@ import type {CampaignPlan, CampaignPlay, NarrativeMemory, RequestDecisionInput} 
 import {superseded} from "./story-state";
 import {npcPresence} from "./story-presence";
 import {siteKnowledge} from "./site-graph";
-import {command} from "./story-intent";
+import {command,inspectionKey,interpret,nonEvent,thwarted} from "./story-intent";
 import {authoredCheck,challengeArea} from "./story-benefits";
 import {settledPuzzles} from "./story-progression";
 import {travelObstacle, unavailableStations} from "./story-route";
@@ -10,6 +10,11 @@ import {travelObstacle, unavailableStations} from "./story-route";
 type Area=CampaignPlan["areas"][number];
 type Observation=NonNullable<Area["observations"]>[number];
 type Receipt=NonNullable<NarrativeMemory["ledger"]>[number];
+
+export function studyTarget(text:string) {
+  const target=text.trim().match(/^(?:I )?(?:inspect|examine|study|investigate|look (?:more )?closely at|look at) (?:the )?([\p{L} -]+?)(?: (?:more )?(?:closely|carefully))?[.!]?$/iu)?.[1];
+  if(target && !interpret(text).clarify) return command(target);
+}
 
 // The saved plan is the graph definition. Compile a local view from the
 // latest committed state; do not maintain another set of mutable unlocks.
@@ -35,17 +40,90 @@ export function observationGraph(area:Area,memory:NarrativeMemory|undefined,seat
     const key=command(text);
     byCommand.set(key,[...byCommand.get(key)??[],o]);
   }
-  // Ambiguous commands and dynamic world prerequisites still require the
-  // adjudicator. Never infer an additional operation from a partial match.
+  // Match only a whole local subject. "Other" can refer to the rest of a
+  // group, but never collapse two named objects or a separate operation.
+  function inspection(label:string) {
+    const exact=byCommand.get(command(label));
+    if(exact) return exact;
+    const key=inspectionKey(label);
+    if(!key) return;
+    const candidates=(subject:string)=>entries.filter(o=>(o.kind??"inspect")===key.kind &&
+      o.subjects.some(s=>command(s)===subject));
+    const direct=candidates(key.subject);
+    if(direct.length) return direct;
+    if(key.kind==="inspect" && /^other .+s$/.test(key.subject))
+      return candidates(key.subject.slice(6));
+  }
+  // A completed inspection can be narrated differently from the prepared
+  // finding. Retire the button without granting the unspoken fact or its exits.
+  const completed=new Set<Observation>();
+  const shortNames=new Set<string>();
+  if(seats.length && entries.length) for(const a of memory?.actions??[]) {
+    if(a.location!==area.name || !a.witnesses?.length || !a.evidence ||
+        !["resolved","success"].includes(a.status) || superseded(memory,a.evidence)) continue;
+    const key=command(a.intent);
+    let matches=inspection(a.intent);
+    // A shortened object name needs both a unique local inspection and
+    // the full subject in the committed result. Never use this to unlock it.
+    const noun=!matches && key.match(/^inspect (\p{L}+)$/u)?.[1];
+    if(noun) {
+      const candidates=entries.filter(o=>(o.kind??"inspect")==="inspect" &&
+        o.subjects.some(s=>command(s).endsWith(` ${noun}`)));
+      const result=` ${command(a.evidence)} `;
+      if(candidates.length===1 && candidates[0].subjects.some(s=>command(s).endsWith(` ${noun}`) &&
+          result.includes(` ${command(s)} `))) {
+        matches=candidates;
+        shortNames.add(key);
+      }
+    }
+    if(matches?.length===1 && ["inspect","read","ask"].includes(matches[0].kind??"inspect"))
+      completed.add(matches[0]);
+  }
+  const spent=(o:Observation)=>heard(o) || completed.has(o);
+  const studies=new Map<string,Observation|undefined>();
+  for(const o of entries) if(o.closeStudy) {
+    const key=command(o.closeStudy.subject);
+    studies.set(key,studies.has(key)?undefined:o);
+  }
+  function studyState(subject:string) {
+    const source=studies.get(subject);
+    if(!source?.closeStudy) return;
+    const study=source.closeStudy;
+    if(!memory || !seats.length || memory.finale || superseded(memory,source.finding) ||
+        superseded(memory,study.finding) || memory.world?.some(f=>command(f.subject)===subject) ||
+        memory.custody?.some(c=>command(c.item)===subject)) return "blocked";
+    if(receipts.some(e=>e.quote.includes(study.finding)) ||
+        memory.actions?.some(a=>a.location===area.name && a.witnesses?.length && a.evidence &&
+          !superseded(memory,a.evidence) && (a.status==="success" || a.status==="failure") &&
+          studyTarget(a.intent)===subject)) return "spent";
+    const known=heard(source) || memory.actions?.some(a=>a.location===area.name && a.witnesses?.length &&
+      (a.status==="resolved" || a.status==="success") && a.evidence && !superseded(memory,a.evidence) &&
+      /^(inspect|examine|study|look|investigate)$/.test(interpret(a.intent).verb) &&
+      !nonEvent(a.evidence) && !thwarted(a.evidence) && !/\b(?:no|absent|missing|gone|without|whether)\b/i.test(a.evidence) &&
+      ` ${command(a.evidence)} `.includes(` ${subject} `));
+    return known ? "available" : "blocked";
+  }
+  // A first inspection and a deeper study may share a subject. Keep a
+  // separate identity for each so only aliases of the same action merge.
+  function target(label:string) {
+    const matches=inspection(label);
+    if(matches?.length===1) return matches[0];
+    if(matches?.length || !studies.size) return;
+    const subject=studyTarget(label);
+    if(subject && studies.get(subject)) return subject;
+  }
   function state(label:string) {
-    const matches=byCommand.get(command(label));
-    if(matches?.length!==1) return;
-    const [o]=matches;
+    const key=command(label);
+    if(shortNames.has(key)) return "spent";
+    const o=target(label);
+    if(!o) return;
+    if(typeof o==="string") return studyState(o);
     if(heard(o)) return "spent";
     if(superseded(memory,o.finding) || o.requiresFact && !unlocked(o)) return "blocked";
+    if(completed.has(o)) return "spent";
     if(unlocked(o)) return "available";
   }
-  return {receipts,heard,hasFact,unlocked,state};
+  return {receipts,heard,spent,hasFact,unlocked,state,studyState,target};
 }
 
 export function localActions(plan:CampaignPlan,area:Area,memory:NarrativeMemory|undefined,seats:string[]) {
@@ -91,12 +169,14 @@ export function graphChoices(play:CampaignPlay,seats:string[],prompt:RequestDeci
   const graph=localActions(plan,area,narrative,seats);
   const fresh=prompt.suggestions.flatMap((label,i)=>{
     const status=graph.state(label);
-    if(status==="blocked" || status==="spent" && !prompt.suggestionChecks?.[i]) return [];
+    if(status==="blocked" || status==="spent" && (!prompt.suggestionChecks?.[i] ||
+        typeof graph.target(label)==="string")) return [];
     return [i];
   });
   if(fresh.length===prompt.suggestions.length) return prompt;
-  // Explicitly revisiting a public fact can be the only remaining lead.
-  if(!fresh.length && prompt.suggestions.every(label=>graph.state(label)==="spent")) return prompt;
+  if(!fresh.length && prompt.suggestions.every(label=>graph.state(label)==="spent"))
+    return {...prompt,question:`What do you do next at ${area.name}?`,
+      suggestions:["Discuss the next step"],suggestionChecks:[null]};
   return {...prompt,question:`What do you do next at ${area.name}?`,
     suggestions:fresh.map(i=>prompt.suggestions[i]),
     suggestionChecks:prompt.suggestionChecks && fresh.map(i=>prompt.suggestionChecks![i])};

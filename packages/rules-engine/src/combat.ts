@@ -4611,6 +4611,44 @@ export function readiedMovementPaths(state: CombatState, actor: Combatant, zoneI
     .filter(({ moveCost, movement }) => moveCost + spent <= movement);
 }
 
+/** Preview ordinary movement only. Don't silently provoke an attack, cross
+ * a spell area, drag a creature or choose a jump for the player. */
+export function meleeApproach(state:CombatState,hero:Character,targetId:string) {
+  const actor=currentCombatant(state);
+  const target=state.combatants.find(c=>c.id===targetId);
+  if(!state.active || !state.layout || !actor?.zoneId || actor.id!==hero.id || actor.kind!=="pc" ||
+      !target?.zoneId || !canTakeCombatAction(actor) || pendingCombatReaction(state) || state.turn?.pendingAttack ||
+      !controlAllows(state,"move") || !controlAllows(state,"attack",targetId) ||
+      state.spellAreas?.length || mountedSteed(state,actor) || actor.wildShape ||
+      combatTargetBlocker(state,actor,target)) return;
+  const weapon=characterWeapon(hero,actor);
+  const reach=weapon.reach??5;
+  if(weapon.range || (encounterEffectDistance(state,actor,target)??0)<=reach) return;
+  const expectedMovementSpent=state.turn?.movementSpent??0;
+  const queue=[{state,cost:0,path:[] as string[],feet:0}];
+  const visited=new Set<string>();
+  while(queue.length) {
+    queue.sort((a,b)=>a.cost-b.cost);
+    const step=queue.shift()!;
+    const mover=currentCombatant(step.state)!;
+    if(!mover.zoneId || visited.has(mover.zoneId)) continue;
+    visited.add(mover.zoneId);
+    if((encounterEffectDistance(step.state,mover,target)??Infinity)<=reach &&
+        !combatTargetBlocker(step.state,mover,target)) {
+      return {path:step.path,cost:step.cost,feet:step.feet,expectedMovementSpent,
+        destination:state.layout.zones.find(z=>z.id===mover.zoneId)!.name};
+    }
+    if(step.path.length>=32) continue;
+    for(const edge of encounterDestinations(step.state,mover)) {
+      if(visited.has(edge.zoneId) || edge.jumping || edge.moveCost>edge.movement ||
+          opportunityAttackers(step.state,mover,edge.zoneId).length) continue;
+      const moved=moveCombatant(step.state,mover,edge.zoneId);
+      if(!moved.ok || moved.state.combatants.some((c,i)=>c.id!==actor.id && c.zoneId!==step.state.combatants[i].zoneId)) continue;
+      queue.push({state:moved.state,path:[...step.path,edge.zoneId],cost:step.cost+moved.cost,feet:step.feet+moved.feet});
+    }
+  }
+}
+
 export function resolvePlayerMove(
   state: CombatState, actor: Combatant, destination: string, rng = defaultRng, difficulty?: CampaignDifficulty,
   heroSaveModifier?: (target: Combatant, ability: Ability) => number,

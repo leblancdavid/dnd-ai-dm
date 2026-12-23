@@ -2435,6 +2435,17 @@ summary::marker { color: var(--gold); }
   gap: 8px;
 }
 
+.decision-more summary {
+  color: var(--gold-bright);
+  padding: 12px 4px;
+  cursor: pointer;
+}
+
+.decision-more > div {
+  display: grid;
+  gap: 8px;
+}
+
 .decision-options button {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;

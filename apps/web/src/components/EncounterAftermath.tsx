@@ -26,9 +26,10 @@ export function latestEncounterAftermath(messages: ChatMessage[]) {
   }
 }
 
-export default function EncounterAftermath({ result, question, injured, onSupplies, onTreasure, onContinue }: {
+export default function EncounterAftermath({ result, question, nextHero, injured, onSupplies, onTreasure, onContinue }: {
   result: NonNullable<ReturnType<typeof latestEncounterAftermath>>;
   question?: string | null;
+  nextHero?: string;
   injured?: string[];
   onSupplies?: () => void;
   onTreasure: () => void;
@@ -42,7 +43,9 @@ export default function EncounterAftermath({ result, question, injured, onSuppli
   return (
     <section className="encounter-aftermath" aria-label="Encounter aftermath">
       <p className="eyebrow">Encounter aftermath</p>
-      <h2>{title}</h2>
+      <h2>{result.outcome==="victory" && (question || nextHero) ? "Battle won · The story continues" : title}</h2>
+      {nextHero && <p role="status"><strong>{nextHero}</strong> has the next decision.</p>}
+      {question && <p><strong>Your next decision:</strong> {question}</p>}
       {result.outcome === "victory" && result.mission && <p>
         <strong>{result.mission.subject}:</strong> {rescueOutcome[result.mission.result]}
       </p>}
@@ -53,7 +56,6 @@ export default function EncounterAftermath({ result, question, injured, onSuppli
         <strong>Check wounds before moving on:</strong> {injured.join(", ")}.
         Open supplies for healing spells or a short rest. Heroes at 0 HP need help first.
       </p> : null}
-      {question && <p><strong>Next question:</strong> {question}</p>}
       {treasure && <details>
         <summary>Review loot</summary>
         <p>The story log recorded party treasure worth <strong>{treasure}</strong>.</p>

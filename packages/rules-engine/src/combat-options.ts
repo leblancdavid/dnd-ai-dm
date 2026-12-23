@@ -8,6 +8,7 @@ import {
   combatTurn,
   currentCombatant,
   isCombatTarget,
+  meleeApproach,
   pendingCombatReaction,
   rangedAttackThreatened,
   spendCombatAction,
@@ -62,22 +63,24 @@ export function combatEnemyActions(state: CombatState, character: Character, act
   };
 
   const attackBudget = spendWeaponAttack(turn, character);
+  const approach=attackBudget.ok && !turnBlocker && actor.id===character.id && distance!==null && distance>normalRange
+    ? meleeApproach(state,character,enemy.id) : undefined;
   const grappling = state.combatants.some(({ grapple }) => grapple?.sourceId === actor.id);
   const handsBlocked = weapon.twoHanded && grappling;
   const attackBlocker = turnBlocker ?? ammunitionStatus(character, weapon, grappling)?.error ??
     (weapon.twoHanded && character.supplies?.equipment?.shield ? "Your shield occupies the other hand." : null) ??
     (handsBlocked ? "Release your grapple before using a two-handed weapon." : null) ??
     (attackBudget.ok ? null : attackBudget.error) ??
-    targetBlocker(weaponDistanceLimit(state, actor, weapon));
+    (approach ? null : targetBlocker(weaponDistanceLimit(state, actor, weapon)));
   const longRange = distance !== null && distance > normalRange;
   const threatened = rangedAttackThreatened(state, actor);
   return [
     {
       key: "attack",
-      name: `Attack · ${weapon.name}`,
-      cost: "Attack",
+      name: `${approach ? "Move and attack" : "Attack"} · ${weapon.name}`,
+      cost: approach ? `${approach.cost} ft movement + Attack` : "Attack",
       blocker: attackBlocker,
-      note: longRange ? "Long range imposes disadvantage."
+      note: longRange && weapon.range ? "Long range imposes disadvantage."
         : underwaterDisadvantage(state, actor, weapon) ? "Underwater attacks with this weapon have disadvantage."
         : loadDisadvantage(!actor.wildShape && actor.heavilyEncumbered, weapon.ability) ? "Heavy encumbrance imposes disadvantage."
         : weapon.closeDisadvantage && (distance ?? 5) <= 5 ? "Within 5 feet, the lance has disadvantage."

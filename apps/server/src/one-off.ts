@@ -1,9 +1,14 @@
 import { ONE_OFF_PACING, oneOffPacing, type CampaignPlay, type CampaignPlan, type NarrativeMemory } from "@dnd/shared";
 
-export function draftPacing(hours:keyof typeof ONE_OFF_PACING) {
+export function draftPacing(hours:keyof typeof ONE_OFF_PACING,deductions:number=hours) {
   const {beats}=ONE_OFF_PACING[hours];
   let puzzles=0,encounters=0;
-  const route=beats.map(({kind})=>({kind,index:kind==="puzzle" ? puzzles++ : encounters++}));
+  let replace=hours-deductions;
+  const route=beats.map(beat=>{
+    const kind=beat.kind==="puzzle" && replace>0 ? "investigation" : beat.kind;
+    if(kind!==beat.kind) replace--;
+    return {kind,index:kind==="puzzle" ? puzzles++ : encounters++};
+  });
   return {route,puzzles,encounters};
 }
 

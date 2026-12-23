@@ -179,7 +179,7 @@ export default function EncounterLayoutPanel({
           !combat.active ? "See the battle outcome in the story." :
           mission.expired ? combat.round===mission.byRound+1 ? "Win this round for a partial rescue." :
             mission.done ? "Time’s up. Your completed tasks saved part." : "Time’s up. You can still win the battle." :
-          `Win by the end of round ${mission.byRound}${mission.total ? ` or finish all tasks by then at ${zones.get(layout.partyStart)} (Heal & aid, one action each)` : ""}. One round late saves part.`}</p>
+          `For a full rescue, win by the end of round ${mission.byRound}${mission.total ? ` or complete all rescue tasks by then at ${zones.get(layout.partyStart)} (Heal & aid, one action each)` : ""}. A win in round ${mission.byRound+1} still earns a partial rescue.`}</p>
       </div>}
       {setupPreview && <p className="encounter-instruction small">
         The party starts at <strong>{zones.get(layout.partyStart)}</strong>. Initiative hasn’t been rolled.

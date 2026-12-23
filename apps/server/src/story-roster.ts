@@ -1,5 +1,5 @@
-import { encounterMonsters, plannedPartySize, type CampaignDifficulty, type CampaignPlan, type CombatState, type NarrativeMemory } from "@dnd/shared";
-import { combatConditions, missionProgress, rescueDeadline, type MonsterGroup } from "@dnd/rules-engine";
+import { encounterMonsters, plannedPartySize, type CampaignPlan, type CombatState, type NarrativeMemory } from "@dnd/shared";
+import { BESTIARY, combatConditions, missionProgress, type MonsterGroup } from "@dnd/rules-engine";
 import { availableCover } from "./story-benefits";
 
 const numbers=["zero","one","two","three","four","five","six","seven","eight"];
@@ -15,14 +15,31 @@ export function recoveryReminder(state:Pick<CombatState,"combatants">) {
 }
 
 // Keep the announced role when the reviewed stat blocks enter initiative.
-// Number across groups so two different profiles remain distinct targets.
+const ordinals=["first","second","third","fourth","fifth","sixth","seventh","eighth","ninth",
+  "tenth","eleventh","twelfth","thirteenth","fourteenth","fifteenth","sixteenth","seventeenth","eighteenth"];
+
+// A provider can echo the public species as the group's name. Assign
+// identities before initiative sorting and keep them after a casualty.
 export function storyOpponents(groups:readonly MonsterGroup[],label?:string) {
-  if(!label) return [...groups];
-  const total=groups.reduce((n,g)=>n+g.count,0);
-  let index=0;
+  const species=(g:MonsterGroup)=>{
+    if(g.ghostKey || g.kind==="bystander") return;
+    const common=label ?? BESTIARY[g.kind].name;
+    if(g.name && g.name.replace(/^the /i,"").toLowerCase()!==common.toLowerCase()) return;
+    return common.replace(/^the /i,"").toLowerCase();
+  };
+  const totals=new Map<string,number>(),seen=new Map<string,number>();
+  for(const g of groups) {
+    const noun=species(g);
+    if(noun) totals.set(noun,(totals.get(noun)??0)+g.count);
+  }
   return groups.flatMap(g=>{
-    if(g.name || g.ghostKey) return [g];
-    return Array.from({length:g.count},()=>({...g,count:1,name:total===1 ? label : `${label} ${++index}`}));
+    const noun=species(g);
+    if(!noun || !label && totals.get(noun)===1) return [g];
+    return Array.from({length:g.count},()=>{
+      const i=seen.get(noun)??0;
+      seen.set(noun,i+1);
+      return {...g,count:1,name:totals.get(noun)===1 ? `The ${noun}` : `The ${ordinals[i]} ${noun}`};
+    });
   });
 }
 
@@ -95,14 +112,14 @@ export function missionReceipt(goal:string,result:"saved"|"partial"|"lost") {
 
 /** Public handoff for a local, mandatory battle. Caller verifies that the
  * station has just opened and no prior encounter or preparation is pending. */
-export function battleWarning(plan:CampaignPlan,areaId:string,station:number,size:number,
-  canInspect?:(text:string)=>boolean,clock?:{difficulty:CampaignDifficulty;cover:boolean}) {
+export function battleWarning(plan:CampaignPlan,areaId:string,station:number|undefined,size:number,
+  canInspect?:(text:string)=>boolean) {
   const climax=plan.mainStory.climax,battle=climax?.requiredBattle;
   const warning=battle?.warning;
   if (!warning || !climax || battle.afterPuzzle!==station || plan.length!=="one-off" ||
       plan.encounters[climax.encounterIndex]?.areaId!==areaId ||
-      plan.preparation?.puzzles[station]?.areaId!==areaId) return;
-  const commands=plan.areas.find(a=>a.id===areaId)?.observations?.flatMap(o=>!o.requires &&
+      (station===undefined ? plan.preparation?.puzzles.length!==0 : plan.preparation?.puzzles[station]?.areaId!==areaId)) return;
+  const commands=plan.areas.find(a=>a.id===areaId)?.observations?.flatMap(o=>!o.requires && !o.requiresFact &&
     (o.kind==="read" || o.kind==="inspect") ? o.commands ?? [] : []) ?? [];
   const inspect=commands.includes(warning.inspect) ? warning.inspect : canInspect && commands.find(canInspect);
   if(!inspect) return;
@@ -113,8 +130,8 @@ export function battleWarning(plan:CampaignPlan,areaId:string,station:number,siz
   // A joined warning must still begin with the actual roster count.
   let announcement=warning.text;
   const opening=announcement.match(/^The ([a-z]+) opens(?: with a (?:snap|click|clack))?(?:\.\s+| and (?=\{count\} ))/i);
-  if(opening) {
-    const mechanics=plan.preparation.puzzles[station].mechanics;
+  if(opening && station!==undefined) {
+    const mechanics=plan.preparation!.puzzles[station].mechanics;
     const last=(mechanics?.steps?.length ?? 0)-1;
     const exits=mechanics?.moves?.filter(m=>m.effect==="bypass" ||
       m.effect==="advance" && m.at===last);
@@ -122,16 +139,12 @@ export function battleWarning(plan:CampaignPlan,areaId:string,station:number,siz
     if(exits?.some(m=>m.effect==="advance") && exits.every(m=>repeated.test(m.response)))
       announcement=announcement.slice(opening[0].length);
   }
-  const bonus=teamBonus(plan.encounters[climax.encounterIndex],size);
-  const mission=plan.encounters[climax.encounterIndex].prep?.mission;
-  const race=clock ? `Win by the end of round ${rescueDeadline(size,clock.difficulty,clock.cover,mission?.rosterLevel)}${clock.cover ? " thanks to the extra round from cover" : ""}. One round late still saves part.` :
-    "Winning quickly protects it. Cover buys an extra round.";
-  const text=announcement.replaceAll("{count}",String(count))+
-    (mission ? ` ${mission.goal}. ${race}` : "")+
-    (bonus ? ` ${mission ? "Team bonus: " : ""}${bonus.goal}, and ${bonus.reward}` : "");
+  // The visible threat belongs here. The actual rescue clock and available
+  // tasks are determined at initiative and shown in the combat panel.
+  const text=announcement.replaceAll("{count}",String(count));
   if (contradictsRoster(text,count)) return;
   return {warning:text,question:inspect===warning.inspect ? warning.question : "How do you respond to the threat?",
-    suggestions:[warning.confront,inspect]};
+    suggestions:[warning.confront,...(warning.containment?[warning.containment.command]:[]),inspect]};
 }
 
 // Saved plans can describe several table sizes in one paragraph. Select

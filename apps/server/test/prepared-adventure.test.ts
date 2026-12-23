@@ -16,6 +16,8 @@ import { agreedTravel } from "../src/story-journey";
 import { confrontationMenu, preparedObservation } from "../src/story-director";
 import { checkStoryUpdate, puzzlePromptError, rememberScene } from "../src/story-memory";
 import { loadAdventure } from "../src/prepared-adventure";
+import { standaloneConnections } from "../src/adventures/clue-connections";
+import { verifyConnections } from "./story-connection-checks";
 import { generateScenario } from "../src/scenario";
 import { achieved, applyFollowUps, branchEffects, combatChallenge, record } from "../src/story-director";
 import { checkSetback, objectivePassage } from "../src/story-intent";
@@ -28,6 +30,15 @@ const christmas=NewCampaignSchema.parse({preparedAdventure:"christmas-star",stor
   oneOffHours:1,levelRange:{min:3,max:3},partyRange:{min:2,max:8}});
 const brief=NewCampaignSchema.parse({preparedAdventure:entry.id,oneOffHours:entry.hours,
   levelRange:{min:3,max:3},partyRange:{min:2,max:4}});
+
+test("both standalone stories connect witnessed discoveries in either order",async()=>{
+  for(const input of [brief,christmas]) {
+    const {plan}=await generateScenario(input);
+    const id=plan.prepared!.id;
+    assert.ok(id==="christmas-star" || id==="remembered-glass");
+    verifyConnections(plan,standaloneConnections[id]);
+  }
+});
 
 test("only the named recipient can choose to take a disputed item",async()=>{
   const {play}=campaignLobby(brief,await generateScenario(brief));
@@ -733,14 +744,14 @@ test("every Christmas observation alias gives an admissible public receipt at it
   }
 });
 
-test("previous discoveries leave follow-up menus only for a shared audience",async()=>{
+test("a new hero gets the same follow-up without repeating the party's search",async()=>{
   const {plan}=await generateScenario(christmas);
   const view={areaId:"shop",location:"Toy Shop",witnesses:["a","b"]};
   const sack=preparedObservation(plan,"shop",emptyMemory(),"Inspect the torn sack","Ada","s",view.witnesses)!;
   const saved=rememberScene(emptyMemory(),view,sack.text,sack.prompt.story,[],plan);
   const follow=(ids:string[])=>preparedObservation(plan,"shop",saved,"Ask Nell about the goose","Ben","n",ids)!.prompt;
   assert.deepEqual(follow(view.witnesses).suggestions,["Travel to Star Tower"]);
-  assert.ok(follow([...view.witnesses,"c"]).suggestions.includes("Inspect the torn sack"));
+  assert.deepEqual(follow(["c"]).suggestions,["Travel to Star Tower"]);
 });
 
 test("a closed barrier conceals only the prepared opponents at the final device",async()=>{
@@ -789,8 +800,11 @@ test("the Christmas rail needs a shared solve and never survives the bypass",asy
   assert.equal(menu(),undefined);
   tower.observations=[{...reading,kind:"collect"}];
   assert.equal(menu(),undefined);
-  for(const n of [6,7,8])
-    assert.match(battleWarning(plan,"tower",0,n)!.warning,/3 tin guards.*round 4.*toy band/);
+  for(const n of [6,7,8]) {
+    const spoken=battleWarning(plan,"tower",0,n)!.warning;
+    assert.match(spoken,/3 tin guards/);
+    assert.doesNotMatch(spoken,/round 4|toy band|team bonus/i);
+  }
   const view={areaId:"tower",location:"Star Tower",witnesses};
   let saved=emptyMemory();
   for(const intent of plan.preparation!.puzzles[0].mechanics!.steps!) {
@@ -1231,7 +1245,7 @@ test("each published level and party size passes the engine review, including fi
       const fixed=await generateScenario({...input,partyRange:{min:size,max:size}});
       if(entry.id==="christmas-star") {
         const warning=battleWarning(fixed.plan,"tower",0,size)!;
-        assert.equal(warning.warning.includes("toy band"),size>=6);
+        assert.doesNotMatch(warning.warning,/toy band|round 4|team bonus/i);
         assert.deepEqual(warning,battleWarning(plan,"tower",0,size));
         const {play}=campaignLobby({...input,partyRange:{min:size,max:size}},fixed);
         const restored=CampaignPlaySchema.parse(JSON.parse(JSON.stringify(play)));
@@ -1670,6 +1684,13 @@ test(`${input.preparedAdventure} L${input.levelRange.min} seats ${input.partyRan
     assert.equal(endingError(play,progress,["climax"],"completed",route,objective!.result,true),null);
     assert.ok(endingError(play,progress,["climax"],"completed",1-route,objective!.result,true));
     const closing=preparedEnding(play,progress,["climax"],true,view.witnesses);
+    if(outcome==="solved") {
+      assert.ok(closing && closing.epilogue.split("\n\n").length>=3);
+      const edited=structuredClone(play);
+      const custom=`${plan.npcs[0].name} thanks the visitors. Later, the neighbours gather for supper.`;
+      edited.plan!.mainStory.climax!.routes![route].objective!.aftermath=custom;
+      assert.equal(preparedEnding(edited,progress,["climax"],true,view.witnesses)?.epilogue,custom);
+    }
     if (outcome==="bypassed") assert.equal(closing,undefined);
     else if(input.preparedAdventure==="christmas-star") {
       assert.match(closing!.epilogue,route===0 ? /candles/ : /sunrise/);

@@ -1,7 +1,7 @@
 import type { CampaignPlan, OneOffHours, Scenario } from "@dnd/shared";
 import { draftPacing } from "./one-off";
 import {nearbyRooms,type ExplorationSet} from "./adventures/nearby";
-import { screenLocks } from "./adventures/screen-locks";
+import { focusScreen, lockDetails, tabRepair, type TabRepair } from "./adventures/screen-locks";
 import { compileKeyBank, keyBankDraft } from "./story-key-bank";
 import { battleHandoff, travelObstacle } from "./story-route";
 import { emptyMemory } from "./story-state";
@@ -9,14 +9,15 @@ import { emptyMemory } from "./story-state";
 // The schema checks map connectivity with every edge open. Walk the
 // advertised itinerary with only earlier obstacles cleared. This private
 // rehearsal must never grant victories or discoveries to a real table.
-export function routeProblem(plan:CampaignPlan) {
+export function routeProblem(plan:CampaignPlan,requireProgress=false) {
   if(plan.length!=="one-off" || !plan.oneOffRoute) return;
   let current=plan.openingAreaId;
   const settled=new Set<number>();
   const memory=emptyMemory();
   memory.defeatedEncounters=[];
-  for(const {kind,index} of plan.oneOffRoute) {
-    const target=kind==="puzzle" ? plan.preparation!.puzzles[index].areaId : plan.encounters[index].areaId;
+  const site=({kind,index}:NonNullable<CampaignPlan["oneOffRoute"]>[number])=>
+    kind==="puzzle" ? plan.preparation!.puzzles[index].areaId : plan.encounters[index].areaId;
+  function canReach(target:string) {
     const reachable=new Set([current]);
     for(const area of reachable) {
       if(reachable.has(target)) break;
@@ -25,10 +26,29 @@ export function routeProblem(plan:CampaignPlan) {
         if(next && !reachable.has(next) && !travelObstacle(plan,area,next,memory,settled)) reachable.add(next);
       }
     }
-    if(!reachable.has(target))
+    return reachable.has(target);
+  }
+  for(const [i,beat] of plan.oneOffRoute.entries()) {
+    const {kind,index}=beat;
+    const target=site(beat);
+    if(!canReach(target))
       return `Provide an open path from ${current} to ${target} before ${kind} ${index}. Check for a gate whose controls are on the far side.`;
     current=target;
-    if(kind==="puzzle") settled.add(index);
+    if(kind==="puzzle") {
+      // Fresh one-offs put each early device on the route to the next
+      // beat. Check the whole map: a second open path defeats the gate.
+      const next=plan.oneOffRoute[i+1];
+      const climax=plan.mainStory.climax;
+      if(requireProgress && next) {
+        if(next.kind==="combat" && next.index===climax?.encounterIndex) {
+          if(climax.requiredBattle?.afterPuzzle!==index)
+            return `Make puzzle ${index} release the final confrontation with requiredBattle.afterPuzzle=${index}.`;
+        } else if(canReach(site(next))) {
+          return `Puzzle ${index} is unnecessary: ${site(next)} is already reachable. Gate the forward route with afterPuzzle=${index} and remove open shortcuts.`;
+        }
+      }
+      settled.add(index);
+    }
     if(kind==="combat") {
       const prerequisite=plan.mainStory.climax?.encounterIndex===index
         ? plan.mainStory.climax.requiredBattle?.afterPuzzle : undefined;
@@ -62,7 +82,22 @@ export type AdventureStyle = {
   post:[name:string,approach:string,atmosphere:string];
   celebration:[reward:string,missed:string,coda:string];
 };
+type Obstacle = [reason:string,change:string,goal:string];
 export type AdventureStory = {
+  // A physical problem can replace the standard protective screen. Its
+  // cause and purpose precede any description of how to operate it.
+  repair?:{subject:string;spare:string;cost:string;leverage:string;warning:string;hazard:AdventureTheme["hazard"];
+    tabs?:TabRepair;
+    approachSpares?:Partial<Record<keyof typeof lockDetails,string>>;
+    device:Partial<Record<keyof typeof lockDetails,string>>};
+  resolution?:{target:string;commands:[string,string];ready:string};
+  handoffChoice?:{command:string;choice:Choice;scene:readonly [string,string]};
+  history?:import("@dnd/shared").StoryBible;
+  keeperFollowUp?:{topic:string;answer:string};
+  keeperQuestions?:{prompt:string;topic:string;answer:string;question:string;after:"account"|"note"|"previous"}[];
+  containment?:{command:string;result:string;question:string};
+  locks?:{approach:[Obstacle,Obstacle,Obstacle];screen:Obstacle};
+  previousStage?:string;
   explorationOffset?:number;
   style:AdventureStyle;
   places:[opening:string,investigation:string,finale:string];
@@ -78,6 +113,9 @@ export type AdventureStory = {
   followUp:[subject:string,detail:string,reply:string];
   conversationCoda?:string;
   sideDetails:[[subject:string,finding:string],[subject:string,finding:string]];
+  trailReactions?:[record:string,firstDetail:string,secondDetail:string];
+  closeStudy?:{subject:string;finding:string};
+  keepsake?:{item:string;recipient:number;response:string;coda?:string};
   evidence:[subject:string,appearance:string];
   note:string;
   scene:string;
@@ -89,7 +127,7 @@ export type AdventureStory = {
   truth:string;
   foes:string;
   foe:string;
-  mission:import("@dnd/shared").BattleMission;
+  mission?:import("@dnd/shared").BattleMission;
   symbols:[key:string,socket:string,decoy:string];
   landmarks:[destination:string,other:string,third:string];
   tune:string;
@@ -145,6 +183,7 @@ const devices=[
 export function savedArrangement(plan:CampaignPlan,story:AdventureStory) {
   const last=plan.preparation?.puzzles.at(-1);
   if(last?.areaId!=="final") return;
+  if(story.repair?.tabs && last.title===story.repair.tabs.title) return false;
   const index=devices.findIndex(d=>d.device===story.finale);
   const title=(offset:number)=>`${story.places[0]}: ${devices[(index+offset)%devices.length].room}`;
   if(last.title===title(0)) return false;
@@ -157,10 +196,6 @@ const stationDetail={
   keys:"Three springs quiver under a row of keys.",
   sockets:"A loose peg rolls against the rim of the glass strip.",
 };
-// Only describe what players can see on their side of the barrier.
-function screenContext(story:AdventureStory,device:AdventureStory["finale"]) {
-  return `${story.screen}\n\n${screenLocks[device]}`;
-}
 const release={
   crossing:"Shutters seal the two unused paths.",
   keys:"With a clunk, the brass bolt slides back.",
@@ -175,19 +210,36 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,theme,fi
   const [keeper,job]=s.keeper;
   const [post,approach,watch]=s.style.post;
   const [reward,missed,publicCoda]=s.style.celebration;
-  const {hazard,sentry}=theme;
+  const {sentry}=theme;
+  const hazard=s.repair?.hazard??theme.hazard;
   const unique=(values:string[])=>new Set(values.map(v=>v.trim().toLowerCase())).size===values.length;
-  if(!unique([guide,keeper]) || !unique(s.choices.map(c=>c[0])) || !unique(s.mission.actions))
+  if(!unique([guide,keeper]) || !unique(s.choices.map(c=>c[0])) || s.mission && !unique(s.mission.actions))
     throw new Error(`${title}: give each speaker, lever and mission action a distinct name within its group.`);
   if(!unique([s.lead[0],s.curiosity[0],s.followUp[0],"notice"]))
     throw new Error(`${title}: duplicate investigation subject can make an opening or follow-up ambiguous.`);
   const cast=[speaker(s.witness,"start",s.quest,s.voices[0]),speaker(s.keeper,"final",s.keeper[2],s.voices[1])];
-  const choices=s.choices.map(([lever,price,result,aftermath])=>{
-    const command=`Pull the ${lever} lever`;
+  for(const npc of cast) {
+    const person=s.history?.entities.find(e=>e.kind==="person" && e.name===npc.name);
+    const account=s.history?.world?.witnesses.find(w=>w.person===person?.id);
+    if(!person || !account) continue;
+    npc.motive=person.purpose;
+    npc.agenda.belief=account.believes;
+    npc.agenda.offstage=account.absentAction;
+    npc.conversation.knows+=` ${person.origin} ${person.knowledge} ${person.limits}`;
+    npc.conversation.suspects=account.believes;
+  }
+  const target=s.resolution?.target??"both levers";
+  const choice=([lever,price,result,aftermath]:Choice,command:string)=>{
     return {approach:command,consequence:price,objective:{condition:`lever-${lever}`,commands:[command],result,aftermath,
       explanation:`${command}. ${price}`}};
-  });
+  };
+  const choices=s.choices.map((c,i)=>choice(c,s.resolution?.commands[i]??`Pull the ${c[0]} lever`));
   const decision=choices.map(c=>c.objective.explanation).join(" ");
+  const finaleRoutes:NonNullable<CampaignPlan["mainStory"]["climax"]>["routes"]=[...choices];
+  if(s.handoffChoice) {
+    if(!s.keepsake) throw Error("A handoff choice needs a keepsake.");
+    finaleRoutes.push({...choice(s.handoffChoice.choice,s.handoffChoice.command),requiresHandoff:s.keepsake.item});
+  }
   const finalDevice=devices.findIndex(d=>d.device===s.finale);
   const deviceAt=(index:number)=>devices[(finalDevice+4-last+index+(alternate ? 2 : 0))%devices.length];
   const stations=route.map(({kind,index})=>{
@@ -257,32 +309,41 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,theme,fi
       continue;
     }
     const index=puzzles.length,final=id==="final";
-    const d=deviceAt(index);
+    const device=deviceAt(index);
+    const repair=final?s.repair:undefined;
+    const d={...device,spare:repair?.spare??s.repair?.approachSpares?.[device.device]??device.spare};
+    // Follow the route, not the device rotation. The same hazard can be
+    // controlled by different hardware in the alternate arrangement.
+    const obstacle=final ? s.locks?.screen : s.locks?.approach[index];
     const opening=final ? "The screen opens" : `The gate opens to ${next.name}`;
-    const purpose=final ? "open the screen" : `open the gate to ${next.name}`;
-    const result=final ? `${opening} and a guard rail rises for cover.` :
-      `${d.device==="echoes"?theme.echoRelease:release[d.device]} ${opening}.`;
-    const cost=final ? `${opening} without cover or the extra rescue round and the ${d.spare} breaks.` : `The ${d.spare} breaks and the gate opens to ${next.name}.`;
+    const purpose=obstacle?.[2] ?? (final ? "open the screen" : `open the gate to ${next.name}`);
+    const result=repair && obstacle ? obstacle[1] : final ? [`${opening} and a guard rail rises in front of you.`,obstacle?.[1]].filter(Boolean).join(" ") :
+      `${obstacle?.[1] ?? (d.device==="echoes"?theme.echoRelease:release[d.device])} ${opening}.`;
+    const cost=repair ? repair.cost : final ? `${opening}, but the ${d.spare} breaks. The guard rail stays down, leaving you exposed.` :
+      obstacle ? `The ${d.spare} breaks and you ${purpose}. ${opening}.` :
+      `The ${d.spare} breaks and the gate opens to ${next.name}.`;
     const [key,socket,third]=s.symbols;
     const labels=d.device==="crossing" ? {target:s.landmarks[0],other:s.landmarks[1],third:s.landmarks[2]} :
       d.device==="keys" ? {target:key,other:socket,third} :
       d.device==="sockets" ? {target:socket,other:key,third} : {};
-    const puzzle=compileKeyBank(keyBankDraft.parse({...d,...labels,reasoning:s.style[d.device],areaId:id,title:`${s.places[0]}: ${d.room}`,crossingSurface:"tiles",purpose,result,
-      bypass:`Break the ${d.spare}`,cost}));
+    const bypass=`Break the ${d.spare}`;
+    const puzzle=repair?.tabs && !alternate ? tabRepair(repair.tabs,id,purpose,result,bypass,cost) :
+      compileKeyBank(keyBankDraft.parse({...d,...labels,reasoning:s.style[d.device],areaId:id,title:`${s.places[0]}: ${d.room}`,crossingSurface:"tiles",purpose,result,bypass,cost}));
     puzzle.mechanics!.brokenSpare=d.spare;
     if(!final && d.device==="crossing") puzzle.mechanics!.crossingExit=next.id;
     puzzles.push(puzzle);
     const sources=puzzle.writtenSources!;
     const record=i===0 ? " A framed record hangs on the wall." : "";
     const evidence=i===stations.length-2 ? ` ${s.evidence[1]}` : "";
-    const tune=d.device==="echoes" ? ` ${s.tune}` : "";
-    if(final) puzzle.context=screenContext(s,d.device);
-    const feature=final ? `${s.stage}\n\n${keeper}, the ${job}, looks up at the sound of your footsteps. A folded note is tucked into the frame of a closed screen. ${puzzle.context}` :
-      `${i===0 ? s.trail : stationDetail[d.device]} A closed gate bars the way to ${next.name}.`;
-    const area=location(id,name,`${feature}${tune}${record}${evidence} A spare ${d.spare} sits within reach.`,
-      `${puzzle.setup} ${final ? `note, ${hazard.name}, screen, ${s.choices.map(c=>c[0]+" lever").join(" and ")} behind the screen` : "gate"}`,`Use the clues or pay the price to ${purpose}.`,
+    if(!final) puzzle.context=lockDetails[d.device];
+    const feature=final ? s.stage :
+      `${i===0 ? s.trail : stationDetail[d.device]}\n\n${obstacle ? obstacle[0]+" " : ""}A closed gate bars the way to ${next.name}.`;
+    const goal=obstacle ? `${obstacle[0]} ${purpose[0].toUpperCase()+purpose.slice(1)}.` : `Use the clues or pay the price to ${purpose}.`;
+    const area=location(id,name,`${feature}${record}${evidence}`,
+      `${puzzle.setup} ${final ? `note, ${hazard.name}, ${repair?.subject??"screen"}, ${s.resolution?.target??s.choices.map(c=>c[0]+" lever").join(" and ")}` : "gate"}`,goal,
       puzzle.mechanics!.rule,`Both the ${sources[0]} and the ${sources[1]} can be read freely. ${final ? s.note : record}`,
-      final ? "Defeat the opposition before choosing a lever." : `The opened gate leads to ${next.name}.`);
+      final ? `${s.containment?"Contain or defeat":"Defeat"} the opposition before using ${target}.` : `The opened gate leads to ${next.name}.`);
+    if(final && s.history?.world) area.discovery+=` Private: check permissions, spells and objects first. ${s.history.world.alternatives.map(a=>`${a.approach} ${a.effect} ${a.limit}`).join(" ")}`;
     const options=[`Read the ${sources[0]}`,`Read the ${sources[1]}`];
     area.observations=[];
     if(final) area.observations.push(
@@ -290,12 +351,30 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,theme,fi
         finding:s.note,question:"What do you make of that?",suggestions:options},
       {kind:"ask",reaction:s.reactions[3],onArrival:true,publicReply:true,commands:[`Ask ${keeper} what happened`],subjects:[keeper,job],
         finding:`${keeper} says, “${s.keeper[2]}”`,question:"What do you want to know?",suggestions:["Read the note",options[0]]});
+    if(final && s.keeperFollowUp) {
+      const {topic,answer}=s.keeperFollowUp;
+      area.observations.push({kind:"ask",subjects:[keeper,topic],commands:[`Ask ${keeper} about ${topic}`],
+        requires:area.observations.find(o=>o.publicReply)!.finding,finding:`${keeper} says, “${answer}”`,
+        question:"What do you want to try?",suggestions:[`Inspect the ${s.repair?.subject??"locked screen"}`,"Discuss the next step"]});
+    }
+    if(final) for(const {prompt,topic,answer,question,after} of s.keeperQuestions??[]) {
+      const source=after==="previous" ? area.observations.at(-1) : area.observations.find(o=>after==="note"?o.kind==="read":o.publicReply);
+      if(!source) throw Error("Missing source for keeper question");
+      area.observations.push({kind:"ask",subjects:[keeper,topic],commands:[prompt],
+        requires:source.finding,finding:`${keeper} says, “${answer}”`,
+        question,suggestions:[`Inspect the ${s.repair?.subject??"locked screen"}`,"Discuss the next step"]});
+    }
     if(record) area.observations.push({kind:"read",onArrival:true,commands:["Read the record"],subjects:["record","framed record"],
       finding:s.record,question:"What stands out to you?",suggestions:options});
     if(evidence) area.observations.push({kind:"inspect",onArrival:true,commands:[`Inspect the ${s.evidence[0]}`],subjects:[s.evidence[0]],
       finding:s.discovery,reaction:s.reactions[2],question:"What might explain that?",suggestions:options});
     if(!area.observations.length) delete area.observations;
     areas.push(area);
+  }
+  if(s.keepsake) {
+    const evidence=areas.flatMap(a=>a.observations??[]).find(o=>o.finding===s.discovery);
+    if(!evidence) throw Error("A portable clue needs a visible source.");
+    evidence.keepsake=s.keepsake;
   }
   const ambient:Record<string,string>={
     "Tile Walk":"The soles of your boots squeak on the polished tiles. Your voices sound small beneath the high roof.",
@@ -308,11 +387,11 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,theme,fi
   const exploration=areas[hours===1 ? 1 : 0];
   const investigate:Encounter={kind:"exploration",areaId:exploration.id,setup:exploration.description,objective:"Follow the trail.",
     alternatives:"Inspect the evidence or continue without a roll.",monsterKeys:[],prep:{...prep,trigger:`Enter ${exploration.name}.`,aftermath:exploration.scene!.departure}};
-  const opposition=`The ${s.foes} block both levers. ${s.threat} They cannot be persuaded.`;
-  const escalation="Approaching either lever starts combat. Retreat is possible by the return path.";
-  const finale:Encounter={kind:"combat",areaId:"final",setup:opposition,objective:`Defeat the ${s.foes} to reach the levers.`,monsterKeys:[],
-    alternatives:"Use any earned cover, focus attacks or fall back.",prep:{...prep,mission:s.mission,opponentLabel:s.foe,layout:"close-quarters",trigger:`After the screen opens: ${escalation}`,
-      aftermath:`Both levers are accessible. ${decision}`,challenge:{...protect,teamBonus:{minPlayers:6,byRound:4,
+  const opposition=`${s.threat} The ${s.foes} block ${target}. ${s.containment?"They can be contained before they reach it.":"They cannot be persuaded."}`;
+  const escalation=`Approaching ${s.resolution?.target??"either lever"} starts combat. Retreat is possible by the return path.`;
+  const finale:Encounter={kind:"combat",areaId:"final",setup:opposition,objective:`${s.containment?"Contain or defeat":"Defeat"} the ${s.foes} to reach ${target}.`,monsterKeys:[],
+    alternatives:s.containment?.command??"Use any earned cover, focus attacks or fall back.",prep:{...prep,mission:s.mission,opponentLabel:s.foe,layout:"close-quarters",trigger:`After ${s.repair?"the repair or bypass":"the screen opens"}: ${escalation}`,
+      aftermath:`${s.resolution?.ready??"Both levers are accessible."} ${decision}`,challenge:{...protect,teamBonus:{minPlayers:6,byRound:4,
         reward,missed,publicCoda}}}};
   const scenario:Scenario={
     title,setting,tone,premise:s.quest,quest:s.quest,worldIntroduction:s.introduction.join("\n\n"),
@@ -334,11 +413,12 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,theme,fi
           trigger,success,setback:failure},
           {areaId:"final",commands:[`Secure the ${hazard.name}`],trigger:hazard.warning,
             check:{skill:"athletics",dc:10,reason:`Secure the heavy ${hazard.name}.`},success:hazard.success,setback:hazard.setback}]}],
-        climax:{encounterIndex:finalIndex,decision,routes:choices,payoff:"Show the chosen cost, any broken devices and witnessed changes.",
+        climax:{encounterIndex:finalIndex,decision,routes:finaleRoutes,payoff:"Show the chosen cost, any broken devices and witnessed changes.",
           requiredBattle:{identities:[`the ${s.foes}`],afterPuzzle:last,solveCover:true,opposition,escalation,
-            leverage:"Only solving the last mechanism raises the rail for half cover and buys one extra round for the rescue.",
-            warning:{text:`{count} ${s.foes} guard the levers. ${s.threat} ${keeper} calls, “${s.alarm}” They ignore pleas. You can still turn back.`,
-              question:"Stand and fight, read the note or retreat?",confront:`Face the ${s.foes}`,inspect:"Read the note"}}},
+            leverage:s.repair?.leverage??"Solving the lock raises a guard rail the heroes can shelter behind. Bypassing it leaves the rail down.",
+            warning:{text:`{count} ${s.foes} ${s.repair?.warning??"guard the levers."} ${s.threat} ${keeper} calls, “${s.alarm}”`,
+              question:s.containment?.question??"Stand and fight, read the note or retreat?",confront:`Face the ${s.foes}`,inspect:"Read the note",
+              ...(s.containment && {containment:{command:s.containment.command,result:s.containment.result}})}}},
         endings:[...choices.map(c=>c.objective.aftermath),`Defeat: ${s.loss}`,`Retreat before victory: ${s.loss}`,
           "After victory without a choice the controls remain free but unused. Preserve every cost already paid."]},
       sideStories:[{title:`A closer look at the ${detail}`,areaId:"start",hook:trigger,outcome:`On success: ${success} On a miss: ${failure}`}],
@@ -354,8 +434,9 @@ export function buildOneOff({title,setting,tone,hours,alternate,story:s,theme,fi
         history:[{event:s.truth,presentDayImpact:s.scene}],
         developments:[{areaId:"start",trigger:"departure",npc:0,subject:"notice",change:`${guide} pins down the corners of the notice.`}],
         traps:[{areaId:"final",title:hazard.title,warning:hazard.warning,trigger:hazard.trigger,bypass:"Step around it or secure it.",consequence:hazard.consequence}],
-        rewards:[{areaId:"final",title:"A Token of Thanks",condition:"Choose a lever after victory.",loot:`${keeper} offers each hero ${theme.token}.`}]}}
+        rewards:[{areaId:"final",title:"A Token of Thanks",condition:"Resolve the crisis after victory.",loot:`${keeper} offers each hero ${theme.token}.`}]}}
   };
+  focusScreen(s,scenario.blueprint,deviceAt(last).device);
   const rosters:Record<number,Roster>={[finalIndex]:finalRoster};
   if(fights.length) rosters[0]=patrolRoster;
   return {scenario,rosters};

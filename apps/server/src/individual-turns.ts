@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from "node:util";
 import {canChooseSuggestion, decisionDestination, type AnswerDecisionInput, type CampaignPlay,
   type Character, type PartyScenes, type PlayerDecision, type RequestDecisionInput} from "@dnd/shared";
 import {applyProgressCommand} from "./campaign-progress";
@@ -69,7 +70,7 @@ export function individualMove(play:CampaignPlay,party:Character[],seats:string[
 
 type Preparation={
   id:string;playerId:string;location:string;characterId:string;
-  options:{text:string;check:string}[];
+  options:{text:string;check:NonNullable<RequestDecisionInput["suggestionChecks"]>[number]}[];
   input?:AnswerDecisionInput;
 };
 // Speculative input belongs to this resolution only. It must never enter
@@ -79,7 +80,7 @@ export const preparations=new Map<string,Preparation>();
 export function previewTurn(id:string,play:CampaignPlay,hero:Character,prompt:RequestDecisionInput,
     spent:string[]=[],operations?:PlayerDecision["operations"]):Preparation {
   const options=prompt.suggestions.flatMap((text,i)=>spent.includes(text) || operations?.[i] ||
-    prompt.suggestionAudiences?.[i] ? [] : [{text,check:JSON.stringify(prompt.suggestionChecks?.[i]??null)}]);
+    prompt.suggestionAudiences?.[i] ? [] : [{text,check:structuredClone(prompt.suggestionChecks?.[i]??null)}]);
   return {id,playerId:hero.playerId!,characterId:hero.id,location:locationOf(play,hero.playerId!),options};
 }
 
@@ -94,6 +95,6 @@ export function preparedAnswer(prep:Preparation,play:CampaignPlay,hero:Character
   if (input.kind!=="suggestion") return;
   const choice=prep.options[input.index];
   const index=d.suggestions.findIndex((s,i)=>s===choice?.text && canChooseSuggestion(d,i,playerId) &&
-    !d.operations?.[i] && !d.suggestionAudiences?.[i] && JSON.stringify(d.suggestionChecks?.[i]??null)===choice.check);
+    !d.operations?.[i] && !d.suggestionAudiences?.[i] && isDeepStrictEqual(d.suggestionChecks?.[i]??null,choice.check));
   if (index>=0) return {kind:"suggestion",index};
 }

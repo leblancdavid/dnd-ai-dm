@@ -46,7 +46,7 @@ export function StoryDetails({ children, table, art }: { children: ReactNode; ta
 }
 
 export function SceneCard({ location, objective, situation, illustration, onClose }: {
-  location?: string; objective?: string; situation?: string; illustration?: { token: string; messageId: string }; onClose: () => void;
+  location?: string; objective?: string; situation?: ReactNode; illustration?: { token: string; messageId: string }; onClose: () => void;
 }) {
   return <PromptDialog title="Where are we?" error={null} onDismiss={onClose} dismissLabel="Back to the table">
     <div className="location-plate">

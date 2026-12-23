@@ -32,6 +32,7 @@ import { ABILITIES, AbilitySchema, FavoredCreatureSchema, RangerTerrainSchema, S
   type Ability, type Skill, type StoredCheckRoll } from "./skills";
 
 export * from "./campaign-play";
+export * from "./story-bible";
 export * from "./character-names";
 export * from "./encounter-layout";
 export * from "./equipment";
@@ -2004,6 +2005,8 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     ReadyPreparationSchema.extend({ kind: z.literal("ready-spell"), turnId: z.string().min(1),
        spell: ReadiedSpellKeySchema, slotLevel: z.number().int().min(1).max(9).optional(), metamagic: ReadiedMetamagicSchema.optional() }),
   z.object({ kind: z.literal("attack"), turnId: z.string().min(1), targetId: combatTargetId,
+    approach:z.object({path:z.array(z.string().min(1).max(80)).min(1).max(32),
+      expectedMovementSpent:z.number().int().nonnegative(),cost:z.number().int().positive()}).optional(),
      hordeBreaker: z.literal(true).optional(),
     whirlwind: z.literal(true).optional(),
     volleyZoneId: z.string().min(1).max(80).optional(),
@@ -2582,7 +2585,7 @@ export interface SessionResponse {
 
 export const CAMPAIGN_CREATION_STREAM = "application/x-ndjson";
 
-export type CampaignCreationStage = "drafting" | "retrying" | "checking" | "endings" | "rehearsing" | "saving";
+export type CampaignCreationStage = "story" | "editing" | "discoveries" | "reading" | "drafting" | "retrying" | "checking" | "endings" | "rehearsing" | "saving";
 
 export type CampaignCreationEvent =
   | { type: "progress"; stage: CampaignCreationStage }

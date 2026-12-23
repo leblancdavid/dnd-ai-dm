@@ -64,6 +64,8 @@ test("campaign experience sets the combat view without restricting a fighter's a
   const actions = page.getByRole("form", { name: "Combat actions" });
   const more = actions.getByRole("button", { name: "More actions", exact: true });
   await expect(more).toBeVisible();
+  await expect(page.locator(".turn-your .turn-actor")).toHaveText("Guard");
+  await expect(page.locator(".turn-actor")).toBeInViewport();
   const foes = actions.getByRole("button", { name: /Target Ogre.*enemy/i });
   await expect(foes).toHaveCount(2);
   await expect(foes.first().locator(".portrait")).toBeVisible();
@@ -500,6 +502,7 @@ test.describe("phone layout", () => {
     const actions = page.getByRole("form", { name: "Combat actions" });
     await actions.getByRole("combobox", { name: "Action category" }).selectOption("Defense & movement");
     const destination = actions.getByLabel("Move along a path");
+    await expect(actions).toContainText("Moving is optional");
     const footerMap = actions.getByRole("button", { name: "View encounter" });
     await expect(footerMap).toBeInViewport();
     await footerMap.tap();
@@ -509,6 +512,7 @@ test.describe("phone layout", () => {
     await expect(move).toBeFocused();
     await expect(move).toBeInViewport();
     await expect(destination).not.toHaveValue("");
+    await expect(actions).toContainText(/costs \d+ ft\. You’ll have \d+ ft left/);
     await expect(cover).not.toContainText("You are here");
     await page.route("**/api/table/combat/actions", (route) => route.fulfill({
       status: 409, json: { error: "The path is temporarily blocked." },
@@ -542,7 +546,7 @@ async function openTable(page: Page, { token, state: { campaign, me } }: Session
   await page.goto("/#/table");
 }
 
-test("companions choose follow or stay once the destination is known",async({page,request})=>{
+test("companions choose follow or stay once the destination is known",async({page,request,browser,baseURL})=>{
   const host=await json<SessionResponse>(await request.post("/api/campaigns",{data:{
     preparedAdventure:CHRISTMAS_ADVENTURES[0].id,oneOffHours:1,levelRange:{min:3,max:3},
     storyLanguage:"children",decisionLeaderLimit:"individual"}}));
@@ -571,6 +575,18 @@ test("companions choose follow or stay once the destination is known",async({pag
   await follow.click();
   await expect(follow).toHaveCount(0);
   expect((await json<TableState>(await request.get("/api/table",{headers}))).play.progress.currentAreaId).toBe(to.id);
+  await json(await request.post("/api/table/decisions",{headers,data:{playerId:null,question:"Fight?",
+    suggestions:["Confront the opposition","Step back"]}}));
+  const invitation=(await json<TableState>(await request.get("/api/table",{headers}))).play.session.decision!;
+  await json(await request.post(`/api/table/decisions/${invitation.id}/answer`,{
+    headers:{authorization:`Bearer ${players[1].token}`},data:{kind:"suggestion",index:0}}));
+  const companion=await browser.newPage({baseURL,viewport:{width:390,height:844}});
+  await openTable(companion,players[0]);
+  await expect(companion.locator("#follow-question")).toContainText("Join Ben in the fight?");
+  await expect(companion.getByRole("button",{name:"Join the fight",exact:true})).toBeEnabled();
+  await companion.getByRole("button",{name:"Run away",exact:true}).click();
+  await expect(companion.locator("#follow-question")).toHaveCount(0);
+  await companion.close();
 });
 
 test("the next player can prepare and cancel an action during shared narration",async({page,request})=>{
@@ -587,7 +603,8 @@ test("the next player can prepare and cancel an action during shared narration",
   await json(await request.patch("/api/table/session",{headers,data:{status:"active"}}));
   await json(await request.patch("/api/table/narration-settings",{headers,data:{dmOnlyNarration:true}}));
   await json(await request.post("/api/table/decisions",{headers,data:{playerId:null,question:"What next?",
-    suggestions:["Wave","Listen","Travel to East Dock"]}}));
+    suggestions:["Wave","Listen","Travel to East Dock"],
+    suggestionChecks:[null,{skill:"perception",dc:12,reason:"Distinguish the distant bells"},null]}}));
   await page.setViewportSize({width:390,height:844});
   await openTable(page,players[1]);
   await expect(page.getByRole("button",{name:/Follow Ada/})).toHaveCount(0);
@@ -604,7 +621,7 @@ test("the next player can prepare and cancel an action during shared narration",
     expect(await spinner()).toBe("preparation-spin");
     await page.emulateMedia({reducedMotion:"reduce"});
     expect(await spinner()).toBe("none");
-    await page.getByRole("button",{name:"Listen",exact:true}).click();
+    await page.getByRole("button",{name:/Listen.*Perception check required/}).click();
     await expect(page.getByText("Queued: Listen")).toBeVisible();
     await expect(notice).toBeVisible();
     await page.getByRole("button",{name:"Cancel queued action"}).click();
@@ -717,6 +734,9 @@ test("DM and stream show outstanding heroes; group choices appear after leaders 
   await page.getByRole("button",{name:"TV mode"}).click();
   await expect(remaining).toBeVisible();
   await expect(banner).toHaveText("Waiting for: Ada Reed, Ben Reed, and Cal Reed");
+  const actors = banner.locator(".turn-actor");
+  await expect(actors).toHaveText("Ada Reed, Ben Reed, and Cal Reed");
+  await expect(actors).toBeInViewport();
   const viewer=await browser.newPage({baseURL:new URL(page.url()).origin});
   await viewer.addInitScript(()=>localStorage.setItem("lorekeeper.readAloud","off"));
   await openTable(viewer,players[3]);
@@ -728,10 +748,12 @@ test("DM and stream show outstanding heroes; group choices appear after leaders 
     if(i===1) {
       await expect(remaining).toHaveText("1 left to decide");
       await expect(banner).toHaveText("Waiting for: Cal Reed");
+      await expect(actors).toHaveText("Cal Reed");
       await expect(groups).toHaveCount(0);
     }
   }
   await expect(banner).toHaveText("Choosing a group: Dee Reed");
+  await expect(actors).toHaveText("Dee Reed");
   await expect(page.locator(".decision-groups")).toContainText("Ada Reed and Ben Reed");
   await expect(groups).toBeVisible();
   await expect(viewer.getByRole("button",{name:"Go to Harbor"})).toHaveCount(1);
@@ -786,9 +808,16 @@ test("player-name labels persist across DM controls, story, initiative, and stre
 
   await page.getByRole("tab", { name: "Character", exact: true }).click();
   await expect(page.locator(".party-list").getByText("Thorin (Ada)", { exact: true })).toBeVisible();
+  await expect(page.locator(".turn-actor")).toHaveText("Thorin (Ada)’s turn");
   await page.getByRole("button", { name: "Stream mode", exact: true }).click();
   const sharedTurnOrder = page.getByRole("list", { name: "Turn order" });
   await expect(page.locator(".table-page-stream .turn-text")).toHaveText("Thorin (Ada)’s turn");
+  const actor = page.locator(".turn-actor");
+  const size = () => actor.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+  const streamSize = await size();
+  await page.getByRole("button", { name: "TV mode" }).click();
+  await expect.poll(size).toBeGreaterThan(streamSize);
+  await expect(actor).toBeInViewport();
   await expect(sharedTurnOrder.getByText("Thorin (Ada)", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Exit stream mode" }).click();
   await page.getByRole("tab", { name: "Settings" }).click();
@@ -1564,6 +1593,7 @@ test("Focused combat still offers Shield against a monster's Magic Missile after
   }
   const shield = page.getByRole("region", { name: "Shield reaction" });
   await expect(shield).toContainText("with Magic Missile");
+  await expect(page.locator(".turn-your .turn-actor")).toHaveText("Ada");
   await page.reload();
   await expect(shield).toContainText("with Magic Missile");
   const response = page.waitForResponse((result) => result.url().endsWith("/api/table/combat/reactions"));
@@ -2594,7 +2624,8 @@ test("a missed rescue leaves a battle victory and a way to continue",async({page
     data:{name:"Ada",className:"fighter",ancestry:"Human"}}));
   await openTable(page,player);
   const panel=page.getByRole("region",{name:"Encounter aftermath"});
-  await expect(panel.getByRole("heading",{name:"Victory"})).toBeVisible();
+  await expect(panel.getByRole("heading",{name:"Battle won · The story continues"})).toBeVisible();
+  await expect(panel).toContainText("Your next decision:");
   await expect(panel).toContainText("Save the ferry: Too late for the rescue.");
   await panel.getByRole("button",{name:"Continue the story"}).click();
   await expect(panel).toHaveCount(0);
@@ -3287,10 +3318,18 @@ test("nearby exploration shows skill names and restores the main choices after a
   await expect(panel.getByRole("button",{name:d.suggestions[0]})).toBeVisible();
   await expect(panel).not.toContainText("gingerbread stall chest");
   await expect(panel).not.toContainText("icing on the stall");
+  expect(d.suggestions).toHaveLength(4);
+  await expect(panel.getByRole("button",{name:d.suggestions[2]})).toBeVisible();
+  await expect(panel.getByRole("button",{name:d.suggestions[3]})).toHaveCount(0);
+  await expect(panel.getByRole("button",{name:"Look around"})).toHaveCount(0);
+  await panel.getByText(/^More actions/).click();
+  await expect(panel.getByRole("button",{name:d.suggestions[3]})).toBeVisible();
   await panel.getByRole("button",{name:"Look around"}).click();
   await expect.poll(async()=>(await json<TableState>(await request.get("/api/table",{headers}))).play.session.decision?.nearby?.active).toBe(true);
   await json(await request.post(`/api/table/decisions/${d.id}/answer`,{headers,data:{kind:"pass"}}));
   await expect(page.getByRole("button",{name:d.suggestions[0]})).toBeVisible();
+  await panel.getByText(/^More actions/).click();
+  await expect(panel.getByRole("button",{name:/Open the gingerbread stall chest/})).toBeVisible();
   await expect(panel).toContainText("Open the gingerbread stall chest");
   await expect(panel).toContainText("Investigation check required");
   await expect(panel).not.toContainText("DC ");
@@ -3326,10 +3365,17 @@ test("shared arrival narration holds the turn after a unanimous stair choice", a
   expect(menu.playerIds).toHaveLength(3);
   for (const id of menu.playerIds)
     await json(await request.post(`/api/table/decisions/${menu.id}/answer`,{headers:auth.get(id),data:{kind:"suggestion",index:0}}));
+  // The fourth hero must choose whether to follow the three leaders.
+  const [follower] = (await state()).play.session.decision!.rotation!.waitingFollowerIds;
+  await expect(page.locator(".turn-actor")).toHaveText("Pine");
+  await json(await request.post(`/api/table/decisions/${menu.id}/follow`, {
+    headers: auth.get(follower), data: { leaderId: menu.playerIds[0] },
+  }));
   const arrival = await state();
   expect(arrival.play.progress.currentAreaId).toBe(area.id);
   expect(arrival.turn.mode).toBe("resolving");
   expect(arrival.turn.narrationMessageId).toBe(arrival.messages.at(-1)!.id);
+  await expect(page.locator(".turn-actor")).toHaveCount(0);
   gate.resolve();
   await expect.poll(async ()=>(await state()).turn.mode).toBe("exploration");
   const reminder=page.locator(".session-opening-recap").filter({hasText:"Remind me what’s happening"});
@@ -3717,10 +3763,11 @@ test("enemy options update after moving into melee and spending an attack", asyn
   await page.getByText("Browse actions by enemy", { exact: true }).click();
   const zombie = enemies.getByRole("button", { name: /Soot Monster.*Barricade.*10 ft away/ });
   await zombie.click();
-  await expect(enemies.getByText(/Out of range/)).toBeVisible();
+  await expect(enemies.getByRole("button",{name:/Choose Move and attack/})).toBeEnabled();
   const actions = page.getByRole("form", { name: "Combat actions" });
   const footer = actions.getByRole("group", { name: "Turn controls" });
-  await expect(footer.getByRole("button", { name: "Roll attack" })).toBeDisabled();
+  await expect(footer.getByRole("button", { name: "Move and attack" })).toBeEnabled();
+  await expect(actions.getByText(/Move 10 ft to Barricade, then attack/)).toContainText("10 ft of movement left");
   await expect(footer.getByRole("button", { name: "End turn" })).toBeEnabled();
   await actions.getByRole("button", { name: "Use both hands · no action" }).click();
   await expect(actions.getByRole("button", { name: "Switch to one hand · no action" })).toBeEnabled();
@@ -3735,11 +3782,12 @@ test("enemy options update after moving into melee and spending an attack", asyn
   await expect(movement).toHaveAttribute("aria-pressed", "true");
   await expect(actions.getByLabel("Move along a path")).toBeVisible();
   await expect(footer.getByRole("button", { name: "Move", exact: true })).toBeDisabled();
-  await actions.getByRole("button", { name: "Attacks", exact: true }).click();
   const map = page.getByRole("group", { name: "Encounter map" });
   const barricade = map.getByRole("button", { name: /^Barricade/ });
   await expect(barricade).toContainText("Reachable · 20 ft movement");
-  await enemies.getByRole("button", { name: "Move to Barricade · 10 ft (20 ft movement)" }).click();
+  await actions.getByLabel("Move along a path").selectOption({label:"Barricade · 10 ft (20 ft movement)"});
+  await footer.getByRole("button",{name:"Move",exact:true}).click();
+  await actions.getByRole("button", { name: "Attacks", exact: true }).click();
   await expect(barricade).toContainText("You are here");
   await expect(barricade).not.toContainText("Reachable");
   await expect(barricade).toContainText("Target in range");
@@ -3836,6 +3884,11 @@ test("enemy options update after moving into melee and spending an attack", asyn
     input: { targetId: state.turn.activeCombatantId, ability: "dex", reason: "Falling rubble" },
     result: { dc: 13 },
   });
+  await json(await request.post("/api/table/end-combat", { headers: hostHeaders }));
+  await expect(saveResult).toHaveCount(0);
+  await expect(page.getByText("Dice breakdown", { exact: true })).toHaveCount(0);
+  await page.getByRole("tab", { name: "History" }).click();
+  await expect(loggedAttack.locator(".tool-chip")).toBeVisible();
 });
 
 test("a player proposes an improvised action and the host resolves it after reloading", async ({ page, browser, baseURL, request }) => {

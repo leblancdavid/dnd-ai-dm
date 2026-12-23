@@ -2,7 +2,7 @@ import { openai } from "@ai-sdk/openai";
 import { generateObject } from "ai";
 import { z } from "zod";
 import { combatantReadiness, type Character, type Combatant, type CombatState, type StoryLanguage, type ToolEvent } from "@dnd/shared";
-import { combatConditions, lifeAtZero } from "@dnd/rules-engine";
+import { combatConditions, lifeAtZero, monsterStats } from "@dnd/rules-engine";
 import { generateWithChatGpt } from "./chatgpt-responses";
 import { env } from "./env";
 import { characterPronounGuidance, narrationPronouns, storyLanguageGuidance } from "./story-language";
@@ -98,13 +98,53 @@ export function combatEvents(before: CombatState, after: CombatState, events: To
   return { actions, changes, weight };
 }
 
+// Use only a confirmed roll and visible participants. Vary the cadence
+// across turns without rerolling anything or inventing a weapon or injury.
+function exchange(actor:string,target:string,hit:boolean,variant:number,spell?:string,critical?:boolean) {
+  const object=target.replace(/^The /,"the ");
+  if(spell) return hit ? `${actor} strikes ${object} with ${spell}.` :
+    `${actor} casts ${spell}, but it flies wide of ${object}.`;
+  if(critical && hit) return `${actor} lands a resounding blow on ${object}.`;
+  const lines=hit ? [
+    `${actor} strikes ${object} squarely.`,
+    `${actor} finds an opening and hits ${object}.`,
+    `${actor} breaks through ${object}’s guard.`,
+    `${actor} lands a sharp blow on ${object}.`,
+  ] : [
+    `${actor} misses ${object}.`,
+    `${actor} strikes at ${object}, catching only air.`,
+    `${actor} comes within a whisker of hitting ${object}.`,
+    `${actor} aims for ${object}, but the attack goes wide.`,
+    `${actor} makes a quick attempt at ${object} and misses.`,
+  ];
+  return lines[variant%lines.length];
+}
+
 export function combatFallback(before: CombatState, after: CombatState, events: ToolEvent[]) {
   const prose: string[] = [];
   const visible = visibleCombatants(after, before);
   const { actions, changes } = combatEvents(before, after, events);
-  for (const { actor, target, kind, spell, hit, success, response, interrupted } of actions) {
+  const described=new Set<string>();
+  const spoken=(name:string)=>{
+    const c=visible.find(f=>f.name===name);
+    return c?.kind==="monster" && monsterStats(c)?.name===name ? `The ${name.toLowerCase()}` : name;
+  };
+  for (const [i,event] of actions.entries()) {
+    const {kind,spell,hit,success,response,interrupted}=event;
+    const actor=event.actor && spoken(event.actor);
+    const target=event.target && spoken(event.target);
     if (!actor) continue;
-    if (spell) prose.push(`${actor} casts ${spell}${target ? ` at ${target}` : ""}.`);
+    if(target && hit!==undefined && ["attack","attack_damage","cast_spell"].includes(kind)) {
+      prose.push(exchange(actor,target,hit,(before.round-1)*3+before.turnIndex+i,spell,event.critical));
+      if(hit && event.target && visible.filter(c=>c.name===event.target).length===1) described.add(event.target);
+      continue;
+    }
+    if (spell) {
+      const targets=[...new Set(event.target ? [event.target] : event.targets ?? [])]
+        .flatMap(name=>name ? [spoken(name).replace(/^The /,"the ")] : []);
+      const object=new Intl.ListFormat("en").format(targets);
+      prose.push(`${actor} casts ${spell}${object ? ` at ${object}` : ""}.`);
+    }
     if (kind === "dodge") prose.push(`${actor} keeps moving, ready to dodge.`);
     else if (kind === "disengage") prose.push(`${actor} pulls away carefully.`);
     else if (kind === "dash") prose.push(`${actor} breaks into a run.`);
@@ -120,7 +160,7 @@ export function combatFallback(before: CombatState, after: CombatState, events: 
   for (const fighter of visible) {
     const prior = before.combatants.find(({ id }) => id === fighter.id);
     if (!prior) continue;
-    const { name } = fighter;
+    const name=spoken(fighter.name);
     const zone = after.layout?.zones.find(({ id }) => id === fighter.zoneId);
     if (fighter.withdrawn && !prior.withdrawn) prose.push(`${name} leaves the fight.`);
     else if (zone && fighter.zoneId !== prior.zoneId) prose.push(`${name} moves to ${zone.name}.`);
@@ -130,7 +170,8 @@ export function combatFallback(before: CombatState, after: CombatState, events: 
         : status === "dying" ? "falls and needs help" : status === "unconscious" ? "falls unconscious" : "goes down";
       prose.push(`${name} ${description}.`);
     } else if (fighter.hp > prior.hp) prose.push(`${name} ${prior.hp <= 0 ? "regains consciousness" : "recovers some strength"}.`);
-    else if (fighter.hp < prior.hp) prose.push(`${name} is hurt.`);
+    else if (fighter.hp < prior.hp && !described.has(fighter.name))
+      prose.push(`${name} takes the brunt of the impact.`);
     if (!status) {
       const previous = combatConditions(prior);
       for (const condition of combatConditions(fighter)) {
@@ -139,7 +180,7 @@ export function combatFallback(before: CombatState, after: CombatState, events: 
     }
   }
   for (const { name, lost, status } of changes) {
-    if (!status && lost.length) prose.push(`${name} is no longer ${lost.join(" or ").replaceAll("_", " ")}.`);
+    if (!status && lost.length) prose.push(`${spoken(name)} is no longer ${lost.join(" or ").replaceAll("_", " ")}.`);
   }
   return prose.join(" ") || (after.active ? "The fight continues." : "The fighting stops.");
 }

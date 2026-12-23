@@ -54,10 +54,10 @@ export function decisionGroups(decision: PlayerDecision) {
   const rotation=decision.rotation;
   if (!rotation || decision.answers.length!==decision.partyPlayerIds.length) return [];
   const groups=new Map<string,{destination:string|null;leaderIds:string[];memberIds:string[]}>();
-  for (const playerId of decision.partyPlayerIds) {
+  for (const playerId of rotation.battle ? decision.partyPlayerIds.slice(0,1) : decision.partyPlayerIds) {
     const input=decision.answers.find(a=>a.playerId===playerId)?.input;
     if (!input || "secret" in input && input.secret) return [];
-    const destination=rotation.travelDestination ?? decisionDestination(decisionAnswerText(decision,input) ?? "",input.kind);
+    const destination=rotation.battle ? "Joining the fight" : rotation.travelDestination ?? decisionDestination(decisionAnswerText(decision,input) ?? "",input.kind);
     const key=destination?.toLowerCase() ?? "";
     const group=groups.get(key) ?? {destination,leaderIds:[],memberIds:[]};
     group.leaderIds.push(playerId);
@@ -115,12 +115,12 @@ export function playView(play: CampaignPlay, viewerId: string, role: Player["rol
   const answered = new Set(decision?.answers.map(({ playerId }) => playerId));
   const ownAnswer = decision?.answers.find(({ playerId }) => playerId === viewerId);
   const pending = decision?.rotation;
-  const rotation = !pending?.travelDestination || role==="dm" || playerIds.includes(viewerId) ||
+  const rotation = !(pending?.travelDestination || pending?.battle) || role==="dm" || playerIds.includes(viewerId) ||
     pending.followerIds.includes(viewerId) ? pending : undefined;
   const ownFollow = rotation?.choices.find(({ playerId }) => playerId === viewerId);
   const canSeeQuestion = role === "dm" || playerIds.includes(viewerId) ||
-    (!rotation?.travelDestination && rotation?.followerIds.includes(viewerId));
-  const groups=decision && (canSeeQuestion || rotation?.travelDestination) ? decisionGroups(decision) : [];
+    (!rotation?.travelDestination && !rotation?.battle && rotation?.followerIds.includes(viewerId));
+  const groups=decision && (canSeeQuestion || rotation?.travelDestination || rotation?.battle) ? decisionGroups(decision) : [];
   const viewer=decision && canSeeQuestion && play.plan?.nearby && role==="player" ?
     (roster?.find(p=>p.id===viewerId)??getPlayerById(viewerId)) : undefined;
   const nearby=decision && canSeeQuestion ? nearbyMenu(play,decision,
@@ -142,6 +142,10 @@ export function playView(play: CampaignPlay, viewerId: string, role: Player["rol
   const checkingHero = pendingCheck && getCharacterById(pendingCheck.characterId);
   const checkPreview = checkingHero && pendingCheck ? explorationCheckPreview(play, checkingHero, pendingCheck.check) : undefined;
   const storyNames: NonNullable<CampaignPlayView["progress"]["storyNames"]> = [];
+  const holder=role==="player" && roster?.find(p=>p.id===viewerId)?.characterId;
+  const carriedClues=holder && !hideOpening && play.narrative?.custody?.flatMap(c=>
+    c.holderId===holder && c.witnesses.includes(viewerId) &&
+      play.plan?.areas.some(a=>a.observations?.some(o=>o.keepsake?.item===c.item)) ? [c.item] : []);
   if (!hideOpening) {
     for (const { kind, index, text } of progress.exploration) {
       if (kind !== "npc" && kind !== "puzzle" && kind !== "reward") continue;
@@ -174,6 +178,7 @@ export function playView(play: CampaignPlay, viewerId: string, role: Player["rol
         waitingPlayerIds: playerIds.filter((id) => !answered.has(id)),
         ...(canSeeQuestion && playerIds.length>1 && firstDeviceChoice(play,decision) && {firstChoice:true}),
         rotation: rotation && {
+          battle:rotation.battle,
           followerIds: rotation.followerIds,
           waitingFollowerIds: groups.length>1 ? rotation.followerIds.filter((id) => !rotation.choices.some(({ playerId }) => playerId === id)) : [],
           ...(groups.length>1 && {groups}),
@@ -228,6 +233,7 @@ export function playView(play: CampaignPlay, viewerId: string, role: Player["rol
       spellCompanions: hideOpening ? undefined : progress.spellCompanions,
       exploration: progress.exploration,
       ...(storyNames.length > 0 && { storyNames }),
+      ...(carriedClues && carriedClues.length && {carriedClues}),
       ...(role === "dm" && play.plan && { storyStages: campaignStoryStages(play.plan, progress) }),
     },
   };

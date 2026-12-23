@@ -94,6 +94,7 @@
               "stall list"
             ],
             "finding": "Several names on the chalkboard have been rubbed out, leaving empty stalls on the market list.",
+            "reaction": "The letters are gone but the pressure of the chalk has scored the wood. In the slanting light, a few of the old flourishes still catch the eye.",
             "question": "What interests you about the market preparations?",
             "suggestions": [
               "Ask Frigg about the empty stalls",
@@ -112,6 +113,7 @@
               "erased names"
             ],
             "finding": "Frigg says, \"Two workers stayed home with stiff hands. Now it’s Alden too. He’s just inside the guildhall.\"",
+            "reaction": "Frigg turns the stub of chalk between her fingers. “I used to have to settle arguments over who got the stalls near the arch. I’d give a lot to have that argument today.”",
             "question": "What would you like to do next?",
             "suggestions": [
               "Travel to Guildhall",
@@ -225,7 +227,7 @@
           "hazards": "Water around the basin makes the floor slick; careful walking avoids trouble."
         },
         "discovery": "On arrival, Alden's hand is visibly stiff and pale residue lies on the cooling rack. Ask Alden: his hand stiffened after using a shelf supplied by the old service channel; he did not visit the founder's workshop. Lift the rack's loose cover: the channel runs toward that workshop. Read work tags: affected artisans used that shelf on different days. Ask Kizzi: the channel once carried tempering vapor, not drinking water. Sources work in either order.",
-        "atmosphere": "A broom whispers on stone; hot glass ticks as it cools.",
+        "atmosphere": "A broom whispers across the stone and the cooling glass ticks quietly to itself. Between the sounds there’s room for a dozen conversations, but nobody wants to be the first to speak.",
         "scene": {
           "goal": "Find what the affected artisans share.",
           "obstacle": "Their symptoms appeared at different times.",
@@ -240,7 +242,7 @@
       {
         "id": "workshop",
         "name": "Founder's Workshop",
-        "description": "A dusty workshop with a small control station, a broad furnace hood, and a shuttered outlet above the river.",
+        "description": "A heavy bench blocks the narrow way to the furnace hood. The glassworkers slide it aside when they bring a hot crucible through, using the tempering station beside you. You need that same passage to reach the furnace. Beyond it, a shuttered outlet hangs over the river.",
         "arrivals": {
           "first": "Dust coats the benches; a faint scraping comes from behind the furnace hood.",
           "peaceful": "The benches stand quiet beneath the river light.",
@@ -277,6 +279,7 @@
               "workbench"
             ],
             "finding": "The bench gives a dull wooden knock; old circular scorch marks show where vessels once stood.",
+            "reaction": "Some of the circles overlap so closely that the wood between them has worn down to a thin black ridge. The same small space has served generations of working hands.",
             "question": "What would you like to do in the workshop?",
             "suggestions": [
               "Look at the control station.",
@@ -294,7 +297,7 @@
           "hazards": "A cracked overhead glass baffle can shed sharp fragments if struck."
         },
         "discovery": "The station and its written sources are accessible. A scrape and moving reflections behind the furnace hood warn of guardians. Both outlet labels can be read from safety. A founder's note records the failed experiment. Kizzi can explain the vapor back in the guildhall.",
-        "atmosphere": "Old ash smells faintly sweet; river water slaps the shutter outside.",
+        "atmosphere": "The ash here has gone cold and taken on a faintly sweet smell. River water slaps the shutter outside, the same steady beat the glassworkers used to work to.",
         "scene": {
           "goal": "Prepare the tempering apparatus, defeat its guardians, and stop the dangerous vapor.",
           "obstacle": "The guardians defend the furnace; the station needs interpretation.",
@@ -428,7 +431,7 @@
           "afterPuzzle": 0,
           "solveCover": true,
           "warning": {
-            "text": "A scrape behind the hood sends reflections racing across the ceiling. {count} glass guardians close ranks around the outlet controls. A shout gets no answer.",
+            "text": "A scrape behind the hood sends reflections racing across the ceiling. {count} glass guardians close ranks around the outlet controls. The founder’s order is etched into each chest: KEEP THE FURNACE RUNNING. A shout gets no answer.",
             "question": "Do you face the guardians, read the workshop sign or retreat to the guildhall?",
             "confront": "Face the glass guardians",
             "inspect": "Read the workshop sign"

@@ -17,6 +17,7 @@ import { BENCHMARK_PARTY, benchmarkParty } from "./combat-benchmark-party";
 import { combatFallback } from "./combat-narration";
 import { runDmTurn, type GuideUsage } from "./dm";
 import { assessTurn, commitTurn, type ReplayTurn } from "./story-replay";
+import { discoveryConnection } from "./story-connections";
 import { storyNarration } from "./story-narration";
 import { actionCheckId, mergeOutcomes, recoverAfterRound, selectedTerms, storyAdjudication, submitStoryRound } from "./story-adjudication";
 import { guardedMenu, prepareMenu } from "./story-options";
@@ -31,7 +32,8 @@ import { buildTools, type ToolContext } from "./tools";
 import { simulationHealing } from "./story-simulation-healing";
 import { checkStoryUpdate, rememberOpening, rememberScene, viewpoint, type StoryUpdate } from "./story-memory";
 import { advanceDevelopments, blockAfterDeath, currentFact, decisionKey, emptyMemory, endingError, openAction, preparedEnding, recoveryDecision, storyReminder, victoryDecision, victoryInstruction, withdrawIntent } from "./story-state";
-import { arrive, firstArrival } from "./story-journey";
+import { arrive, explorationMenu, firstArrival } from "./story-journey";
+import { graphChoices } from "./story-graph";
 import { applyProgressCommand } from "./campaign-progress";
 import { simulateBattle } from "./combat-simulation";
 import { missionField, reviewPreparedRoster } from "./campaign-encounter-review";
@@ -244,6 +246,7 @@ const context: ToolContext = {
   appendSummary() { throw new Error("Fixture is read-only"); },
 };
 const play: CampaignPlay = {
+  openingDecision:scenario.openingDecision,
   plan, session: { status: "active", number: 1, decision: null, difficulty,
     storyLanguage:narrationLanguage },
   progress: { currentAreaId: plan.openingAreaId, visitedAreaIds: [plan.openingAreaId], revision: 0, travelledPaths: [], elapsedMinutes: 0,
@@ -293,7 +296,7 @@ type Beat = {
 };
 const promise = "Mara promises Ada a boat.";
 const clue = "Ben sees a blue ribbon under the bench.";
-const cost = plan.preparation!.puzzles[0].mechanics!.bypassCost;
+const cost = plan.preparation!.puzzles[0]?.mechanics?.bypassCost;
 const bypass = `Ada leaves the wheel unprimed and uses the emergency path. ${cost}`;
 const beats: Beat[] = [
   { area: "inn", title: "opening", acts: [[0, "Ask Mara for transport", promise], [1, "Inspect the door", "Ben finds the door barred."]],
@@ -440,10 +443,9 @@ async function* playtest(): AsyncGenerator<Beat> {
     // and returning after a detour. Travel has already committed its effects.
     if (encounterIndex!==undefined && !announced.has(encounterIndex)) {
       const station=plan.mainStory.climax?.requiredBattle?.afterPuzzle;
-      const authored=step.phase==="final-battle" && station!==undefined &&
-        memory.mechanisms?.some(m=>m.index===station && m.outcome && players.every(p=>m.witnesses?.includes(p.id)))
-        ? confrontationMenu(plan,area.id,station,party.length,memory,players.map(p=>p.id),undefined,
-            {difficulty,cover:!!availableCover(memory,area.id,players.map(p=>p.id))}) : undefined;
+      const authored=step.phase==="final-battle" && (station===undefined ? plan.preparation?.puzzles.length===0 :
+        memory.mechanisms?.some(m=>m.index===station && m.outcome && players.every(p=>m.witnesses?.includes(p.id))))
+        ? confrontationMenu(plan,area.id,station,party.length,memory,players.map(p=>p.id)) : undefined;
       const intro=authored ?? (finale || plan.encounters[encounterIndex].prep?.partyVariants?.length
         ? await introduceOpposition(encounterIndex)
         : {warning:rosterView(plan,encounterIndex,party.length).setup,
@@ -470,6 +472,10 @@ async function* playtest(): AsyncGenerator<Beat> {
     if (outstanding) {
       pendingPrompt=outstanding;
       handoff=outstanding.question;
+    }
+    if(pendingPrompt) {
+      const seats=players.map(p=>p.id);
+      pendingPrompt=explorationMenu(play,seats,graphChoices(play,seats,pendingPrompt));
     }
     const decision = pendingPrompt && {...pendingPrompt,
       ...prepareMenu({plan,here:area.id,memory,party,settled:completed},pendingPrompt)};
@@ -675,7 +681,6 @@ async function* playtest(): AsyncGenerator<Beat> {
       const mission=early===undefined && encounter.prep?.mission;
       const field=mission ? missionField({layout,party,difficulty,monsters},mission) : layout;
       const brief=missionBrief({layout:field,round:1});
-      if(brief) append(brief);
       const battle = simulateBattle({ party, monsters, layout:field, difficulty,
         protectMission:player.tactic==="protect", spendResourcesEarly:player.tactic === "commit" ||
           player.tactic==="protect" && !field.mission?.taskIds.length,
@@ -734,7 +739,7 @@ async function* playtest(): AsyncGenerator<Beat> {
         record(memory,view,"combat",c.hero,passage);
       }
       transcript.push({ hero:party[seat].name, fight: player.action, area: area.name, encounter: encounterIndex,
-        tactic:player.tactic,reason:player.evidence,spokenMission:brief,cover:cover ? cover.consequence : undefined,combatSeed,...evidence,
+        tactic:player.tactic,reason:player.evidence,combatPanel:brief,cover:cover ? cover.consequence : undefined,combatSeed,...evidence,
         outcome: battle.outcome, rounds: battle.rounds, knockdowns:battle.knockdowns, deaths:battle.deaths,
         combatControl:"Simulated party policy; individual combat choices are not player submissions. Only canAct turns allowed an action. No HP change alone does not mean a turn was wasted." });
       emit({ battle: battle.outcome, difficulty, rating:battle.rating, encounterIndex, rounds: battle.rounds,combatSeed,seatId:players[seat].id,fight:player.action,...evidence });
@@ -1090,6 +1095,10 @@ for await (const beat of playtest()) {
     play.progress.storyCheckpoints = [...(play.progress.storyCheckpoints ?? []).filter(c => c.index !== index),{index,stage}];
   }
   memory=commitTurn(turn,accepted);
+  if(accepted && !turn.privateTurn && !battleWon && update.outcomes?.some(o=>o.status==="resolved" || o.status==="success")) {
+    const connection=discoveryConnection(plan,turn.memory,memory,view.areaId,view.witnesses);
+    if(connection) text+=`\n\n${connection}`;
+  }
   if (capture) writeFileSync(join(capture,`${runId}-${i}.json`),
     JSON.stringify({title:beat.title,before:snapshot,accepted,after:memory}),{flag:"wx",mode:0o600});
   if (accepted && autonomous && !privateTo && pendingPrompt) {
@@ -1341,7 +1350,7 @@ if (grade) try {
   const prompt = "Also score narration (vivid, economical and clear aloud), coherence (cause and effect), npcConsistency (voice, knowledge, relationships), pacing (loops and detours), intent, participation, agency, uncertainty, payoff and spokenSolvability individually (1–5). Check actual clue delivery, interruptions, repeated clarification, reset behavior and whether choices changed the result. Do not count a deferral as completion.\n" +
     "The route is suggested exploration order. Distinguish leaving an optional station untouched from using its paid bypass. Check every claimed benefit and crossing against the actual physical prerequisites. Flag an unearned effect or passage through a closed barrier even if the adventure ends successfully.\n" +
     "Judge victories and defeats by the same standard. Cite whether the danger was understandable before commitment, what choices mattered, how the result followed and whose life changed afterward. A fair loss can earn full payoff. Penalize forced outcomes, erased gains and invented consolation. Do not infer individual tactics from automated combat.\n" +
-    "When a timed rescue is present, judge whether the players heard the stakes and deadline, whether a meaningful tradeoff existed, and whether the ending honored the recorded rescue separately from victory and the team bonus. Only spokenMission and narrated exchanges count as spoken instructions; missionStart is engine state.\n" +
+    "For a timed rescue, judge whether the narration made the stakes clear, the combatPanel showed the deadline, and the ending honored the rescue separately from victory and the team bonus. Keep technical rules out of speech. missionStart is engine state.\n" +
     JSON.stringify({ plan, difficulty, opening: history.slice(0, 2).map(({ content }) => content), transcript });
   const gradeTranscript=async()=>env.dmMode === "chatgpt"
     ? await auditRequest("story_review",120000,signal=>generateWithChatGpt(system,prompt,schema,{model:process.env.STORY_GRADER_MODEL,schemaName:"story_review",signal}))

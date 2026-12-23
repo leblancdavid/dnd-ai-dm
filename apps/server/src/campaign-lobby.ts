@@ -6,7 +6,7 @@ import { openingHookSeparator } from "./story-narration";
 
 // Both interactive creation and pre-session preparation start with the
 // same empty table. Seat codes, tokens and join codes belong to activation.
-export function campaignLobby(input:z.output<typeof NewCampaignSchema>, {scenario,plan}:{scenario:Scenario;plan:CampaignPlan}) {
+export function campaignLobby(input:z.output<typeof NewCampaignSchema>, {scenario,plan,authoring}:{scenario:Scenario;plan:CampaignPlan;authoring?:CampaignPlay["authoring"]}) {
   const now=new Date().toISOString();
   const campaign:Omit<Campaign,"joinCode">={
     id:randomUUID(),name:input.name?.trim() || scenario.title,
@@ -18,7 +18,7 @@ export function campaignLobby(input:z.output<typeof NewCampaignSchema>, {scenari
     role:"dm",characterId:null,createdAt:now,
   };
   const play:CampaignPlay={
-    plan,
+    plan, ...(authoring && {authoring}),
     session:{number:1,status:"lobby",decision:null,storyLanguage:input.storyLanguage,decisionLeaderLimit:input.decisionLeaderLimit,
       ...(PREPARED_ADVENTURES.some(a=>a.id===input.preparedAdventure && "guided" in a && a.guided) &&
         {disruptiveActions:"guided" as const}),

@@ -14,7 +14,7 @@ const guidance = {
   passage:"Permission applies to one exit. Cite the speaker and the actual concession. Passage leaves defenders alive and awards no loot.",
   controls:"Keep sources at their station. Cite a move for a physical change. A preview saves a setting; commitment uses it. Charge a bypass only upon acceptance.",
   checks:"Honor each recorded roll once. Cite its full earned result for that hero and preserve benefits in story.fact. A failed appeal cannot undo another hero’s success. For an unbound success show the requested gain without inventing a mechanical reward.",
-  ending:"The required battle needs server victory. Then show the actual objective fulfilled and account for promises and costs before claiming success.",
+  ending:"Wait for server-confirmed victory or an expressly permitted containment before resolving the final objective. Show the deed and account for promises and costs before claiming success.",
 };
 
 // Turn receipts belong to live play. Rehearsal sees only the plan.

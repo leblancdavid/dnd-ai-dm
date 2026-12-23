@@ -67,10 +67,12 @@ const square={
   observations:[
     {kind:"ask",publicIntroduction:true,subjects:["Pip","postmaster"],commands:["Ask Pip about the star","Ask Pip what needs attention","Ask Pip about the lights"],
       finding:"Pip says, “I heard a sneeze from the tower. Then every light flew up the blue tube. Nell built it. Try her toy shop!”",
+      reaction:"Pip straightens his cap. “I said bless you, of course. I’ve been postmaster here for twenty years and that’s the first time I’ve ever said it to a building.”",
       question:"Will you check the list or visit Nell?",suggestions:["Read the delivery list","Travel to Toy Shop"]},
     {kind:"read",subjects:["delivery list","list"],commands:["Read the delivery list","Inspect the list"],steadyToRead:{hazard:"icing",above:["icing","icing bowl","pink icing"]},
       readableAfter:["parcels","wrapping-0","wrapping-1"],
       finding:"The list shows one last load for the Toy Shop: a whole sack of tickle feathers. Nell signed for it just before the lights went out.",
+      reaction:"The postmaster’s neat little letters get smaller and smaller towards the bottom of the page. Nell has just managed to squeeze her name into the space left by the curl of a very large T.",
       question:"Who can tell you about that last delivery?",suggestions:["Ask Pip about the star","Travel to Toy Shop"]},
   ],
   geography:{entry:"Enter from the snowy lane.",distances:"The stall is ten feet from the shop.",elevation:"A slight slope rises to the shop.",
@@ -82,7 +84,7 @@ const square={
     complete:"The party sets out for the shop.",consequence:"Pip lights candles while the party is away."},
 };
 const shop={
-  id:"shop",name:"Toy Shop",description:"Nell stands on a stool below a blue tube. A torn sack rests beside a toy goose. A paper trail leads to Star Tower.",
+  id:"shop",name:"Toy Shop",description:"Nell, the toy maker, balances on a stool beneath a blue tube. She has the look of someone trying very hard to hold in a sneeze. At her feet a toy goose sits beside a torn sack. A trail of paper leads to Star Tower.",
   jointCleanup:{
     clearFirst:{clear:"Brush the loose feather away from the blue tube",seal:"seal the torn sack with the paper twist"},
     commands:["Seal the torn feather sack and clear loose feathers from the blue tube",
@@ -97,6 +99,7 @@ const shop={
   observations:[
     {kind:"ask",onArrival:true,publicReply:true,subjects:["Nell","goose"],commands:["Ask Nell about the goose","Ask Nell about the feathers","Ask Nell about the star","Ask Nell about the tube"],
       finding:"Nell says, “I wanted a goose that giggled! I stuffed it with tickle feathers. One flew up the blue tube and tickled the star instead. Every sneeze sucks in more light. The switches in the tower can let it out.”",
+      reaction:"Nell takes a very careful breath through her mouth. The goose does exactly the same thing. For a moment the two of them stare at each other, cheeks puffed out.",
       question:"Do you follow the tube or check Nell’s story?",suggestions:["Inspect the torn sack","Travel to Star Tower"]},
     {kind:"inspect",onArrival:true,subjects:["torn sack","sack"],commands:["Inspect the torn sack","Examine the sack",
       "Inspect the torn sack and its contents","Inspect the torn sack for clues about what made the star sneeze","Inspect the torn sack beside the toy goose"],
@@ -120,13 +123,13 @@ const shop={
   geography:{entry:"The shop door opens onto Cookie Square.",distances:"The workbench is ten feet from either exit.",elevation:"A low ramp leads to the tower.",
     sight:"The tube and tower entrance are visible.",concealed:"No roll is needed to see the feathers.",objects:"Torn sack, toy goose, blue tube, toy manual, loose paper and a workbench.",hazards:"The toy goose can give a harmless nip."},
   discovery:"Nell explains the feather accident freely. The blue tube and a trail of feathers also reveal it. The toy manual explains the guards.",
-  atmosphere:"Pine shavings smell sharp. The goose makes a noise like a wet boot.",
+  atmosphere:"The sharp smell of fresh pine cuts through the ginger and sugar drifting in from the square. Somewhere low down, a small voice makes a sound like a wet boot.",
   scene:{goal:"Trace the sneeze.",obstacle:"Pip suspects the wind, but the feathers move uphill.",pressure:"The star is running out of sneezes.",
     evidence:"The goose lost feathers into the blue tube.",choice:"Examine the tube, ask Nell or follow the path.",departure:"A ramp runs to Star Tower.",
     complete:"The party knows where to release the light.",consequence:"Nell can stop more feathers getting in. Only the tower switches can free trapped light."},
 };
 const tower={
-  id:"tower",name:"Star Tower",description:"A singing clock blocks a stair. A songbook and a tag hang next to its peg and handle. Tin guards stamp above. A star with a pink nose sniffs behind them.",
+  id:"tower",name:"Star Tower",description:"At the top of the stair, a star with a pink nose sniffs beside two switches. Tin boots stamp overhead. The only way up is through the singing clock. It keeps visitors off the narrow stair until the tower bells call the keepers to work. A songbook and a tag hang beside its peg and handle.",
   arrivals:{first:"A tin boot taps in time with the ticking.",peaceful:"Snow brushes the little round windows.",urgent:"The star takes a very deep breath.",setback:"A tin boot stamps twice.",changed:"Gold dust floats in the air."},
   observations:[{kind:"read",onArrival:true,subjects:["switch labels","labels"],commands:["Read the switch labels","Inspect the switch labels"],
     finding:choice,question:"How do you reach the switches?",suggestions:["Read the songbook","Read the tag"]}],
@@ -135,7 +138,7 @@ const tower={
     concealed:"The star holds one last flash. The labels explain it.",objects:"Singing clock, peg, handle, sockets, songbook, tag, guard rail, sky hatch and lantern cord.",
     hazards:"The tin guards wake when the stair opens. A sack of snow hangs over the platform."},
   discovery:`The clock's two sources are free to read. A wrong pull locks the clock. Breaking it opens the stair without cover. The labels say: ${choice}`,
-  atmosphere:"Cold brass smells of pennies. The star whistles through its nose.",
+  atmosphere:"The cold brass smell of pennies grows stronger with every step up the stair. A high, wheezy whistle comes and goes, as though the tower itself has caught a cold.",
   scene:{goal:"Open the stair, defeat the guards and release the last flash.",obstacle:"The singing clock bars the stair.",pressure:"The guards are winding up.",
     evidence:"Two written clues explain the music. The switch labels explain the cost.",choice:"Solve or break the clock. Win the fight. Decide where the light goes.",
     departure:"The ramp remains open for retreat.",complete:"One switch is used after victory.",consequence:choice},
@@ -189,7 +192,7 @@ const scenario={
       climax:{routes:routeChoices,encounterIndex:1,decision:choice,
         payoff:"Remember Pip and the Christmas supper. Show the chosen price. If the clock broke, the villagers must sing the hours themselves. Mention the parcels only as witnessed.",
         requiredBattle:{identities:["the tin guards"],afterPuzzle:0,solveCover:true,
-          warning:{text:"Clank! {count} tin guards block the switches. One tries to blow a whistle. It has no mouth. No ears for pleading, either! You’ll have to beat them or head back down the ramp.",
+          warning:{text:"Clank! Each sneeze winds the springs another turn. {count} tin guards block the switches. One tries to blow a whistle. It has no mouth. No ears for pleading, either! You’ll have to beat them or head back down the ramp.",
             question:"Do you face the tin guards, read the switch labels from here, or go back down the ramp?",
             confront:"Face the tin guards",inspect:"Read the switch labels"},
           opposition:"The wind-up guards defend both switches. They have no ears. They cannot bargain. Defeat all guards before touching a switch.",

@@ -79,7 +79,7 @@ export function combatEffectLabels(combat: CombatState, actor: Combatant): strin
 }
 
 interface Targeting {
-  options: { candidate: Combatant; inRange: boolean; distance: number | null }[];
+  options: { candidate: Combatant; inRange: boolean; distance: number | null; approach?:{feet:number} }[];
   selectedId?: string;
   choose: (id: string) => void;
 }
@@ -109,7 +109,7 @@ export default function CombatPartyStatus({ combat, hero, targeting, characterLa
       {option && <span className="battle-reach">
         {selected && <ActionIcon kind="target" />}
         {selected ? "Selected" : option.inRange ? "Select" : "Out of range"}
-        {distance != null && Number.isFinite(distance) && ` · ${distance} ft`}
+        {option.approach ? ` · Move ${option.approach.feet} ft` : distance != null && Number.isFinite(distance) && ` · ${distance} ft`}
       </span>}
     </>;
     return option?.inRange && targeting

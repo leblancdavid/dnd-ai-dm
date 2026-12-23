@@ -23,5 +23,5 @@ export function narrationPronouns(gender?: CharacterGender): string | undefined 
 }
 
 export function storyLanguageGuidance(level: StoryLanguage = DEFAULT_STORY_LANGUAGE): string {
-  return `${guidance[level]} Adjust the wording while preserving the story's facts, tone, and game rules.`;
+  return `${guidance[level]} Adjust the wording while preserving the story's facts, tone, and game rules. Stay in the world of the story. Never mention alternate endings, missed branches, hidden objectives or how many outcomes exist. Describe the stakes the heroes can perceive.`;
 }

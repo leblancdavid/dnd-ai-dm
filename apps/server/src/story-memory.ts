@@ -1,4 +1,5 @@
 import { z } from "zod";
+import {keepsakeAction} from "./story-keepsakes";
 import { NpcFacetSchema, RecordQuestUpdateSchema, StoryStageSchema, storyNarrationParts, type CampaignPlan, type Character, type NarrativeMemory,
   type PartyScenes, type SkillCheckRound } from "@dnd/shared";
 import { characterNarrationName, storyNarration } from "./story-narration";
@@ -388,6 +389,15 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
       const event = transferEvidence(memory,actor,intent,entry.quote);
       if (!event) return "Show the acting hero actually completing the requested transfer, with the correct item, source and recipient. Otherwise record the obstacle.";
       const {holder,owner} = event;
+      const clue=plan?.areas.flatMap(a=>a.observations??[]).find(o=>o.keepsake?.item===event.item)?.keepsake;
+      if(clue && plan) {
+        const recipient=plan.npcs[clue.recipient];
+        if((!event.prior || recipient && holder===command(recipient.name)) &&
+            (!memory || !view?.areaId || !hero || !keepsakeAction(plan,memory,view.areaId,view.witnesses,hero.id,intent)))
+          return "Discover and collect the item at its source first. Only its holder can deliver it after speaking with the recipient here.";
+        if(event.prior && request.mode==="handoff" && event.prior.holderId!==hero?.id)
+          return "Only the current holder may hand over that discovery.";
+      }
       if (event.prior?.areaId && view && event.prior.areaId!==view.areaId)
         return "This item has not reached the current location. Establish transport before transferring it.";
       if (/\b(?:puts?|places?) it (?:right )?back\b/i.test(entry.quote))
@@ -660,7 +670,7 @@ export function priorReadings(plan:CampaignPlan,memory:NarrativeMemory|undefined
   const request=` ${command(intent)} `;
   return memory?.puzzles.flatMap(p=>{
     const station=plan.preparation?.puzzles[p.index];
-    if (!station || station.areaId!==view.areaId || !view.witnesses.every(id=>p.witnesses.includes(id))) return [];
+    if (!station || station.areaId!==view.areaId || !p.witnesses.length) return [];
     return p.clues.flatMap(quote=>{
       if (superseded(memory,quote)) return [];
       const sources=station.writtenSources?.map(command).filter(s=>s && request.includes(` ${s} `) &&
@@ -725,7 +735,7 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
   }
   if (plan && intents.length) for (const {sources} of priorReadings(plan,memory,view,intents.join(" "))) {
     if (sources.some(source=>new RegExp(`\\b(?:no (?:confirmed|recorded|established) ${source}(?:[.,;!]| (?:among|at|here|in|is)\\b)|${source} (?:has |was )?never (?:been )?(?:seen|read|confirmed|recorded)\\b)`,"i").test(spoken)))
-      return "The witnesses already read this source. Distinguish what it said from what it did not establish.";
+      return "The party already read this source. Distinguish what it said from what it did not establish.";
   }
   const pending=update.outcomes?.filter(o=>o.status==="pending-effect");
   if (plan?.length==="one-off" && pending?.length) {

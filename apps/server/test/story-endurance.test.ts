@@ -64,6 +64,8 @@ test("a shared reading supplies a conditional speaker lead only for its own topi
   assert.equal(packet().publicAnswers,undefined);
   assert.equal(packet("Ask Rosa about West Bay.").readingFollowUps,undefined);
   memory.actions[0].witnesses=["a"];
+  assert.equal(packet().readingFollowUps.followUps[0].account,account);
+  memory.actions[0].witnesses=[];
   assert.equal(packet().readingFollowUps,undefined);
   memory.actions[0].witnesses=["a","b"];
   memory.actions[0].status="deferred";
@@ -371,8 +373,10 @@ test("300 turns: persisted changes, split discoveries and an interrupted promise
   assert.equal(play.narrative?.actions?.length, 300);
   assert.equal(play.narrative?.actions?.find(a => a.actionId === "a-0")?.status, "interrupted");
   assert.match(packet(["a"]), /hidden compass points east/);
-  assert.doesNotMatch(packet(["b"]), /hidden compass points east|Return the compass/);
-  assert.doesNotMatch(packet(["a","b"]), /hidden compass points east|Return the compass/);
+  for(const seats of [["b"],["a","b"]]) {
+    assert.match(packet(seats),/hidden compass points east/);
+    assert.doesNotMatch(packet(seats),/Return the compass/);
+  }
   assert.ok(sizes.at(-1)! < sizes[50] + 1500);
   t.diagnostic(JSON.stringify({ saveP95Ms: elapsed.sort((a,b) => a-b)[284], maxBriefChars: Math.max(...sizes),
     savedBytes: Buffer.byteLength(JSON.stringify(play)) }));

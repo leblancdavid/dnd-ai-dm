@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import {
   ABILITY_LABELS,
   CAMPAIGN_DIFFICULTIES,
@@ -69,7 +69,7 @@ import { canReact, canReleaseReadiedSpell, readiedAction } from "@dnd/rules-engi
 import CombatPartyStatus from "./CombatPartyStatus";
 import CombatTracker from "./CombatTracker";
 import Composer from "./Composer";
-import DecisionPrompt, { DepartureIcon } from "./DecisionPrompt";
+import DecisionPrompt, { DecisionOptions, DepartureIcon } from "./DecisionPrompt";
 import DecisionCountdown, { useDecisionCountdown } from "./DecisionCountdown";
 import DiceRollOverlay from "./DiceRollOverlay";
 import DieIcon from "./DieIcon";
@@ -166,7 +166,7 @@ export default function TableView({ session, onLeave }: Props) {
   const [draft, setDraft] = useState<DraftTurn | null>(null);
   const [sending, setSending] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [roll, setRoll] = useState<{ id: string; dice: DiceResult[]; outcome: string[]; phase: "rolling" | "settled" | "complete" } | null>(null);
+  const [lastRoll, setRoll] = useState<{ id: string; dice: DiceResult[]; outcome: string[]; phase: "rolling" | "settled" | "complete"; inCombat: boolean } | null>(null);
   const [recapPreview, setRecapPreview] = useState<Awaited<ReturnType<typeof api.previewSessionRecap>> | null>(null);
   const [dismissedRecap, setDismissedRecap] = useState("");
   const [dismissedAftermath, setDismissedAftermath] = useState("");
@@ -301,12 +301,16 @@ export default function TableView({ session, onLeave }: Props) {
   const sessionStatus = state?.play.session.status;
   const sessionNumber = state?.play.session.number;
   const encounterActive = Boolean(state?.combat?.active);
+  // The final action response can arrive after the live combat-ended event.
+  const roll = lastRoll?.inCombat === encounterActive ? lastRoll : null;
   const sharedAudio = state?.me.role === "player" &&
     Boolean(state.play.session.dmOnlyNarration || state.play.session.streamMode);
   const secondsLeft = useDecisionCountdown(state?.play.session.decision?.timer);
   const lobbySecondsLeft = useDecisionCountdown(state?.lobby.countdown ?? undefined);
 
   useEffect(() => {
+    setRoll(null);
+    setPlayerRolls({ pending: [] });
     if (!encounterActive) {
       setTurnPlan(null);
       setActionShortcut(null);
@@ -894,23 +898,31 @@ export default function TableView({ session, onLeave }: Props) {
   const myScene = campaignSession.partyScenes?.find(({ playerIds }) => playerIds.includes(state.me.id));
   const groupStatus = myScene && myScene.location !== decision?.scene ? `Your group: ${myScene.location}` : null;
   const listHeroes = (ids: string[]) => new Intl.ListFormat("en").format(ids.map(heroLabelForSeat));
-  const decisionStatus = decision ? [
-    !streamMode && decision.scene,
-    pendingDecisionIds.length ? `${rotation?.groups ? "Choosing a group" : decision.skillCheck ? "Waiting for a roll from" : "Waiting for"}: ${listHeroes(pendingDecisionIds)}` : "All responses in",
-    groupStatus,
-  ].filter(Boolean).join(" · ") : "";
+  const spotlight = (name: string) => <strong className="turn-actor">{name}</strong>;
+  const initiativeNames = new Intl.ListFormat("en").format(waitingForInitiative.map(characterLabel));
+  const travelerNames = new Intl.ListFormat("en").format(travelChoices.flatMap(({ characterId }) => {
+    const hero = state.characters.find(({ id }) => id === characterId);
+    return hero ? [characterLabel(hero)] : [];
+  })) || "Separated heroes";
+  const decisionStatus = decision && <>
+    {!streamMode && decision.scene && `${decision.scene} · `}
+    {pendingDecisionIds.length ? <>
+      {rotation?.battle ? "Deciding whether to fight" : rotation?.groups ? "Choosing a group" : decision.skillCheck ? "Waiting for a roll from" : "Waiting for"}: {spotlight(listHeroes(pendingDecisionIds))}
+    </> : "All responses in"}
+    {groupStatus && ` · ${groupStatus}`}
+  </>;
   const groupOverview = isDm && rotation?.groups && !paused && !narrating && !resolving &&
     (!streamMode || !campaignSession.partyScenes?.length) && (
       <div className="decision-groups">
         {rotation.groups.map(group=><span key={group.leaderIds[0] ?? "stay"}>
-          <strong>{group.destination ?? "Staying here"}</strong> · {listHeroes([...group.leaderIds,...group.memberIds]) || "No one yet"}
+          <strong>{group.destination ?? (rotation.battle ? "Running away" : "Staying here")}</strong> · {listHeroes([...group.leaderIds,...group.memberIds]) || "No one yet"}
         </span>)}
       </div>
     );
 
   let turnClass = "turn-free";
   let turnKicker = "Free play";
-  let turnText = isDm
+  let turnText: ReactNode = isDm
     ? "Direct the scene, voice an NPC, or let the players drive."
     : "Describe what you do. The Dungeon Master will call for rolls when it matters.";
 
@@ -931,13 +943,13 @@ export default function TableView({ session, onLeave }: Props) {
   } else if (initiativePending && !resolving) {
     turnClass = myCombatant?.awaitingInitiative ? "turn-your" : "turn-wait";
     turnKicker = "Initiative";
-    turnText = myCombatant?.awaitingInitiative ? "Roll initiative for your hero." : "Waiting for the remaining initiative rolls.";
+    turnText = <>{spotlight(initiativeNames)} · {myCombatant?.awaitingInitiative ? "Roll initiative for your hero." : "Waiting for initiative."}</>;
   } else if (decision) {
     turnClass = isMyDecision || isWaitingToFollow ? "turn-your" : "turn-wait";
     turnKicker = isDm ? "Player decisions" : isMyDecision ? "Your decision"
-      : isWaitingToFollow ? "Choose whom to follow" : answeredDecision || rotation?.ownChoice ? "Answer submitted" : "Decision pending";
+      : isWaitingToFollow ? rotation?.battle ? "Join the fight?" : "Choose whom to follow" : answeredDecision || rotation?.ownChoice ? "Answer submitted" : "Decision pending";
     if (isWaitingToFollow) {
-      turnText = departure ? "Choose whether to follow or stay here." : "Choose which group to join or stay here.";
+      turnText = <>{spotlight(listHeroes(pendingDecisionIds))} · {rotation?.battle ? "Choose whether to fight or run away." : departure ? "Choose whether to follow or stay here." : "Choose which group to join or stay here."}</>;
     } else if (isDm || isMyDecision) {
       turnText = decisionStatus;
     } else {
@@ -945,9 +957,9 @@ export default function TableView({ session, onLeave }: Props) {
         .map(({ id, name }) => showPlayerNames ? heroLabelForSeat(id) : name);
       const responders = new Intl.ListFormat("en").format(responderNames) || "the other players";
       const waiting = pendingDecisionIds.length
-        ? `Waiting for ${responders} to respond. No action needed from you.`
+        ? <>Waiting for {spotlight(responders)} to respond. No action needed from you.</>
         : "The DM is preparing the next prompt.";
-      turnText = groupStatus ? `${waiting} · ${groupStatus}` : waiting;
+      turnText = groupStatus ? <>{waiting} · {groupStatus}</> : waiting;
     }
   } else if (resolving) {
     turnClass = "turn-resolving";
@@ -962,39 +974,39 @@ export default function TableView({ session, onLeave }: Props) {
        : choosingInspiration ? "Choose whether to add Bardic Inspiration to this roll."
        : pendingReaction.kind === "empowered-spell" ? "Choose which damage dice to reroll, or keep the roll."
       : pendingReaction.kind === "cleansing-touch" ? "Choose whether to accept Cleansing Touch." : "Choose whether to use your reaction."
-      : `Waiting for ${reactionTargetLabel ?? "the targeted hero"} to respond.`;
+      : "Waiting for a response.";
+    if (reactionTargetLabel) turnText = <>{spotlight(reactionTargetLabel)} · {turnText}</>;
   } else if (pendingAttack) {
     turnClass = isMyTurn ? "turn-your" : "turn-wait";
     turnKicker = pendingAttack.damage ? "Damage roll" : "Bardic Inspiration";
-    turnText = pendingAttack.damage ? (isMyTurn ? "Your attack hit. Roll for damage." : `Waiting for ${currentLabel ?? "the attacker"} to roll damage.`)
-      : isMyTurn ? "Spend or keep your die to finish the attack." : `Waiting for ${currentLabel ?? "the attacker"} to choose.`;
+    turnText = <>{spotlight(currentLabel ?? "Attacker")} · {pendingAttack.damage
+      ? isMyTurn ? "Your attack hit. Roll for damage." : "Waiting for damage."
+      : isMyTurn ? "Spend or keep your die to finish the attack." : "Waiting for a choice."}</>;
   } else if (travelPending) {
     turnClass = canChooseTravel ? "turn-your" : "turn-wait";
     turnKicker = canChooseTravel ? "Your travel turn" : `Round ${combat?.round}`;
-    turnText = canChooseTravel ? "Decide whether to head back toward the party." : "Waiting for the separated heroes’ travel choices.";
-  } else if (proposal && (isDm || isMyTurn)) {
+    turnText = <>{spotlight(travelerNames)} · {canChooseTravel ? "Decide whether to head back toward the party." : "Travel decision pending."}</>;
+  } else if (proposal) {
     turnClass = isDm ? "turn-dm" : "turn-wait";
-    turnKicker = "Ruling pending";
-    turnText = isDm ? `Review ${currentLabel ?? "the active hero"}’s proposal.` : "Waiting for the host to rule on your proposal.";
+    turnKicker = "Waiting for host ruling";
+    turnText = <>{spotlight(`${currentLabel ?? "Active hero"}’s turn`)}{isDm && " · Review the proposal."}</>;
   } else if (combat && current) {
     if (needsDeathSave) {
       turnClass = isMyTurn ? "turn-your" : "turn-wait";
       turnKicker = "Death saving throw";
-      turnText = isMyTurn ? "Roll a death save to resolve your turn." : `${currentLabel} needs to roll a death save.`;
+      turnText = <>{spotlight(currentLabel!)} · {isMyTurn ? "Roll a death save to resolve your turn." : "Death save pending."}</>;
     } else if (isDm) {
       turnClass = "turn-dm";
       turnKicker = `Round ${combat.round}`;
-      turnText = `${currentLabel} acts. Advance the turn when the scene is resolved.`;
+      turnText = <>{spotlight(`${currentLabel}’s turn`)} · Advance when the scene is resolved.</>;
     } else if (isMyTurn) {
       turnClass = "turn-your";
       turnKicker = "Your turn";
-      turnText = tab === "Story" ? "" : "Open Story to take your turn.";
+      turnText = <>{spotlight(currentLabel!)}{tab !== "Story" && " · Open Story to take your turn."}</>;
     } else {
       turnClass = "turn-wait";
       turnKicker = withdrew ? "You retreated" : "Combat";
-      turnText = activePlayer
-        ? `Waiting on ${showPlayerNames ? currentLabel : activePlayer.name}…`
-        : `${currentLabel} is acting…`;
+      turnText = spotlight(`${currentLabel}’s turn`);
     }
   }
 
@@ -1051,7 +1063,7 @@ export default function TableView({ session, onLeave }: Props) {
     const dice = message.toolEvents.flatMap(toolDice).filter(({ faces }) => faces.length > 0);
     const outcome = rollOutcome(message.toolEvents);
     if (!dice.length && !outcome.length) return;
-    setRoll({ id: message.id, dice, outcome, phase: dice.length ? "rolling" : "complete" });
+    setRoll({ id: message.id, dice, outcome, phase: dice.length ? "rolling" : "complete", inCombat: encounterActive });
   };
 
   const takeCombatAction = (input: CombatActionInput, onError?: (message: string) => void) => runControl(async () => {
@@ -1631,20 +1643,17 @@ export default function TableView({ session, onLeave }: Props) {
     const sharedCombat = campaignSession.partyScenes?.length ? null : combat;
     const actor = activePlayer ? heroLabelForSeat(activePlayer.id)
       : sharedCombat && current && (current.kind === "pc" || !current.hiding) ? currentLabel : null;
-    const travelers = travelChoices.flatMap(({ characterId }) => {
-      const hero = state.characters.find(({ id }) => id === characterId);
-      return hero ? [characterLabel(hero)] : [];
-    });
     const remaining = pendingDecisionIds.length;
     const [heading, status] = paused ? ["Paused", "The session is paused."]
       : narrating ? ["Narration", "The next prompt will appear after narration."]
       : resolving ? ["Dungeon Master", "Resolving the scene…"]
-      : initiativePending ? ["Roll initiative", waitingForInitiative.map(characterLabel).join(", ")]
+      : initiativePending ? ["Roll initiative", spotlight(initiativeNames)]
       : decision ? [remaining ? `${remaining} left to ${decision.skillCheck ? "roll" : "decide"}` : "Decision complete", decisionStatus]
-      : pendingReaction ? ["Reaction", `Waiting for ${reactionTargetLabel ?? "a player"} to respond.`]
-      : pendingAttack ? [pendingAttack.damage ? "Damage roll" : "Bardic Inspiration", `Waiting for ${actor ?? "the attacker"}`]
-      : travelPending ? ["Travel decision", `Waiting for: ${new Intl.ListFormat("en").format(travelers) || "separated heroes"}`]
-      : actor ? [proposal ? "Waiting for host ruling" : `Round ${combat?.round}`, `${actor}’s turn`]
+      : pendingReaction ? [pendingReaction.kind === "save" ? "Saving throw" : "Reaction", spotlight(reactionTargetLabel ?? "Targeted player")]
+      : pendingAttack ? [pendingAttack.damage ? "Damage roll" : "Bardic Inspiration", spotlight(actor ?? "Attacker")]
+      : travelPending ? ["Travel decision", spotlight(travelerNames)]
+      : proposal ? ["Waiting for host ruling", actor ? spotlight(`${actor}’s turn`) : "Dungeon Master"]
+      : actor ? [needsDeathSave ? "Death saving throw" : `Round ${combat?.round}`, spotlight(`${actor}’s turn`)]
       : ["Free play", "Follow along here and play on your own device."];
     const ending = !sharedCombat && !campaignSession.partyScenes?.length
       ? latestEncounterAftermath(state.messages.filter(message => !message.privateTo)) : undefined;
@@ -1768,7 +1777,7 @@ export default function TableView({ session, onLeave }: Props) {
         </div>
         {!inLobby && <div className={`turn-banner ${turnClass}`}>
           <PartyStrip state={state} waiting={pendingDecisionIds} />
-          <div className="turn-status" role="status">
+          <div className="turn-status" role="status" aria-atomic="true">
             <span className="turn-kicker">{turnKicker}</span>
             {turnText && <span className="turn-text">{turnText}</span>}
             {groupOverview}
@@ -1795,7 +1804,7 @@ export default function TableView({ session, onLeave }: Props) {
             </button>
           ) : tab !== "Story" && isWaitingToFollow && !paused && !resolving ? (
             <button type="button" className="primary-button turn-shortcut" onClick={() => jumpToStoryControl("follow-question")}>
-              Choose whom to follow
+               {rotation?.battle ? "Join the fight?" : "Choose whom to follow"}
             </button>
           ) : tab !== "Story" && hasDecisionReceipt ? (
             <button type="button" className="ghost-button turn-shortcut" onClick={() => jumpToStoryControl("decision-receipt")}>
@@ -2040,6 +2049,7 @@ export default function TableView({ session, onLeave }: Props) {
               <div className="player-action-controls">
                 {aftermath && aftermath.id !== dismissedAftermath && (
                   <EncounterAftermath result={aftermath} question={isMyDecision ? decision?.question : undefined}
+                    nextHero={!isMyDecision && pendingDecisionIds.length===1 ? heroLabelForSeat(pendingDecisionIds[0]) : undefined}
                     injured={myCharacter ? state.characters.filter(h=>samePartyScene(myCharacter,h,campaignSession.partyScenes) &&
                       h.hp*2<=h.maxHp && lifeAtZero(h)?.status!=="dead").map(h=>`${h.name} (${h.hp}/${h.maxHp} HP)`) : undefined}
                     onTreasure={() => {
@@ -2097,21 +2107,21 @@ export default function TableView({ session, onLeave }: Props) {
                  )}
                  {decision && rotation?.groups && (isWaitingToFollow || rotation.ownChoice) && !combat && (
                    <section className="panel" aria-labelledby="follow-question">
-                     <h2 id="follow-question" tabIndex={-1}>{departure
+                     <h2 id="follow-question" tabIndex={-1}>{rotation.battle && departure ? `Join ${listHeroes(departure.leaderIds)} in the fight?` : departure
                        ? `Follow ${listHeroes(departure.leaderIds)} to ${departure.destination}?`
                        : "Choose your group"}</h2>
                      {rotation.ownChoice ? (
-                        <p role="status">{chosenLeaderId ? `You chose to follow ${heroLabelForSeat(chosenLeaderId)}.` : "You chose to stay put."}</p>
+                        <p role="status">{rotation.battle ? chosenLeaderId ? "You chose to fight." : "You chose to run away." : chosenLeaderId ? `You chose to follow ${heroLabelForSeat(chosenLeaderId)}.` : "You chose to stay put."}</p>
                      ) : departure ? (
                        <>
-                         <p className="muted small">Following won’t use your turn. If you stay, you can leave on your own turn.</p>
+                         <p className="muted small">{rotation.battle ? "If you run away, you’ll sit out this fight and regroup here afterward." : "Following won’t use your turn. If you stay, you can leave on your own turn."}</p>
                          <div className="decision-actions">
                            <button type="button" className="primary-button" disabled={busy || paused || resolving || secondsLeft===0 || connection!=="live"}
                              onClick={()=>void runControl(()=>api.followDecision(session.token,decision.id,departure.leaderIds[0]))}>
-                             <DepartureIcon /> Follow
+                             {rotation.battle ? "Join the fight" : <><DepartureIcon /> Follow</>}
                            </button>
                            <button type="button" className="ghost-button" disabled={busy || paused || resolving || secondsLeft===0 || connection!=="live"}
-                             onClick={()=>void runControl(()=>api.followDecision(session.token,decision.id,null))}>Stay here</button>
+                             onClick={()=>void runControl(()=>api.followDecision(session.token,decision.id,null))}>{rotation.battle ? "Run away" : "Stay here"}</button>
                          </div>
                        </>
                      ) : (
@@ -2160,18 +2170,21 @@ export default function TableView({ session, onLeave }: Props) {
                   </div>
                 )}
 
-                {preparation && <section className="panel decision-card">
+                {preparation && <section key={`prepare:${preparation.id}`} className="panel decision-card">
                   <p className="eyebrow">Up next · {preparation.location}</p>
                   <h2>Prepare your turn</h2>
                   <p className="preparation-notice small" role="status">More options may appear when narration ends.</p>
                   <p className="muted small">You can wait or queue an action. It’ll run if it’s still available.</p>
                   {preparation.queued && <p role="status">Queued: {preparation.queued}</p>}
-                  <div className="decision-options">
-                    {preparation.suggestions.map((text,index)=><button key={index} type="button" className="ghost-button"
+                  <DecisionOptions choices={preparation.suggestions.map((text,index)=>{
+                    const skill=preparation.suggestionSkills?.[index];
+                    return <button key={index} type="button" className="ghost-button"
                       aria-pressed={preparation.queued===text} disabled={busy || connection!=="live"}
-                      onClick={()=>void runControl(()=>api.prepareDecision(session.token,preparation.id,{kind:"suggestion",index}))}>{text}</button>)}
-                  </div>
-                  {campaignSession.disruptiveActions!=="guided" && <Composer key={preparation.id}
+                      onClick={()=>void runControl(()=>api.prepareDecision(session.token,preparation.id,{kind:"suggestion",index}))}>
+                      <span>{text}{skill && <small className="decision-check">{SKILL_LABELS[skill]} check required</small>}</span>
+                    </button>;
+                  })} />
+                  {campaignSession.disruptiveActions!=="guided" && <Composer
                     disabled={connection!=="live"} sending={busy} placeholder="Describe your next action…" submitLabel="Queue action"
                     onSend={content=>runControl(()=>api.prepareDecision(session.token,preparation.id,{kind:"custom",content}))}/>}
                   {preparation.queued && <button className="ghost-button" disabled={busy} type="button"
@@ -2751,6 +2764,7 @@ export default function TableView({ session, onLeave }: Props) {
                 supplies={
                   <SuppliesPanel
                     key={myCharacter.id}
+                    carriedClues={state.play.progress.carriedClues}
                     marketOpen={Boolean(state.play.progress.marketOpen)}
                     rest={shortRestWindow(state.messages.slice().reverse().find(message => !message.privateTo))}
                     progressRevision={state.play.progress.revision}

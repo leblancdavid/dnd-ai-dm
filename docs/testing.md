@@ -20,7 +20,24 @@ The DM restart test in `live-character.spec.ts` checks permissions, cancellation
 the live return to the lobby, and replaying the opening.
 
 Most gameplay branches are verified in the engine or through server routes.
-Browser coverage currently focuses on live character sheets. Live provider
+Chromium also covers exploration, travel consent, queued actions and session
+settings. The mobile preparation case in `live-character.spec.ts` checks
+that removing the previous hero’s action leaves the right skill label on
+the next choice. `individual-turns.integration.test.ts` checks that even
+a change in the required DC invalidates a queued action.
+
+Two phone regressions to watch in `live-character.spec.ts`:
+
+- During shared narration, `TableView` keys the entire preparation section
+  by ID. Giving its menu and composer the same sibling key caused React to
+  leave duplicate buttons after live updates. Queue and cancel a choice
+  using its accessible name; exactly one button should match.
+- At 320×568, the header and tab bar can leave about 250 pixels for combat.
+  The short-screen rule in `table-presentation.css` lets the fields scroll
+  within the turn panel. Check that **Map** is visible before tapping it
+  and that a rejected move leaves the destination and error accessible.
+
+Live provider
 behavior, actual audio playback and dictation, and other browsers and mobile
 devices are outside this automated check.
 
@@ -98,6 +115,12 @@ roster selects a target; only the confirmation button submits the action.
 `EncounterLayoutPanel` uses the same preview, including the visible subset
 of `spellAreaTargets`. Map rings use `combatantReadiness` even on the host.
 Check both the zone list and map after choosing an area spell or moving.
+
+`TableView` clears transient dice when combat starts or ends. The final
+action response can arrive after the live combat update, so display its
+result only in the mode that requested it. The `enemy options update`
+browser test ends combat after a saving throw and checks that the latest
+roll disappears while the attack remains in History.
 
 `StoryDetails` on the shared display must have no `table` prop. Stream
 mode runs in the host browser, where the full host state is available.
