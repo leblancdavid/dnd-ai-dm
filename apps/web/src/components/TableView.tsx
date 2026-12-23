@@ -197,7 +197,7 @@ export default function TableView({ session, onLeave }: Props) {
   } | null>(null);
   const [readAloud, setReadAloud] = useState(loadReadAloud);
   const [syncReading, setSyncReading] = useState(() => {
-    try { return localStorage.getItem("lorekeeper.syncReading") === "on"; } catch { return false; }
+    try { return localStorage.getItem("lorekeeper.syncReading") !== "off"; } catch { return true; }
   });
   const [playerNameMode, setPlayerNameMode] = useState(() => {
     try {
@@ -504,7 +504,7 @@ export default function TableView({ session, onLeave }: Props) {
           setDraft((previous) => {
             const narration = previous?.messageId === event.messageId ? [...(previous.narration ?? [])] : [];
             narration[event.part] = event.text;
-            return { text: "", tools: [], ...previous, messageId: event.messageId, narration };
+            return { text: "", tools: [], ...previous, messageId: event.messageId, narration, storyNames: event.storyNames };
           });
           if (readAloudRef.current && !sharedAudioRef.current) {
             const source = { messageId: event.messageId, part: event.part };
@@ -865,7 +865,7 @@ export default function TableView({ session, onLeave }: Props) {
     queued: queuedNarration,
     sharedMessageId: sharedAudio ? state.turn.narrationMessageId : undefined,
     paceDraft: readAloud || sharedAudio,
-    previewFirst: readAloud && !sharedAudio && !syncReading,
+    previewFirst: readAloud && !sharedAudio && !streamMode && !syncReading,
     resolving: resolving && !narrating,
   };
   const campaignResult = !resolving && !narrating && !queuedNarration.size && state.play.conclusion && (
@@ -1078,7 +1078,7 @@ export default function TableView({ session, onLeave }: Props) {
 
   const restartStory = () => confirmation.ask("Restart campaign",
     (state.play.libraryAdventure ? "Restart with the latest library opening, clues and encounters. " : "") +
-    "Everyone returns to the lobby with the same characters at full health, including fallen heroes. This clears the story log, journal progress, and current encounter for everyone. You’ll need a backup to undo this.",
+    "Everyone returns to the lobby at the starting level with full health. Stats, spells, and inventory reset to starting values. Older heroes without saved creation choices use class defaults. This clears loot, conditions, story history, journal progress, and combat. Names and personal notes stay. Export a backup first to undo this.",
     async () => { if (await runControl(() => api.restartStory(session.token))) setTab("Story"); });
 
   const combatInputDisabled = paused || resolving || busy || connection !== "live";
@@ -2646,7 +2646,7 @@ export default function TableView({ session, onLeave }: Props) {
             {state.plan && (!inLobby || state.play.libraryAdventure) && (
               <section className="panel">
                 <header className="panel-head"><h2>Replay from the beginning</h2></header>
-                <p className="muted small">{state.play.libraryAdventure && "Loads the latest library edition. "}{inLobby && "Clears ready checks. "}Heroes return to full health and keep their seats, levels and equipment.</p>
+                <p className="muted small">{state.play.libraryAdventure && "Loads the latest library edition. "}{inLobby && "Clears ready checks. "}Players keep their seats. Heroes return to full health with starting stats and equipment. Loot and earned XP are cleared.</p>
                 <button type="button" className="ghost-button danger" disabled={busy || sending || resolving || connection !== "live"}
                   onClick={() => void restartStory()}>Restart campaign</button>
               </section>

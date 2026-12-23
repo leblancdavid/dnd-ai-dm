@@ -2297,6 +2297,8 @@ export interface ChatMessage {
   sharedScene?: boolean;
   /** Spoken story excerpts in playback order. Empty for table announcements and rules logs. */
   narration?: string[];
+  /** Presentation only: names literally present in this delivered narration. */
+  storyNames?: CampaignPlayView["progress"]["storyNames"];
   combatTurn?: CombatLogTurn;
   hasSceneImage?: true;
   toolEvents: ToolEvent[];
@@ -2493,10 +2495,9 @@ export interface StartCombatInput {
   tasks?: EncounterTaskInput[];
 }
 
-export const NewCharacterSchema = z.object({
-  name: z.string().trim().min(1).max(60),
-  gender: CharacterGenderSchema.optional(),
-  ancestry: z.string().trim().min(1).max(60),
+// Immutable creation choices only. Never copy a live inventory or effects
+// into the inputs used to rebuild a hero on restart.
+export const CharacterStartSchema = z.object({
   className: ClassNameSchema,
   level: CharacterLevelSchema.optional(),
   abilities: AbilityScoresSchema.optional(),
@@ -2511,11 +2512,17 @@ export const NewCharacterSchema = z.object({
   startingSuperiorDefense: SuperiorDefenseSchema.optional(),
   lineage: LineageSchema.optional(),
   classSkills: z.array(SkillSchema).optional(),
-  backstory: z.string().trim().max(2000).optional(),
-  profile: CharacterProfileSchema.optional(),
 }).refine(({ startingLoadout, className }) => startingLoadout === undefined ||
   STARTING_LOADOUTS[className].some(option => option.id === startingLoadout),
   { path: ["startingLoadout"], message: "Choose starting equipment for this class." });
+export type CharacterStart = z.output<typeof CharacterStartSchema>;
+export const NewCharacterSchema = CharacterStartSchema.safeExtend({
+  name: z.string().trim().min(1).max(60),
+  gender: CharacterGenderSchema.optional(),
+  ancestry: z.string().trim().min(1).max(60),
+  backstory: z.string().trim().max(2000).optional(),
+  profile: CharacterProfileSchema.optional(),
+});
 export type NewCharacterInput = z.input<typeof NewCharacterSchema>;
 
 export const UpdateCharacterSchema = z.object({
@@ -2623,7 +2630,7 @@ export type TableEvent =
   | { type: "message"; message: ChatMessage; updated?: boolean }
   | { type: "party-loot" }
   | { type: "player-roll"; messageId: string; characterName: string; toolEvents: ToolEvent[] }
-  | { type: "narration-draft"; messageId: string; part: number; text: string }
+  | { type: "narration-draft"; messageId: string; part: number; text: string; storyNames?: ChatMessage["storyNames"] }
   | { type: "narration-clip"; clip: NarrationClip; elapsedMs?: number }
   | { type: "scene-image"; messageId: string; draft?: true }
   | { type: "scene-images-expired"; messageIds: string[] }

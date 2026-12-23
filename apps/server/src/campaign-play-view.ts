@@ -14,6 +14,7 @@ import {
   storyNamePattern,
   type AnswerDecisionInput,
   type CampaignPlay,
+  type CampaignPlan,
   type CampaignPlayView,
   type Character,
   type ExplorationCheck,
@@ -34,6 +35,44 @@ import { passWithoutTraceBonus } from "./travel-spells";
 
 export function rosterIds(players: Player[]) {
   return players.filter((p) => p.role === "player" && p.characterId).map((p) => p.id);
+}
+
+// A speaker or prop can appear well before a journal entry. Keep the lookup
+// server-side and return only the exact spelling already in the narrated text.
+export function narrationNames(plan: CampaignPlan | null | undefined) {
+  const candidates = new Map<string, "npc" | "object">();
+  const key = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
+  function object(name?: string) {
+    if (name?.trim()) candidates.set(key(name), "object");
+  }
+  for (const area of plan?.areas ?? []) {
+    for (const observation of area.observations ?? []) {
+      if (observation.kind !== "ask") object(observation.subjects[0]);
+    }
+    object(area.movingItems?.singular);
+    object(area.movingItems?.plural);
+  }
+  for (const site of plan?.nearby ?? []) {
+    for (const detail of site.details) object(detail.subject);
+    object(site.cache?.subject);
+  }
+  for (const puzzle of plan?.preparation?.puzzles ?? []) object(puzzle.title);
+  for (const reward of plan?.preparation?.rewards ?? []) object(reward.title);
+  for (const npc of plan?.npcs ?? []) candidates.set(key(npc.name), "npc");
+  const pattern = candidates.size ? storyNamePattern([...candidates.keys()]) : undefined;
+  return (parts: string[]) => {
+    if (!pattern) return {};
+    const seen = new Set<string>();
+    const storyNames: NonNullable<CampaignPlayView["progress"]["storyNames"]> = [];
+    for (const [name] of parts.join(" ").matchAll(pattern)) {
+      const id = key(name);
+      const kind = candidates.get(id);
+      if (!kind || seen.has(id)) continue;
+      seen.add(id);
+      storyNames.push({ name, kind });
+    }
+    return storyNames.length ? { storyNames } : {};
+  };
 }
 
 export function decisionAnswerText(decision: PlayerDecision, input: AnswerDecisionInput): string | undefined {

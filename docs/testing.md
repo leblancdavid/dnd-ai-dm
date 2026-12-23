@@ -12,10 +12,12 @@ See the [SRD coverage map](srd-5.1-coverage.md) for which rules the game impleme
 | Live character sheets | A server integration test holds narration open and verifies that damage already reached the player feed. A two-player Chromium test verifies XP and level updates, spell slot spending, temporary armor, and saved state on a fresh connection. It also verifies that a delayed HTTP response cannot overwrite newer live XP. |
 | Provider and narration | ChatGPT authorization, token refresh, model selection, streamed tool calls, and recap generation with a stubbed provider. Tests also cover narration text extraction, access and stream-mode behavior. |
 
-For campaign restarts, `restartCampaignCharacter` restores normal maximum HP
-before healing, reversing exhaustion loss and removing Heroes’ Feast bonuses.
-The campaign entry levels test in `table.integration.test.ts` checks both a
-wounded hero with no temporary effects and a fallen hero with both modifiers.
+For campaign restarts, `restartCampaignCharacter` rebuilds the sheet at
+the campaign's opening level. The character build tests in `engine.test.ts`
+cover spell use, ancestry bonuses, conditions and higher-level training.
+`table.integration.test.ts` checks late joiners, fallen heroes and a steel
+mirror acquired during play. Importing a backup should keep that mirror;
+restarting the imported campaign should remove it, including for older saves.
 The DM restart test in `live-character.spec.ts` checks permissions, cancellation,
 the live return to the lobby, and replaying the opening.
 
@@ -131,6 +133,15 @@ explicit highlighted speaker; general narration does not identify speakers.
 The Stream portrait provider receives only the fields needed to render the
 art. Keep the name dialog independent of this provider.
 
+An opening speaker can be named long before a journal entry exists.
+`campaign-play-view.ts` builds a server-side lookup from the saved plan.
+`index.ts` sends only names matched in each delivered narration, including
+drafts, live messages, snapshots and History. Keep this metadata local to
+the passage: player guesses must not confirm a name, and highlighting
+does not record a discovery. The bakery opening test checks Clem and the
+iron hook with an empty journal. The restore test checks a player guess
+and the same name in a later DM introduction.
+
 `AdventureBook` combines current visible foes with the public names in the
 campaign's combat logs. `publicEnemyNames` in `db.ts` excludes private
 messages even for the DM. The story emphasis test imports a private fight
@@ -155,15 +166,41 @@ For pauses **within** a passage, compare `gapMs` and `waitMs` in
 are high, compare the delayed part's `synthesisMs` with the audio left to
 play when synthesis began. Check part 2 and later too: two short clips can
 leave only a few seconds to render a 240-character sentence. The serial
-worker must finish the entire clip before synchronized text can advance.
+worker on smaller hosts must finish the entire clip before synchronized text can advance.
 `storyNarrationParts` prefers punctuation, then looks for a nearby phrase
-boundary outside dialogue in long early continuations. Keep the first clip
+boundary outside dialogue based on the previous two clips, including after
+the fifth clip. Keep the first clip
 stable for draft playback and retain paragraph
 indices for story citations (`story-narration.test.ts`). The Kokoro worker
-limits ONNX inference to four threads to reduce contention. Compare on the
+limits ONNX inference to four threads. With eight or more available logical
+CPUs, `narrator.ts` starts a second Kokoro worker on demand so the next clip
+can render during the first. This uses an extra model copy. Supertonic stays
+on one Python process. Check overlapping, uncached requests: two Kokoro
+clips submitted together to an idle pool should both have near-zero `queueMs`,
+and duplicate requests for one clip should report `shared`. Compare on the
 target CPU using the same voice, passage and playback speed; a long sentence
 with no suitable break or uninterrupted dialogue can still exhaust the buffer.
 Use fresh narration to test splitting; replay can reuse saved clips and cached audio.
+
+When controls lag at the same time, compare consecutive `playback` timestamps
+with the previous clip's duration at the selected speed plus `gapMs`. A late
+update followed immediately by another can indicate connection contention.
+HTTP/1 tabs on the same origin share connections with the live event streams.
+`voice.ts` keeps one WAV download in flight per playback and asks the host
+to render ahead with short prefetch requests. In the `stalled narration`
+Chromium test, hold the first WAV open, switch tabs and check that the next
+clip is prefetched. `StoryStream` offers **Show text** after 3.5 seconds.
+Only a click should preview the pending clip with synchronization enabled.
+A short message may fit in one clip, so automatic preview can display the
+whole passage before speech begins. After 25 seconds without progress
+the browser stops playback and acknowledges the shared turn. An explicit
+pause suspends this browser timeout; the server still has its own deadline.
+
+If the DM loses the last words while player devices still show them, check
+the media clock in `voice.ts`. Calling `load()` to release a finished WAV
+resets `currentTime`. Preserve the final duration for the transcript until
+the next clip starts. The local-table test holds the second WAV and checks
+the DM's completed line and that the following clip waits for playback.
 
 Optional Supertonic 3 setup (Python 3.12, `uv`, Windows PowerShell, repo root):
 
@@ -205,8 +242,13 @@ can mention the same hero and skill.
 change saves the position before updating the audio source. Rate zero
 pauses the clip. `TableView` sends changes in order; a reconnecting phone
 adds the server's rate-adjusted elapsed time to the last offset. Avoid
-applying the rate twice. `StoryStream` estimates sentence boundaries from
-clip duration and text length; the voice provider supplies no word timings.
+applying the rate twice. `StoryStream` estimates letter positions from clip
+duration and text length; the voice provider supplies no word timings.
+`InkWord` lays out the current word before fading in its letters so it
+cannot jump to a new line partway through. Check the reconnect test for
+paused letter offsets and the local-table test for reduced motion, which
+shows whole words without the glow. Previews use a short stagger while
+waiting for audio. Keep the same line key when its audio starts.
 Use native media with `preservesPitch` where available. If the browser
 blocks native playback before it starts, the Web Audio fallback can change
 voice pitch at speeds other than 1×.

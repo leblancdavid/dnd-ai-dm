@@ -104,9 +104,9 @@ export function setNarrationTempo(rate: number, pause: boolean) {
 }
 let activePlayback: { controller: AbortController; reset: () => void; interruptible: boolean } | undefined;
 const pendingNarration: Array<{ start: () => void; cancel?: () => void }> = [];
-// The renderer is serial. Leave HTTP/1 connections for clip updates and
-// decisions alongside the live event stream, even with a draft continuation.
-const bufferedClips = 2;
+// Tabs share the HTTP/1 connection pool with live streams and table actions.
+// Warm future clips on the host, but only hold one connection for audio.
+const lookahead = 3;
 let lastEnded: {at:number; messageId:string}|undefined;
 
 export async function prepareNarration(): Promise<AudioContext> {
@@ -125,7 +125,10 @@ async function playClip(context: AudioContext, bytes: ArrayBuffer, signal: Abort
     const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
     audio.preservesPitch = true;
     audio.src = url;
-    const elapsed = () => audio.currentTime * 1000;
+    // load() resets currentTime during cleanup. The transcript still samples
+    // this clock until the next WAV starts, including across a render gap.
+    let finishedAt: number | undefined;
+    const elapsed = () => finishedAt ?? audio.currentTime * 1000;
     let started = false;
     let abort: () => void;
     try {
@@ -142,7 +145,10 @@ async function playClip(context: AudioContext, bytes: ArrayBuffer, signal: Abort
           updateRate = changeRate;
           changeRate();
         };
-        audio.onended = () => resolve();
+        audio.onended = () => {
+          finishedAt = audio.duration * 1000;
+          resolve();
+        };
         audio.onerror = () => reject(new Error("Unable to play the narrator audio."));
         abort = () => reject(signal.reason);
         signal.addEventListener("abort", abort, { once: true });
@@ -228,31 +234,51 @@ export function playNarration(
     };
     activePlayback = playback;
     const { signal } = playback.controller;
+    let lastProgress = performance.now();
+    let clock: (() => number) | undefined;
+    let position = 0;
+    const watchdog = window.setInterval(() => {
+      const now = performance.now();
+      const elapsed = clock?.() ?? 0;
+      if ((paused && clock) || elapsed > position) lastProgress = now;
+      position = elapsed;
+      if (now - lastProgress < 25_000) return;
+      stopNarration();
+      options.onError("Narration stalled. Showing the text. Turn Read aloud back on to retry.");
+    }, 1000);
+    signal.addEventListener("abort", () => window.clearInterval(watchdog), { once: true });
     try {
       const ready = prepareNarration();
       if (audioContext?.state !== "running") options.onWaitingForAudio?.(true);
       // A browser can leave resume() pending until a user gesture. Request
       // the first clip now, before later draft prefetches occupy the worker.
+      let download: Promise<void> | undefined;
+      const fetchClip = (source: NarrationSource) => {
+        const start = () => api.narration(token, voice, source, signal);
+        const clip = download ? download.then(start) : start();
+        download = clip.then(() => {}, () => {});
+        return clip;
+      };
       const bufferSources = (parts: NarrationSource[]) => {
-        const clips: ReturnType<typeof api.narration>[] = [];
-        const bufferClip = (source: NarrationSource) => {
-          const clip = api.narration(token, voice, source, signal);
-          // Report a failed clip when playback reaches it.
-          void clip.catch(() => {});
-          clips.push(clip);
+        const warm = (source: NarrationSource) => {
+          void api.prefetchNarration(token, voice, source).catch(() => {});
         };
-        parts.slice(0, bufferedClips).forEach(bufferClip);
+        let clip = parts.length ? fetchClip(parts[0]) : undefined;
+        parts.slice(1, lookahead + 1).forEach(warm);
         return async () => {
           for (const [index, source] of parts.entries()) {
             const waiting=performance.now();
-            const {audio,headersMs,bufferMs} = await clips.shift()!;
+            const {audio,headersMs,bufferMs} = await clip!;
             const waitMs=performance.now()-waiting;
             signal.throwIfAborted();
-            const next = parts[index + bufferedClips];
-            if (next) bufferClip(next);
+            if (parts[index + 1]) clip = fetchClip(parts[index + 1]);
+            const next = parts[index + lookahead + 1];
+            if (next) warm(next);
             options.onPreparing(false);
+            lastProgress = performance.now();
             let first=true;
             await playClip(context, audio, signal, (duration, elapsedMs, rate, offset) => {
+              clock = elapsedMs;
               const metrics=first && "messageId" in source ? {
                 headersMs,bufferMs,waitMs,gapMs:lastEnded && performance.now()-lastEnded.at,
                 betweenMessages:!!lastEnded && lastEnded.messageId!==source.messageId,
@@ -260,6 +286,8 @@ export function playNarration(
               first=false;
               options.onPart?.(source,duration,elapsedMs,rate,offset,metrics);
             });
+            clock = undefined;
+            lastProgress = performance.now();
             if (!signal.aborted && "messageId" in source) lastEnded={at:performance.now(),messageId:source.messageId};
           }
         };
@@ -270,6 +298,7 @@ export function playNarration(
       }));
       const context = await ready;
       signal.throwIfAborted();
+      lastProgress = performance.now();
       options.onWaitingForAudio?.(false);
       options.onPreparing(true);
       if (remaining) {
@@ -294,6 +323,7 @@ export function playNarration(
         options.onError(error instanceof Error ? error.message : "The narrator couldn’t play this passage.");
       }
     } finally {
+      window.clearInterval(watchdog);
       if (activePlayback === playback) {
         activePlayback = undefined;
         playback.reset();

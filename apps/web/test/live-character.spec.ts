@@ -201,6 +201,44 @@ test("older story entries load on demand from the History tab", async ({ page, r
   await expect(history.getByRole("button", { name: /Log entry 0.*Open in story/ })).toBeVisible();
 });
 
+test("Clem and the iron hook are highlighted in the bakery opening before any journal entry", async ({ page, request }) => {
+  await page.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", { data: {
+    preparedAdventure: "ready-missing-christmas-star", oneOffHours: 1,
+    levelRange: { min: 3, max: 3 }, storyLanguage: "children",
+  } }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Scout" },
+  }));
+  const headers = { authorization: `Bearer ${player.token}` };
+  await json(await request.post("/api/table/characters", {
+    headers, data: { name: "Scout", ancestry: "Human", className: "fighter" },
+  }));
+  await openTable(page, player);
+  await expect(page.getByRole("tab", { name: "Settings" })).toBeVisible();
+  await json(await request.patch("/api/table/session", {
+    headers: { authorization: `Bearer ${host.token}` }, data: { status: "active" },
+  }));
+  const feed = page.locator("#player-transcript");
+  const check = async () => {
+    await expect(feed.locator(".story-mention-npc").first()).toHaveText("Clem");
+    await expect(feed.locator(".story-mention-object").filter({ hasText: /^iron hook$/i }).first()).toBeVisible();
+  };
+  await check();
+  const state = await json<TableState>(await request.get("/api/table", { headers }));
+  expect(state.play.progress.storyNames ?? []).toEqual([]);
+  const names = state.messages.flatMap(m => m.storyNames ?? []);
+  expect(names).toContainEqual({ name: "Clem", kind: "npc" });
+  expect(names.map(n => n.name)).not.toContain("Dotti");
+  await page.reload();
+  await check();
+  await feed.locator(".story-mention-npc").first().click();
+  await expect(page.getByRole("dialog", { name: "Clem" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("tab", { name: "History" }).click();
+  await expect(page.locator(".story-history-context .story-mention-npc").first()).toHaveText("Clem");
+});
+
 test("story emphasis survives a restore and appears in Story, History, and Stream mode", async ({ page, request }) => {
   await page.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
@@ -229,8 +267,19 @@ test("story emphasis survives a restore and appears in Story, History, and Strea
     ],
   };
   const sentence = `Ada Vale and Ada pass through Adam's gate, where ${npc.name} holds the Silver Key beside a Goblin.`;
+  const unjournaled = plan.npcs[1].name;
+  const guess = `Is ${unjournaled} near the gate?`;
+  const introduction = `${unjournaled} arrives at the gate.`;
   const restored = await json<SessionResponse>(await request.post("/api/campaigns/import", {
     data: { ...backup, messages: [{
+      id: "guess", campaignId: host.state.campaign.id, role: "user",
+      authorId: player.state.me.id, authorName: "Ada Vale", content: guess,
+      toolEvents: [], createdAt: new Date().toISOString(),
+    }, {
+      id: "arrival", campaignId: host.state.campaign.id, role: "assistant",
+      authorId: null, authorName: "Dungeon Master", content: introduction, narration: [introduction],
+      toolEvents: [], createdAt: new Date().toISOString(),
+    }, {
       id: "private-fight", campaignId: host.state.campaign.id, role: "assistant",
       authorId: null, authorName: "Dungeon Master", content: "A private fight.", privateTo: [player.state.me.id],
       combatTurn: { id: "private-encounter", actor: "Ada Vale", round: 1, enemyNames: ["Secret foe"] },
@@ -244,6 +293,9 @@ test("story emphasis survives a restore and appears in Story, History, and Strea
   }));
   expect(restored.state.combat).toBeNull();
   await openTable(page, restored);
+  await expect(page.locator(".message-user").filter({ hasText: guess })).toBeVisible();
+  await expect(page.locator(".message-user .story-mention-npc")).toHaveCount(0);
+  await expect(page.locator(".message-dm").filter({ hasText: introduction }).locator(".story-mention-npc")).toHaveText(unjournaled);
   const labeled=sentence.replace("Ada Vale and Ada","Ada Vale (Player) and Ada (Player)");
   expect(restored.state.messages.at(-1)?.narration).toEqual([sentence]);
   const passage = page.locator(".message-dm .rich-text:visible").filter({ hasText: "Adam's gate" });
@@ -251,11 +303,18 @@ test("story emphasis survives a restore and appears in Story, History, and Strea
     await expect(passage).toHaveText(labeled);
     await expect(passage.locator(".story-mention-hero")).toHaveText(["Ada Vale", "Ada"]);
     await expect(passage.locator(".story-mention-npc")).toHaveText(npc.name);
+    await expect(passage.locator(".story-mention-npc")).toHaveCSS("font-style", "italic");
+    await expect(passage.locator(".story-mention-npc")).toHaveCSS("text-decoration-style", "dotted");
     await expect(passage.locator(".story-mention-object")).toHaveText("Silver Key");
+    await expect(passage.locator(".story-mention-object")).toHaveCSS("font-weight", "600");
+    await expect(passage.locator(".story-mention-object")).toHaveCSS("transform", /^matrix\(/, { pseudo: "before" });
     await expect(passage.locator(".story-mention-enemy")).toHaveText("Goblin");
   }
   await expectHighlights();
   const storySize = await passage.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+  await passage.locator(".story-mention-object").click();
+  await expect(page.getByRole("dialog", { name: "Silver Key" })).toContainText("You recover the Silver Key.");
+  await page.keyboard.press("Escape");
   await passage.locator(".story-mention-hero").first().click();
   const profile = page.getByRole("dialog", { name: "Ada Vale" });
   await expect(profile).toContainText("fighter");
@@ -386,6 +445,15 @@ test("a reconnect snapshot releases the player transcript from missed narration"
   });
   const first = passage("pass", "The pass is silent.");
   await send({ type: "snapshot", state: { ...state, messages: [first], turn: { ...state.turn, narrationMessageId: first.id } } });
+  const pausedAt = (offsetMs: number) => send({ type: "narration-clip",
+    clip: { messageId: first.id, part: 0, durationMs: 2120, rate: 0, offsetMs } });
+  await pausedAt(0);
+  const letters = feed.locator(".narration-letter");
+  await expect(letters).toHaveCount(3);
+  await expect(letters.nth(1)).toHaveCSS("opacity", "0");
+  await pausedAt(110);
+  await expect(letters.nth(1)).not.toHaveAttribute("data-unwritten");
+  await expect(letters.nth(2)).toHaveAttribute("data-unwritten", "true");
   await send({ type: "narration-clip", clip: { messageId: first.id, part: 0, durationMs: 1000 }, elapsedMs: 1000 });
   await expect(feed.locator(".spoken-now")).toBeVisible();
   await send({ type: "snapshot", state: { ...state, messages: [first, passage("snow", "Snow begins to fall.")] } });
@@ -394,6 +462,13 @@ test("a reconnect snapshot releases the player transcript from missed narration"
   await expect(feed.locator('[data-message-id="snow"]')).toHaveCount(0);
   await send({ type: "snapshot", state: { ...state, messages: [passage("wind", "A cold wind rises.")] } });
   await expect(feed.locator('[data-message-id="wind"]')).toContainText("A cold wind rises.");
+  state.play.progress.storyNames = [{ kind: "npc", name: "Rin" }, { kind: "object", name: "Moon Stone" }];
+  const discovery = passage("stone", "Rin holds the Moon Stone. Rina watches.");
+  await send({ type: "snapshot", state: { ...state, messages: [discovery] } });
+  await expect(feed.locator(".story-mention-npc")).toHaveText("Rin");
+  await expect(feed.locator(".story-mention-object")).toHaveText("Moon Stone");
+  await feed.locator(".story-mention-npc").click();
+  await expect(page.getByRole("dialog", { name: "Rin" })).toBeVisible();
 });
 
 test("the current scene illustration stays centered as the narration grows", async ({ page, request }) => {
@@ -639,8 +714,8 @@ test("the next player can prepare and cancel an action during shared narration",
 test("story timing from submitting an answer through the next playable decision", async ({ page, request }, testInfo) => {
   const audio = process.env.STORY_AUDIO_TEST === "1";
   const live = process.env.STORY_LIVE_TEST === "1";
-  const sync = audio && process.env.STORY_SYNC_TEST === "1";
-  if (sync) await page.addInitScript(() => localStorage.setItem("lorekeeper.syncReading", "on"));
+  const sync = audio && process.env.STORY_SYNC_TEST !== "0";
+  if (audio && !sync) await page.addInitScript(() => localStorage.setItem("lorekeeper.syncReading", "off"));
   if (!audio) await page.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
   if (audio || live) test.setTimeout(180_000);
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
@@ -694,7 +769,9 @@ test("story timing from submitting an answer through the next playable decision"
       expect(await timings()).toHaveProperty("story:audio-ready");
     }
     const measured = await timings();
-    if (audio && sync) expect(measured["story:first-render"]).toBeGreaterThanOrEqual(measured["story:first-audio"] - 50);
+    if (audio && sync) {
+      expect(measured["story:first-render"]).toBeGreaterThanOrEqual(measured["story:first-audio"] - 50);
+    }
     if (audio && !sync) expect(measured["story:first-render"]).toBeLessThanOrEqual(measured["story:first-audio"] + 50);
     console.log(`Story browser timings (${live ? "live" : "mock"}, ms)`, measured);
     expect(measured["story:submission"]).toBeGreaterThanOrEqual(0);
@@ -3384,6 +3461,50 @@ test("shared arrival narration holds the turn after a unanimous stair choice", a
   await expect(reminder.locator("p").first()).toHaveText(area.name);
 });
 
+test("stalled narration leaves tabs usable, previews text and releases the shared turn", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A marsh inn", tone: "eerie" },
+  }));
+  const headers = { authorization: `Bearer ${host.token}` };
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Scout" },
+  }));
+  await json(await request.post("/api/table/characters", {
+    headers: { authorization: `Bearer ${player.token}` },
+    data: { name: "Scout", className: "fighter", ancestry: "Human" },
+  }));
+  await json(await request.patch("/api/table/narration-settings", { headers, data: { dmOnlyNarration: true } }));
+  await page.clock.install();
+  const downloads: number[] = [];
+  const warmed: number[] = [];
+  await page.route("**/api/table/narration", async route => {
+    const { source, prefetch } = route.request().postDataJSON();
+    if (prefetch) {
+      if (source.messageId) warmed.push(source.part);
+      return route.fulfill({ status: 202 });
+    }
+    downloads.push(source.part);
+    // Leave the WAV pending until the browser aborts it.
+  });
+  await openTable(page, host);
+  await page.getByRole("button", { name: "Start session" }).click();
+  await expect.poll(() => warmed).toContain(1);
+  await expect(page.getByText("Waiting for narration…").first()).toBeVisible();
+  await expect(page.locator(".spoken-now")).toHaveCount(0);
+  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Story", exact: true }).click();
+  await page.clock.fastForward(4000);
+  await expect(page.locator(".spoken-now")).toHaveCount(0);
+  await page.getByRole("button", { name: "Show text", exact: true }).click();
+  await expect(page.locator(".spoken-now").first()).toBeVisible();
+  expect(downloads).toEqual([0]);
+  const finished = page.waitForResponse(r => r.url().endsWith("/api/table/narration/finished"));
+  await page.clock.fastForward(26000);
+  expect((await finished).status()).toBe(204);
+  await expect(page.getByText(/Narration stalled/).first()).toBeVisible();
+  await expect.poll(async () => (await json<TableState>(await request.get("/api/table", { headers }))).turn.narrationMessageId).toBeFalsy();
+});
+
 test("a suspended host drops expired audio before the next turn and can replay it explicitly",async({page,request})=>{
   const host=await json<SessionResponse>(await request.post("/api/campaigns",{data:{setting:"An island",tone:"quiet"}}));
   const headers={authorization:`Bearer ${host.token}`};
@@ -3455,7 +3576,9 @@ test("a local table reveals prose with DM audio and waits for it before showing 
   await dm.route("**/api/table/narration", async (route) => {
     const { source, prefetch } = route.request().postDataJSON();
     if (prefetch) {
-      if (source.messageId && source.part === 1) nextTurnPrefetch.resolve(source.messageId);
+      if (openingId && source.messageId && source.messageId !== openingId && source.part === 1) {
+        nextTurnPrefetch.resolve(source.messageId);
+      }
       await route.fulfill({ status: 202 });
       return;
     }
@@ -3531,9 +3654,11 @@ test("a local table reveals prose with DM audio and waits for it before showing 
     await expect(viewer.getByText(/^(?:Scout|Lookout)’s plan:(?: \S+){0,6}$/)).toBeVisible();
     const words = viewer.locator(".narration-word");
     await expect(words.first()).toHaveText(/^(Scout|Lookout)/);
-    await expect(words.nth(1)).toHaveCSS("animation-name", "narration-word-in");
+    const letter = words.nth(1).locator(".narration-letter").first();
+    await expect(letter).toHaveText(/^\S$/);
+    await expect(letter).toHaveCSS("animation-name", "narration-ink");
     await viewer.emulateMedia({reducedMotion:"reduce"});
-    await expect(words.nth(1)).toHaveCSS("animation-name", "none");
+    await expect(letter).toHaveCSS("animation-name", "none");
     await expect(viewer.getByText(/You hear a bell ring under the marsh/)).toHaveCount(0);
     await expect(viewer.getByText("Waiting for the next passage…")).toBeVisible();
     await expect(viewer.getByRole("region", { name: "What do you do next?" })).toBeHidden();
@@ -3541,6 +3666,9 @@ test("a local table reveals prose with DM audio and waits for it before showing 
   const waiting = await json<TableState>(await request.get("/api/table", { headers: players[0].headers }));
   const narratedTurn = waiting.messages.at(-1)!;
   expect(waiting.turn.narrationMessageId).toBe(narratedTurn.id);
+  const hostPassage = dm.locator(`[data-message-id="${narratedTurn.id}"]`).first();
+  await expect(hostPassage.getByText("Waiting for the next passage…")).toBeVisible();
+  await expect(hostPassage.locator(".spoken-now").first()).toHaveText(narratedTurn.narration![0]);
   for (const { viewer } of players) {
     const feed = viewer.locator("#player-transcript .story-feed");
     const passage = feed.locator(`[data-message-id="${narratedTurn.id}"] .rich-text`);
@@ -3556,6 +3684,8 @@ test("a local table reveals prose with DM audio and waits for it before showing 
     headers: players[0].headers, data: { messageId: waiting.messages.at(-1)?.id },
   })).status()).toBe(403);
 
+  await expect(hostPassage.getByRole("button", { name: "Show text" })).toBeVisible();
+  await expect(hostPassage.locator(".spoken-now")).toHaveCount(1);
   allowTurnAudio.resolve();
   for (const { viewer } of players) {
     await expect(viewer.getByRole("region", { name: "What do you do next?" })).toBeVisible();
@@ -3710,6 +3840,7 @@ test("only the DM can restart the story and return connected players to the lobb
   await restart.click();
   const confirmRestart = dm.getByRole("dialog", { name: "Restart campaign" });
   await expect(confirmRestart).toContainText("full health");
+  await expect(confirmRestart).toContainText("inventory reset");
   await confirmRestart.getByRole("button", { name: "Cancel" }).click();
   await expect(restart).toBeVisible();
   await restart.click();
@@ -3719,7 +3850,7 @@ test("only the DM can restart the story and return connected players to the lobb
   expect(reset.play.session.status).toBe("lobby");
   expect(reset.play.session.decision).toBeNull();
   expect(reset.messages).toEqual([]);
-  expect(reset.characters).toEqual([scout]);
+  expect(reset.characters).toEqual([{...scout,supplies:{...scout.supplies,revision:scout.supplies!.revision+1}}]);
   await dm.getByRole("button", { name: "Start session", exact: true }).click();
   await expect(feed.getByText("Opening scene", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Ask Mara about the town" })).toBeVisible();

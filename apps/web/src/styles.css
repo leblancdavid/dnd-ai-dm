@@ -3839,9 +3839,12 @@ button.encounter-token[aria-pressed="true"] {
 
 .story-mention-npc {
   color: var(--blue);
+  font-weight: 600;
   font-style: italic;
-  background: radial-gradient(circle, var(--ink-edge) .7px, transparent 1px)
-    left bottom / .25em 2px repeat-x;
+  background: transparent;
+  text-decoration: underline dotted var(--ink-edge) .1em;
+  text-underline-offset: .19em;
+  text-decoration-skip-ink: none;
 }
 
 .story-mention-enemy {
@@ -3852,11 +3855,25 @@ button.encounter-token[aria-pressed="true"] {
 }
 
 .story-mention-object {
-  color: var(--gold-bright);
-  background: var(--gold-dim);
-  padding: .02em .18em;
-  box-shadow: inset 0 0 0 1px var(--cover-edge);
-  border-radius: 0.18em;
+  --mention-padding: .02em .26em;
+  color: var(--green);
+  font-weight: 600;
+  font-style: normal;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  padding: var(--mention-padding);
+  box-shadow: inset 0 -.08em var(--ink-edge);
+  border-radius: .2em;
+}
+
+.story-mention-object::before {
+  content: "";
+  display: inline-block;
+  width: .38em;
+  height: .38em;
+  margin: 0 .36em .12em .06em;
+  transform: rotate(45deg);
+  background: currentColor;
+  box-shadow: inset 1px 1px color-mix(in srgb, white 40%, transparent);
 }
 
 .rich-text code {

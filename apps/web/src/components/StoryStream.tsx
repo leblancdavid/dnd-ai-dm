@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { fixSentenceSpacing, storyNarrationParts, type ChatMessage, type NarrationClip, type ToolEvent } from "@dnd/shared";
 import { formatClock } from "../format";
 import { toolDice } from "../roll-results";
@@ -14,6 +14,7 @@ export interface DraftTurn {
   publicTable?: boolean;
   messageId?: string;
   narration?: string[];
+  storyNames?: ChatMessage["storyNames"];
   hasSceneImage?: boolean;
   text: string;
   tools: ToolEvent[];
@@ -55,6 +56,63 @@ function StoryWaiting({ label }: { label: string }) {
   </div>;
 }
 
+const segmenter = typeof Intl.Segmenter === "function" ? new Intl.Segmenter() : undefined;
+
+// Lay out the whole word once. Only the ink changes as the clock advances,
+// so a word near the right margin never wraps halfway through its reveal.
+const InkWord = memo(function InkWord({ value, offset, cursor, previewStep, spoken }: {
+  value: string; offset: number; cursor: number; previewStep: number; spoken: boolean;
+}) {
+  const letters = useMemo(() => segmenter
+    ? Array.from(segmenter.segment(value), ({ segment, index }) => ({ segment, index }))
+    : [{ segment: value, index: 0 }], [value]);
+  return <span className="narration-word" data-spoken={spoken || undefined}>
+    {letters.map(({ segment, index }) => (
+      <span key={index} className="narration-letter" data-unwritten={index > cursor || undefined}
+        style={previewStep ? { animationDelay: `${(offset + index) * previewStep}ms` } : undefined}>{segment}</span>
+    ))}
+  </span>;
+});
+
+function inkPosition(elapsed: number, durationMs: number, length: number) {
+  // Leave the final letters time to brighten before the clip is retired.
+  const duration = Math.max(1, durationMs - Math.min(320, durationMs * .12));
+  return Math.min(length, Math.floor(elapsed / duration * length));
+}
+
+function InkLine({ text, highlight, preview, clip, elapsed = 0 }: {
+  text: string; highlight?: StoryHighlighter; preview: boolean; clip?: TimedClip; elapsed?: number;
+}) {
+  const { groups, words } = useMemo(() => {
+    const words = Array.from(text.matchAll(/\S+/gu), match => match.index);
+    const groups = (highlight?.(text) ?? [{ text, index: 0 }]).map(({ text, index, kind, playerName }) => {
+      const tokens = Array.from(text.matchAll(/\s+|\S+/gu), match => ({ value: match[0], offset: index + match.index }));
+      return { index, kind, tokens, playerName, nameEnd: index + text.length };
+    });
+    return { groups, words };
+  }, [text, highlight]);
+  const cursor = clip ? inkPosition(elapsed, clip.durationMs, text.length) : 0;
+  const next = words.findIndex(start => start > cursor);
+  const current = Math.max(0, (next < 0 ? words.length : next) - 1);
+  const end = words[current + 1] ?? Infinity;
+  const revealed = preview ? Infinity : end;
+  const previewStep = preview ? Math.min(32, 1800 / text.length) : 0;
+  return (
+    <p className="spoken-now" data-paused={clip?.rate === 0 || undefined} data-speed={clip?.rate}>
+      {groups.filter(({ index }) => index < revealed).map(({ index, kind, tokens, playerName, nameEnd }) => {
+        const visible = tokens.filter(t => t.offset < revealed).map(({ value, offset }) => value.trim()
+          ? <InkWord key={offset} value={value} offset={offset} previewStep={previewStep}
+              cursor={preview ? Infinity : Math.min(value.length, cursor - offset)}
+              spoken={!!clip && elapsed < clip.durationMs && offset >= words[current] && offset < end} />
+          : value);
+        return kind
+          ? <StoryName key={index} kind={kind} playerName={nameEnd <= revealed ? playerName : undefined}>{visible}</StoryName>
+          : <span key={index}>{visible}</span>;
+      })}
+    </p>
+  );
+}
+
 function NarratedPassage({ parts, clip, onReveal, highlight, previewFirst, unlockAudio }: {
   unlockAudio?: () => void;
   previewFirst?: boolean;
@@ -64,65 +122,74 @@ function NarratedPassage({ parts, clip, onReveal, highlight, previewFirst, unloc
   highlight?: StoryHighlighter;
 }) {
   const passage = useRef<HTMLDivElement>(null);
-  const preview = previewFirst && (!clip || clip.part === 0) && !!parts[0];
+  const [readAhead, setReadAhead] = useState(-1);
+  const preview = (previewFirst && (!clip || clip.part === 0) && !!parts[0]) ||
+    (clip && clip.part <= readAhead);
+  const activeText = clip ? parts[clip.part] : undefined;
   const [sample, setSample] = useState<{ clip: TimedClip; elapsed: number }>();
   useEffect(() => {
     if (!clip || clip.rate === 0) return;
+    let lastIndex = -1;
     const samplePlayback = () => {
       const elapsed = clip.elapsedMs();
+      const index = inkPosition(elapsed, clip.durationMs, activeText?.length ?? 0);
+      if (index === lastIndex && elapsed < clip.durationMs) return;
+      lastIndex = index;
       setSample({ clip, elapsed });
       if (elapsed >= clip.durationMs) window.clearInterval(timer);
     };
-    const timer = window.setInterval(samplePlayback, 50);
+    const timer = window.setInterval(samplePlayback, 32);
     samplePlayback();
     return () => window.clearInterval(timer);
-  }, [clip, preview]);
+  }, [clip, activeText]);
 
   const elapsed = clip ? (sample?.clip === clip ? sample.elapsed : clip.elapsedMs()) : 0;
-  const activeText = clip ? parts[clip.part] : undefined;
-  const { groups, words } = useMemo(() => {
-    const text = activeText ?? "";
-    const words = Array.from(text.matchAll(/\S+/gu), match=>match.index);
-    const groups = (highlight?.(text) ?? [{ text, index: 0 }]).map(({ text, index, kind, playerName }) => {
-      const tokens=Array.from(text.matchAll(/\s+|\S+/gu),match=>({value:match[0],offset:index+match.index}));
-      return { index, kind, tokens, playerName, nameEnd:index+text.length };
-    });
-    return { groups, words };
-  }, [activeText, highlight]);
-  // Audio supplies a clip clock, not word timestamps. Reveal complete words,
-  // including punctuation and highlighted name fragments, in a single paint.
-  const duration=clip ? Math.max(1,clip.durationMs-Math.min(200,clip.durationMs*.08)) : Infinity;
-  const cursor=elapsed/duration*(activeText?.length ?? 0);
-  const next=words.findIndex(start=>start>cursor);
-  const current=Math.max(0,(next<0 ? words.length : next)-1);
-  const end=words[current+1] ?? Infinity;
-  const revealed=!activeText ? 0 : preview ? Infinity : end;
   const waiting = !clip || elapsed >= clip.durationMs;
-  const completed = clip ? parts.slice(0, clip.part) : preview ? [parts[0]] : [];
+  // Brief gaps between WAVs shouldn't add and remove a whole line of UI.
+  const [waitingOn, setWaitingOn] = useState<TimedClip>();
+  useEffect(() => {
+    if (!waiting || !clip) return;
+    const timer = window.setTimeout(() => setWaitingOn(clip), 350);
+    return () => window.clearTimeout(timer);
+  }, [waiting, clip]);
+  const nextPart = clip ? clip.part + 1 : 0;
+  const nextText = parts[nextPart];
+  const [delayedPart, setDelayedPart] = useState<number>();
+  useEffect(() => {
+    if (!onReveal || !waiting || !nextText || clip?.rate === 0 || readAhead >= nextPart || (!clip && previewFirst)) return;
+    // A slow render is still playable. Only read ahead on explicit request.
+    const timer = window.setTimeout(() => setDelayedPart(nextPart), 3500);
+    return () => window.clearTimeout(timer);
+  }, [waiting, nextText, clip, readAhead, nextPart, onReveal, previewFirst]);
+  const completed = useMemo(() => parts.slice(0, clip?.part ?? 0).map((text, part) =>
+    <p className="spoken-before" key={part}>{highlightedText(text, highlight)}</p>
+  ), [parts, clip?.part, highlight]);
+  const showNext = waiting && nextText && (readAhead >= nextPart || (!clip && preview));
   useLayoutEffect(() => {
     if (passage.current) onReveal?.(passage.current);
-  }, [onReveal, clip?.part, completed.length, revealed, waiting]);
+    if (!passage.current || !onReveal) return;
+    const observer = new ResizeObserver(() => {
+      if (passage.current) onReveal(passage.current);
+    });
+    observer.observe(passage.current);
+    return () => observer.disconnect();
+  }, [onReveal]);
 
   return (
     <div ref={passage}>
       <div className="rich-text">
-        {completed.map((text, part) => <p className={preview ? "spoken-now" : "spoken-before"} key={part}>{highlightedText(text, highlight)}</p>)}
-        {revealed > 0 && (
-          <p key={clip?.part} className="spoken-now" data-paused={clip?.rate === 0 || undefined} data-speed={clip?.rate}>
-            {groups.filter(({ index }) => index < revealed).map(({ index, kind, tokens, playerName, nameEnd }) => {
-              const visible = tokens.filter(t=>t.offset<revealed).map(({value,offset}) =>
-                value.trim() ? <span key={offset} data-spoken={!waiting && offset>=words[current] && offset<end || undefined}
-                  className={preview ? undefined : "narration-word"}>{value}</span> : value);
-              return kind
-                ? <StoryName key={index} kind={kind} playerName={nameEnd<=revealed ? playerName : undefined}>{visible}</StoryName>
-                : <span key={index} className={kind ? `story-mention-${kind}` : undefined}>{visible}</span>;
-            })}
-          </p>
-        )}
+        {completed}
+        {[
+          clip && activeText && <InkLine key={clip.part} text={activeText} highlight={highlight}
+            preview={!!preview} clip={clip} elapsed={elapsed} />,
+          showNext && <InkLine key={nextPart} text={nextText} highlight={highlight} preview />,
+        ]}
       </div>
-      {waiting && (unlockAudio
+      {waiting && (!clip || waitingOn === clip) && (unlockAudio
         ? <button type="button" className="primary-button" onClick={unlockAudio}>Start narration</button>
         : <StoryWaiting label={clip ? "Waiting for the next passage…" : "Waiting for narration…"} />)}
+      {waiting && delayedPart === nextPart && nextText && !showNext &&
+        <button type="button" className="ghost-button small-button" onClick={() => setReadAhead(nextPart)}>Show text</button>}
     </div>
   );
 }
@@ -138,6 +205,12 @@ export default function StoryStream({
   const atOpening = messages.length <= 1 && !draft;
   const lastMessageId = messages.at(-1)?.id;
   const { part, queued, sharedMessageId, paceDraft, resolving } = playback;
+  // Keep players' own wording intact, including any hero names they typed.
+  const storyMentions = useMemo<StoryHighlighter | undefined>(() => {
+    const match = highlights?.([]);
+    return match && (text => match(text).map(span =>
+      span.kind === "npc" || span.kind === "object" ? span : { text: span.text, index: span.index }));
+  }, [highlights]);
   const pacedDraft = Boolean(draft && paceDraft);
   const paced = pacedDraft || Boolean(sharedMessageId) || queued.size > 0;
   const hasDraftContent = Boolean(draft && (draft.text || draft.narration?.length || draft.tools.length));
@@ -222,7 +295,7 @@ export default function StoryStream({
             return playerRoll ? <article key={message.id} data-message-id={message.id}>{playerRoll}</article> : null;
           }
           const combatTurn = message.combatTurn;
-          const highlight = highlights?.(combatTurn?.enemyNames);
+          const highlight = highlights?.(combatTurn?.enemyNames, message.storyNames);
           const continuesTurn = combatTurn && visibleMessages[index - 1]?.combatTurn?.id === combatTurn.id;
           const narrating = narration.length > 0 && (queued.has(message.id) || sharedMessageId === message.id || part?.messageId === message.id);
           const illustrated = showImages && message.hasSceneImage && message.id !== pinnedImageId;
@@ -271,7 +344,7 @@ export default function StoryStream({
                   ) : combatTurn && narration.length > 0 ? (
                     <RichText text={narration.join("\n\n")} highlight={highlight} />
                   ) : !showRules && message.content && (
-                    <RichText text={message.content} highlight={narration.length ? highlight : undefined} />
+                    <RichText text={message.content} highlight={narration.length ? highlight : storyMentions} />
                   ))}
                   {showRules && (
                     <details className="combat-rules-log">
@@ -301,7 +374,7 @@ export default function StoryStream({
                  name === "message_spell" || name === "message_spell_reply") ? "Message · private" : "Secret"}</span>}
               <time>{formatClock(message.createdAt)}</time>
             </header>
-            <p className="message-line">{message.content}</p>
+            <p className="message-line">{highlightedText(message.content, storyMentions)}</p>
           </article>
         );
       })}
@@ -328,11 +401,11 @@ export default function StoryStream({
                   previewFirst={playback.previewFirst}
                   parts={draft.narration ?? []}
                   clip={part && part.messageId === draft.messageId ? part : null}
-                  highlight={highlights?.()}
+                  highlight={highlights?.(undefined, draft.storyNames)}
                   onReveal={!part || part.messageId === draft.messageId ? followLatest : undefined}
                 />
               ) : draft.text ? (
-                <RichText highlight={highlights?.()}
+                <RichText highlight={highlights?.(undefined, draft.storyNames)}
                   text={narrationOnly ? storyNarrationParts(draft.text).map(({ text }) => text).join("\n\n") : fixSentenceSpacing(draft.text)} />
               ) : (
                 <StoryWaiting label="The Dungeon Master is thinking…" />

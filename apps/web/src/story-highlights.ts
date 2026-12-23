@@ -3,7 +3,7 @@ import { storyNamePattern, type TableState } from "@dnd/shared";
 type HighlightKind = "hero" | "npc" | "enemy" | "object";
 type StorySpan = { text: string; index: number; kind?: HighlightKind; playerName?:string };
 export type StoryHighlighter = (text: string) => StorySpan[];
-export type StoryHighlights = (enemyNames?: string[]) => StoryHighlighter | undefined;
+export type StoryHighlights = (enemyNames?: string[], narrated?: TableState["play"]["progress"]["storyNames"]) => StoryHighlighter | undefined;
 
 const nameKey = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
 
@@ -36,17 +36,21 @@ export function createStoryHighlights(
 
   const liveEnemies = combat?.combatants.filter(({ kind, monsterKind, meleeReaches }) =>
     kind === "monster" && monsterKind !== "bystander" && meleeReaches?.length !== 0).map(({ name }) => name) ?? [];
-  const byEncounter = new Map<string, StoryHighlighter | undefined>();
-  return (enemyNames = liveEnemies) => {
-    const key = JSON.stringify(enemyNames);
-    if (!byEncounter.has(key)) {
+  const byPassage = new Map<string, StoryHighlighter | undefined>();
+  return (enemyNames = liveEnemies, narrated) => {
+    const key = JSON.stringify([enemyNames, narrated]);
+    if (!byPassage.has(key)) {
       const encounterNames = new Map(names);
+      for (const { name, kind } of narrated ?? []) {
+        const id = nameKey(name);
+        if (!encounterNames.has(id)) encounterNames.set(id, kind);
+      }
       for (const name of enemyNames.map(nameKey)) {
         if (name && encounterNames.get(name) !== "hero") encounterNames.set(name, "enemy");
       }
-      byEncounter.set(key, compileHighlights(encounterNames,owners));
+      byPassage.set(key, compileHighlights(encounterNames,owners));
     }
-    return byEncounter.get(key);
+    return byPassage.get(key);
   };
 }
 

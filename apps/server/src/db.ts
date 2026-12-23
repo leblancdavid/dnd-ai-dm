@@ -7,7 +7,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
-import { campaignProgress, CampaignSessionSchema, CharacterGenderSchema, CombatLogTurnSchema, fixSentenceSpacing, upgradeEquipment } from "@dnd/shared";
+import { campaignProgress, CampaignSessionSchema, CharacterGenderSchema, CharacterStartSchema, type CharacterStart, CombatLogTurnSchema, fixSentenceSpacing, upgradeEquipment } from "@dnd/shared";
 import { clearCombatConditions, combatClassFeatures, encumbrancePenalty, walkingSpeedFor, updateGrapples, reconcileDevotion } from "@dnd/rules-engine";
 import { battlefieldSaves, grantPrimalChampion, recordGhostPossessionImmunities } from "@dnd/rules-engine";
 import type {
@@ -142,6 +142,7 @@ ensureColumn("characters", "player_id", "player_id TEXT");
 ensureColumn("characters", "xp", "xp INTEGER NOT NULL DEFAULT 0");
 ensureColumn("characters", "life_json", "life_json TEXT");
 ensureColumn("characters", "supplies_json", "supplies_json TEXT");
+ensureColumn("characters", "start_json", "start_json TEXT");
 ensureColumn("characters", "lineage_json", "lineage_json TEXT");
 ensureColumn("characters", "profile_json", "profile_json TEXT");
 ensureColumn("characters", "gender", "gender TEXT");
@@ -649,12 +650,17 @@ export function getCharacterById(id: string): Character | null {
   return row ? rowToCharacter(row) : null;
 }
 
-export function insertCharacter(character: Character): void {
+export function getCharacterStart(id:string): CharacterStart | undefined {
+  const row=db.prepare("SELECT start_json FROM characters WHERE id = ?").get(id);
+  return row?.start_json ? CharacterStartSchema.parse(JSON.parse(String(row.start_json))) : undefined;
+}
+
+export function insertCharacter(character: Character, start?:CharacterStart): void {
   db.prepare(
     `INSERT INTO characters
       (id, campaign_id, player_id, name, gender, ancestry, class_name, level, xp, slots_used_json, prepared_spells_json, asi_taken, feats_json, abilities_json,
-       max_hp, hp, life_json, supplies_json, ac, proficiency_bonus, skills_json, notes, backstory, profile_json, created_at, lineage_json, cantrips_json, expertise_json, martial_training_json, divine_domain)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       max_hp, hp, life_json, supplies_json, ac, proficiency_bonus, skills_json, notes, backstory, profile_json, created_at, lineage_json, cantrips_json, expertise_json, martial_training_json, divine_domain, start_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     character.id,
     character.campaignId,
@@ -686,6 +692,7 @@ export function insertCharacter(character: Character): void {
     character.expertise ? JSON.stringify(character.expertise) : null,
     character.martialTraining ? JSON.stringify(character.martialTraining) : null,
     character.divineDomain ?? null,
+    start ? JSON.stringify(CharacterStartSchema.parse(start)) : null,
   );
 }
 

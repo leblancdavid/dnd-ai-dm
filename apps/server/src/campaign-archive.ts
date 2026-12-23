@@ -12,6 +12,7 @@ import {
   RecurringGhostKeySchema,
   ChainFamiliarFormSchema,
   CharacterGenderSchema,
+  CharacterStartSchema,
   CharacterProfileSchema,
   CharacterSuppliesSchema,
   DamageTypeSchema,
@@ -86,10 +87,11 @@ import {
 import { EMPTY_BODY_KI_COST, FLEXIBLE_CASTING_COSTS, SPELLS, allowedFightingStyles, attackHits, canDualWield, canEquipShield, canSeeCombatant, canUseMartialArts, channelDivinityUses, characterWeapon, combatArmorClass, combatClassFeatures, divineSmiteSlots, expertiseLimit, fightingStyleLimit, isChampion, kiRemaining, monsterStats, mysticArcanumSpells, pendingCombatReaction, reliableTalentMinimum, shillelaghWeapon, sorceryPointLimit, spellAreaZoneIds, spellSlotCapacity, spendWeaponAttack, stunningStrikeDC, throwableWeapon, validCantripSelection, wildShapeForms, wildShapeStats, zoneDistance } from "@dnd/rules-engine";
 import { familiarTouchBlocker, matchesBeastHold, touchSpellFamiliars } from "@dnd/rules-engine";
 import { z } from "zod";
-import { ancestryTrainingOptions, arcanumOptions, classToolOptions, isFiendSpell, learnsSpells, validSpellbook } from "@dnd/rules-engine";
+import { ancestryTrainingOptions, arcanumOptions, characterStartError, classToolOptions, isFiendSpell, learnsSpells, validSpellbook } from "@dnd/rules-engine";
 import { directionalAreaZoneIds, encounterDistance, isSustainedConcentration, spellAreaNeedsDc, validStoredWall } from "@dnd/rules-engine";
 import {
   getCharacters,
+  getCharacterStart,
   getCombat,
   getCampaignPlay,
   getMessages,
@@ -190,6 +192,7 @@ const ArchiveSchema = z.object({
   })),
   characters: z.array(z.object({
     id,
+    start: CharacterStartSchema.optional(),
     campaignId: id,
     playerId: id.nullable(),
     name: z.string(),
@@ -548,6 +551,7 @@ function hasValidLinks(archive: Archive): boolean {
     hp <= maxHp && (!playerId || playersById.get(playerId)?.characterId === id),
   )) return false;
   if (characters.some(({ hp, life }) => hp > 0 && life)) return false;
+  if (characters.some(({start,className})=>start && (start.className!==className || characterStartError(start)))) return false;
   const progress = archive.play?.progress;
   const minute = (progress?.elapsedMinutes ?? 0) + (progress?.activityMinutes ?? 0);
   if (characters.some(({ id, supplies }) => supplies?.carriedInspiration &&
@@ -2015,7 +2019,7 @@ export function exportCampaign(campaign: Campaign): z.input<typeof ArchiveSchema
     play: getCampaignPlay(campaign.id),
     campaign: metadata,
     players: getPlayers(campaign.id),
-    characters: getCharacters(campaign.id),
+    characters: getCharacters(campaign.id).map(hero=>({...hero,start:getCharacterStart(hero.id)})),
     combat: getCombat(campaign.id),
     messages: getMessages(campaign.id).map(({ hasSceneImage, ...message }) => message),
   };
@@ -2618,13 +2622,13 @@ export function importCampaign(input: unknown) {
       insertPlayer(restored, token, seatCode);
       if (restored.role === "dm") host = { player: restored, token, seatCode };
     }
-    for (const character of archive.characters) {
+    for (const {start,...character} of archive.characters) {
       insertCharacter({
         ...character,
         id: characterIds.get(character.id)!,
         campaignId,
         playerId: playerIds.get(character.playerId ?? "") ?? null,
-      });
+      },start);
     }
     upgradePrimalChampions(campaignId);
     for (const { sceneImage, ...message } of archive.messages) {

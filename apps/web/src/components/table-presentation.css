@@ -91,21 +91,24 @@
 .table-page-stream[data-tv] .turn-actor { font-size: clamp(1.75rem, 3.2vw, 4rem); }
 .table-page-stream[data-tv] .turn-banner .turn-kicker { font-size: clamp(.95rem, 1.3vw, 1.6rem); }
 .spoken-before { color: var(--text-soft); }
-.spoken-now [data-spoken] {
+.spoken-now [data-spoken]:not(.story-mention-npc *, .story-mention-object *) {
   color: var(--gold-bright);
-  box-shadow: 0 .09em var(--gold-line);
 }
 .spoken-now[data-paused] { outline: 1px dashed var(--gold-line); outline-offset: .25em; }
 @media (prefers-reduced-motion: no-preference) {
   .preparation-notice::before { animation: preparation-spin 1s linear infinite; }
-  .spoken-now span { transition: color 200ms ease, box-shadow 220ms ease; }
-  .narration-word { animation: narration-word-in 220ms ease-out backwards; }
+  .narration-word { transition: color 350ms ease; }
+  .narration-letter[data-unwritten] { opacity: 0; }
+  .narration-letter:not([data-unwritten]) {
+    animation: narration-ink 420ms ease-out backwards;
+  }
 }
-@keyframes narration-word-in {
-  from { opacity: 0; text-shadow: 0 0 .45em var(--gold); }
-  to { opacity: 1; text-shadow: 0 0 0 transparent; }
+@keyframes narration-ink {
+  0% { opacity: 0; color: var(--gold-bright); text-shadow: 0 0 .65em var(--gold); }
+  45% { opacity: .85; color: var(--gold-bright); text-shadow: 0 0 .38em var(--gold); }
+  100% { opacity: 1; text-shadow: 0 0 0 transparent; }
 }
-.story-quote .story-name:first-of-type { font-weight: 700; font-style: normal; }
+.story-quote .story-name:first-of-type { font-weight: 700; }
 [data-reading] > .decision-dialog:has(> .story-reading),
 [data-reading] > .decision-dialog:has(> .story-feed) {
   width: min(78rem, 96vw); height: 95dvh; display: flex; flex-direction: column; gap: .7rem;
@@ -206,18 +209,16 @@
 /* Reading and the shared display */
 .story-name {
   display: inline;
-  font: inherit;
-  padding: 0;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  padding: var(--mention-padding, 0);
   border: 0;
   letter-spacing: inherit;
   white-space: normal;
   text-align: inherit;
   cursor: help;
 }
-.story-name.story-mention-hero { font-weight: 700; }
-.story-name.story-mention-npc { font-style: italic; }
-.story-name.story-mention-enemy { font-weight: 600; }
-.story-name.story-mention-object { padding: .02em .18em; }
 .story-name:is(:hover,:focus-visible) { background-color: var(--gold-dim); outline: 1px solid currentColor; border-radius: 3px; }
 .story-quote { border-inline-start: .14em solid var(--gold-line); padding-left: .8em; font-style: italic; }
 .story-quote .portrait { width: 2em; height: 2em; margin-right: .5em; }

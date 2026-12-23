@@ -108,13 +108,13 @@ export function fixSentenceSpacing(text: string): string {
   }).join("");
 }
 
-// The voice worker renders one clip at a time. After a short lead-in it
-// has only a few seconds to finish the next clip. Grow the first few clips
+// After a short lead-in the narrator has only a few seconds to finish
+// the next clip, even with concurrent synthesis. Grow the first few clips
 // gradually, at natural pauses, until playback has built up a buffer.
 function continuationBreak(text: string, previous: number, earlier: number): number | undefined {
   const target = Math.max(48, Math.ceil(previous * 1.2 + earlier * .15));
   if (text.length <= target || target >= 260) return;
-  const limit = Math.min(280, Math.max(110, target + 24));
+  const limit = Math.min(280, Math.max(earlier ? 110 : 72, target + 24));
   for (const match of text.matchAll(/[.!?,;:][”"’']?\s+/gu)) {
     const end = match.index + match[0].length;
     if (end > limit) break;
@@ -130,10 +130,12 @@ function continuationBreak(text: string, previous: number, earlier: number): num
   // Wait for the whole search window so a growing draft keeps the same cut.
   if (text.length <= limit) return;
   let best: number | undefined;
-  for (const match of text.matchAll(/\s+(?=(?:and|but|or|while|as|until|before|after|where|when|with|from|through|into|across|along|under|over|beside|beneath|behind|toward|towards|in|on|at|to|for)\s)/gu)) {
+  for (const match of text.matchAll(/\s+(?=(?:and|but|or|while|as|until|before|after|where|when|with|from|through|into|across|along|under|over|beside|beneath|behind|toward|towards|in|on|at|to|for|past|around|between|beyond|against|that|which|who)\s)/gu)) {
     const end = match.index + match[0].length;
-    if (end > target + 16) break;
-    if (end < Math.max(32, target * .7)) continue;
+    // Leave enough lookahead to recognize the entire connecting word in
+    // a growing draft. A later phrase is preferable to a 250-character jump.
+    if (end > limit - 8) break;
+    if (end < Math.max(30, target * .6)) continue;
     const prefix = text.slice(0, end);
     if ((prefix.match(/[“”"]/g)?.length ?? 0) % 2) continue;
     if (best === undefined || Math.abs(end - target) < Math.abs(best - target)) best = end;
@@ -189,9 +191,15 @@ export function storyNarrationParts(content: string): { text: string; paragraph:
           break;
         }
       }
-      while (parts.length && parts.length < 5) {
-        const earlier = parts.slice(0, -1).reduce((sum, part) => sum + part.text.length, 0);
-        const end = continuationBreak(remaining, parts.at(-1)!.text.length, earlier);
+      // Five short lines can still leave very little time to render the
+      // next sentence. After startup, split only substantial jumps in length.
+      while (parts.length) {
+        const previous = parts.at(-1)!.text.length;
+        const startup = parts.length < 5;
+        const earlier = startup ? parts.slice(0, -1).reduce((sum, part) => sum + part.text.length, 0)
+          : parts.at(-2)!.text.length;
+        if (!startup && remaining.length <= Math.max(110, (previous + earlier) * 1.5)) break;
+        const end = continuationBreak(remaining, previous, earlier);
         if (!end) break;
         parts.push({ text: remaining.slice(0, end).trimEnd(), paragraph });
         remaining = remaining.slice(end);

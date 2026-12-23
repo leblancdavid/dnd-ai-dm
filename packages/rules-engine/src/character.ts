@@ -8,7 +8,7 @@ import { availableFightingStyles, canChooseBerserker, canChooseChampion, canChoo
   canChooseMultiattack, canChooseOpenHand, canChooseSuperiorDefense, canChooseThief, hasFightingStyle } from "./martial";
 import { progressionHp } from "./exhaustion";
 import { canChooseLifeDomain, hasLifeDomain } from "./life-domain";
-import type { NewCharacterInput } from "@dnd/shared";
+import type { CharacterStart, NewCharacterInput } from "@dnd/shared";
 import { startingSupplies } from "./starting-gear";
 import { characterSupplies, gearQuantity, versatileDamage, WeaponKeySchema } from "@dnd/shared";
 
@@ -831,20 +831,37 @@ function withStarterSpells(draft: CharacterDraft): CharacterDraft {
   return { ...draft, preparedSpells: [...ranked].slice(0, prepareCapFor(draft)) };
 }
 
-/** Replay keeps the sheet but removes effects tied to the previous adventure. */
-export function restartCampaignCharacter(hero: Character): Character {
-  const supplies = characterSupplies(hero);
-  const maxHp = Math.max(1, hero.maxHp + (supplies.exhaustionHpLoss ?? 0) - (supplies.heroesFeast?.extraHp ?? 0));
-  const resetEffects = supplies.lastLongRestMinute !== undefined || supplies.tranquility || supplies.heroesFeast ||
-    supplies.preparation || supplies.carriedInspiration || supplies.carriedWildShape || supplies.exhaustion || supplies.exhaustionHpLoss;
-  if (!resetEffects && hero.hp === maxHp && !hero.life) return hero;
+export function characterStartError(input: CharacterStart) {
+  if (input.abilityMethod === "point-buy" && (!input.abilities || pointBuyCost(input.abilities) > POINT_BUY_BUDGET))
+    return "Point buy requires base ability scores of 8–15 within a budget of 27 points.";
+  if (input.lineage && input.abilities && Object.values(input.abilities).some(score => score < 3 || score > 18))
+    return "Base ability scores must be between 3 and 18.";
+  if (input.classSkills) {
+    const options = classSkillOptions(input.className, input.lineage);
+    const { count } = CLASS_SKILL_CHOICES[input.className];
+    if (input.classSkills.length !== count || new Set(input.classSkills).size !== count ||
+        input.classSkills.some(skill => !options.includes(skill)))
+      return `Choose ${count} different eligible class skills.`;
+  }
+}
+
+/** Build from creation inputs, never from the previous run's modified sheet. */
+export function restartCampaignCharacter(hero: Character, level: number, start?: CharacterStart): Character {
+  const {id, campaignId, playerId, createdAt, name, ancestry, gender, profile, backstory, notes, className} = hero;
+  const draft = createCharacterDraft({lineage:hero.lineage, ...start, name, ancestry, className, level, backstory});
+  // Late joiners may have selected features above the opening level.
+  // Replay each choice in creation order, keeping only eligible training.
+  let fresh = draft;
+  if (start) for (const key of ["startingDraconicBloodline","startingPath","startingHuntersPrey",
+    "startingDefensiveTactics","startingMultiattack","startingSuperiorDefense","startingStyle"] as const) {
+    if (!start[key]) continue;
+    const trained = startingTraining(fresh, {[key]:start[key]});
+    if (trained.ok) fresh = trained.character;
+  }
+  const supplies = characterSupplies(fresh);
   return {
-    ...hero, hp: maxHp, maxHp, life: undefined,
-    supplies: {
-      ...supplies, revision: supplies.revision + 1, lastLongRestMinute: undefined,
-      exhaustion: undefined, exhaustionHpLoss: undefined, tranquility: undefined, heroesFeast: undefined,
-      preparation: undefined, carriedInspiration: undefined, carriedWildShape: undefined,
-    },
+    ...fresh, id, campaignId, playerId, createdAt, gender, profile, notes,
+    supplies: {...supplies, revision: characterSupplies(hero).revision + 1},
   };
 }
 

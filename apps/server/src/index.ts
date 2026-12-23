@@ -122,9 +122,7 @@ import {
   MAX_ENCOUNTER_MONSTERS,
   MAX_MONSTERS_PER_GROUP,
   MONSTER_KEYS,
-  CLASS_SKILL_CHOICES,
-  POINT_BUY_BUDGET,
-  pointBuyCost,
+  characterStartError,
   SHIELD_AC_BONUS,
   SPELLS,
   advanceTurn,
@@ -185,7 +183,6 @@ import {
   reconcileSpellConditions,
   stillnessOptions, savingThrow, saveReroll, spendSaveReroll, hasPoisonImmunity, rollDice,
   combatTurn,
-  classSkillOptions,
   createCharacterDraft,
   startingTraining,
   awaitingInitiative,
@@ -311,6 +308,7 @@ import {
   carryGhostPossessionImmunities,
   getCharacterById,
   getCharacters,
+  getCharacterStart,
   getCombat,
   getMessage,
   pendingStoryTurn, saveStoryTurn, clearStoryTurn, type PendingStoryTurn,
@@ -354,7 +352,7 @@ import {
   exportCampaign,
   importCampaign,
 } from "./campaign-archive";
-import { decisionAnswerText, decisionGroups, explorationRollOptions, playView, rosterIds } from "./campaign-play-view";
+import { decisionAnswerText, decisionGroups, explorationRollOptions, narrationNames, playView, rosterIds } from "./campaign-play-view";
 import { addQuestUpdate, applyProgressCommand } from "./campaign-progress";
 import {exploring,hasTools,introduceSite,nearbyMenu,nearbyRound,nextNearbyCheck,resolveNearby,resumeNearby} from "./nearby";
 import {castPartyHealing} from "./party-healing";
@@ -609,6 +607,16 @@ function onlinePlayerIds(campaignId: string): string[] {
   return [...new Set([...set].map((client) => client.playerId))];
 }
 
+function transcriptView(campaignId: string, play?: CampaignPlay) {
+  let names: ReturnType<typeof narrationNames> | undefined;
+  return (message: ChatMessage, role: Player["role"]) => {
+    const visible = role === "dm" ? message : playerMessage(message);
+    if (visible.role !== "assistant" || !visible.narration?.length) return visible;
+    names ??= narrationNames((play ?? getCampaignPlay(campaignId)).plan);
+    return { ...visible, ...names(visible.narration) };
+  };
+}
+
 function broadcast(campaignId: string, event: TableEvent | ((client: ClientConnection) => TableEvent | null)): void {
   if (typeof event!=="function" && event.type==="message") {
     const m=event.message;
@@ -616,16 +624,17 @@ function broadcast(campaignId: string, event: TableEvent | ((client: ClientConne
   }
   const set = connections.get(campaignId);
   if (!set) return;
+  const present = transcriptView(campaignId);
   for (const client of set) {
     try {
       let frame = typeof event === "function" ? event(client) : event;
       if (!frame) continue;
       if (frame.type === "message" && !canReadMessage(client.playerId, client.role, frame.message.privateTo)) continue;
+      if (frame.type === "message") frame = { ...frame, message: present(frame.message, client.role) };
       if (client.role !== "dm") {
         if (frame.type === "state") frame = { ...frame, combat: playerCombat(frame.combat,
           frame.combat?.travel?.length || frame.combat?.combatants.some(f => f.hiding || f.divineSenseEndsRound)
             ? getPlayerById(client.playerId)?.characterId ?? null : undefined) };
-        if (frame.type === "message") frame = { ...frame, message: playerMessage(frame.message) };
         if (frame.type === "tool-call" && frame.name === "spawn_monster") frame = { ...frame, input: {} };
         if (frame.type === "tool-result") frame = { ...frame, result: playerToolEvent({ name: frame.name, input: {}, result: frame.result }).result };
       }
@@ -746,13 +755,14 @@ function buildState(player: Player): TableState {
   syncAutomaticDecision(campaign.id);
   const play = getCampaignPlay(campaign.id);
   const players = getPlayers(campaign.id);
+  const present = transcriptView(campaign.id, play);
   return {
     me,
     campaign: me.role === "dm" ? campaign : { ...campaign, summary: "" },
     players,
     characters: getCharacters(campaign.id),
     combat: me.role === "dm" ? getCombat(campaign.id) : playerCombat(getCombat(campaign.id), me.characterId),
-    messages: getStoryPage(campaign.id, me, STORY_PAGE_SIZE).messages.map((message) => me.role === "dm" ? message : playerMessage(message)),
+    messages: getStoryPage(campaign.id, me, STORY_PAGE_SIZE).messages.map(message => present(message, me.role)),
     turn: computeTurn(campaign.id),
     onlinePlayerIds: onlinePlayerIds(campaign.id),
     lobby: lobbyView(campaign.id),
@@ -2178,8 +2188,9 @@ async function runTurnChain(
       const previousCount = draft?.parts.length ?? 0;
       if (parts.length <= previousCount) return;
       narrationDrafts.set(campaignId, { ...draft, messageId, parts });
+      const names = narrationNames(play.plan);
       for (let part = previousCount; part < parts.length; part++) {
-        broadcast(campaignId, { type: "narration-draft", messageId, part, text: parts[part] });
+        broadcast(campaignId, { type: "narration-draft", messageId, part, text: parts[part], ...names(parts.slice(0, part + 1)) });
       }
     };
     let characterKnowledge = play.characterKnowledge;
@@ -3361,7 +3372,8 @@ app.get("/api/table/story/history", async (request, reply) => {
     around: z.string().min(1).max(128).optional(),
   }).parse(request.query);
   const page = getStoryPage(auth.campaign.id, auth.player, search ? 20 : STORY_PAGE_SIZE, before, search, around);
-  return auth.player.role === "dm" ? page : { ...page, messages: page.messages.map(playerMessage) };
+  const present = transcriptView(auth.campaign.id);
+  return { ...page, messages: page.messages.map(message => present(message, auth.player.role)) };
 });
 
 const partyLootResult = z.object({
@@ -3944,8 +3956,8 @@ app.post("/api/table/story/restart", async (request, reply) => {
     clearStoryTurn(campaignId);
     saveCombat(campaignId, null);
     for (const hero of getCharacters(campaignId)) {
-      const restored = restartCampaignCharacter(hero);
-      if (restored !== hero) updateCharacter(restored);
+      const start = getCharacterStart(hero.id);
+      updateCharacter(restartCampaignCharacter(hero, campaignEntryLevel(restarted) ?? start?.level ?? 1, start));
     }
     saveCampaignPlay(campaignId, restarted);
     if(fresh && startingQuest) updateCampaignPremise(campaignId,startingQuest.title);
@@ -4930,8 +4942,10 @@ app.get("/api/table/events", async (request, reply) => {
   const savedPlayback = sharedNarration.get(campaignId);
   const activeDraft = savedPlayback ? undefined : narrationDrafts.get(campaignId);
   if (client.role === "player" && activeDraft?.clip && sharesNarration(snapshot.state.play.session)) {
+    const names = narrationNames(getCampaignPlay(campaignId).plan);
     for (const [part, text] of activeDraft.parts.entries()) {
-      const event: TableEvent = { type: "narration-draft", messageId: activeDraft.messageId, part, text };
+      const event: TableEvent = { type: "narration-draft", messageId: activeDraft.messageId, part, text,
+        ...names(activeDraft.parts.slice(0, part + 1)) };
       raw.write(`data: ${JSON.stringify(event)}\n\n`);
     }
     if (sceneImages.hasDraftImage(campaignId)) {
@@ -4994,20 +5008,8 @@ app.post("/api/table/characters", async (request, reply) => {
   if (entryLevel !== undefined && input.level !== undefined && input.level !== entryLevel) {
     return reply.code(400).send({ error: `New characters in this campaign must start at level ${entryLevel}.` });
   }
-  if (input.abilityMethod === "point-buy" && (!input.abilities || pointBuyCost(input.abilities) > POINT_BUY_BUDGET)) {
-    return reply.code(400).send({ error: "Point buy requires base ability scores of 8–15 within a budget of 27 points." });
-  }
-  if (input.lineage && input.abilities && Object.values(input.abilities).some((score) => score < 3 || score > 18)) {
-    return reply.code(400).send({ error: "Base ability scores must be between 3 and 18." });
-  }
-  if (input.classSkills) {
-    const options = classSkillOptions(input.className, input.lineage);
-    const { count } = CLASS_SKILL_CHOICES[input.className];
-    if (input.classSkills.length !== count || new Set(input.classSkills).size !== count ||
-      input.classSkills.some((skill) => !options.includes(skill))) {
-      return reply.code(400).send({ error: `Choose ${count} different eligible class skills.` });
-    }
-  }
+  const error = characterStartError(input);
+  if (error) return reply.code(400).send({error});
   const trained = startingTraining(createCharacterDraft({ ...input, level: input.level ?? entryLevel }), input);
   if (!trained.ok) return reply.code(400).send({ error: trained.error });
   const character: Character = {
@@ -5019,7 +5021,7 @@ app.post("/api/table/characters", async (request, reply) => {
     ...(input.profile && { profile: input.profile }),
     createdAt: new Date().toISOString(),
   };
-  insertCharacter(character);
+  insertCharacter(character, {...input, level:character.level});
   setPlayerCharacter(auth.player.id, character.id);
   touchCampaign(auth.campaign.id);
 

@@ -79,6 +79,7 @@ import {
   consumeAttackAdvantages,
   FEATS,
   createCharacterDraft,
+  restartCampaignCharacter,
   canDualWield,
   changeCombatWeapon,
   canSupremeSneak,
@@ -442,6 +443,30 @@ describe("sustained combat spells", () => {
 });
 
 describe("SRD character builds", () => {
+  it("restarts a caster from base scores without stacking ancestry, spell use or temporary effects",()=>{
+    const start={className:"cleric" as const,level:3,lineage:{key:"hill_dwarf" as const},startingPath:"life" as const,
+      abilities:{str:13,dex:10,con:14,int:12,wis:15,cha:8}};
+    const draft=createCharacterDraft({...start,name:"Dawn",ancestry:"Hill Dwarf"});
+    const trained=startingTraining(draft,start);
+    if(!trained.ok) throw Error(trained.error);
+    const hero:Character={...character,...trained.character,hp:0,life:{status:"dead"},preparedSpells:[],slotsUsed:[3,2],
+      abilities:{...draft.abilities,wis:20},supplies:{...draft.supplies!,exhaustion:6,revision:9}};
+    const reset=restartCampaignCharacter(hero,3,start);
+    expect(reset).toMatchObject({...trained.character,supplies:{...trained.character.supplies,revision:10}});
+    expect(reset.life).toBeUndefined();
+    expect(reset.supplies?.exhaustion).toBeUndefined();
+    expect(restartCampaignCharacter(reset,3,start)).toEqual({...reset,supplies:{...reset.supplies,revision:11}});
+  });
+
+  it("keeps eligible choices when a late joiner restarts below their subclass level",()=>{
+    const start={className:"fighter" as const,startingStyle:"defense" as const,startingPath:"champion" as const,level:5};
+    const hero={...character,...createCharacterDraft({...start,name:"Fern",ancestry:"Human"})};
+    const reset=restartCampaignCharacter(hero,1,start);
+    expect(reset.martialTraining).toEqual({styles:["defense"]});
+    expect(reset.level).toBe(1);
+    expect(reset.xp).toBe(0);
+  });
+
   it("costs a point-buy spread before ancestry bonuses", () => {
     const abilities = { str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8 };
     expect(pointBuyCost(abilities)).toBe(27);

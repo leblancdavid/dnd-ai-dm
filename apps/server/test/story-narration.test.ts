@@ -54,6 +54,14 @@ it("gives a short opening a playable continuation while preserving paragraph cit
   assert.deepEqual(storyNarration(`${action} ${dialogue}`), [action, dialogue]);
 });
 
+it("starts a medium continuation during a short action and keeps the draft boundary", () => {
+  const action = "Mira checks the airlock.";
+  const phrase = "The pressure gauge needle trembles slowly";
+  const text = `${action} ${phrase} between the red markers on the outer hatch of the station.`;
+  assert.deepEqual(storyNarration(text), [action, phrase, "between the red markers on the outer hatch of the station."]);
+  assert.deepEqual(draftNarration(text.slice(0, -8)), [action, phrase]);
+});
+
 it("paces a long sentence after two short clips without cutting quoted speech", () => {
   const lead = "Ada examines the dispatch record.\n\nThe ink is still wet here.";
   const sentence = "A line of muddy footprints crosses the floor and disappears beneath the great brass counter where a pair of worn leather boots stands beside a stack of unopened letters addressed to the captain of the watch.";
@@ -63,6 +71,15 @@ it("paces a long sentence after two short clips without cutting quoted speech", 
   assert.ok(parts.slice(2).every(p => p.paragraph === 2));
   assert.deepEqual(draftNarration(`${lead}\n\n${sentence.slice(0, 115)}`), parts.slice(0, 3).map(p => p.text));
   assert.equal(storyNarration(`${lead}\n\n“${sentence}”`)[2], `“${sentence}”`);
+});
+
+it("keeps a short runway after the fifth clip from forcing a full-length render", () => {
+  const lead = ["The engine stops.", "A light blinks.", "Silence.", "A hatch opens.", "Cold air pours in."];
+  const sentence = "The emergency beacon flashes twice before the crew can reach the outer airlock and close the heavy door behind them.";
+  const parts = storyNarrationParts([...lead, sentence].join("\n\n"));
+  assert.equal(parts[5].text, "The emergency beacon flashes twice");
+  assert.equal(parts.slice(5).map(p => p.text).join(" "), sentence);
+  assert.ok(parts.slice(5).every(p => p.paragraph === 5));
 });
 
 it("keeps action and dialogue while stripping formatted headings and status lines", () => {

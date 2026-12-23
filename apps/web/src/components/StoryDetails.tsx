@@ -14,6 +14,7 @@ export function StoryName({ kind, children, playerName }: { kind: Detail["kind"]
   const className = `story-mention-${kind}`;
   // Keep the owner outside the name button: its text is the character lookup key.
   const name = !inspect ? <span className={className}>{children}</span> : <button type="button" className={`story-name ${className}`} aria-haspopup="dialog"
+    title={kind === "npc" ? "View character notes" : kind === "object" ? "View item notes" : undefined}
     onClick={e => {
       const button = e.currentTarget;
       inspect({ kind, name: button.textContent ?? "", excerpt: button.closest("p")?.textContent ?? "" });

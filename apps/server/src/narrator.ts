@@ -1,4 +1,5 @@
 import { Worker } from "node:worker_threads";
+import { availableParallelism } from "node:os";
 import { defaultNarratorVoice, narratorPresets, type NarratorVoice } from "@dnd/shared";
 
 // Apply after campaign pronunciations. Keep the saved story and clip IDs intact.
@@ -25,14 +26,17 @@ export function performancePlan(text: string, voice: NarratorVoice) {
   });
 }
 
-let renderer: Worker | undefined;
+// Kokoro uses four inference threads per model. On larger hosts a second
+// worker can start the continuation before a short opening has finished.
+type Slot = { worker?: Worker; busy: boolean };
+const slots: Slot[] = Array.from({ length: availableParallelism() >= 8 ? 2 : 1 }, () => ({ busy: false }));
 type RenderResult = { wav: ArrayBuffer; modelMs:number; synthesisMs:number } | { error: string };
 export type NarrationTiming = {source?:"cache"|"shared"|"render"; queueMs?:number; modelMs?:number; synthesisMs?:number};
 
-function startRenderer(): Worker {
+function startRenderer(slot: Slot): Worker {
   const worker = new Worker(new URL("./narrator-worker.mjs", import.meta.url), { execArgv: [] });
   const forgetWorker = () => {
-    if (renderer === worker) renderer = undefined;
+    if (slot.worker === worker) slot.worker = undefined;
   };
   worker.on("error", forgetWorker);
   worker.once("exit", forgetWorker);
@@ -41,14 +45,15 @@ function startRenderer(): Worker {
 
 // Load the model while a turn is being adjudicated, without supplying any draft.
 export function prepareNarrator() {
-  if (renderer) return;
-  renderer = startRenderer();
-  renderer.unref();
-  renderer.postMessage({ warm: true });
+  const slot = slots[0];
+  if (slot.worker) return;
+  slot.worker = startRenderer(slot);
+  slot.worker.unref();
+  slot.worker.postMessage({ warm: true });
 }
 
-function renderOnWorker(text: string, voice: NarratorVoice, timing:NarrationTiming): Promise<Buffer> {
-  const worker = renderer ??= startRenderer();
+function renderOnWorker(slot: Slot, text: string, voice: NarratorVoice, timing:NarrationTiming): Promise<Buffer> {
+  const worker = slot.worker ??= startRenderer(slot);
   worker.ref();
   return new Promise((resolve, reject) => {
     function cleanup() {
@@ -81,29 +86,33 @@ function renderOnWorker(text: string, voice: NarratorVoice, timing:NarrationTimi
 }
 
 const cached = new Map<string, Buffer>();
-const pending = new Map<string, { audio: Promise<Buffer>; prefetch: boolean; render: () => Promise<void>; timing:NarrationTiming }>();
-let rendering = false;
+const pending = new Map<string, { audio: Promise<Buffer>; prefetch: boolean; render: (slot: Slot) => Promise<void>; timing:NarrationTiming }>();
+const running = new Set<string>();
 
-async function drainNarration(): Promise<void> {
-  rendering = true;
-  while (pending.size) {
-    let next = pending.entries().next().value!;
-    for (const entry of pending) {
-      if (!entry[1].prefetch) {
-        next = entry;
-        break;
-      }
-    }
+function drainNarration() {
+  for (const slot of slots) {
+    if (slot.busy) continue;
+    // Keep Supertonic on one Python process. Running jobs remain in pending
+    // so simultaneous listeners still share the same audio promise.
+    const waiting = [...pending].filter(([key]) => !running.has(key) &&
+      (slot === slots[0] || !key.startsWith("st_")));
+    const next = waiting.find(([, job]) => !job.prefetch) ?? waiting[0];
+    if (!next) continue;
     const [key, job] = next;
-    await job.render();
-    pending.delete(key);
+    slot.busy = true;
+    running.add(key);
+    void job.render(slot).finally(() => {
+      pending.delete(key);
+      running.delete(key);
+      slot.busy = false;
+      drainNarration();
+    });
   }
-  rendering = false;
 }
 
 export function renderNarration(text: string, voice: NarratorVoice,
   { prefetch = false, timing = {}, idleOnly = false }: {prefetch?:boolean; timing?:NarrationTiming; idleOnly?:boolean} = {}): Promise<Buffer> | null {
-  if (idleOnly && rendering) return null;
+  if (idleOnly && pending.size) return null;
   // A browser may remember a voice from a previous host configuration.
   if (voice.startsWith("st_") && !process.env.SUPERTONIC_PYTHON?.trim()) voice = defaultNarratorVoice;
   const key = `${voice}:${text}`;
@@ -126,14 +135,14 @@ export function renderNarration(text: string, voice: NarratorVoice,
   // Leave room for playback when several browsers or voices are warming clips.
   if (pending.size >= (prefetch ? 6 : 12)) return null;
 
-  let render!: () => Promise<void>;
+  let render!: (slot: Slot) => Promise<void>;
   const enqueued = performance.now();
   timing.source = "render";
   const audio = new Promise<Buffer>((resolve, reject) => {
-    render = async () => {
+    render = async (slot) => {
       try {
         timing.queueMs = performance.now()-enqueued;
-        const wav = await renderOnWorker(text, voice,timing);
+        const wav = await renderOnWorker(slot, text, voice,timing);
         cached.set(key, wav);
         const oldest = cached.keys().next().value;
         if (cached.size > 32 && oldest !== undefined) cached.delete(oldest);
@@ -144,6 +153,6 @@ export function renderNarration(text: string, voice: NarratorVoice,
     };
   });
   pending.set(key, { audio, prefetch, render, timing });
-  if (!rendering) void drainNarration();
+  drainNarration();
   return audio;
 }

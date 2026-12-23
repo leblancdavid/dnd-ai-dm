@@ -350,6 +350,55 @@ it("validates class and level before saving a combat-ready kit, style and subcla
   assert.equal(hero.ac, 19);
 });
 
+it("restart rebuilds the original hero after import and removes acquired mirrors even in old saves", async () => {
+  const host = (await api("POST","/api/campaigns",{body:{
+    setting:"An island lighthouse",tone:"mysterious",levelRange:{min:3,max:3},
+  }})).body as SessionResponse;
+  const {token} = (await api("POST","/api/join",{body:{name:"Reed",code:host.state.campaign.joinCode}})).body as SessionResponse;
+  const created=await api("POST","/api/table/characters",{token,body:{
+    name:"Reed",ancestry:"Human",className:"fighter",startingLoadout:"guard",startingStyle:"defense",startingPath:"champion",
+    abilities:{str:14,dex:13,con:15,int:11,wis:10,cha:9},classSkills:["athletics","perception"],
+  }});
+  assert.equal(created.status,200);
+  const original=created.body as Character;
+  await startSession(host.token);
+  const {updateCharacter}=await import("../src/db");
+  const {hasMirror}=await import("../src/site-graph");
+  const supplies=characterSupplies(original);
+  updateCharacter({...original,name:"Reed the Tall",notes:"Keep this note.",hp:1,xp:original.xp+100,
+    supplies:{...supplies,revision:7,hitDiceSpent:1,inventory:[...supplies.inventory??[],{item:"equipment:mirror-steel",quantity:1}]}});
+  const before=(await table(token)).characters[0];
+  assert.ok(hasMirror(before));
+  assert.ok(!("start" in before));
+  const backup=(await api("GET","/api/table/export",{token:host.token})).body as {characters:{start?:object}[]};
+  assert.ok(backup.characters[0].start);
+  for (const legacy of [false,true]) {
+    if(legacy) delete backup.characters[0].start;
+    const imported=await api("POST","/api/campaigns/import",{body:backup});
+    assert.equal(imported.status,201);
+    const copy=imported.body as SessionResponse;
+    const current=copy.state.characters[0];
+    assert.ok(hasMirror(current));
+    assert.equal((await api("POST","/api/table/story/restart",{token:copy.token})).status,204);
+    const fresh=(await table(copy.token)).characters[0];
+    assert.equal(fresh.id,current.id);
+    assert.equal(fresh.playerId,current.playerId);
+    assert.equal(fresh.name,before.name);
+    assert.equal(fresh.notes,before.notes);
+    assert.equal(fresh.xp,original.xp);
+    assert.equal(fresh.hp,fresh.maxHp);
+    assert.equal(fresh.supplies!.hitDiceSpent,0);
+    assert.equal(fresh.supplies!.revision,8);
+    assert.equal(hasMirror(fresh),false);
+    if(!legacy) {
+      assert.deepEqual(fresh.abilities,original.abilities);
+      assert.deepEqual(fresh.skills,original.skills);
+      assert.deepEqual(fresh.martialTraining,original.martialTraining);
+      assert.deepEqual(fresh.supplies,{...supplies,revision:8});
+    } else assert.equal(fresh.martialTraining,undefined);
+  }
+});
+
 it("applies a deferred Draconic Bloodline once, including after restoring the character", async () => {
   const host = (await api("POST", "/api/campaigns", {
     body: { setting: "A dragon's court", tone: "heroic", levelRange: { min: 3, max: 3 } },
@@ -1226,7 +1275,9 @@ describe("campaign plans and session decisions", () => {
     assert.deepEqual(fresh.plan?.preparation?.puzzles,plan.preparation?.puzzles);
     assert.equal(fresh.plan?.prepared?.alternatePuzzles,true);
     assert.equal(fresh.session.storyDetail,"concise");
-    assert.deepEqual((await table(token)).characters,before.characters);
+    assert.deepEqual((await table(token)).characters,before.characters.map(hero=>({
+      ...hero,supplies:{...hero.supplies,revision:hero.supplies!.revision+2}
+    })));
     await startSession(token);
     const concise=await table(token);
     assert.ok(concise.messages[0].content.includes(fresh.plan!.prepared!.shortWorld!));
@@ -1996,18 +2047,22 @@ describe("campaign plans and session decisions", () => {
     for (const original of [wounded, fallen]) {
       const restoredHero = restarted.characters.find(({ id }) => id === original.id)!;
       assert.equal(restoredHero.playerId, original.playerId);
-      assert.equal(restoredHero.hp, original.maxHp);
-      assert.equal(restoredHero.maxHp, original.maxHp);
+      assert.equal(restoredHero.hp, wounded.maxHp);
+      assert.equal(restoredHero.maxHp, wounded.maxHp);
       assert.equal(restoredHero.life, undefined);
       assert.equal(restoredHero.supplies?.exhaustion, undefined);
       assert.equal(restoredHero.supplies?.exhaustionHpLoss, undefined);
       assert.equal(restoredHero.supplies?.heroesFeast, undefined);
-      assert.deepEqual(restoredHero.supplies?.equipment, original.supplies?.equipment);
+      assert.deepEqual(restoredHero.supplies?.equipment, earlySupplies?.equipment);
+      assert.deepEqual(restoredHero.supplies?.inventory, earlySupplies?.inventory);
+      assert.equal(restoredHero.supplies?.healingPotions,0);
+      assert.equal(restoredHero.xp,wounded.xp);
+      assert.deepEqual(restoredHero.abilities,wounded.abilities);
     }
     assert.ok(restarted.characters.every(({ supplies }) => supplies?.lastLongRestMinute === undefined));
     assert.equal(restarted.play.entryLevel, 3);
     assert.equal(restarted.play.session.playerExperience, "beginner");
-    assert.deepEqual(restarted.characters.map(({ level }) => level).sort(), [3, 5]);
+    assert.deepEqual(restarted.characters.map(({ level }) => level), [3, 3]);
   });
 
   it("keeps player decisions through pause, seat recovery and backup restore", async () => {

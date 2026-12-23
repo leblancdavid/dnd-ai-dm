@@ -802,6 +802,23 @@ and replaces the opening, menu, quest and plan together. Check the legacy
 replay/import test in `table.integration.test.ts` and the latest-edition
 browser test in `live-character.spec.ts`.
 
+Restart also rebuilds every hero inside the same SQLite transaction.
+`db.ts` stores the original base scores, loadout and build choices in
+`characters.start_json` at creation. Ordinary sheet updates leave that
+column alone. `campaign-archive.ts` exports it as the optional character
+field `start`; player snapshots omit it. `restartCampaignCharacter` uses
+the rules engine's creation path so a previous run's loot cannot unlock
+an early action in the next one. Keep supply revisions increasing so a
+stale inventory edit cannot overwrite the fresh kit.
+
+Use the campaign's opening level even for late joiners, keeping only
+training available at that level. Without a campaign level range use the
+recorded creation level, defaulting to 1. Old characters lack the original
+inputs: use the class defaults with their recorded lineage. Current scores
+may already include advancement, and current inventory can include loot.
+Never infer the starting build from either. Seats, identity, profile,
+backstory and personal notes survive.
+
 An older save may have three interrupted actions after a recorded check
 while a fourth seat stayed put. `opening-recovery.ts` can reassemble an
 untouched public opening at startup only if the saved roll, hero, check terms,

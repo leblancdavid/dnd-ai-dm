@@ -165,9 +165,11 @@ invent a roll or quietly heal a character.
 - **Story history** — the live table keeps the latest 80 entries. The **History**
   tab loads older entries on demand, and campaign backups include the full log.
 - **Host → Restart campaign** — confirm to clear the story log, journal progress,
-  and encounters. Everyone returns to the lobby with the same seats, levels, and
-  gear. All heroes revive at full HP with exhaustion cleared. Restart automatically
-  loads the latest library edition for prepared adventures. Custom campaigns keep
+  and encounters. Everyone keeps their seat and character identity, including
+  personal notes. Heroes return to the opening level with full HP, starting
+  stats, spells and equipment. Earned XP, loot and conditions are cleared.
+  Older heroes without saved creation choices use class and ancestry defaults.
+  Restart loads the latest library edition for prepared adventures. Custom campaigns keep
   their own plan. Export a backup first to keep the old run.
 - **Story detail** — choose Concise, Balanced or Rich in Settings. Balanced
   tells the full opening and adds sensory details and reactions to discoveries.
@@ -413,7 +415,10 @@ Watching is optional and does not mark anyone ready or pause the game.
 On a phone, players can use the bottom bar to switch between Story, History,
 Character, Journal and Settings. Story switches to crossed swords during combat.
 Open **Character → What can I do?** for a quick guide, or pin actions to reach
-them in combat. Select a highlighted name in a passage to inspect it. The
+them in combat. In the transcript, named NPCs appear in blue italics
+with a dotted underline. A green highlight and diamond mark story items
+and puzzle objects. These cues can appear in the opening narration before
+any journal entry. Select a highlighted name to inspect it. The
 **Where are we?** card in Journal shows the location, current lead and turn.
 
 During character creation, choose a portrait or leave the default matched
@@ -462,8 +467,11 @@ the current party.
 Use **Read** for a distraction-free view. During playback, pause or resume
 with the controls beside the speaker. Change speed in the reading view, or
 choose **Replay** after narration ends to hear the latest public passage.
-Whole words fade in as the narrator speaks. The highlighted word follows
+Letters fade in as the narrator speaks. The highlighted word follows
 the approximate position in each audio clip. Reduced motion skips the fade.
+If audio takes more than 3.5 seconds, **Show text** lets you read the
+pending clip early. To always preview the first clip on your own device,
+uncheck **Sync first line to speech**. Stream mode stays synchronized.
 Optional sound effects and ambience automatically get quieter during narration.
 When the DM narrates for the table, players follow the host’s playback on
 their devices. Pausing narration does not pause the game or its timers.
